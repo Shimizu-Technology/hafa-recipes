@@ -77,12 +77,25 @@ async def test_two_phones_saving_for_different_babies_keep_each_others_choices(b
     async with baby_api.sessions() as db:
         profile = (await db.get(BabyMembership, "owner")).profile
         assert profile["today_photos"] == expected and "today_photos_by_child" not in profile
-    # An empty list takes one baby's off, and nothing past the limit is kept.
+    # An empty list takes one baby's off.
     cleared = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"leo": []}})
     assert cleared.json()["today_photos"] == expected[2:]
-    full = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"leo": [f"p{n}" for n in range(12)]}})
-    assert full.status_code == 200 and len(full.json()["today_photos"]) == 12
-    assert full.json()["today_photos"][:2] == expected[2:]
+
+
+async def test_a_save_by_baby_that_no_longer_fits_keeps_none_of_it(baby_api):
+    """CodeRabbit on #1053: her other phone filled Today since this one read it. Keeping only some of what she sent
+    would say they're on Today when they aren't, so none is kept, and the app tells her Today is full."""
+    c = baby_api.client
+    others = [{"id": f"leo-{n}", "child": "leo"} for n in range(11)]
+    assert (await c.patch(PROFILE, headers=shared.GEN, json={"today_photos": others})).status_code == 200
+    refused = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"mia": ["photo-1", "photo-2"]}})
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Today shows up to 12 photos. Take one off in Photos for Today first"
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyMembership, "owner")).profile["today_photos"] == others
+    # One fits.
+    one = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"mia": ["photo-1"]}})
+    assert one.status_code == 200 and one.json()["today_photos"] == [*others, {"id": "photo-1", "child": "mia"}]
 
 
 @pytest.mark.parametrize("value", [
@@ -92,6 +105,9 @@ async def test_two_phones_saving_for_different_babies_keep_each_others_choices(b
     {"today_photos_by_child": {"mia": [f"p{n}" for n in range(13)]}},
     {"today_photos_by_child": {f"c{n}": [] for n in range(13)}},
     {"today_photos_by_child": {"mia": ["photo-1"]}, "today_photos": CHOSEN},
+    {"today_photos_by_child": None},
+    {"today_photos_by_child": None, "today_photos": CHOSEN},
+    {"today_photos_by_child": {"mia": ["photo-1"]}, "today_photos": None},
 ])
 async def test_by_baby_takes_only_short_lists_of_ids_and_not_with_the_whole_list(baby_api, value):
     response = await baby_api.client.patch(PROFILE, headers=shared.GEN, json=value)

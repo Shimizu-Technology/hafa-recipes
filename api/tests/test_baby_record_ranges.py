@@ -117,3 +117,10 @@ async def test_has_more_comes_from_the_page_not_a_count_read_before_it(baby_api,
     assert len(first["items"]) == 2 and first["has_more"] is True and first["total"] == 3
     last = await listed(baby_api, "/records", {}, limit=2, offset=2)
     assert len(last["items"]) == 1 and last["has_more"] is False and last["total"] == 3
+
+
+async def test_a_page_past_the_end_keeps_the_count(baby_api):
+    """Neon on #1053: an empty page doesn't show `offset` entries exist, so it doesn't raise `total`."""
+    await seed(baby_api, DAY, NEXT_DAY, "2026-11-04T00:00:00+10:00")
+    past = await listed(baby_api, "/records", {}, limit=2, offset=10)
+    assert past["items"] == [] and past["has_more"] is False and past["total"] == 3

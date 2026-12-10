@@ -39,7 +39,8 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, doorWords, photoSide, stackHeight, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { listWith, maxTodayPhotos, pendingStatus, roomOnToday, waitingFor, withChosen, withLanded } from "./today-photos";
+import { listWith, maxTodayPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withChosen, withLanded } from "./today-photos";
+import { ApiError } from "./api";
 import { changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 import { rememberAttachmentType } from "./concerns";
@@ -538,6 +539,18 @@ describe("Today photos fix round: settling safely", () => {
     // A change that leaves every baby's choices as they were sends nothing.
     await changeTodayPhotos(account, (list) => [...list.filter((one) => one.child === "mia"), ...list.filter((one) => one.child !== "mia")]);
     expect(account.api.profile).toHaveBeenCalledTimes(1);
+  });
+  it("tells her Today is full when her other phone filled it first, and keeps none of it, so what waits still waits", async () => {
+    const account = setup("parent", Array.from({ length: 10 }, (_, n) => ({ id: `leo-${n}`, child: "leo" })));
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }] };
+    const before = account.state;
+    // The API keeps all of a save or none of it: with Leo's eleventh from the other phone, two for Mia don't fit.
+    account.api.profile = vi.fn(async () => { throw new ApiError("Some details need review. Check your entries and try again.", 422); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["a", "b"]), () => true)).rejects.toThrow(todayFull);
+    expect(account.state).toBe(before);
+    // Any other failure is left as it was.
+    account.api.profile = vi.fn(async () => { throw new ApiError("offline", 0); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["a"]))).rejects.toThrow("offline");
   });
   it("names each baby whose choices changed, in their new order, and one with none left as empty", () => {
     const from = [{ id: "a", child: "mia" }, { id: "b", child: "mia" }, { id: "c", child: "leo" }, { id: "d", child: "ana" }];

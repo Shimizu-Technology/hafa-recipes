@@ -549,6 +549,18 @@ async def test_expired_tokens_and_a_disabled_family_gate_are_refused(widget):
     assert (await widget.use(token["token"])).status_code == 401
 
 
+async def test_an_expired_token_cant_revoke_itself(widget):
+    """It's refused like any token that's done, and nothing about the row changes."""
+    token = (await widget.issue()).json()
+    async with widget.api.sessions() as db:
+        row = await db.get(BabyCareCredential, UUID(token["credential_id"]))
+        row.issued_at, row.expires_at = now() - timedelta(days=31), now() - timedelta(seconds=1)
+        await db.commit()
+    refused = await widget.api.client.delete(CARE + "/credentials/self", headers={"Authorization": "Bearer " + token["token"]})
+    assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer", refused.text
+    assert (await stored(widget.api, token["credential_id"])).revoked_at is None
+
+
 async def test_export_carries_no_care_credential(widget):
     token = (await widget.issue()).json()
     async with widget.api.sessions() as db:

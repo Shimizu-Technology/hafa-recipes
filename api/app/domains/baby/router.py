@@ -89,6 +89,7 @@ from app.domains.baby.queries import (
 )
 from app.domains.baby.schemas import (
     END_SET_EARLIER,
+    MAX_TODAY_PHOTOS,
     MAX_TRACKERS,
     NEW_KINDS,
     SERVER_PROFILE_FIELDS,
@@ -131,6 +132,8 @@ from app.domains.baby.stats import (
 from app.domains.baby.suggestions import router as suggestions_router
 
 router = APIRouter(prefix="/api/v1/baby", tags=["baby"], route_class=BabyRoute)
+# The app's own words for it (today-photos.ts `todayFull`), which it shows for this refusal.
+TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
 KindsFilter = Annotated[list[Kind] | None, Query(max_length=len(get_args(Kind)))]
 
 
@@ -689,8 +692,11 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version"}),
     }
     if body.today_photos_by_child is not None:
-        # Merged into the stored list, which this write's lock on her account keeps from changing meanwhile.
+        # Merged into the stored list, which this write's lock on her account keeps from changing meanwhile. All or
+        # nothing: if another phone's choices leave too little room, none of this one's are kept.
         values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
+        if len(values["today_photos"]) > MAX_TODAY_PHOTOS:
+            raise HTTPException(422, TODAY_FULL)
     try:
         profile = Profile.model_validate(values)
     except ValidationError:
@@ -1021,7 +1027,8 @@ async def record_list(
     links = await readable_visit_events(db, rows, owner)
     return {
         "items": [record_response(row, owner, readable, links) for row in rows],
-        "total": max(total, offset + len(rows) + has_more),
+        # Raised only by a page that has rows: an empty one past the end says nothing about how many there are.
+        "total": max(total, offset + len(rows) + has_more) if rows else total,
         "has_more": has_more,
         **(extra or {}),
     }

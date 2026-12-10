@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import type { ProfileChange } from "./api";
+import { ApiError, type ProfileChange } from "./api";
 import type { DeviceState, TodayPhoto } from "./models";
 import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 
@@ -25,13 +25,19 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
 }
 /**
  * Saves only the babies she changed (#1021), which the API merges into her list, so another phone's save for a different
- * baby, made since this one last read it, isn't sent back over. Null when nothing changed, and nothing is sent.
+ * baby, made since this one last read it, isn't sent back over. Null when nothing changed, and nothing is sent. If that
+ * other phone's choices leave too little room, the API keeps none of these (422), and she's told Today is full: a
+ * failed save, so whatever was waiting to go on Today still waits.
  */
-function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], generation: number) {
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], generation: number) {
   const changed = changedBabies(from, to);
   if (!Object.keys(changed).length) return null;
   const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
-  return b.api.profile(change, generation);
+  try {
+    return await b.api.profile(change, generation);
+  } catch (e) {
+    throw e instanceof ApiError && e.status === 422 ? new ApiError(todayFull, 422) : e;
+  }
 }
 
 /**

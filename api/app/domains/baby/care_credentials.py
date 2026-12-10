@@ -105,8 +105,13 @@ async def require_schema(db):
 async def revoke_care_credentials(db, *conditions):
     """Retire matching live tokens in the caller's transaction. Safe before migration 068."""
     if await care_schema_available(db):
-        await db.execute(update(BabyCareCredential).where(BabyCareCredential.revoked_at.is_(None), *conditions)
-                         .values(revoked_at=now()).execution_options(synchronize_session=False))
+        await _revoke(db, *conditions)
+
+
+async def _revoke(db, *conditions):
+    """Retire matching live tokens, once the table is known to be there."""
+    await db.execute(update(BabyCareCredential).where(BabyCareCredential.revoked_at.is_(None), *conditions)
+                     .values(revoked_at=now()).execution_options(synchronize_session=False))
 
 
 async def erase_care_credentials(db, owner):
@@ -262,8 +267,9 @@ async def revoke_self(db: Database, bearer: Annotated[HTTPAuthorizationCredentia
     """Revoke the token presented, and only it (#936): its credential ID and this secret, so a renewal since then keeps
     its new secret. The token is the proof, not a Clerk session, so the app can revoke one it holds for an account
     that's no longer signed in on the phone. Declared before /credentials/{installation_id}, which "self" isn't."""
+    # _presented has already required the table.
     row, presented = await _presented(db, bearer)
-    await revoke_care_credentials(db, BabyCareCredential.id == row.id, BabyCareCredential.token_hash == presented)
+    await _revoke(db, BabyCareCredential.id == row.id, BabyCareCredential.token_hash == presented)
     await db.commit()
     return Response(status_code=204)
 

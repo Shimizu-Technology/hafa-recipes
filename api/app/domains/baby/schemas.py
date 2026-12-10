@@ -97,8 +97,9 @@ def dialable_phone(value):
 
 
 class CareLine(CareContact):
-    """Her doctor or where she'll deliver. `phone` is the office number every build knows; the after-hours or
-    emergency one is newer, and only PATCH /care-contacts sets it."""
+    """Her doctor or where she'll deliver, or the baby's doctor. `phone` is the office number every build knows; the
+    after-hours or emergency one is newer. PATCH /care-contacts sets it for hers, and `ChildDetails.doctor` on /children
+    for the baby's (#893)."""
 
     after_hours_phone: str | None = Field(default=None, max_length=40)
 
@@ -207,11 +208,12 @@ class TodayPhoto(BaseModel):
 
 def today_photos_with(current, by_child):
     """`current` with each named baby's choices replaced by its ids, in that order after the others, the way the app's
-    `listWith` builds them. Another baby's choices stay as stored, and nothing past the limit is kept."""
+    `listWith` builds them. Another baby's choices stay as stored. It can come to more than the limit, when another phone
+    added some since this one read the list: the caller refuses that rather than keep only some of what was sent."""
     photos = [photo for photo in current if photo.child not in by_child]
     for child, ids in by_child.items():
         photos += [TodayPhoto(id=photo, child=child) for photo in dict.fromkeys(ids)]
-    return photos[:MAX_TODAY_PHOTOS]
+    return photos
 
 
 class Profile(DomainModel):
@@ -277,7 +279,8 @@ class ProfilePatch(DomainModel):
 
     @model_validator(mode="after")
     def one_way_to_choose_today(self):
-        if self.today_photos_by_child is not None and self.today_photos is not None:
+        sent = self.model_fields_set
+        if "today_photos_by_child" in sent and (self.today_photos_by_child is None or "today_photos" in sent):
             raise ValueError("Send Today's photos whole or by baby, not both")
         return self
 
