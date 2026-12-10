@@ -119,6 +119,16 @@ it("keeps the hash of each photo this phone uploaded per account, and lets them 
   rememberUploadDigest({ ...b, keeps: () => false }, state, "y", "sha-y");
   expect(uploadDigest(b, state, "y")).toBeUndefined();
 });
+it("keeps a hash noted before the first sync since sign-in through that sync, and still lets it go on a real access change (F1)", () => {
+  const b = account(), bootstrap = { spaces: [{ id: "me", role: "parent", generation: 1, access_version: 1 }, { id: "fam", role: "parent", generation: 1, access_version: 3 }] };
+  // Uploaded straight after signing in: no sync has noted any space yet.
+  rememberUploadDigest(b, { bootstrap } as any, "x", "sha-x", "LIB/1");
+  // The first sync notes each space at the version it started from: nothing she may see moved.
+  const synced = { bootstrap, changes: { cursor: {}, access: { me: 1, fam: 3 } } } as any;
+  expect([uploadDigest(b, synced, "x"), uploadAsset(b, synced, "x")]).toEqual(["sha-x", "LIB/1"]);
+  // A later pass sees the family's access move: every one goes.
+  expect(uploadDigest(b, { bootstrap, changes: { cursor: {}, access: { me: 1, fam: 4 } } } as any, "x")).toBeUndefined();
+});
 it("keeps the library's name for a picked or uploaded photo on the same terms as its hash, in memory only (F1)", () => {
   const b = account(), other = account(), state = { bootstrap: { spaces: [{ id: "fam", role: "parent", generation: 1, access_version: 1 }] }, changes: { cursor: {}, access: { fam: 1 } } } as any;
   rememberPickedAsset(b, state, "local-1", "LIB/1");

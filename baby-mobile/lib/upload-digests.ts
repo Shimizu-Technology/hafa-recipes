@@ -1,5 +1,5 @@
 import type { DeviceState } from "./models";
-import { readAccessKey } from "./changes";
+import { readAccessKey, seededAccess } from "./changes";
 
 /**
  * The SHA-256 of each photo this phone uploaded, by the id it was saved as, so the editor can tell when a photo picked
@@ -13,8 +13,12 @@ type Access = Pick<DeviceState, "bootstrap" | "changes">;
 interface Known { sha256?: string; asset?: string }
 
 let held = new WeakMap<object, { access: string; byId: Map<string, Known> }>();
-/** What she may see, as the album reads it (use-gallery.ts). */
-const accessOf = (state: Access) => JSON.stringify([readAccessKey(state.bootstrap), Object.entries(state.changes?.access ?? {}).sort()]);
+/**
+ * What she may see, as the album reads it (use-gallery.ts), with each space a sync hasn't reached yet at the version it
+ * starts from. So a photo saved before the first sync since she signed in, or since a family began, is still known
+ * after it; only a real move of what she may see lets them go.
+ */
+const accessOf = (state: Access) => JSON.stringify([readAccessKey(state.bootstrap), Object.entries(seededAccess(state.changes, state.bootstrap ?? undefined)?.access ?? {}).sort()]);
 function digestsOf(b: Pick<Account, "api">, state: Access) {
   const access = accessOf(state);
   let mine = held.get(b.api);
