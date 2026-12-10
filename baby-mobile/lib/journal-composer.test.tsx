@@ -64,7 +64,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
 import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
-import { OfflineAccount } from "./offline-account";
+import { BannerShown, OfflineAccount } from "./offline-account";
 
 /** A retired door's route (D2), opened on its old slot: the editor a draft already kept there still opens in. */
 const legacy = (route: EditRoute & Record<string, string>) => ({ ...route, draft: oldSlot(route) });
@@ -125,8 +125,7 @@ it("leaves the top inset to offline mode's banner while it's up", async () => {
   await open();
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toContain("top");
   await act(async () => renderer!.unmount());
-  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {}, flushes: () => () => {} };
-  await act(async () => { renderer = TestRenderer.create(<OfflineAccount.Provider value={session}><Edit /></OfflineAccount.Provider>); });
+  await act(async () => { renderer = TestRenderer.create(<BannerShown.Provider value={true}><Edit /></BannerShown.Provider>); });
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toEqual(["left", "right"]);
 });
 it("saves what she just typed at once, inside the autosave's pause, when Clerk is about to reload under it offline", async () => {
@@ -142,6 +141,9 @@ it("saves what she just typed at once, inside the autosave's pause, when Clerk i
   expect(saves).toHaveLength(1);
   await act(async () => { await saves[0](); });
   expect(account.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: "Words inside the pause" }));
+  // A write that fails stops the reload (lib/offline-account.ts beforeReload).
+  account.saveDraft.mockRejectedValueOnce(Error("disk full"));
+  await expect(saves[0]()).rejects.toThrow("disk full");
 });
 it("starts the page the same gap under its Back bar as every other screen (UI-08)", async () => {
   setup();

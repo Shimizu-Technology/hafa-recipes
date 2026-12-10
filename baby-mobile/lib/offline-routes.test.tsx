@@ -11,6 +11,7 @@ const f = vi.hoisted(() => ({
   appState: (_status: string) => {}, network: (_state: { isConnected: boolean }) => {},
   reachable: false, insets: [] as number[], fades: [] as number[],
   segments: ["(tabs)", "(today)"], editing: false, saved: [] as string[], save: async () => {},
+  toast: vi.fn(), banners: [] as boolean[], fading: null as null | ((result: { finished: boolean }) => void), holdFade: false,
 }));
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
@@ -44,7 +45,11 @@ vi.mock("react-native", () => {
       return { remove() {} };
     } },
     Animated: { Value, View: "AnimatedView", timing: (value: Value, { toValue }: { toValue: number }) => ({
-      start: (done: (result: { finished: boolean }) => void) => { f.fades.push(toValue); value.setValue(toValue); done({ finished: true }); },
+      start: (done: (result: { finished: boolean }) => void) => {
+        f.fades.push(toValue);
+        const finish = (result: { finished: boolean }) => { value.setValue(toValue); done(result); };
+        if (f.holdFade) f.fading = finish; else finish({ finished: true });
+      },
       stop: () => {},
     }) },
   };
@@ -74,8 +79,8 @@ vi.mock("@/components/signup-gate", () => ({ SignupGate: ({ children }: { childr
 vi.mock("@/components/account-gate", () => ({ AccountGate: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/space-boundary", async () => {
   const { useSafeAreaInsets } = await import("react-native-safe-area-context");
-  const { useSaveBeforeReload } = await import("./offline-account");
-  function InsetProbe() { f.insets.push(useSafeAreaInsets().top); return null; }
+  const { BannerShown, useSaveBeforeReload } = await import("./offline-account");
+  function InsetProbe() { f.insets.push(useSafeAreaInsets().top); f.banners.push(React.useContext(BannerShown)); return null; }
   function Editor() { useSaveBeforeReload(() => f.save()); return null; }
   return { SpaceBoundary: ({ children }: { children: React.ReactNode }) => <><InsetProbe />{f.editing && <Editor />}{children}</> };
 });
@@ -91,7 +96,7 @@ vi.mock("@/components/share-capture", () => ({ ShareCapture: () => null }));
 vi.mock("../components/organize-waiting", () => ({ OrganizeRunner: () => null }));
 vi.mock("@/lib/fonts", () => ({ fontFiles: {} }));
 const ui = vi.hoisted(() => () => ({
-  Button: "Button", Copy: "Copy", PressTarget: "PressTarget", easeOut: undefined, Loading: "Loading", Notice: "Notice", Screen: "Screen",
+  Button: "Button", Copy: "Copy", PressTarget: "PressTarget", easeOut: undefined, useToast: () => f.toast, Loading: "Loading", Notice: "Notice", Screen: "Screen",
   ToastProvider: ({ children }: { children: React.ReactNode }) => children, NativeHeaderContext: React.createContext(false),
   fonts: {}, palettes: { light: { background: "", text: "", tabBarBorder: "", action: "" }, dark: {} },
   useColors: () => ({ background: "sand", tile: "tile", border: "border", text: "ink", action: "ink" }),
@@ -138,6 +143,10 @@ beforeEach(() => {
   f.fades = [];
   f.segments = ["(tabs)", "(today)"];
   f.editing = false;
+  f.toast = vi.fn();
+  f.banners = [];
+  f.fading = null;
+  f.holdFade = false;
   f.saved = [];
   f.save = async () => { f.saved.push(`saved before load ${f.loads + 1}`); };
   vi.stubGlobal("fetch", vi.fn(async () => {
@@ -327,4 +336,78 @@ it("waits to reload by itself while an editor is open, and saves the editor firs
   await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
   expect(f.saved).toEqual(["saved before load 2"]);
   expect(f.loads).toBe(2);
+});
+
+it("doesn't reload, keeps the editor open and says so, when what she's writing couldn't be saved", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.editing = true;
+  f.save = async () => { throw Error("disk full"); };
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(f.toast).toHaveBeenCalledWith(expect.stringContaining("couldn’t be saved"));
+  expect(texts()).toContain(offlineBanner);
+});
+
+it("puts off a reload it started by itself when she opens something while sign-in was being checked", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  let answer: (response: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  // A log sheet opens while the check is out.
+  f.segments = ["log", "[tracker]"];
+  await act(async () => view!.update(<Root />));
+  await act(async () => { answer(Response.json({ object: "environment" })); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  // Back on Today, it goes.
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ object: "environment" })));
+  f.segments = ["(tabs)", "(today)"];
+  await act(async () => { view!.update(<Root />); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+});
+
+it("puts off a reload it started by itself when an editor opens while sign-in was being checked", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  let answer: (response: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  f.editing = true;
+  await act(async () => view!.update(<Root />));
+  await act(async () => { answer(Response.json({ object: "environment" })); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(f.saved).toEqual([]);
+});
+
+it("goes ahead with a reload it put off once the last editor closes", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.editing = true;
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  f.editing = false;
+  await act(async () => { view!.update(<Root />); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+});
+
+it("keeps the pages' top inset with the banner until it has faded, not just until offline ends", async () => {
+  await signedInHereBefore();
+  f.holdFade = true;
+  await open();
+  await wait(offlineWaitMs);
+  expect(f.banners.at(-1)).toBe(true);
+  f.loaded = true;
+  f.user = "first";
+  await act(async () => view!.update(<Root />));
+  // Fading: still the banner's.
+  expect(f.banners.at(-1)).toBe(true);
+  await act(async () => f.fading!({ finished: true }));
+  expect(f.banners.at(-1)).toBe(false);
 });

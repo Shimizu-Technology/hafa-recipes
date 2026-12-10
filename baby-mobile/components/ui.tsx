@@ -32,7 +32,7 @@ import { OVERLAY_GAP, isTabRoute, overlayBottom, reportDockedFooter, reportLowOv
 import { inputTraits, type InputPurpose } from "@/lib/input-purpose";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
 import { BrandMark } from "./brand-mark";
-import { useOfflineAccount } from "../lib/offline-account";
+import { BannerShown } from "../lib/offline-account";
 
 /**
  * Soft, Kami's Sand & Cocoa: sand behind the whole app (the light splash), the warm near-black splash ground at night,
@@ -388,7 +388,7 @@ export function Screen({
   const inheritedNativeHeader = useContext(NativeHeaderContext),
     nativeHeader = nativeHeaderOverride ?? inheritedNativeHeader, safeArea = useSafeAreaInsets(),
     // Under offline mode's banner, which has taken the top inset. A modal (nativeHeader={false}) still covers it.
-    underBanner = !!useOfflineAccount() && nativeHeaderOverride !== false,
+    underBanner = useContext(BannerShown) && nativeHeaderOverride !== false,
     // An RN modal (nativeHeader={false}) covers the tab bar and reaches the home indicator again.
     inTabBar = useContext(TabScreenContext) && nativeHeader,
     insets = inTabBar ? { ...safeArea, bottom: 0 } : safeArea,

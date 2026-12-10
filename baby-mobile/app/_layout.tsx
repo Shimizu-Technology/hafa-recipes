@@ -26,7 +26,7 @@ import { ShareSessionGuard } from "@/lib/use-share-session";
 import { StockShareBoundary } from "@/components/stock-share-boundary";
 import { ShareCapture } from "@/components/share-capture";
 import { OrganizeRunner } from "../components/organize-waiting";
-import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors } from "@/components/ui";
+import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors, useToast } from "@/components/ui";
 import { fontFiles } from "@/lib/fonts";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
@@ -41,13 +41,18 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
     session = useMemo<OfflineSession | null>(() => offline && {
       account: offline, end,
       settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
-      flushes: (save) => { flushers.add(save); return () => { flushers.delete(save); }; },
+      flushes: (save) => {
+        flushers.add(save);
+        // The last editor closed: a reload put off for it goes now.
+        return () => { flushers.delete(save); if (!flushers.size && deferred.current && live.current) void reconnect.current(false); };
+      },
     }, [offline]);
   // A reload reopens the app at Today: one it starts by itself waits until she's on a tab's own page (not Ask's chat),
   // with no editor open, so nothing she's in the middle of (a log, a timer, words) is closed under her.
   const segments = useSegments() as string[],
     resting = segments[0] === "(tabs)" && segments.length <= 2 && segments[1] !== "ask",
-    deferred = useRef(false);
+    deferred = useRef(false), restingNow = useRef(resting), toast = useToast();
+  restingNow.current = resting;
   // Open offline: when she comes back to the app, the phone's network comes back (both paced), or she taps the banner,
   // and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive. Nor once
   // this has closed, Clerk has loaded, or offline has ended meanwhile: there's nothing left to reload.
@@ -55,18 +60,24 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
   live.current = !!offline && !auth.isLoaded;
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
+  // Read when asked, after each wait too: she may have opened a log, a timer or an editor meanwhile.
+  const putOff = (tapped: boolean) => {
+    if (tapped || (restingNow.current && !flushers.size)) return false;
+    deferred.current = true;
+    return true;
+  };
   reconnect.current = async (tapped) => {
-    if (!tapped && (!resting || flushers.size)) {
-      deferred.current = true;
-      return;
-    }
+    if (putOff(tapped)) return;
     if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
     deferred.current = false;
     reconnecting.current = true;
     try {
-      if (!(await signInReachable(configuration.clerkKey))) return;
-      await beforeReload(flushers, settlers);
-      if (!live.current) return;
+      if (!(await signInReachable(configuration.clerkKey)) || putOff(tapped)) return;
+      if (!(await beforeReload(flushers, settlers))) {
+        toast("What you’re writing couldn’t be saved, so sign-in wasn’t reopened. It’s still open. Try again in a moment.");
+        return;
+      }
+      if (!live.current || putOff(tapped)) return;
       pace.reloaded();
       retry(true);
     } finally {

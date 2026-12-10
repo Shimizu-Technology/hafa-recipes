@@ -26,12 +26,15 @@ import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
 import { choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
+import { useSaveBeforeReload } from "../lib/offline-account";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
 
 /** What's half-typed, for each visit and baby. Held above the box, so it's still there after a baby with no appointment. */
 export function useVisitDrafts() {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [choices, setChoices] = useState<Record<string, boolean>>({});
+  // Only held in memory: while there's anything typed, a reload of Clerk the app would start by itself waits.
+  useSaveBeforeReload(async () => {}, Object.values(typed).some((text) => !!text.trim()));
   return { typed, write: (target: string, text: string) => setTyped((held) => ({ ...held, [target]: text })), choices, choose: (target: string, shared: boolean) => setChoices((held) => ({ ...held, [target]: shared })) };
 }
 /** The same on an appointment's own screen, so leaving it for a moment doesn't lose her words. */

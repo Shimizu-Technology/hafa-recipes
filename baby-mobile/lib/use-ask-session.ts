@@ -4,6 +4,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "./context";
 import { ApiError } from "./api";
 import { askV2Active } from "./ask-sources";
+import { useSaveBeforeReload } from "./offline-account";
 import { messageFor, type ChatMessage, type Conversation, type EditorDraft, type Proposal, type Scope } from "./models";
 
 export interface AskContext { scope: Scope; record_id: string | null; child_id: string | null; focus_date?: string }
@@ -211,6 +212,10 @@ export function useAskSession(recordId?: string, active = true, focusDate?: stri
     }, 400);
     return () => clearTimeout(timer);
   }, [active, session.question, session.requestId, session.context, session.conversation, session.resolving]);
+  // A reload of Clerk under an offline account closes Ask: the question inside the pause above is saved first.
+  useSaveBeforeReload(async () => {
+    if (!current.current.resolving) await save(current.current, activeAccount.current);
+  }, active);
   useEffect(() => {
     mounted.current = true;
     const listener = AppState.addEventListener("change", (state) => { if (state !== "active") stash(); });

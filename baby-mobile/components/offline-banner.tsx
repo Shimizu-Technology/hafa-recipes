@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { Animated, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { offlineBanner } from "../lib/offline-account";
+import { BannerShown, offlineBanner } from "../lib/offline-account";
 import { Copy, PressTarget, easeOut, useColors } from "./ui";
 
 const native = Platform.OS !== "web";
@@ -36,7 +36,7 @@ export function OfflineFrame({ offline, onRetry, children }: PropsWithChildren<{
           </PressTarget>
         </Animated.View>
       )}
-      {children}
+      <BannerShown.Provider value={shown}>{children}</BannerShown.Provider>
     </View>
   );
 }

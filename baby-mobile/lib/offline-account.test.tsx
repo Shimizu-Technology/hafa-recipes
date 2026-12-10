@@ -230,6 +230,19 @@ describe("waiting for sign-in, resumed", () => {
   });
 });
 
+describe("before a reload", () => {
+  it("lets every editor try, waits for the saves under way, and says false when any couldn't save", async () => {
+    const order: string[] = [];
+    const ok = await beforeReload(
+      [async () => { order.push("editor"); }, async () => { throw Error("disk full"); }],
+      [async () => { order.push("settled"); }],
+    );
+    expect(ok).toBe(false);
+    expect(order).toEqual(["editor", "settled"]);
+    expect(await beforeReload([async () => {}], [])).toBe(true);
+  });
+});
+
 describe("whether sign-in answers", () => {
   // pk_test_ + base64("clerk.example.test$")
   const key = `pk_test_${btoa("clerk.example.test$")}`;
@@ -457,7 +470,7 @@ describe("offline mode", () => {
     await render();
     await act(async () => typeInEditor("Typed just now"));
     // The reload, as app/_layout.tsx makes it: save and settle, then a new provider reopens the account.
-    await act(async () => beforeReload(flushers, settlers));
+    await act(async () => { expect(await beforeReload(flushers, settlers)).toBe(true); });
     await act(async () => view!.unmount());
     view = undefined;
     editing = false;

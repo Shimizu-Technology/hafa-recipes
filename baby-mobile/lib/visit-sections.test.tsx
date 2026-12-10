@@ -32,6 +32,11 @@ vi.mock("../components/visit-numbers", () => ({ VisitNumbers: "VisitNumbers" }))
 vi.mock("../components/visit-actions", () => ({ VisitActions: "VisitActions" }));
 import { EventNotes, LinkQuestions, NextVisitQuestions, QuestionVisit, RecordVisit, useVisitDrafts, VisitLinks, VisitQuestions, VisitSaid, VisitSections } from "../components/visit-sections";
 import { useVisitRecords } from "@/lib/use-visit";
+import { OfflineAccount, type OfflineSession } from "./offline-account";
+const reloadSaves = new Set<() => Promise<unknown>>();
+const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
+  flushes: (save) => { reloadSaves.add(save); return () => { reloadSaves.delete(save); }; } };
+
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const guam = "Pacific/Guam";
@@ -802,4 +807,18 @@ describe("questions and the visits they're for (D3b review)", () => {
     await mount(<VisitLinks visit={{ id: "was", child_id: null, created_by: "kami" }} />);
     expect(all("VisitNumbers")[0].props.visit).toMatchObject({ id: "was", child_id: null, created_by: "kami" });
   });
+});
+
+it("holds off a reload of Clerk the app would start by itself while Today's box has words in it", async () => {
+  reloadSaves.clear();
+  let drafts!: ReturnType<typeof useVisitDrafts>;
+  function Today() { drafts = useVisitDrafts(); return null; }
+  let today!: ReactTestRenderer;
+  await act(async () => { today = create(<OfflineAccount.Provider value={offlineSession}><Today /></OfflineAccount.Provider>); });
+  expect(reloadSaves.size).toBe(0);
+  await act(async () => drafts.write("visit:baby", "Ask about"));
+  expect(reloadSaves.size).toBe(1);
+  await act(async () => drafts.write("visit:baby", "  "));
+  expect(reloadSaves.size).toBe(0);
+  await act(async () => today.unmount());
 });

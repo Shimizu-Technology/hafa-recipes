@@ -2,6 +2,11 @@ import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askDraftKey, useAskSession, type AskContext } from "./use-ask-session";
+import { OfflineAccount, type OfflineSession } from "./offline-account";
+const reloadSaves = new Set<() => Promise<unknown>>();
+const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
+  flushes: (save) => { reloadSaves.add(save); return () => { reloadSaves.delete(save); }; } };
+
 import { emptyState, optimisticRecord, type Conversation, type DeviceState, type EditorDraft } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as unknown, foreground: null as null | ((state: string) => void),
@@ -619,4 +624,18 @@ it("reopening a day carries on its newest conversation unless she has already st
   await act(async () => { pending.release({ items: [conversation(day, "day-chat")] }); });
   expect(result.conversation).toBeUndefined();
   expect(result.question).toBe("Typed first");
+});
+
+it("saves her half-typed question at once when Clerk is about to reload under it offline, and says when it couldn't", async () => {
+  const account = setup();
+  reloadSaves.clear();
+  await act(async () => { renderer = TestRenderer.create(React.createElement(OfflineAccount.Provider, { value: offlineSession }, React.createElement(Probe))); });
+  await question("Is this normal?");
+  expect(reloadSaves.size).toBe(1);
+  const [save] = reloadSaves;
+  account.saveDraft.mockClear();
+  await act(async () => { await save(); });
+  expect(account.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: "Is this normal?" }), expect.any(Function));
+  account.saveDraft.mockRejectedValueOnce(Error("disk full"));
+  await expect(save()).rejects.toThrow("disk full");
 });

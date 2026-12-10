@@ -159,19 +159,24 @@ export const OfflineAccount = createContext<OfflineSession | null>(null);
 
 /**
  * Before Clerk is reloaded under the open account: each open editor saves what it holds now (not after its autosave's
- * pause, when it will have closed), then the saves under way finish. An editor's failure doesn't stop the others'.
+ * pause, when it will have closed), then the saves under way finish. False when any editor couldn't save: then there's
+ * no reload, and what she's writing stays open.
  */
 export async function beforeReload(flushes: Iterable<() => Promise<unknown>>, settles: Iterable<() => Promise<unknown>>) {
-  await Promise.all([...flushes].map((save) => save().catch(() => undefined)));
+  const saved = await Promise.allSettled([...flushes].map((save) => save()));
   await Promise.all([...settles].map((settle) => settle()));
+  return saved.every((result) => result.status === "fulfilled");
 }
 /**
- * For an editor whose words wait a moment before they're saved: while the app is open offline, `save` runs at once if
- * Clerk is about to be reloaded under it, and reloads the app would start by itself wait until it's closed.
+ * For an editor whose words wait a moment before they're saved: while the app is open offline and `open`, `save` runs
+ * at once if Clerk is about to be reloaded under it (a failure stops the reload), and reloads the app would start by
+ * itself wait until it's closed. Words that can't be saved (`save` does nothing) still hold those reloads off.
  */
-export function useSaveBeforeReload(save: () => Promise<unknown>) {
+export function useSaveBeforeReload(save: () => Promise<unknown>, open = true) {
   const session = useContext(OfflineAccount), latest = useRef(save);
   latest.current = save;
-  useEffect(() => session?.flushes(() => latest.current()), [session]);
+  useEffect(() => (open ? session?.flushes(() => latest.current()) : undefined), [session, open]);
 }
+/** Whether offline mode's banner is on screen (fading out too): pages under it leave the top inset to it. */
+export const BannerShown = createContext(false);
 export const useOfflineAccount = () => useContext(OfflineAccount);
