@@ -194,6 +194,9 @@ async def test_a_caregivers_event_a_parent_makes_their_visit_is_that_parents(bab
     assert await kamis_edit(checkup, doctor="Dr Cruz") == "owner"
     assert (await c.patch(f"{API}/records/{dentist['id']}", headers=parent, json={"revision": 1, "title": "Auntie's dentist"})).status_code == 200
     assert (await as_stored(baby_api, dentist["id"]))[2].get("for_member") is None
+    # Renamed in the app, which stamps the pregnancy's due date on every appointment it saves: still Auntie's own.
+    clinic = await event(c, carer)
+    assert await kamis_edit(clinic, due_date_snapshot="2026-12-10") is None
     refused(await c.patch(f"{API}/records/{lunch['id']}", headers=carer, json={"revision": 2, "title": "Lunch"}))
     refused(await c.delete(f"{API}/records/{checkup['id']}?revision=2", headers=carer))
     assert (await c.patch(f"{API}/records/{dentist['id']}", headers=carer, json={"revision": 2, "title": "Dentist"})).status_code == 200

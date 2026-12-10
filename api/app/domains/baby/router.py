@@ -294,8 +294,9 @@ async def claimed_by_parent(db, access, row, data, child_id):
     return {**data, "for_member": access.actor} if became or added else data
 
 
-# What only a parent writes on a visit: its private fields less whose it is, what it follows up, and the server's stamp.
-PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at"}
+# What only a parent writes on a visit: its private fields less whose it is, what it follows up, and the stamps the app and
+# server add on their own (the app stamps the due date on any appointment it saves, so a rename would otherwise claim it).
+PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at", "due_date_snapshot"}
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
