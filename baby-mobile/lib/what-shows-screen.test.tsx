@@ -48,7 +48,7 @@ const queued = () => scope.account.state.outbox.filter((m: Mutation) => m.type =
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTimers({ now: new Date("2026-11-04T17:00:00.000Z") }); scope.params = {}; scope.announced = []; scope.push.mockClear(); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("What shows", () => {
+describe("Buttons & cards", () => {
   it("lists every tracker for this stage as a plain switch, set from the defaults", async () => {
     setup([newborn]);
     await mount();

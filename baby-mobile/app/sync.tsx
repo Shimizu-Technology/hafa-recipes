@@ -142,7 +142,7 @@ export default function Sync() {
                   : m.type === "child_birth"
                   ? "Birth date"
                   : m.type === "child_tracking"
-                  ? "What shows"
+                  ? "Buttons & cards"
                   : m.type === "reminder_prefs"
                   ? "Reminder settings"
                   : m.type === "event_split"

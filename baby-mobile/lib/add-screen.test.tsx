@@ -99,7 +99,7 @@ describe("Add", () => {
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
       "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit",
       "For Mia", "Medicine", "Temperature", "Shots",
-      "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
+      "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "Buttons & cards"]);
   });
   it("lists Pumping under For you, as hers to do, and still logs it for the baby", async () => {
     setup([newborn]);
@@ -221,9 +221,9 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "What shows"]);
+      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Buttons & cards"]);
   });
-  it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {
+  it("brings in a tracker from another stage only when it's on, and Buttons & cards still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
     await mount();
     expect(shown().slice(1, shown().indexOf("Save"))).toContain("Diaper");

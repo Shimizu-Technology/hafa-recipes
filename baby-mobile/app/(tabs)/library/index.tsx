@@ -149,7 +149,7 @@ export default function Library() {
     <FilterChips value={collection ? `topic:${collection}` : view} label="Saved posts" options={[
       { label: "All saved", value: "all" },
       ...(context ? [{ label: "For now", value: "now" }, { label: "Coming up", value: "upcoming" }] : []),
-      { label: "Uncategorized", value: "inbox" },
+      { label: "Needs a category", value: "inbox" },
       // Her own topics come next, one tap each; the last chip lists them with counts for editing.
       ...categories.rows.map((row) => ({ label: row.title, value: `topic:${row.id}` })),
       { label: "Categories", value: "categories", icon: "folder-outline" as const },

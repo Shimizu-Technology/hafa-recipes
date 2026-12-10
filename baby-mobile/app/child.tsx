@@ -282,7 +282,7 @@ function ChildEditor() {
         {/* The baby's doctor goes in People to call now. One saved here stays, untouched by a save, for Help, the fever line and older builds. */}
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
-        {child && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
+        {child && <Row title="Buttons & cards" detail="Choose what’s on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </>}
       {child && (
         <Button

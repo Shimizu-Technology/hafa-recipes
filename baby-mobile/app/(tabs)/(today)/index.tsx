@@ -88,7 +88,7 @@ export default function Today() {
     tiles = child ? trackersFor(trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
     showing = (...ids: string[]) => tiles.some((tracker) => ids.includes(tracker.id)),
     parentHere = child ? canChangeBaby(b.state.bootstrap, child) : canAddBaby(b.state.bootstrap),
-    whatShows = child && parentHere && <Row title="What shows" detail="Everything’s off. Choose what gets a button." icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />,
+    whatShows = child && parentHere && <Row title="Buttons & cards" detail="Everything’s off. Choose what gets a button." icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />,
     // The same quiet two rows before and after the birth, so her writing never moves.
     keptRows = [
       <Row key="routines" numericDetail title={routine?.title || "Lists & routines"}
@@ -130,7 +130,7 @@ export default function Today() {
     onPress={() => router.push("/contractions")}
   />;
   // From 37 weeks the timer leads, above the week and every one-time card, so in labor it's on a small phone's first screen.
-  // Switched off in What shows, it isn't promoted, and a contraction timing now keeps its usual place.
+  // Switched off in Buttons & cards, it isn't promoted, and a contraction timing now keeps its usual place.
   const timerTile = tiles.find((tracker) => tracker.id === "contractions"),
     timerFirst = pregnant && !!timerTile && (pregnancyProgress(child!.due_date!, today)?.week ?? 0) >= 37,
     gridTiles = timerFirst ? tiles.filter((tracker) => tracker !== timerTile) : tiles;

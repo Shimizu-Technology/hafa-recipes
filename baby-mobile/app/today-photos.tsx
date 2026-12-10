@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
@@ -27,7 +27,7 @@ export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     { rows, failed, items } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
-    [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), had = useRef(onToday),
+    [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
@@ -37,12 +37,13 @@ export default function TodayPhotos() {
     room = maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
-  useEffect(() => {
-    const fresh = onToday.filter((id) => !had.current.includes(id));
-    had.current = onToday;
+  // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
+  if (had.join() !== onToday.join()) {
+    const fresh = onToday.filter((id) => !had.includes(id));
+    setHad(onToday);
     // Only as many as there's room for, so none she'd ticked is pushed off.
     if (fresh.length) setPicked((now) => [...fresh.filter((id) => !now.includes(id)).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
-  }, [onToday.join()]);
+  }
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
   const toggle = (id: string) => setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
     : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);

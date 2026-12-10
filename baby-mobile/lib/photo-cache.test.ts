@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const image = vi.hoisted(() => ({ clearMemoryCache: vi.fn(async () => true), configureCache: vi.fn() }));
 vi.mock("expo-image", () => ({ Image: image }));
 import { attachmentInfo, clearPhotoCaches, fileToken, peekFileToken, savedPhotoSource } from "./photo-cache";
+import { rememberUploadDigest, uploadDigest } from "./upload-digests";
 import { knownPhoto, rememberAttachmentType } from "./concerns";
 
 /** A token good until `seconds` from now, as Clerk signs one. */
@@ -100,4 +101,21 @@ it("keeps nothing a request brings back while she signs out or erases (Neon, #10
   expect(knownPhoto("leaving")).toBe(false);
   expect(await token).toBeNull();
   expect(peekFileToken(b)).toBeNull();
+});
+
+it("keeps the hash of each photo this phone uploaded per account, and lets them go on sign-out, a switch or an access change (#1054)", () => {
+  const b = account(), other = account(), state = { bootstrap: { spaces: [{ id: "fam", role: "parent", generation: 1, access_version: 1 }] }, changes: { cursor: {}, access: { fam: 1 } } } as any;
+  rememberUploadDigest(b, state, "x", "sha-x");
+  expect(uploadDigest(b, state, "x")).toBe("sha-x");
+  expect(uploadDigest(other, state, "x")).toBeUndefined();
+  // What she may see moved (a parent left, a photo was taken back): every hash noted before goes.
+  const moved = { ...state, changes: { cursor: {}, access: { fam: 2 } } };
+  expect(uploadDigest(b, moved, "x")).toBeUndefined();
+  expect(uploadDigest(b, state, "x")).toBeUndefined();
+  rememberUploadDigest(b, state, "x", "sha-x");
+  clearPhotoCaches();
+  expect(uploadDigest(b, state, "x")).toBeUndefined();
+  // Nothing is noted while she signs out or erases.
+  rememberUploadDigest({ ...b, keeps: () => false }, state, "y", "sha-y");
+  expect(uploadDigest(b, state, "y")).toBeUndefined();
 });

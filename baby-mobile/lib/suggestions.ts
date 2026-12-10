@@ -151,10 +151,10 @@ export async function undoAccepted(account: Account, outcome: AcceptOutcome): Pr
   return { restored: outcome.accepted.length - left.length, remaining: left.length ? { ...outcome, accepted: left } : null, offline };
 }
 
-/** "Moved back to Uncategorized." or exactly what is left, so the parent can try again. */
+/** "Moved back to Needs a category." or exactly what is left, so the parent can try again. */
 export function undoMessage(result: UndoResult) {
   const left = result.remaining?.accepted.length ?? 0;
-  if (!left) return "Moved back to Uncategorized.";
+  if (!left) return "Moved back to Needs a category.";
   const done = result.restored ? `Moved ${result.restored} back. ` : "";
   const rest = left === 1 ? "1 post" : `${left} posts`;
   return result.offline ? `${done}You’re offline. Try ${result.restored ? `the other ${rest}` : "again"} when you’re connected.`
@@ -169,7 +169,7 @@ export async function restoreSuggestion(account: Account, id: string, before: Su
   await account.commit((s) => ({ ...s, records: replaceRecord(s.records, saved) }));
 }
 
-/** "Not this": the post stays in Uncategorized and is not suggested there again.
+/** "Not this": the post stays in Needs a category and is not suggested there again.
  * Returns the suggestion for Undo only when this tap (or its replay) dismissed it. */
 export async function dismissSuggestion(account: Account, source: BabyRecord) {
   const before = pendingSuggestion(source);

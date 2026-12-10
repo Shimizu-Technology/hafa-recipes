@@ -399,7 +399,7 @@ describe("each view has its own things, once", () => {
   });
   it("puts Doctor summary above the Day content and opens it for this baby in one tap", async () => {
     await mount();
-    expect(quiet()).toEqual(["Doctor summary", "Mia", "Care logs", "What shows"]);
+    expect(quiet()).toEqual(["Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
     const summary = renderer!.root.findAll((n) => String(n.type) === "QuietRow")[0];
     await act(async () => summary.props.onPress());
     expect(mock.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: "baby" } });
@@ -412,7 +412,7 @@ describe("each view has its own things, once", () => {
   it("Calendar has Doctor summary and adds on the selected day with a small +", async () => {
     await mount();
     await show("month");
-    expect(quiet().filter((title) => ["Doctor summary", "Care logs", "What shows"].includes(title))).toEqual(["Doctor summary"]);
+    expect(quiet().filter((title) => ["Doctor summary", "Care logs", "Buttons & cards"].includes(title))).toEqual(["Doctor summary"]);
     expect(buttons()).not.toContain("Add event");
     const plus = () => renderer!.root.findAll((n) => String(n.type) === "HeaderIconButton")[0];
     expect(plus().props.label).toContain("November 4");
@@ -530,12 +530,12 @@ describe("each view has its own things, once", () => {
     expect(empties()[0].props.body).toContain("blood pressure and vitamins and medicine");
     expect(mock.more.at(-1).shown.map((tracker: any) => tracker.id)).toEqual(["blood_pressure", "vitamins"]);
   });
-  it("expecting, with everything off, points at What shows", async () => {
+  it("expecting, with everything off, points at Buttons & cards", async () => {
     const off = Object.fromEntries(["kicks", "contractions", "feeling", "my_weight", "blood_pressure", "vitamins"].map((id) => [`expecting_${id}`, false]));
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10", details: { tracking: off } }];
     await mount();
     await show("day");
-    expect(empties()[0].props.body).toContain("What shows");
+    expect(empties()[0].props.body).toContain("Buttons & cards");
   });
   it("expecting, a past day still takes logs, and leaves out the live timers", async () => {
     expecting();
@@ -574,7 +574,7 @@ describe("each view has its own things, once", () => {
     const off = Object.fromEntries(["breast", "bottle", "diaper", "sleep", "growth", "milestone"].map((id) => [id, false]));
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-25", details: { tracking: off } }];
     await mount();
-    expect(empties()[0].props.body).toContain("What shows");
+    expect(empties()[0].props.body).toContain("Buttons & cards");
     expect(empties()[0].props.body).not.toContain("below");
   });
   it("doesn't call a day empty when it couldn't read the calendar", async () => {
@@ -602,7 +602,7 @@ it("goes straight to the day and the log once she's born, with nothing else to c
   await act(async () => renderer!.update(<Tracker />));
   expect(renderer!.root.findAll((n) => String(n.type) === "TrackerMonth")).toHaveLength(0);
   expect(screen().props.footer).toBeTruthy();
-  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Doctor summary", "Mia", "Care logs", "What shows"]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow").map((n) => n.props.title)).toEqual(["Doctor summary", "Mia", "Care logs", "Buttons & cards"]);
 });
 
 describe("Tracker follows the trackers", () => {

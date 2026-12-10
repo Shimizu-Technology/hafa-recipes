@@ -22,7 +22,7 @@ function Ask({ child, open, now, onAnswered }: { child: Child; open: AskAbout[];
     onAnswered();
     try {
       await setTracking(b, child, suggestionAnswer(ask!.id, keep));
-      if (!keep) toast(`${many ? "They’re" : "It’s"} off. Everything logged stays, and What shows brings ${many ? "them" : "it"} back.`);
+      if (!keep) toast(`${many ? "They’re" : "It’s"} off. Everything logged stays, and Buttons & cards brings ${many ? "them" : "it"} back.`);
     } catch (e) { toast(messageFor(e)); }
   }
   return <Card style={{ gap: 12 }}>

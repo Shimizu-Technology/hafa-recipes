@@ -28,8 +28,8 @@ export default function WhatShows() {
     [picked, setPicked] = useState(params.child),
     child = children.find((one) => one.id === picked) ?? timingChild(b.state, today);
   // The API takes a switch only from a parent of that baby, so this doesn't offer it.
-  if (child ? !canChangeBaby(bootstrap, child) : !canAddBaby(bootstrap)) return <Screen title="What shows" back><Notice>A parent chooses what shows for this baby.</Notice>{remindersOn(bootstrap) && <Row title="Reminders" detail="Choose what notifies you" icon="alarm-outline" onPress={() => router.push("/reminders")} />}</Screen>;
-  if (!child) return <Screen title="What shows" back>
+  if (child ? !canChangeBaby(bootstrap, child) : !canAddBaby(bootstrap)) return <Screen title="Buttons & cards" back><Notice>A parent chooses what shows for this baby.</Notice>{remindersOn(bootstrap) && <Row title="Reminders" detail="Choose what notifies you" icon="alarm-outline" onPress={() => router.push("/reminders")} />}</Screen>;
+  if (!child) return <Screen title="Buttons & cards" back>
     <Row title="Set up your baby" detail="Then choose what shows" icon="person-add-outline" onPress={() => router.push("/child")} />
   </Screen>;
   // Note is Add's now; it stays here only while it's on, so its tile can go. Custom stays.
@@ -38,7 +38,7 @@ export default function WhatShows() {
       <Copy kind="small" tone="muted">{title}</Copy>
       <Grouped separatorInset={48}>{rows.map((tracker) => <Line key={tracker.id} tracker={tracker} on={trackerOn(tracker, stage, child.details)} onChange={(on) => void setTracking(b, child, { [trackingKey(tracker.id, stage)]: on })} />)}</Grouped>
     </View>;
-  return <Screen title="What shows" back>
+  return <Screen title="Buttons & cards" back>
     <Copy tone="muted">What’s on gets a button on Today and Tracker. Off only hides the button: everything logged stays in Tracker, Stats, the doctor summary and history, and Add always has it all.</Copy>
     {/* What needs her (a change the API refused, sign-in) stays up top. The quiet line is at the end, so a switch's "Saved on this phone" never moves the list. */}
     <SyncStatus only="alerts" />

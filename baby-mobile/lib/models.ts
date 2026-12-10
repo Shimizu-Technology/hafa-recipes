@@ -711,7 +711,7 @@ export type Mutation = {
       conflict?: boolean;
     }
   | {
-      /** A "What shows" switch: only these keys change, and the API merges them key by key. */
+      /** A "Buttons & cards" switch: only these keys change, and the API merges them key by key. */
       id: string;
       generation: number;
       type: "child_tracking";

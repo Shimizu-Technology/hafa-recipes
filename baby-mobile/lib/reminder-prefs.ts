@@ -24,7 +24,7 @@ export function shownPrefs(state: Pick<DeviceState, "reminderPrefs" | "outbox">)
   return { quiet_hours: patch.quiet_hours !== undefined ? patch.quiet_hours : server.quiet_hours, kinds };
 }
 
-/** Waits on this phone with no signal, the way a What shows switch does. Quick changes travel as one. */
+/** Waits on this phone with no signal, the way a Buttons & cards switch does. Quick changes travel as one. */
 export async function savePrefs(b: Account, patch: PrefsPatch) {
   await b.commit((state) => {
     // One already on its way can't take more: it leaves the queue when it lands.

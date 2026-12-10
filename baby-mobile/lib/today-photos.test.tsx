@@ -5,7 +5,8 @@ import { emptyState, type BabyRecord, type RecordData, type TodayPhoto } from ".
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>,
-  reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>), fontScale: 1, appState: null as null | ((state: string) => void) }));
+  reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>), fontScale: 1, appState: null as null | ((state: string) => void),
+  focus: null as null | ((on: boolean) => void) }));
 vi.mock("react-native", () => {
   // Animations land at once, so a hand-off is done when its timer fires.
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } stopAnimation() {} interpolate() { return this; } }
@@ -19,8 +20,13 @@ vi.mock("react-native", () => {
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-router", async () => {
-  const { useEffect } = await import("react");
-  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useFocusEffect: (run: () => void) => useEffect(run, [run]) };
+  const { useEffect, useState } = await import("react");
+  // The screen leaves the front and comes back through mock.focus.
+  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useFocusEffect: (run: () => void) => {
+    const [on, set] = useState(true);
+    useEffect(() => { mock.focus = set; }, []);
+    useEffect(() => on ? run() : undefined, [run, on]);
+  } };
 });
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -187,6 +193,26 @@ it("skips a photo whose file won't open, quietly", async () => {
   await mount(<Today />);
   await act(async () => { all("Image").at(-1)!.props.onError(); });
   expect(shown()).toEqual(["milestone-file"]);
+});
+it("tries a photo that failed again once the phone is back online, or Today is back in front (#1021)", async () => {
+  const account = setup("parent", pick("moment", "milestone"));
+  await mount(<Today />);
+  // No signal: it won't load, so it leaves the stack.
+  account.online = false;
+  await act(async () => { renderer!.update(<Today />); });
+  await act(async () => { all("Image").at(-1)!.props.onError(); });
+  expect(shown()).toEqual(["milestone-file"]);
+  await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Below")[0], async () => {
+    account.online = true;
+    renderer!.update(<Today />);
+  }, { ignore: ["Image", "PressTarget", "AnimatedView", "View", "Text"] });
+  expect(shown()).toEqual(["moment-file", "milestone-file"]);
+  // Failed while she was elsewhere in the app: back on Today, it's tried again.
+  await act(async () => { all("Image").at(-1)!.props.onError(); });
+  await act(async () => { mock.focus!(false); });
+  expect(shown()).toEqual(["milestone-file"]);
+  await act(async () => { mock.focus!(true); });
+  expect(shown()).toEqual(["moment-file", "milestone-file"]);
 });
 it("offers a journal photo from before the baby had a profile, on no baby", async () => {
   const unassigned = { ...row("early", "journal", {}), child_id: null, space_id: "mine" } as BabyRecord;
@@ -620,6 +646,22 @@ describe("Today photos fix round: settling safely", () => {
     await act(async () => { answers[0](); await saved; });
     expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: [] } }, 1);
     expect(account.state.todayPending).toEqual([{ record: "new", child: "mia" }]);
+  });
+  it("saves a photo that landed in the same frame as her Save, ticked as the page showed it (#1030)", async () => {
+    const account = setup("parent", pick("moment"), [landed("new"), ...rows]);
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+    await mount(<ChooseTodayPhotos />);
+    // It lands, and she taps Save on the page that shows it as soon as it's drawn, before that render's effects run.
+    let saved: Promise<void> | undefined;
+    const SaveAtOnce = () => { React.useLayoutEffect(() => { saved ??= all("Screen")[0].props.footer.props.onPress(); }); return null; };
+    const done = landed("new");
+    account.state = { ...account.state, outbox: [], records: [done] };
+    account.records = [done];
+    await act(async () => { renderer!.update(<><ChooseTodayPhotos /><SaveAtOnce /></>); });
+    await act(async () => { await saved; });
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["new-file", "moment-file"] } }, 1);
+    expect(account.state.bootstrap.profile.today_photos).toEqual(pick("new", "moment"));
+    expect(account.state.todayPending).toEqual([]);
   });
   it("runs again for an entry that landed while it was writing", async () => {
     const account = setup("parent", [], [landed("a"), landed("b"), ...rows]);
