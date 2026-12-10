@@ -869,6 +869,13 @@ it("keeps the large-text Today dock to two short rows on an iPhone SE at the lar
   const row = (tile: typeof tiles[number]) => Math.max(tile.props.style.minHeight, 2 * tile.props.style.paddingVertical + 16 * 2 + 4),
     height = row(tiles[0]) + 8 + row(tiles[2]) + 2 * 10;
   expect(height).toBeLessThanOrEqual(667 * 0.25);
+  // "Breastfeed" stays whole beside its icon in a half-width tile on the SE's 375pt: the row less gutters and gap, halved,
+  // less the tile's padding, border, icon and gap, holds ten letters (about 0.58em each) at the smallest it may shrink to.
+  const breastfeed = tiles[0].findByType("Text" as React.ElementType), style = tiles[0].props.style,
+    textRoom = (375 - 2 * 16 - 8) / 2 - 2 * style.paddingHorizontal - 2 * style.borderWidth - 24 - style.gap,
+    smallest = 13 * breastfeed.props.maxFontSizeMultiplier * breastfeed.props.minimumFontScale;
+  expect(breastfeed.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+  expect("Breastfeed".length * 0.58 * smallest).toBeLessThanOrEqual(textRoom);
   // Normal text keeps the column tile.
   scope.fontScale = 1; scope.thumbReach = false;
   await refresh();

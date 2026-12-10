@@ -770,6 +770,20 @@ describe("when her rule is met (#979)", () => {
     await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
     expect(banner()[0]).toBe(headline);
   });
+  it("reads the banner's tense from the rows the alert uses, so another phone's new contraction counts before the page reloads (#1060 review)", async () => {
+    const b = term();
+    b.state = { ...b.state, records: almost() };
+    await mount();
+    await timeOne();
+    await act(async () => { vi.advanceTimersByTime(34 * 60_000); }); await settle();
+    expect(alerts()[0].findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""))[0]).toBe("Your contractions matched your 5-1-1 plan.");
+    // The care page's list stays as it was (a quiet refresh that failed), while sync brings in one started on the other phone.
+    scope.careAll = pendingRecords(b.state);
+    b.state = { ...b.state, records: [...b.state.records, { ...optimisticRecord({ id: "other-phone", kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+      occurred_at: new Date(Date.now() - 20_000).toISOString(), data: {} }), revision: 1 }] };
+    await settle();
+    expect(alerts()[0].findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""))[0]).toBe(headline);
+  });
   it("raises a banner with a haptic after the stop that completes the hour, once, and keeps it through later contractions", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };

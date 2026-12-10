@@ -104,8 +104,8 @@ function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPr
       alignItems: "center", justifyContent: "center", gap: docked ? 8 : 5, backgroundColor: primary ? c.action : c.surface,
       borderWidth: 2, borderColor: open ? c.accent : "transparent" }}>
     <Icon name={icon} size={24} color={primary ? c.onAction : c.accentText} />
-    {/* One word stays whole, a little smaller if four tiles share the row. */}
-    <Text key={fontScale} maxFontSizeMultiplier={docked ? dockTextLimit : 0} numberOfLines={label.includes(" ") ? undefined : 1} adjustsFontSizeToFit={!label.includes(" ")} minimumFontScale={0.8}
+    {/* One word stays whole, a little smaller if four tiles share the row, or beside its icon in a half-width docked tile on an SE. */}
+    <Text key={fontScale} maxFontSizeMultiplier={docked ? dockTextLimit : 0} numberOfLines={label.includes(" ") ? undefined : 1} adjustsFontSizeToFit={!label.includes(" ")} minimumFontScale={docked ? 0.7 : 0.8}
       style={{ flexShrink: docked ? 1 : undefined, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: primary ? c.onAction : c.text }}>{label}</Text>
   </PressTarget>;
 }

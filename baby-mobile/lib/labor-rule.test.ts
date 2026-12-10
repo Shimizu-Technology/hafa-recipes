@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
-import { activeRule, alertOver, clusterRows, defaultRule, matchAction, matchHeadline, matchLockScreen, matchPast, matchWords, matchedHeadline, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, anchorGone, decideAlert, sameAlert, type LaborAlert, type LaborRule } from "./labor-rule";
+import { activeRule, alertOver, clusterRows, defaultRule, matchAction, matchHeadline, matchLockScreen, longestGap, matchPast, matchWords, matchedHeadline, oneEach, readRule, ruleLine, ruleMet, ruleName, ruleOf, ruleSaved, anchorGone, decideAlert, sameAlert, type LaborAlert, type LaborRule } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
 /** A contraction that began `before` seconds before the anchor T, lasting `seconds` (none: never stopped). */
@@ -158,12 +158,23 @@ describe("the words", () => {
 
 describe("the banner's words once contractions stop (QA build 73 P7)", () => {
   const now = new Date("2026-12-10T08:00:00Z"), ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
-  it("is past once nothing is timing and none has started for 2.5 times the rule's spacing", () => {
-    expect(matchPast(defaultRule, ago(12), false, now)).toBe(false);
-    expect(matchPast(defaultRule, ago(13), false, now)).toBe(true);
+  it("is past once nothing is timing and none has started for the longest gap the rule's run allows", () => {
+    // 2.5 times 5 minutes and its 10% tolerance: 13.75 minutes.
+    expect(longestGap(defaultRule)).toBe(13.75 * 60_000);
+    expect(matchPast(defaultRule, ago(13), false, now)).toBe(false);
+    expect(matchPast(defaultRule, ago(14), false, now)).toBe(true);
     expect(matchPast(defaultRule, ago(34), true, now)).toBe(false);
-    expect(matchPast({ apart_min: 3, long_min: 1, hours: 1 }, ago(8), false, now)).toBe(true);
+    expect(matchPast({ apart_min: 3, long_min: 1, hours: 1 }, ago(9), false, now)).toBe(true);
     expect(matchPast(defaultRule, undefined, false, now)).toBe(true);
+  });
+  it("never waits longer than half the rule's window, as the rule itself doesn't (#1060 review)", () => {
+    const slow = { apart_min: 15, long_min: 1, hours: 1 };
+    // 2.5 × 16.5 is 41.25 minutes, but a run of 15-1-1 is broken by a gap over 30, so the banner is past by then.
+    expect(longestGap(slow)).toBe(30 * 60_000);
+    expect(matchPast(slow, ago(29), false, now)).toBe(false);
+    expect(matchPast(slow, ago(31), false, now)).toBe(true);
+    // With a 2-hour window the cap is the spacing's again.
+    expect(longestGap({ apart_min: 15, long_min: 1, hours: 2 })).toBe(41.25 * 60_000);
   });
   it("says the same match, in the past, in each voice, with no last hour and nothing new", () => {
     expect(matchedHeadline(defaultRule)).toBe("Your contractions matched your 5-1-1 plan.");

@@ -73,7 +73,10 @@ export default function Contractions() {
     // the rule only when it can fire: hers, or the app's own 5-1-1 from a known 37 weeks.
     rule = unborn ? activeRule(child, week) : null,
     // The watcher keeps the alert; the timer only reads it, from the same rows the watcher judges on.
-    laborAlert = useLaborAlert(unborn ? childId : null, ownContractions(b.records, childId), now),
+    // The rows the alert is judged on: the phone's own, with what's waiting to sync and another phone's synced rows, which
+    // the care page's list may not have yet. Its banner's tense comes from these too.
+    alertRows = ownContractions(b.records, childId),
+    laborAlert = useLaborAlert(unborn ? childId : null, alertRows, now),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls);
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
@@ -136,7 +139,7 @@ export default function Contractions() {
       {!!pinned && <PinnedCall line={pinned} />}
       {/* Under the button and Call, never over them: when her rule is met this says so. Shown until she dismisses it. */}
       {!!laborAlert.alert && <RuleBanner rule={laborAlert.alert.rule} voice={family.voice} at={laborAlert.alert.at}
-        past={matchPast(laborAlert.alert.rule, rows[0]?.occurred_at, !!running || others.length > 0, now)} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
+        past={matchPast(laborAlert.alert.rule, alertRows[0]?.occurred_at, runningContractions(alertRows, childId, now).length > 0, now)} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
         timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
       {/* While its session goes on, a dismissal can always be taken back, even after a Started or Stopped toast has replaced its Undo. */}
       {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}

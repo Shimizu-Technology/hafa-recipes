@@ -91,6 +91,14 @@ describe("#988: a milestone's attachments", () => {
   });
 });
 
+describe("a diaper's attachments, as a milestone's (#1060 review)", () => {
+  it("counts a file the API put on a diaper as a paper once its type is known, as the album sorts it", () => {
+    rememberAttachmentType("diaper-pdf", "application/pdf");
+    rememberAttachmentType("diaper-photo", "image/jpeg");
+    expect(photoWords(row("diaper", { type: "dirty", attachment_ids: ["diaper-pdf", "diaper-photo", "diaper-unread"] }))).toBe("2 photos · 1 paper");
+  });
+});
+
 describe("one count for one entry wherever it's listed (QA build 73 P1)", () => {
   it("says the same of a five-photo moment whether this phone has read one photo's type or all five", () => {
     const moment = row("journal", { moment: true, attachment_ids: ["m1", "m2", "m3", "m4", "m5"] });

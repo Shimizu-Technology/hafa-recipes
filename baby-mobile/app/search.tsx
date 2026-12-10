@@ -61,11 +61,12 @@ export default function Search() {
     if (!query || offline) { ticket.current++; setLoading(false); return; }
     const mine = ++ticket.current, active = () => ticket.current === mine;
     setLoading(true);
-    const timer = setTimeout(() => void read(0, active)
-      .then((page) => { if (active() && b.current()) setFound({ key, ...page }); })
-      .catch(() => { if (active()) setFailed(true); })
-      .finally(() => { if (active()) setLoading(false); }), 350),
-      late = setTimeout(() => { if (active()) setSlow(true); }, 350 + slowSearchMs);
+    // Once the read settles, either way, it's no longer slow, so its timer goes too.
+    const late = setTimeout(() => { if (active()) setSlow(true); }, 350 + slowSearchMs),
+      timer = setTimeout(() => void read(0, active)
+        .then((page) => { if (active() && b.current()) setFound({ key, ...page }); })
+        .catch(() => { if (active()) setFailed(true); })
+        .finally(() => { clearTimeout(late); if (active()) setLoading(false); }), 350);
     return () => { ticket.current++; clearTimeout(timer); clearTimeout(late); };
   }, [key, offline]);
   async function loadMore() {
@@ -124,7 +125,8 @@ export default function Search() {
         ))
         // A batch that read only entries matched by a flag isn't the end while the API has more.
         : more ? <Empty icon="search" title="No matches yet" body="None in the entries read so far. Load more to look further back." />
-        : <Empty icon="search" title="No matches" body={onPhone ? "Nothing on this phone matches. Try again once you’re online." : "Try a different word."}
+        : <Empty icon="search" title="No matches" body={offline || failed ? "Nothing on this phone matches. Try again once you’re online."
+            : late ? "Nothing on this phone matches yet. Still waiting on Håfa." : "Try a different word."}
             action={<Button secondary title="Clear search" onPress={() => setQ("")} />} />}
       {more && <Button secondary title="Load more matches" busy={loading} onPress={() => void loadMore()} />}
       <View style={{ height: 55 }} />
