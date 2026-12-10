@@ -10,15 +10,15 @@ describe("photo words (#977)", () => {
   it("counts by type where it's known: a diaper's are photos, a concern's waiting copies say what they are", () => {
     expect(photoWords(row("diaper", { type: "dirty", attachment_ids: ["a"] }))).toBe("1 photo");
     expect(photoWords(row("diaper", { type: "dirty", attachment_ids: ["a", "b"] }))).toBe("2 photos");
-    expect(photoWords(row("journal", { concern: true }), [image("x"), image("y"), pdf("z")])).toBe("2 photos · 1 file");
-    expect(photoWords(row("journal", { concern: true }), [pdf("z")])).toBe("1 file");
-    // A concern's saved items can be either, and only their metadata says which.
-    expect(photoWords(row("journal", { concern: true, attachment_ids: ["a"] }))).toBe("1 attachment");
-    expect(photoWords(row("journal", { concern: true, attachment_ids: ["a"] }), [image("x")])).toBe("1 photo · 1 attachment");
+    expect(photoWords(row("journal", { concern: true }), [image("x"), image("y"), pdf("z")])).toBe("2 photos · 1 paper");
+    expect(photoWords(row("journal", { concern: true }), [pdf("z")])).toBe("1 paper");
+    // A concern's saved items can be either; until this phone reads one isn't an image it's a photo, as the album sorts it.
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["a"] }))).toBe("1 photo");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["a"] }), [image("x")])).toBe("2 photos");
   });
   it("says nothing on any other row, or with nothing attached", () => {
     // Any journal entry can hold photos now (#989), so it says so.
-    expect(photoWords(row("journal", { attachment_ids: ["a"] }))).toBe("1 attachment");
+    expect(photoWords(row("journal", { attachment_ids: ["a"] }))).toBe("1 photo");
     expect(photoWords(row("journal", {}))).toBe("");
     expect(photoWords(row("source", { attachment_ids: ["a"] }))).toBe("");
     expect(photoWords(row("diaper", { type: "wet" }))).toBe("");
@@ -64,11 +64,11 @@ describe("what the doctor summary says in place of files (#977)", () => {
 });
 
 describe("a concern's saved items, once their type is known (#977 round 2)", () => {
-  it("reads a saved photo as a photo, a saved PDF as a file, and only an unread one as an attachment", () => {
+  it("reads a saved photo as a photo, a saved PDF as a paper, and an unread one as a photo", () => {
     rememberAttachmentType("known-photo", "image/webp");
     rememberAttachmentType("known-pdf", "application/pdf");
     expect(photoWords(row("journal", { concern: true, attachment_ids: ["known-photo"] }))).toBe("1 photo");
-    expect(photoWords(row("journal", { concern: true, attachment_ids: ["known-photo", "known-pdf", "unread"] }))).toBe("1 photo · 1 file · 1 attachment");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["known-photo", "known-pdf", "unread"] }))).toBe("2 photos · 1 paper");
     expect(inAppWords(row("journal", { concern: true, attachment_ids: ["known-photo"] }))).toBe("Photos in the app.");
     expect(inAppWords(row("journal", { concern: true, attachment_ids: ["known-photo", "unread"] }))).toBe("Attachments in the app.");
   });
@@ -76,7 +76,7 @@ describe("a concern's saved items, once their type is known (#977 round 2)", () 
 
 describe("a photo's type, from the upload that just returned (#977)", () => {
   it("keeps a concern's new photo reading as a photo once it's saved", () => {
-    expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 attachment");
+    expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 photo");
     // What sync does when the upload answers (context.tsx).
     rememberAttachmentType("fresh-upload", "image/jpeg");
     expect(photoWords(row("journal", { concern: true, attachment_ids: ["fresh-upload"] }))).toBe("1 photo");
@@ -84,9 +84,28 @@ describe("a photo's type, from the upload that just returned (#977)", () => {
 });
 
 describe("#988: a milestone's attachments", () => {
-  it("counts a PDF the API put on it as a file once its type is known, and the rest as photos", () => {
+  it("counts a PDF the API put on it as a paper once its type is known, and the rest as photos", () => {
     rememberAttachmentType("milestone-pdf", "application/pdf");
     rememberAttachmentType("milestone-photo", "image/jpeg");
-    expect(photoWords(row("milestone", { attachment_ids: ["milestone-pdf", "milestone-photo", "unread"] }))).toBe("2 photos · 1 file");
+    expect(photoWords(row("milestone", { attachment_ids: ["milestone-pdf", "milestone-photo", "unread"] }))).toBe("2 photos · 1 paper");
+  });
+});
+
+describe("a diaper's attachments, as a milestone's (#1060 review)", () => {
+  it("counts a file the API put on a diaper as a paper once its type is known, as the album sorts it", () => {
+    rememberAttachmentType("diaper-pdf", "application/pdf");
+    rememberAttachmentType("diaper-photo", "image/jpeg");
+    expect(photoWords(row("diaper", { type: "dirty", attachment_ids: ["diaper-pdf", "diaper-photo", "diaper-unread"] }))).toBe("2 photos · 1 paper");
+  });
+});
+
+describe("one count for one entry wherever it's listed (QA build 73 P1)", () => {
+  it("says the same of a five-photo moment whether this phone has read one photo's type or all five", () => {
+    const moment = row("journal", { moment: true, attachment_ids: ["m1", "m2", "m3", "m4", "m5"] });
+    // Journal's row reads the first photo's type for its thumbnail; Tracker's doesn't.
+    rememberAttachmentType("m1", "image/jpeg");
+    expect(photoWords(moment)).toBe("5 photos");
+    for (const id of ["m2", "m3", "m4", "m5"]) rememberAttachmentType(id, "image/heic");
+    expect(photoWords(moment)).toBe("5 photos");
   });
 });

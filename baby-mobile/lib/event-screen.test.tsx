@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, compactTitle: undefined as boolean | undefined, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
@@ -34,7 +34,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
 vi.mock("@/components/event-fields", () => import("../components/event-fields"));
 const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, FLOATING_HEIGHT: 52, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
-  Screen: ({ children, footer, title, floating }: { children: unknown; footer?: unknown; title?: string; floating?: unknown }) => { mock.title = title; mock.floating = floating; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
+  Screen: ({ children, footer, title, floating, compactTitle }: { children: unknown; footer?: unknown; title?: string; floating?: unknown; compactTitle?: boolean }) => { mock.title = title; mock.floating = floating; mock.compactTitle = compactTitle; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
@@ -445,6 +445,18 @@ it("shows an appointment's visit sections and Book next, and leaves other events
   await mount(EventDetail);
   expect(renderer!.root.findAll((n) => String(n.type) === "VisitSections")).toHaveLength(0);
   expect(renderer!.root.findAll((n) => n.props.title === "Book next")).toHaveLength(0);
+});
+it("gives a visit, with its questions field, the bar's own title so it never stops under Back and Edit (QA build 73 P2)", async () => {
+  setup([visit()]);
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  expect(renderer!.root.findAll((n) => String(n.type) === "VisitSections")).toHaveLength(1);
+  expect(mock.compactTitle).toBe(true);
+  await act(async () => renderer!.unmount());
+  // An event with no field keeps the large title the other detail pages have.
+  setup([event({ recurrence: null, category: "family" })]);
+  await mount(EventDetail);
+  expect(mock.compactTitle).toBe(false);
 });
 it("says a visit for no baby is a parent's own, not the whole family's", async () => {
   const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children).join(" ");

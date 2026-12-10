@@ -630,8 +630,8 @@ describe("health concerns (#977)", () => {
     expect(section).toBeDefined();
     const item = choices().find((n) => n.props.label === "Looks yellow")!;
     expect(item.props.selected).toBe(true);
-    // A concern's saved items can be photos or files, and only their metadata says which.
-    expect(item.props.detail).toContain("1 attachment");
+    // Counted as the album sorts it: a photo until this phone reads it isn't an image. The summary itself still says Attachments.
+    expect(item.props.detail).toContain("1 photo");
     // A concern isn't also in the journal she ticks.
     const journal = renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Your journal")!;
     expect(journal.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).not.toContain("Looks yellow");

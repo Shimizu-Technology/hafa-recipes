@@ -794,7 +794,9 @@ export function Choice({
   /** One answer from a few: VoiceOver says "radio button" and "selected", and it's drawn as a circle. */
   radio?: boolean;
 }) {
-  const c = useColors();
+  // The box sits centred on the label's first line, as tall as that line at her text size, so at the largest sizes it stays
+  // beside the name rather than above its middle.
+  const c = useColors(), { fontScale } = useWindowDimensions();
   return (
     <PressTarget
       accessibilityRole={radio ? "radio" : "checkbox"}
@@ -814,7 +816,9 @@ export function Choice({
         opacity: on ? 0.6 : disabled ? 0.5 : 1,
       })}
     >
-      <Icon name={radio ? (selected ? "radio-button-on" : "radio-button-off") : selected ? "checkbox" : "square-outline"} color={selected ? c.action : c.muted} />
+      <View style={{ height: Math.max(22, typeScale.body.lineHeight * fontScale), justifyContent: "center" }}>
+        <Icon name={radio ? (selected ? "radio-button-on" : "radio-button-off") : selected ? "checkbox" : "square-outline"} color={selected ? c.action : c.muted} />
+      </View>
       <View style={{ flex: 1, gap: 3 }}>
         <Copy>{label}</Copy>
         {detail && (

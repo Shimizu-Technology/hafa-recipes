@@ -65,7 +65,7 @@ function JournalThumb({ saved, waiting, onKnown }: { saved?: string; waiting?: s
 }
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
 export function RecordRow({ record, pending = false, now }: { record: BabyRecord; pending?: boolean; now?: Date }) {
-  // Bumped once a thumbnail learns an item's type, so "1 attachment" becomes "1 photo" and a file is passed by.
+  // Bumped once a thumbnail learns an item's type, so a file it reads isn't an image becomes "1 paper" and is passed by.
   const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
     tracker = trackerFor(record), dated = datedOnly(record),

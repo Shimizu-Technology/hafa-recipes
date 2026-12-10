@@ -5,7 +5,7 @@ import { ApiError } from "../lib/api";
 import { messageFor, type Child } from "../lib/models";
 import { canChangeBaby, rowFence } from "../lib/spaces";
 import { sameSpace } from "../lib/child-setup";
-import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
+import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, matchedHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
 import type { Voice } from "../lib/labor";
 import { friendlyTime } from "../lib/care-format";
 import { Button, Copy, Icon, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
@@ -108,13 +108,14 @@ const bannerTextLimit = 1.3;
 /**
  * Under the Start/Stop button and its Call, never over them, so it can't move the button, its clock or Call (UI-07). It
  * says one thing: her rule (the one that matched) is met, then her doctor's note; Dismiss is a quiet button apart from
- * Call, and takes an Undo.
+ * Call, and takes an Undo. Once contractions have stopped (`past`, from `matchPast`) it says the rule matched, so a banner
+ * still up half an hour later doesn't read as now.
  */
-export function RuleBanner({ rule, voice, at, note, noteLabel, timeZone, now, onDismiss }: { rule: LaborRule; voice: Voice; at: string; note?: string; noteLabel: string;
+export function RuleBanner({ rule, voice, at, past = false, note, noteLabel, timeZone, now, onDismiss }: { rule: LaborRule; voice: Voice; at: string; past?: boolean; note?: string; noteLabel: string;
   timeZone?: string | null; now: Date; onDismiss: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <View accessible={false} accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ gap: space.md, padding: space.gutter, borderRadius: radii.card, backgroundColor: c.accentTint, borderWidth: 2, borderColor: c.accentText }}>
-    <Copy kind="label" limit={bannerTextLimit}>{matchHeadline(rule, voice)}</Copy>
+    <Copy kind="label" limit={bannerTextLimit}>{past ? matchedHeadline(rule, voice) : matchHeadline(rule, voice)}</Copy>
     <Copy kind="small" limit={bannerTextLimit} lines={2}>{matchAction(voice)}</Copy>
     <Copy kind="small" tone="muted" numeric limit={bannerTextLimit}>{`Matched ${friendlyTime(at, now, timeZone)}`}</Copy>
     {!!note?.trim() && <View style={{ gap: 2 }}>

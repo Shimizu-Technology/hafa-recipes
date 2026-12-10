@@ -38,15 +38,15 @@ export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("ima
 export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === true;
 /**
  * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
- * saved items can be either: once their metadata is read they're photos or files, and until then attachments. Waiting copies are known.
+ * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`
+ * counts as photos, as the album does). Waiting copies are known.
  */
 export function attachmentTally(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const ids = row.data.attachment_ids ?? [], localPhotos = waiting.filter((file) => file.mime_type.startsWith("image/")).length,
     localFiles = waiting.length - localPhotos;
-  if (row.kind === "diaper") return { photos: ids.length + localPhotos, files: localFiles, attachments: 0 };
-  if (row.kind === "milestone") {
-    // The app adds only photos to a milestone, but the API takes any file, so a PDF read as one is counted as a file.
-    const files = ids.filter((id) => knownTypes.get(id)?.startsWith("image/") === false).length;
+  if (row.kind === "diaper" || row.kind === "milestone") {
+    // The app adds only photos to these, but the API takes any file, so a PDF read as one is counted as a file.
+    const files = ids.filter(knownNotPhoto).length;
     return { photos: ids.length - files + localPhotos, files: files + localFiles, attachments: 0 };
   }
   const types = ids.map((id) => knownTypes.get(id)), photos = types.filter((type) => type?.startsWith("image/")).length,
@@ -59,11 +59,15 @@ export const photoCount = (row: Pick<BabyRecord, "kind" | "data">, waiting: read
   return photos + files + attachments;
 };
 const counted = (count: number, one: string) => (count ? `${count} ${one}${count === 1 ? "" : "s"}` : "");
-/** A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 file", "2 photos · 1 file", or nothing. Other rows stay as they were. */
+/**
+ * A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 paper", "2 photos · 1 paper", or nothing. Other rows
+ * stay as they were. It counts the way the album sorts (`isPaper`): a file this phone has read isn't an image is a paper, and
+ * every other one is a photo, so Journal, Tracker and the birth record say the same of one entry whichever opened it first.
+ */
 export function photoWords(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   if (!holdsPhotos(row)) return "";
   const { photos, files, attachments } = attachmentTally(row, waiting);
-  return [counted(photos, "photo"), counted(files, "file"), counted(attachments, "attachment")].filter(Boolean).join(" · ");
+  return [counted(photos + attachments, "photo"), counted(files, "paper")].filter(Boolean).join(" · ");
 }
 /**
  * What the doctor summary says in place of what's attached. No image ever goes on the page. "Photos" only when every one

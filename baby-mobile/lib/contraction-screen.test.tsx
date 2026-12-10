@@ -748,6 +748,42 @@ describe("when her rule is met (#979)", () => {
     await timeOne();
     expect(b.state.laborAlerts!.baby).toMatchObject({ space_id: "fam", generation: 7, through: start.toISOString() });
   });
+  it("says the plan matched, in the past, once contractions have stopped, and changes no more than those words (QA build 73 P7)", async () => {
+    const b = term();
+    b.state = { ...b.state, records: almost() };
+    await mount();
+    await timeOne();
+    const banner = () => alerts()[0].findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+    const raised = banner(), held = b.state.laborAlerts!.baby;
+    expect(raised[0]).toBe(headline);
+    // Within the rule's own spacing it's still now.
+    await act(async () => { vi.advanceTimersByTime(10 * 60_000); }); await settle();
+    expect(banner()[0]).toBe(headline);
+    // 34 minutes on, with nothing timing: past tense, and the same time under it.
+    await act(async () => { vi.advanceTimersByTime(24 * 60_000); }); await settle();
+    expect(banner()).toEqual(["Your contractions matched your 5-1-1 plan.", ...raised.slice(1)]);
+    expect(raised[2]).toMatch(/^Matched /);
+    // The alert itself is unchanged: same match, still shown, nothing raised again.
+    expect(b.state.laborAlerts!.baby).toEqual(held);
+    expect(effects.buzz).toHaveBeenCalledTimes(1);
+    // Timing again, it's about now once more.
+    await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
+    expect(banner()[0]).toBe(headline);
+  });
+  it("reads the banner's tense from the rows the alert uses, so another phone's new contraction counts before the page reloads (#1060 review)", async () => {
+    const b = term();
+    b.state = { ...b.state, records: almost() };
+    await mount();
+    await timeOne();
+    await act(async () => { vi.advanceTimersByTime(34 * 60_000); }); await settle();
+    expect(alerts()[0].findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""))[0]).toBe("Your contractions matched your 5-1-1 plan.");
+    // The care page's list stays as it was (a quiet refresh that failed), while sync brings in one started on the other phone.
+    scope.careAll = pendingRecords(b.state);
+    b.state = { ...b.state, records: [...b.state.records, { ...optimisticRecord({ id: "other-phone", kind: "contraction", title: "Contraction", body: "", child_id: "baby",
+      occurred_at: new Date(Date.now() - 20_000).toISOString(), data: {} }), revision: 1 }] };
+    await settle();
+    expect(alerts()[0].findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""))[0]).toBe(headline);
+  });
   it("raises a banner with a haptic after the stop that completes the hour, once, and keeps it through later contractions", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };
@@ -770,10 +806,10 @@ describe("when her rule is met (#979)", () => {
     expect(alerts()).toHaveLength(1);
     expect(effects.buzz).toHaveBeenCalledTimes(1);
     expect(effects.lockScreen).toHaveBeenCalledTimes(1);
-    // Slowing down never takes it back, up to the end of its session.
+    // Slowing down never takes it back, up to the end of its session. With nothing timed for so long, it says so in the past.
     await act(async () => { vi.advanceTimersByTime(90 * 60_000); }); await settle();
     expect(alerts()).toHaveLength(1);
-    expect(words()).toContain(headline);
+    expect(words()).toContain("Your contractions matched your 5-1-1 plan.");
     // Once nothing has been timed for 2 hours, the session is over: the banner goes (and nothing is left to show).
     await act(async () => { vi.advanceTimersByTime(3 * 60 * 60_000); }); await settle();
     expect(alerts()).toHaveLength(0);
