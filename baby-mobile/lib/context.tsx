@@ -115,7 +115,7 @@ import { rememberAttachmentType } from "./concerns";
 import { clearPhotoCaches } from "./photo-cache";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
-import { readParents } from "./visits";
+import { parentsVisitLine, readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 const webMemory = new Map<string, string>();
 const secret: SecretStorage =
@@ -946,6 +946,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
+          // A caregiver's change to a parent's own visit, refused for good (Dec 10): it goes, with who can change it. So do
+          // the changes built on it, such as an edit to a refused split's new dates, and the uploads nothing else holds.
+          // What the page shows goes back to the visit as it is.
+          if (status === 403 && e instanceof ApiError && e.reason === "parents_visit" && (next.type === "save" || next.type === "delete" || next.type === "event_split")) {
+            await commit((s) => withNotice(withoutChain(s, next), parentsVisitLine(s.bootstrap, next.space_id ?? (next.type === "event_split" ? next.series.space_id : next.record.space_id))));
+            continue;
+          }
           // The Birth record's own write of a shot or going-home weight that another phone made differently, or she deleted: it stays as it is, with
           // no error (D4). Her own edit to that entry isn't one of these, and goes to review like any other.
           if ((status === 409 || status === 410) && next.type === "save" && next.birth_sync && !next.files.length) {

@@ -9,6 +9,7 @@ from app.domains.baby.schemas import EventData
 from tests import test_baby_access as foundation
 from tests import test_baby_integration as shared
 from tests.test_baby_events import allow_events, save
+from tests.test_baby_parents_visit import baby
 
 baby_api, family = shared.baby_api, foundation.family
 
@@ -78,7 +79,8 @@ async def test_caregiver_cannot_read_or_overwrite_visit_words_and_only_contribut
 
     await allow_events(baby_api)
     c = baby_api.client
-    body = shared.payload("event", body="Private visit notes", data={"category": "appointment", "timezone": "Pacific/Guam", "results": "Private results", "follow_up": "Private followup", "clinician_age": "35 weeks", "paste_origin": {"text": "Original", "start": 0, "end": 8, "original": False}})
+    # A baby's visit: a parent's own is theirs alone to change (test_baby_parents_visit).
+    body = shared.payload("event", body="Private visit notes", child_id=await baby(c, family), data={"category": "appointment", "timezone": "Pacific/Guam", "results": "Private results", "follow_up": "Private followup", "clinician_age": "35 weeks", "paste_origin": {"text": "Original", "start": 0, "end": 8, "original": False}})
     saved = await c.post("/api/v1/baby/records", headers=headers(family), json=body)
     assert saved.status_code == 200, saved.text
     refused_parent = await c.patch(f"/api/v1/baby/records/{body['id']}", headers=headers(family, "other"), json={"revision": 1, "data": {"paste_origin": None}})
@@ -212,7 +214,7 @@ async def test_caregiver_cannot_change_provider_default_ordering(baby_api, famil
 
     await allow_events(baby_api)
     c = baby_api.client
-    body = shared.payload("event", data={"category": "appointment", "timezone": "Pacific/Guam", "provider_default": True, "provider_default_at": 1, "doctor": "Dr Parent"})
+    body = shared.payload("event", child_id=await baby(c, family), data={"category": "appointment", "timezone": "Pacific/Guam", "provider_default": True, "provider_default_at": 1, "doctor": "Dr Parent"})
     saved = await c.post("/api/v1/baby/records", headers=headers(family), json=body)
     assert saved.status_code == 200, saved.text
     timestamp = saved.json()["data"]["provider_default_at"]

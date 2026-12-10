@@ -447,7 +447,9 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
 }
 /** What a notice is about. Most are a tap, and these aren't. */
 export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space"
-  : [changedEndNotice, removedEndNotice, refusedEndNotice].includes(notice) ? "Contraction end not changed" : "A tap wasn’t added");
+  : [changedEndNotice, removedEndNotice, refusedEndNotice].includes(notice) ? "Contraction end not changed" : isParentsVisitLine(notice) ? "Visit not changed" : "A tap wasn’t added");
+/** The line a caregiver is shown when a change to a parent's own visit was refused (`parentsVisitLine`). */
+export const isParentsVisitLine = (notice: string) => notice.startsWith("Only ") && notice.endsWith(" can change their own visits.");
 export const heldUpgradeNotice = "This phone kept some older changes for you. Open Sync & recovery to choose what to send or keep.";
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */

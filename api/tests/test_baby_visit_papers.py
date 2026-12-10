@@ -10,6 +10,7 @@ from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
 from tests.test_baby_diaper_photos import make_caregiver
 from tests.test_baby_family_attachments import upload  # noqa: F401 - a fixture
+from tests.test_baby_parents_visit import baby
 
 baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
 API = "/api/v1/baby"
@@ -71,7 +72,10 @@ async def test_a_visit_keeps_its_papers_through_an_older_builds_edit(baby_api, f
 
 async def test_a_caregiver_never_sees_adds_or_takes_off_a_visits_papers(baby_api, family, upload):  # noqa: F811
     c, theirs = baby_api.client, records.headers(family, "other")
-    body, paper = await family_visit(baby_api, family, upload)
+    # A baby's checkup: a parent's own visit is theirs alone to change (test_baby_parents_visit).
+    paper = await upload()
+    body = {**visit([paper]), "child_id": await baby(c, family)}
+    assert (await c.post(f"{API}/records", headers=records.headers(family), json=body)).status_code == 200
     await make_caregiver(baby_api, family)
     read = await c.get(f"{API}/records/{body['id']}", headers=theirs)
     assert read.status_code == 200 and "attachment_ids" not in read.json()["data"]
@@ -175,7 +179,7 @@ async def test_nobody_outside_the_family_can_put_its_paper_on_their_visit(baby_a
 
 async def test_a_caregiver_cant_put_papers_on_a_visit_by_splitting_its_series(baby_api, family, upload):  # noqa: F811
     c = baby_api.client
-    body = visit([], recurrence={"frequency": "daily"})
+    body = {**visit([], recurrence={"frequency": "daily"}), "child_id": await baby(c, family)}
     assert (await c.post(f"{API}/records", headers=records.headers(family), json=body)).status_code == 200
     paper = await upload()
     await make_caregiver(baby_api, family)

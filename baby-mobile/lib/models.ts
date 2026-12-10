@@ -148,6 +148,8 @@ export interface BabySpace {
   role: "parent" | "caregiver";
   generation: number;
   access_version: number;
+  /** A family's active parents, from an API that sends them: who changes a parent's own visit (Dec 10). */
+  parents?: string[];
 }
 export interface Bootstrap {
   profile: Profile;
@@ -434,6 +436,8 @@ export interface BabyRecord {
   created_by?: string | null;
   /** For a caregiver, which of its photos are her own uploads, so a phone that didn't upload them keeps them (#988). */
   own_attachment_ids?: string[];
+  /** For a caregiver, from an API that says: whether it's a parent's own visit, which they see and never change (Dec 10). */
+  parents_visit?: boolean;
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;

@@ -16,7 +16,7 @@ import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, parentsVisit, parentsVisitLine, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -105,6 +105,8 @@ export default function Edit() {
     logFormProblem = useRef(""),
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
     openedAs = useRef<{ id: string; tracker?: Tracker } | null>(null),
+    // A saved entry as it opened: read, or kept as a draft. What she changes on the page never changes whose it is (Dec 10).
+    openedEntry = useRef<(EditorDraft & Partial<Pick<BabyRecord, "created_by" | "parents_visit">>) | BabyRecord | undefined>(undefined),
     retired = useRef(false),
     restored = useRef(false),
     hideTitle = useRef(false),
@@ -177,9 +179,11 @@ export default function Edit() {
         if (!d && params.id) {
           let row = b.records.find((r) => r.id === params.id);
           if (!row || row.cache_partial) row = await b.api.record(params.id);
+          openedEntry.current = row;
           d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
             ...(params.scope && params.at ? occurrenceDraft(row, params.at, params.scope) : {}) };
         }
+        if (d?.existing && !openedEntry.current) openedEntry.current = d;
         // Add from a day means that day, even over a draft left from another.
         if (d && params.kind === "event" && params.day && !d.existing) d = onNewDay(d, params.day);
         // Add from a day that shows one baby means that baby, whichever is selected everywhere else.
@@ -591,6 +595,11 @@ export default function Edit() {
         about = { ...d, child_id: fittingChild(b.state.bootstrap!, savedShape(b.state.bootstrap, d), b.records.find((row) => row.id === d.id)) ?? null },
         problem = firstProblem(b.state.bootstrap, about);
       if (problem) throw Error(problem);
+      // A caregiver's edit never makes an event a parent's own visit, by its category or by taking its baby off (Dec 10).
+      // Asked of what Save sends (`about`), with whose it is and where it lives from the entry as saved.
+      const saved = b.records.find((row) => row.id === d.id) ?? openedEntry.current, space = about.space_id ?? saved?.space_id;
+      if (d.existing && parentsVisit(b.state.bootstrap, { ...about, space_id: space, created_by: saved?.created_by, parents_visit: undefined }, b.owner))
+        throw Error(parentsVisitLine(b.state.bootstrap, space));
       validate(settleKind(about, timezone));
       const generation = b.state.bootstrap!.generation;
       if (process && !consented && !b.state.bootstrap!.profile.ai_consent)
@@ -887,6 +896,11 @@ export default function Edit() {
         {deleteButton}
       </Screen>
     );
+  // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
+  const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
+    <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
+  );
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>

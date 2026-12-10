@@ -381,6 +381,11 @@ async def series_for_edit(db, access, generation, identifier, client):
     if row.data.get("birth_record") is True:
         # The birth record is a record, not a series: it never repeats, so it has no dates to change (#986).
         raise HTTPException(422, "The birth record doesn't repeat")
+    from app.domains.baby.access import PARENTS_VISIT, parents_visit
+
+    if parents_visit(row, access):
+        # A parent's own visit is theirs to change, a date or the whole series (Dec 10).
+        raise HTTPException(403, PARENTS_VISIT)
     return row
 
 
@@ -435,9 +440,11 @@ async def change_occurrence(
 
     row = await series_for_edit(db, access, generation, identifier, client)
     event, zone = repeating(row)
-    from app.domains.baby.access import caregiver_visit
+    from app.domains.baby.access import PARENTS_VISIT, caregiver_visit, parents_visit
     if caregiver_visit(row, access) and body.overrides and "category" in body.overrides.model_fields_set and body.overrides.category != event.category:
         raise HTTPException(403, "Only a parent can change a visit category")
+    if body.overrides and body.overrides.category == "appointment" and parents_visit(row, access, {**row.data, "category": "appointment"}, row.child_id):
+        raise HTTPException(403, PARENTS_VISIT)
     if not is_start(row.occurred_at, zone, event.rule, body.original_start):
         raise HTTPException(422, "That is not one of this event's dates")
     change = EventException(
@@ -447,6 +454,11 @@ async def change_occurrence(
     if change in event.exceptions:
         return record_response(row, access)
     event.exceptions = [*kept, change]
+    # A parent making one date of a caregiver's series a visit claims it, as the same change through PATCH does.
+    from app.domains.baby.router import claimed_by_parent
+    claimed = await claimed_by_parent(db, access, row, event.model_dump(mode="json"), row.child_id)
+    if claimed.get("for_member") and not event.for_member:
+        event.for_member = claimed["for_member"]
     return await save_series(db, row, event, body.revision, access)
 
 
@@ -535,11 +547,13 @@ async def split_series(
     row = await series_for_edit(db, access, generation, identifier, client)
     event, zone = repeating(row)
     from app.domains.baby.access import (
+        PARENTS_VISIT,
         VISIT_LINKS,
         VISIT_PRIVATE_FIELDS,
         caregiver_visit,
         caregiving,
         medical_visit,
+        parents_visit,
     )
     if caregiving(row, access):
         # As on an edit: whose visit it is and what it follows up are a parent's to say, whatever the event is.
@@ -547,6 +561,9 @@ async def split_series(
             raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
         new.data = {key: value for key, value in new.data.items() if key not in VISIT_LINKS}
         new.data.update({key: value for key, value in row.data.items() if key in VISIT_LINKS})
+        # Nor do a caregiver's new dates become a parent's own visit.
+        if parents_visit(row, access, new.data, new.child_id):
+            raise HTTPException(403, PARENTS_VISIT)
     # A parent's split says the new dates in full: the body has already dropped a null, so an omitted link can't be
     # told from one she cleared, and keeping the old one would bring back a choice she took away. Older builds send
     # the series' own data back, links included.

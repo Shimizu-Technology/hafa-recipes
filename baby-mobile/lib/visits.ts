@@ -1,7 +1,7 @@
 import { nextEvent, occurrenceAt } from "./events";
 import { withoutFollowedVisit } from "./outbox";
 import type { FamilyMember } from "./family";
-import type { BabyRecord, BabySpace, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
+import type { BabyRecord, BabySpace, Bootstrap, Child, DeviceState, EditorDraft, EventOccurrence, Kind, RecordData, RecordWrite } from "./models";
 import { herLog } from "./spaces";
 import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
@@ -14,6 +14,24 @@ const madeBy = (row: { created_by?: string | null }, owner: string) => (row.crea
  */
 export const visitMember = (visit: Pick<Visit, "child_id" | "data" | "created_by">, owner: string) =>
   visit.child_id ? undefined : visit.data?.for_member || madeBy(visit, owner);
+/** A doctor's appointment, or a series with a date that one date's change made one (a cancelled date isn't one). */
+export const anAppointment = (data: Partial<RecordData> | undefined) => data?.category === "appointment" ||
+  !!data?.exceptions?.some((item) => !item.cancelled && item.overrides?.category === "appointment");
+/**
+ * A parent's own visit as a caregiver reads it: a family's appointment for no baby, and not one they booked themselves. It's
+ * on their calendar, and only the parents change it (Dec 10). The API says so (`parents_visit`), from who it's for, which a
+ * caregiver doesn't read; from an older API, the phone works it out as the API does.
+ */
+export const parentsVisit = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined,
+  row: Pick<Visit, "child_id" | "data" | "created_by"> & Pick<BabyRecord, "kind"> & { space_id?: string | null; parents_visit?: boolean }, owner: string) =>
+  row.kind === "event" && !!bootstrap?.spaces?.some((space) => space.id === row.space_id && space.role === "caregiver") &&
+  (typeof row.parents_visit === "boolean" ? row.parents_visit : anAppointment(row.data) && !row.child_id && visitMember(row, owner) !== owner);
+/** Who changes a parent's own visit: the family's parents by name, while this phone has every name. */
+export function parentsVisitLine(bootstrap: Pick<Bootstrap, "spaces" | "people"> | null | undefined, space?: string | null) {
+  const parents = bootstrap?.spaces?.find((one) => one.id === space)?.parents ?? [],
+    names = parents.map((id) => bootstrap?.people?.[id]?.trim()).filter((name): name is string => !!name);
+  return names.length && names.length === parents.length && names.length <= 2 ? `Only ${names.join(" and ")} can change their own visits.` : "Only parents can change their own visits.";
+}
 const firstLine = (text: string) => {
   const line = [...text.trim().split("\n")[0].trim()];
   return line.length > 60 ? line.slice(0, 59).join("").trimEnd() + "…" : line.join("");

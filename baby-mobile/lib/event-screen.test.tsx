@@ -484,6 +484,95 @@ it("says a visit for no baby is a parent's own, not the whole family's", async (
   await mount(EventDetail);
   expect(copy()).toContain("For you");
 });
+describe("a parent's own visit is the parents' to change (Dec 10)", () => {
+  const copy = () => renderer!.root.findAll((n) => ["Copy", "Notice"].includes(String(n.type))).flatMap((n) => n.children).join(" ");
+  /** Auntie's phone: a caregiver in the family, which says who its parents are when the API does. */
+  const asCaregiver = (rows: BabyRecord[], parents?: string[], role = "caregiver") => {
+    const b = setup(rows);
+    b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", people: { kami: "Kami", leon: "Leon", o: "Auntie" }, spaces: [
+      { id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+      { id: "fam", kind: "family", role, generation: 1, access_version: 1, ...(parents ? { parents } : {}) }] };
+    return b;
+  };
+  const kamis = (extra: Partial<BabyRecord> = {}) => ({ ...visit(), child_id: null, space_id: "fam", created_by: "kami", ...extra }) as BabyRecord;
+  const line = "Only Kami and Leon can change their own visits.";
+  it("shows a caregiver Kami's own visit with no Edit, Delete or visit buttons, and says who changes it", async () => {
+    asCaregiver([kamis()], ["kami", "leon"]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(sheetItem("Edit")).toBeUndefined();
+    expect(found("VisitSections", () => true)).toBeUndefined();
+    expect(found("Button", (p) => p.title === "Book next" || p.title === "Add a follow-up")).toBeUndefined();
+    expect(copy()).toContain(line);
+    // The editor, opened by a link: the line, and nothing to save or delete.
+    await act(async () => renderer!.unmount());
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(copy()).toContain(line);
+    expect(found("Button", (p) => ["Save changes", "Delete event"].includes(p.title))).toBeUndefined();
+    // Without every parent's name, it says parents.
+    await act(async () => renderer!.unmount());
+    asCaregiver([kamis()]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(copy()).toContain("Only parents can change their own visits.");
+    await act(async () => renderer!.unmount());
+    // A baby's visit, one the caregiver booked, and a parent's phone keep Edit and Delete as before.
+    for (const [row, role] of [[kamis({ child_id: "baby" }), "caregiver"], [kamis({ created_by: "o" }), "caregiver"], [kamis(), "parent"]] as const) {
+      asCaregiver([row], ["kami", "leon"], role);
+      mock.params = { id: "class" };
+      await mount(EventDetail);
+      expect(sheetItem("Edit")).toBeDefined();
+      expect(copy()).not.toContain("can change their own visits");
+      await act(async () => renderer!.unmount());
+      await editorDelete({ id: "class" });
+      await act(async () => renderer!.unmount());
+    }
+  });
+  it("treats a date of Kami's series she made a visit as hers, with no Edit or visit buttons on any of its dates", async () => {
+    const date = "2026-11-09T00:00:00.000Z";
+    asCaregiver([kamis({ data: { ...event().data, category: "other", exceptions: [{ original_start: date, overrides: { category: "appointment" } }] } })], ["kami", "leon"]);
+    for (const at of [date, "2026-11-02T00:00:00.000Z"]) {
+      mock.params = { id: "class", at };
+      await mount(EventDetail);
+      expect(sheetItem("Edit")).toBeUndefined();
+      expect(found("VisitSections", () => true)).toBeUndefined();
+      expect(copy()).toContain(line);
+      await act(async () => renderer!.unmount());
+    }
+  });
+  it("takes the API's word for a visit Kami took as hers, though the caregiver booked it and can't read for whom", async () => {
+    asCaregiver([kamis({ created_by: "o", parents_visit: true })], ["kami", "leon"]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(sheetItem("Edit")).toBeUndefined();
+    expect(copy()).toContain(line);
+    await act(async () => renderer!.unmount());
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(found("Button", (p) => ["Save changes", "Delete event"].includes(p.title))).toBeUndefined();
+  });
+  it("keeps a baby's visit it had to fetch editable when the caregiver picks Me, and says why at Save", async () => {
+    const b = asCaregiver([], ["kami", "leon"]);
+    b.api.record = vi.fn(async () => kamis({ child_id: "baby" }));
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => { found("FilterChips", (p) => p.label === "Who is it for?").props.onChange(""); });
+    expect(copy()).not.toContain(line);
+    await press("Button", "Save changes");
+    expect(mock.toast).toHaveBeenCalledWith(line);
+    expect(b.state.outbox).toEqual([]);
+  });
+  it("won't save a caregiver's edit that takes the baby off a baby's visit, which would make it a parent's own", async () => {
+    asCaregiver([kamis({ child_id: "baby" })], ["kami", "leon"]);
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => { found("FilterChips", (p) => p.label === "Who is it for?").props.onChange(""); });
+    await press("Button", "Save changes");
+    expect(mock.toast).toHaveBeenCalledWith(line);
+    expect(mock.baby.state.outbox).toEqual([]);
+  });
+});
 it("tells her what stays when she deletes an appointment", async () => {
   setup([visit()]);
   await editorDelete({ id: "class" });
@@ -1530,15 +1619,21 @@ describe("Me visits (D3b)", () => {
     }
   });
   it("never says whose a visit is for a caregiver, whom the API refuses it", async () => {
-    const b = setup([{ ...visit(), space_id: "fam", created_by: "kami" }]);
-    family(b);
-    b.state.bootstrap.spaces[1].role = "caregiver";
-    mock.params = { kind: "event", id: "class" };
-    await mount(Edit);
-    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
-    await act(async () => forWho().props.onChange(""));
-    await press("Button", "Save changes");
-    expect(b.state.outbox[0].record.data).not.toHaveProperty("for_member");
+    // One the caregiver booked, and a baby's Kami booked: Kami's own is hers and Leon's to change (Dec 10). The phone still
+    // holds the family's parents from when it was a parent's, so only the caregiver's role keeps their chips off.
+    for (const row of [{ ...visit(), space_id: "fam", created_by: "o" }, { ...visit(), space_id: "fam", child_id: "baby", created_by: "kami" }]) {
+      const b = setup([row]);
+      family(b);
+      b.state.bootstrap.spaces[1].role = "caregiver";
+      b.state.familyParents = { "fam:1": [{ id: "kami", name: "Kami" }, { id: "leon", name: "Leon" }] };
+      mock.params = { kind: "event", id: "class" };
+      await mount(Edit);
+      expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
+      if (!row.child_id) await act(async () => forWho().props.onChange(""));
+      await press("Button", "Save changes");
+      expect(b.state.outbox[0].record.data).not.toHaveProperty("for_member");
+      await act(async () => renderer!.unmount());
+    }
   });
   it("no longer asks for Results, Follow up or a Note on a visit", async () => {
     setup([]);

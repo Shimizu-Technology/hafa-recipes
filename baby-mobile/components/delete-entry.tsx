@@ -8,7 +8,7 @@ import { inheritedFiles } from "../lib/outbox";
 import { dayKey, recordDay } from "../lib/tracker";
 import { profileToday } from "../lib/timing";
 import { useToast } from "@/components/ui";
-import { visitNotes, visitQuestions } from "../lib/visits";
+import { parentsVisit, visitNotes, visitQuestions } from "../lib/visits";
 import { undoableDelete } from "../lib/quick-care";
 import { concernLabel, isConcern } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
@@ -17,12 +17,12 @@ import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { deleteWithUndo } from "./record-menu";
 
 /**
- * Whether she can delete it. A caregiver can't delete the birth record, or a moment a parent showed them (#986, #988):
- * those have no Edit either.
+ * Whether she can delete it. A caregiver can't delete the birth record, a parent's own visit, or a moment a parent showed
+ * them (#986, Dec 10, #988): those have no Edit either.
  */
-export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, row: BabyRecord) {
+export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, row: BabyRecord, owner: string) {
   const caregiver = familySpaces(bootstrap).some((space) => space.id === row.space_id && space.role === "caregiver");
-  return !caregiver || (row.kind === "event" ? row.data.birth_record !== true : caregiverCanWrite(row.kind));
+  return !caregiver || (row.kind === "event" ? row.data.birth_record !== true && !parentsVisit(bootstrap, row, owner) : caregiverCanWrite(row.kind));
 }
 
 /** What a log is called in its toast: the name it has on its page. */
@@ -50,7 +50,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
 }): { title: string; ask: () => void; sheet: ReactNode } | null {
   const b = useBaby(), toast = useToast(), [asking, setAsking] = useState(false), going = useRef(false),
     row = id ? b.records.find((one) => one.id === id) : undefined;
-  if (!row || !deletable(b.state.bootstrap, row)) return null;
+  if (!row || !deletable(b.state.bootstrap, row, b.owner)) return null;
   const stored = row;
   /** Once, however fast she taps, and never with a save; a failure says why in a toast and she stays where she is. */
   async function remove(change: () => Promise<unknown>, message?: string) {
