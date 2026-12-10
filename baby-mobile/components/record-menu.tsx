@@ -70,11 +70,13 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
   // Undo, so a slow write eats into the grace, not into Undo, and Undo never outlasts the hold. If the longer hold can't
   // be written, they're still deleted, with the hold they were queued with, so it's still Undo, for as long as that lasts.
   await holdLonger(b, ids, Date.now() + shown + undoGrace).catch(() => undefined);
-  const outbox = (b.latest ? b.latest() : b.state).outbox,
-    held = Math.min(...ids.map((id) => { const queued = outbox.find((m) => m.id === id); return queued ? heldUntil(queued) : 0; })),
-    until = held ? Math.min(Date.now() + shown, held) : Date.now() + shown;
+  // Undo only while every one can still be taken back. One already let go, sent or gone has no Undo to offer, so the
+  // toast just says it's deleted: an Undo that can only fail is worse than none.
+  const now = Date.now(), outbox = (b.latest ? b.latest() : b.state).outbox, queued = ids.map((id) => outbox.find((m) => m.id === id)),
+    held = queued.every((m) => takeable(m, now)) ? Math.min(...queued.map((m) => heldUntil(m!, now))) : 0;
   deleted?.();
-  undoToast(b, toast, label, ids, until);
+  if (held <= now) toast(`${label} deleted.`);
+  else undoToast(b, toast, label, ids, Math.min(now + shown, held));
   return true;
 }
 /** Undo's own rule (`takeable`): a toast stays only while every delete it would take back still can be. */

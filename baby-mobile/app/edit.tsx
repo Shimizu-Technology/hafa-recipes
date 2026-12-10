@@ -406,7 +406,8 @@ export default function Edit() {
       const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
         // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save. The birth
         // date it was put on was the other baby's, so a correction to that one no longer moves it (#1017).
-        next: Partial<EditorDraft> = { child_id: id, ...placed, ...(d.born_on ? { born_on: undefined } : {}), ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
+        // A first was the other baby's, so it's off for this one, here, where the move reads it (#1058).
+        next: Partial<EditorDraft> = { child_id: id, ...placed, ...(d.born_on ? { born_on: undefined } : {}), ...(d.first && id !== d.child_id ? { first: false } : {}), ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
           ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) },
         // Photos from the birth are kept per baby: they go to the new baby's draft, so either baby's link opens them there.
         // About Me takes them out of the birth, to a Photo's own draft, so the baby's link doesn't take them back (#1054).
@@ -416,15 +417,20 @@ export default function Edit() {
       if (held && held.id !== d.id && keepDraft(held, true))
         return void toast(id ? `${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`
           : "You already have unfinished photos. Save or discard these first, then open those from Journal.");
+      const moved: EditorDraft = { ...d, ...next };
+      if (!stampedDraft(state, undefined, moved)) return setBabyNotice("You’re no longer in this family, so these photos can’t be for that baby.");
       slotRef.current = to;
       change(next);
       // Moved in one write, as a concern is: in its new place and gone from the old, so that baby's link starts fresh and
-      // nothing is lost if the app closes before the autosave.
-      const moved = { ...d, ...next };
+      // nothing is lost if the app closes before the autosave. Placed again from what the phone holds when the write runs:
+      // if that baby has unfinished photos from the birth by then, or her place has gone, it stays where it was.
+      let stayed = false;
       void b.commit((current) => {
+        const there = current.drafts[to], placed = current.bootstrap?.active === false ? null : stampedDraft(current, undefined, moved);
+        if (!placed || (there && there.id !== moved.id && keepDraft(there, true))) { stayed = true; return current; }
         const { [from]: _, ...drafts } = current.drafts;
-        return { ...current, drafts: keeps(moved) ? { ...drafts, [to]: moved } : drafts };
-      }).catch((e) => fail(messageFor(e)));
+        return { ...current, drafts: keeps(placed) ? { ...drafts, [to]: placed } : drafts };
+      }).then(() => { if (stayed) slotRef.current = from; }).catch((e) => fail(messageFor(e)));
       return;
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
