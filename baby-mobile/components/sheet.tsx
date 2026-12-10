@@ -1,5 +1,5 @@
-import type { PropsWithChildren } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from "react-native";
+import { useEffect, type PropsWithChildren } from "react";
+import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Copy, Notice, radii, sectionHeadingLimit, useColors } from "./ui";
 
@@ -26,7 +26,11 @@ export function Sheet({ visible, title, onClose, busy = false, children }: Props
   </Modal>;
 }
 
-/** What went wrong in a sheet, straight under its Save, so it's in view on an SE, and read out when it appears. */
+/**
+ * What went wrong in a sheet, straight under its Save, so it's in view on an SE, and read out when it appears: TalkBack
+ * through the live region, VoiceOver through an announcement, since iOS has no live regions.
+ */
 export function SheetProblem({ children }: { children: string }) {
+  useEffect(() => { if (children && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(children); }, [children]);
   return children ? <View accessibilityLiveRegion="polite"><Notice error>{children}</Notice></View> : null;
 }
