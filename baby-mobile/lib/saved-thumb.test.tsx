@@ -1,0 +1,66 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ baby: null as any }));
+vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("expo-image", () => ({ Image: "Image" }));
+vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("../components/ui", () => ({ Icon: "Icon", useColors: () => ({ muted: "#999" }) }));
+import { SavedThumb } from "../components/saved-thumb";
+import { clearPhotoCaches } from "./photo-cache";
+
+const token = `h.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 60 }))}.s`;
+let renderer: ReactTestRenderer | undefined;
+const images = () => renderer!.root.findAll((n) => String(n.type) === "Image").map((n) => n.props);
+function account(types: Record<string, string> = { a: "image/webp", b: "image/webp", pdf: "application/pdf" }) {
+  mock.baby = { getToken: vi.fn(async () => token),
+    api: { attachment: vi.fn(async (id: string) => ({ id, name: id, size: 1, mime_type: types[id] })), attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}) } };
+  return mock.baby;
+}
+async function draw(element: React.ReactElement) {
+  await act(async () => { renderer?.unmount(); renderer = create(element); });
+}
+beforeEach(() => { clearPhotoCaches(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("asks for a file's type once, then shows a photo it has drawn on the first frame, from memory only", async () => {
+  const b = account(), onKnown = vi.fn();
+  await draw(<SavedThumb id="a" onKnown={onKnown} />);
+  expect(images()).toEqual([expect.objectContaining({ cachePolicy: "memory", source: expect.objectContaining({ uri: "https://api/a?size=thumb" }) })]);
+  expect(onKnown).toHaveBeenCalledTimes(1);
+  // The album again: the picture is there in the very first render, with no read of its type and no wait for a token.
+  act(() => { renderer!.unmount(); renderer = create(<SavedThumb id="a" onKnown={onKnown} />); });
+  expect(images()).toHaveLength(1);
+  await act(async () => undefined);
+  expect(b.api.attachment).toHaveBeenCalledTimes(1);
+  expect(b.getToken).toHaveBeenCalledTimes(1);
+  expect(onKnown).toHaveBeenCalledTimes(1);
+  // Many tiles at once share one read each.
+  await draw(<><SavedThumb id="b" /><SavedThumb id="b" /></>);
+  expect(b.api.attachment.mock.calls.map(([id]: [string]) => id)).toEqual(["a", "b"]);
+});
+
+it("never asks for a file's picture once it's known not to be a photo, and shows its mark", async () => {
+  account();
+  await draw(<SavedThumb id="pdf" />);
+  expect(images()).toEqual([]);
+  expect(renderer!.root.findAll((n) => String(n.type) === "Icon")).toHaveLength(1);
+});
+
+it("lays the whole photo over the small one for a large look, both kept in memory under keys without the token", async () => {
+  account();
+  await draw(<SavedThumb id="a" sharp />);
+  expect(images().map((one) => [one.source.uri, one.cachePolicy])).toEqual([["https://api/a?size=thumb", "memory"], ["https://api/a", "memory"]]);
+  expect(images().every((one) => !one.source.cacheKey.includes(token))).toBe(true);
+});
+
+it("starts again after sign-out or a switch: nothing drawn from before, and its type is asked for again", async () => {
+  const b = account();
+  await draw(<SavedThumb id="a" />);
+  clearPhotoCaches();
+  act(() => { renderer!.unmount(); renderer = create(<SavedThumb id="a" />); });
+  expect(images()).toEqual([]);
+  await act(async () => undefined);
+  expect(b.api.attachment).toHaveBeenCalledTimes(2);
+});

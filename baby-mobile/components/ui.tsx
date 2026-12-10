@@ -122,11 +122,12 @@ const OnSurfaceContext = createContext(false);
 /** For fields on a panel the same colour as they are, so they still read as fields. */
 export const OnSurface = ({ children }: { children: React.ReactNode }) => <OnSurfaceContext.Provider value>{children}</OnSurfaceContext.Provider>;
 
-/** Gentle confirmation on deliberate choices; skipped where the platform has no haptics. */
-export function tap(kind: "select" | "success" = "select") {
+/** Gentle confirmation on deliberate choices, a firmer one when a long press opens something; skipped where the platform has no haptics. */
+export function tap(kind: "select" | "success" | "hold" = "select") {
   if (Platform.OS === "web") return;
   void (kind === "success"
     ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+    : kind === "hold" ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
     : Haptics.selectionAsync()
   ).catch(() => undefined);
 }

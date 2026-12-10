@@ -1,0 +1,103 @@
+import { beforeEach, expect, it, vi } from "vitest";
+
+const image = vi.hoisted(() => ({ clearMemoryCache: vi.fn(async () => true), configureCache: vi.fn() }));
+vi.mock("expo-image", () => ({ Image: image }));
+import { attachmentInfo, clearPhotoCaches, fileToken, peekFileToken, savedPhotoSource } from "./photo-cache";
+import { knownPhoto, rememberAttachmentType } from "./concerns";
+
+/** A token good until `seconds` from now, as Clerk signs one. */
+const jwt = (seconds: number, n = 1) => `h.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + seconds, n })).replace(/=+$/, "")}.s`;
+function account(token = jwt(60)) {
+  return { api: { attachment: vi.fn(async (id: string) => ({ id, name: "a", mime_type: "image/webp", size: 1 })), attachmentUrl: (id: string) => `https://api/${id}`,
+    fileHeaders: () => ({ "X-Baby-Client": "3" }) }, getToken: vi.fn(async () => token) };
+}
+beforeEach(() => { clearPhotoCaches(); vi.clearAllMocks(); });
+
+it("reads each file's metadata once per account, shares one still on its way, and asks again after a failure", async () => {
+  const b = account();
+  await Promise.all([attachmentInfo(b, "x"), attachmentInfo(b, "x"), attachmentInfo(b, "y")]);
+  await attachmentInfo(b, "x");
+  expect(b.api.attachment.mock.calls.map(([id]) => id)).toEqual(["x", "y"]);
+  expect(knownPhoto("x")).toBe(true);
+  b.api.attachment.mockRejectedValueOnce(Error("offline"));
+  await expect(attachmentInfo(b, "z")).rejects.toThrow("offline");
+  await attachmentInfo(b, "z");
+  expect(b.api.attachment).toHaveBeenCalledTimes(4);
+  // Another account reads its own.
+  const other = account();
+  await attachmentInfo(other, "x");
+  expect(other.api.attachment).toHaveBeenCalledWith("x");
+});
+
+it("keeps a token in memory while it's good, and asks once at a time for a new one", async () => {
+  const b = account();
+  expect(peekFileToken(b)).toBeNull();
+  const [one, two] = await Promise.all([fileToken(b), fileToken(b)]);
+  expect(one).toBe(two);
+  expect(peekFileToken(b)).toBe(one);
+  await fileToken(b);
+  expect(b.getToken).toHaveBeenCalledTimes(1);
+  // One about to lapse isn't used to start a picture.
+  const late = account(jwt(10));
+  await fileToken(late);
+  expect(peekFileToken(late)).toBeNull();
+});
+
+it("never puts the token in a picture's key, and keys each account apart", async () => {
+  const b = account(), other = account();
+  const mine = savedPhotoSource(b, "x", "thumb", "secret"), theirs = savedPhotoSource(other, "x", "thumb", "secret");
+  expect(mine.uri).toBe("https://api/x?size=thumb");
+  expect(savedPhotoSource(b, "x", "full", "secret").uri).toBe("https://api/x");
+  expect(mine.headers).toEqual({ Authorization: "Bearer secret", "X-Baby-Client": "3" });
+  expect(mine.cacheKey).not.toContain("secret");
+  expect(mine.cacheKey).not.toBe(theirs.cacheKey);
+  expect(savedPhotoSource(b, "x", "full", "secret").cacheKey).not.toBe(mine.cacheKey);
+});
+
+it("clears every picture, type and token on sign-out or a switch, so nothing read as one person shows for the next", async () => {
+  const b = account();
+  await fileToken(b);
+  await attachmentInfo(b, "x");
+  rememberAttachmentType("y", "application/pdf");
+  const before = savedPhotoSource(b, "x", "thumb", "t").cacheKey;
+  clearPhotoCaches();
+  expect(image.clearMemoryCache).toHaveBeenCalled();
+  expect(peekFileToken(b)).toBeNull();
+  expect(knownPhoto("x")).toBe(false);
+  // Even a picture the memory cache somehow kept is under a key no one asks for again.
+  expect(savedPhotoSource(b, "x", "thumb", "t").cacheKey).not.toBe(before);
+  await attachmentInfo(b, "x");
+  expect(b.api.attachment).toHaveBeenCalledTimes(2);
+});
+
+it("lets a type or a token that lands after a sign-out or a switch go, so the next person's caches learn nothing from it (Neon, #1050)", async () => {
+  const b = account();
+  let typed!: () => void, signed!: () => void;
+  b.api.attachment.mockImplementationOnce((id: string) => new Promise((done) => { typed = () => done({ id, name: "a", mime_type: "image/webp", size: 1 }); }));
+  b.getToken.mockImplementationOnce(() => new Promise((done) => { signed = () => done(jwt(60)); }));
+  const info = attachmentInfo(b, "late"), token = fileToken(b);
+  clearPhotoCaches();
+  typed();
+  signed();
+  await info;
+  expect(knownPhoto("late")).toBe(false);
+  expect(await token).toBeNull();
+  expect(peekFileToken(b)).toBeNull();
+});
+
+it("keeps nothing a request brings back while she signs out or erases (Neon, #1050)", async () => {
+  let open = true;
+  const b = { ...account(), keeps: () => open };
+  let typed!: () => void, signed!: () => void;
+  b.api.attachment.mockImplementationOnce((id: string) => new Promise((done) => { typed = () => done({ id, name: "a", mime_type: "image/webp", size: 1 }); }));
+  b.getToken.mockImplementationOnce(() => new Promise((done) => { signed = () => done(jwt(60)); }));
+  const info = attachmentInfo(b, "leaving"), token = fileToken(b);
+  // Signing out has begun, and cleared; the caches it starts afresh stay empty.
+  open = false;
+  typed();
+  signed();
+  await info;
+  expect(knownPhoto("leaving")).toBe(false);
+  expect(await token).toBeNull();
+  expect(peekFileToken(b)).toBeNull();
+});

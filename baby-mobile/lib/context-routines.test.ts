@@ -26,6 +26,8 @@ const mock = vi.hoisted(() => ({
   pushEnd: vi.fn(async () => undefined),
   pushForget: vi.fn(),
 }));
+// The account clears its photo caches when it closes (lib/photo-cache.ts).
+vi.mock("expo-image", () => ({ Image: {} }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => mock.alert(...args) },
   Platform: { OS: "ios" },

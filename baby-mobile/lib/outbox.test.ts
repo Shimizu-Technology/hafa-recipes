@@ -34,6 +34,7 @@ import {
   settledDraft,
   keepVisitInPersonal,
   rereadHeld,
+  withoutFamily,
 } from "./outbox";
 import { emptyState, optimisticRecord, type Mutation } from "./models";
 const row = optimisticRecord({
@@ -786,5 +787,27 @@ describe("a photo added and taken off again offline (#977)", () => {
     const state = { ...emptyState(), outbox: [added, removed] };
     expect(inheritedFiles(state, "d")).toEqual([]);
     expect(state.outbox[0]).toMatchObject({ files: [photo] });
+  });
+});
+
+describe("a labor alert goes with the family it was raised for (#991)", () => {
+  const alert = (space?: string) => ({ at: "2026-12-08T01:00:00.000Z", anchorId: "c", rule: { apart_min: 5, long_min: 1, hours: 1 }, ...(space ? { space_id: space, generation: 1 } : {}) });
+  const space = (id: string, generation = 1) => ({ id, kind: id === "p" ? "personal" : "family", role: "parent", generation, access_version: 1 });
+  // Both babies' families are being sent again, so neither baby is in the snapshot.
+  const state = () => ({ ...emptyState(), bootstrap: { generation: 1, personal_space_id: "p", spaces: [space("p"), space("f"), space("g")], children: [] },
+    changes: { cursor: {}, access: {}, resync: ["g"] }, laborAlerts: { mia: alert("f"), ana: alert("g") } }) as unknown as DeviceState;
+  it("leaves with a family reset at the account's new generation, even when its baby isn't in the snapshot", () => {
+    const next = fencedState(state(), { generation: 2, spaces: [space("p", 2), space("f", 2), space("g")] } as never);
+    expect(Object.keys(next.laborAlerts ?? {})).toEqual(["ana"]);
+  });
+  it("leaves with a family erased and begun again under the same id", () => {
+    const next = fencedState(state(), { generation: 1, spaces: [space("p"), space("f", 2), space("g")] } as never);
+    expect(Object.keys(next.laborAlerts ?? {})).toEqual(["ana"]);
+  });
+  it("leaves with the family she left, and an older alert still goes by its baby", () => {
+    const left = withoutFamily(state(), "f", () => "id");
+    expect(Object.keys(left.laborAlerts ?? {})).toEqual(["ana"]);
+    const older = { ...state(), laborAlerts: { mia: alert() } } as DeviceState;
+    expect(Object.keys(withoutFamily(older, "f", () => "id").laborAlerts ?? {})).toEqual(["mia"]);
   });
 });

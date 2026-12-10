@@ -49,7 +49,8 @@ export interface People {
 }
 /** Optional setup answers. Any of them may be missing, and an older API sends none. */
 export interface ChildDetails {
-  doctor?: CareContact | null;
+  /** `after_hours_phone` is newer (#893): an older API drops it on save and never sends it. */
+  doctor?: CareLine | null;
   sex?: "girl" | "boy" | null;
   weight_at_birth_g?: number | null;
   length_at_birth_cm?: number | null;
@@ -213,6 +214,8 @@ export interface LocalFile {
   mime_type: string;
   size?: number;
   uploaded_id?: string;
+  /** A library photo's SHA-256, kept on this phone only, so picking it again for the same entry adds it once (#1030). */
+  sha256?: string;
 }
 export interface Evidence {
   location?: string;
@@ -545,6 +548,12 @@ export interface HeldDraft {
   /** Legacy actions whose uncertain ancestor must be reviewed first. Never automatically replayed. */
   followups?: Mutation[];
 }
+/**
+ * A labor alert as this phone keeps it (#991): the family and generation it was raised for, so a reset or leaving takes it with
+ * that family even when its baby isn't in the snapshot, and the latest contraction its session was seen to reach, so history the
+ * cache cut short after a relaunch isn't taken for a break of over 2 hours. Older alerts have neither.
+ */
+export type HeldLaborAlert = import("./labor-rule").LaborAlert & { space_id?: string; generation?: number; through?: string };
 export interface EditorDraft {
   id: string;
   /** An existing entry's space, copied with it into the draft. */
@@ -820,7 +829,7 @@ export interface DeviceState {
   /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */
   notifyAskSeen?: boolean;
   /** The contraction timer's "your rule is met" alert on this phone, by child id: shown until she dismisses it (`lib/labor-rule.ts`). */
-  laborAlerts?: Record<string, import("./labor-rule").LaborAlert>;
+  laborAlerts?: Record<string, HeldLaborAlert>;
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
   /** Entries whose photos she asked to show on Today before they'd uploaded, by record and baby (`lib/today-photos.ts`). */

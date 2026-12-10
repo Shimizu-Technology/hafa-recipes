@@ -483,6 +483,15 @@ describe("a baby's \"rule met\" alert goes with the baby or its family (#979)", 
     expect(fencedState(mid, { generation: 5, spaces: [personal, family] }).laborAlerts).toHaveProperty("family-child");
     expect(fencedState({ ...mid, changes: { cursor: {}, access: {} } }, { generation: 5, spaces: [personal, family] }).laborAlerts ?? {}).not.toHaveProperty("family-child");
   });
+  it("goes with the family and generation it says it was raised for, whatever the snapshot holds of the baby (#991)", () => {
+    const before = phone([personal, family]),
+      stamped = { "family-child": { ...alert, space_id: "f", generation: 1 }, gone: { ...alert, space_id: "g", generation: 4 }, mine: { ...alert, space_id: "p", generation: 1 } },
+      // A pass still has pages, so a baby that isn't in the snapshot would otherwise be kept.
+      mid: DeviceState = { ...before, laborAlerts: stamped, changes: { cursor: {}, access: {}, more: true } };
+    expect(Object.keys(sanitizeFamilyAccess(mid, { strict: true }).laborAlerts ?? {})).toEqual(["mine"]);
+    const current = { ...mid, laborAlerts: { ...stamped, "family-child": { ...alert, space_id: "f", generation: 2 } } };
+    expect(Object.keys(sanitizeFamilyAccess(current, { strict: true }).laborAlerts ?? {}).sort()).toEqual(["family-child", "mine"]);
+  });
   it("is dropped, apart from a family baby's, when the account's generation changes", () => {
     const before = phone([personal, family]);
     expect(fencedState(before, { generation: 5, spaces: [personal, family] }).laborAlerts).toEqual({ "family-child": alert });

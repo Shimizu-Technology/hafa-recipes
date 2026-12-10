@@ -37,7 +37,9 @@ const fields = (label: string) => view.root.findAll((n) => String(n.type) === "F
 const press = (label: string, index = 0) => act(async () => view.root.findAll((n) => String(n.type) === "Button" && (n.props.accessibilityLabel ?? n.props.title) === label)[index].props.onPress());
 const choose = (label: string, index: number) => act(async () => view.root.findAll((n) => String(n.type) === "Choice" && n.props.label === label)[index].props.onPress());
 const type = (label: string, index: number, text: string) => act(async () => fields(label)[index].props.onChange(text));
-const notice = () => view.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
+// What she's told: a problem with Save in a toast (#1009), newest first, then a clash's line beside its box.
+const notice = () => [...f.toast.mock.calls.map(([words]) => words).filter((words) => words !== "People to call are saved.").reverse(),
+  ...view.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children)];
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.boot = { generation: 2, active: true, profile: { display_name: "Leon", timezone: "Pacific/Guam", ai_consent: true }, children: [{ id: "e", name: "Noa", due_date: "2030-01-01" }],
@@ -49,7 +51,7 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => view.unmount()); vi.unstubAllGlobals(); });
 
 it("shows the list on its own, with no doctor or delivery boxes, saying which an older build shows", () => {
-  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call", "Doctor’s name", "Office phone"]);
+  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call", "Doctor’s name", "Office phone", "After hours or emergency (optional)"]);
   expect(fields("Name").map((n) => n.props.value)).toEqual(["Dr. Sheih", "Dr. Sheih", "Guam Memorial"]);
   const words = view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
   expect(words).toContain("Older versions of the app show this as where you plan to deliver.");
@@ -360,6 +362,72 @@ describe("each baby's doctor, kept on the baby", () => {
     await press("Save");
     expect(f.child).not.toHaveBeenCalled();
     expect(notice()[0]).toMatch(/digits/);
+  });
+  it("says a problem with Save in a toast, so nothing appears above Save or pushes it down (#1009)", async () => {
+    await type("Office phone", 0, "soon");
+    await press("Save");
+    expect(f.toast.mock.calls.at(-1)![0]).toMatch(/digits/);
+    expect(view.root.findAll((n) => String(n.type) === "Notice")).toHaveLength(0);
+  });
+  it("keeps an after-hours number with the baby's doctor, for the fever line to call first (#893)", async () => {
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { phone: "671-555-0102", after_hours_phone: "671-555-0911" } }, revision: 4 });
+    expect(f.boot.children[0].details.doctor).toEqual({ phone: "671-555-0102", after_hours_phone: "671-555-0911" });
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("says so when an API from before #893 keeps the office number and drops the after-hours one, keeping what she typed", async () => {
+    f.child.mockImplementation(async (write: any) => ({ ...kai, revision: 5, details: { ...kai.details, doctor: { phone: write.details.doctor.phone } } }));
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.toast.mock.calls.at(-1)![0]).toBe("Kai’s doctor is saved, but not the after-hours number: Håfa needs an update before it can keep one. It’s still in its box.");
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0102");
+    expect(f.back).not.toHaveBeenCalled();
+  });
+  it("never says an office number was saved when she gave only an after-hours one", async () => {
+    f.child.mockImplementation(async () => ({ ...kai, revision: 5, details: { ...kai.details } }));
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.toast.mock.calls.at(-1)![0]).toBe("Kai’s after-hours number isn’t saved: Håfa needs an update before it can keep one. It’s still in its box.");
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+  });
+  it("still saves the next baby's doctor after an older API drops one baby's after-hours number", async () => {
+    const mia = { ...kai, id: "m", name: "Mia" };
+    f.boot = { ...f.boot, children: [kai, mia] };
+    f.child.mockImplementation(async (write: any) => ({ ...(write.id === "k" ? kai : mia), revision: 5, details: { doctor: { phone: write.details.doctor.phone } } }));
+    await reopen();
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await type("Office phone", 1, "671-555-0103");
+    await press("Save");
+    expect(f.child.mock.calls.map(([write]: any[]) => write.id)).toEqual(["k", "m"]);
+    expect(f.toast.mock.calls.at(-1)![0]).toMatch(/^Kai’s doctor is saved, but not the after-hours number/);
+  });
+  it("clears a saved after-hours number with an explicit null, since the API keeps one a save leaves out (#893)", async () => {
+    // As the live API answers: an after-hours number it was sent stays, and one left out stays too.
+    f.boot = { ...f.boot, children: [{ ...kai, details: { ...kai.details, doctor: { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: "671-555-0911" } } }] };
+    await reopen();
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+    await type("After hours or emergency (optional)", 0, "");
+    await press("Save");
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: null } }, revision: 4 });
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("on the live API, keeps an after-hours number with no older-API note", async () => {
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.toast.mock.calls.map(([words]: string[]) => words)).toEqual(["People to call are saved."]);
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("won't save an after-hours number that can't be dialled", async () => {
+    await type("After hours or emergency (optional)", 0, "later");
+    await press("Save");
+    expect(f.child).not.toHaveBeenCalled();
+    expect(notice()[0]).toMatch(/after-hours number doesn’t look right/);
   });
   it("re-reads the profile when another phone changed it, keeping what she typed", async () => {
     f.child.mockRejectedValueOnce(new f.ApiError("changed", 409));

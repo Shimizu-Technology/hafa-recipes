@@ -30,6 +30,8 @@ export function waitingFiles(state: Pick<DeviceState, "outbox" | "fileUploads"> 
  */
 const knownTypes = new Map<string, string>();
 export const rememberAttachmentType = (id: string, mimeType: string) => void knownTypes.set(id, mimeType);
+/** Signing out or switching account: types read as one person aren't kept for the next. */
+export const forgetAttachmentTypes = () => knownTypes.clear();
 /** Read as a file, not a photo, so a list's thumbnail passes it by. Unknown is a maybe. */
 export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === false;
 /** Read as a photo. Unknown isn't one: what can't be undone (taking it off its entry) waits until this phone knows. */
