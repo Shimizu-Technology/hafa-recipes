@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactDestination, contactFrom, contactProblem, contactRoute, contactsShared, doctorDestination, doctorDraftHere, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withDoctorDrafts, withPeopleDraft, type DoctorDraft, type DoctorEdit, type DoctorField, type PeopleDraft } from "../lib/contacts";
+import { contactDestination, contactProblem, contactRoute, contactsShared, doctorDestination, doctorDraftHere, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withDoctorDrafts, withPeopleDraft, doctorFrom, type DoctorDraft, type DoctorEdit, type DoctorField, type PeopleDraft } from "../lib/contacts";
 import { accessConfirmed } from "../lib/family-access";
 import { ApiError, ContactsChanged } from "../lib/api";
 import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
@@ -11,7 +11,7 @@ import { babyLabel, canChangeBaby, rowFence } from "../lib/spaces";
 import { Button, Card, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { PeopleToCall } from "../components/people-to-call";
 
-const doctorWords: Record<DoctorField, string> = { name: "doctor’s name", phone: "office phone" };
+const doctorWords: Record<DoctorField, string> = { name: "doctor’s name", phone: "office phone", after_hours_phone: "after-hours phone" };
 const savedField = (child: Child, field: DoctorField) => child.details?.doctor?.[field] ?? "";
 const shownField = (child: Child, edit: DoctorEdit | undefined, field: DoctorField) => edit?.[field]?.value ?? savedField(child, field);
 /** A box she typed in that another phone has changed since she started: its newer value, until she picks one. */
@@ -19,7 +19,8 @@ const clashOf = (child: Child, edit: DoctorEdit | undefined, field: DoctorField)
   const mine = edit?.[field], theirs = savedField(child, field);
   return mine && mine.over !== theirs && mine.value.trim() !== theirs ? theirs : null;
 };
-const clashed = (child: Child, edit: DoctorEdit | undefined) => clashOf(child, edit, "name") !== null || clashOf(child, edit, "phone") !== null;
+const clashed = (child: Child, edit: DoctorEdit | undefined) => (["name", "phone", "after_hours_phone"] as const).some((field) => clashOf(child, edit, field) !== null);
+const doctorShown = (child: Child, edit: DoctorEdit | undefined) => doctorFrom(shownField(child, edit, "name"), shownField(child, edit, "phone"), shownField(child, edit, "after_hours_phone"));
 const withoutKey = <T,>(record: Record<string, T>, key: string) => Object.fromEntries(Object.entries(record).filter(([one]) => one !== key));
 /**
  * A save's answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it
@@ -52,7 +53,6 @@ export default function PeopleScreen() {
     [peopleDraft, setPeopleDraft] = useState<PeopleDraft | null>(() => withPeopleDraft(b.state, b.state.peopleDraft ?? null, generation).peopleDraft ?? null),
     livePeople = draftHere(peopleDraft, b.state.bootstrap) ? peopleDraft : null,
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
     working = useRef(false);
   const shared = contactsShared(b.state.bootstrap),
     problem = (livePeople && peopleProblem(livePeople.people, livePeople.base))
@@ -60,7 +60,7 @@ export default function PeopleScreen() {
         const edit = liveDoctor(child);
         return edit && (clashed(child, edit)
           ? `${babyLabel(child, b.state.bootstrap)}’s doctor changed on another phone. Choose which to keep, then save.`
-          : contactProblem(shownField(child, edit, "name"), shownField(child, edit, "phone")));
+          : contactProblem(shownField(child, edit, "name"), shownField(child, edit, "phone"), shownField(child, edit, "after_hours_phone")));
       }).find(Boolean) || "",
     shownPeople = livePeople?.people ?? people,
     roles = Object.fromEntries((people?.entries ?? []).flatMap((one) => one.role ? [[one.id, one.role]] : [])) as Record<string, PersonRole>,
@@ -81,7 +81,6 @@ export default function PeopleScreen() {
   useEffect(() => () => keepDrafts(), []);
   /** Her first change fixes the record it's for and the list it started from. */
   const changePeople = (edit: (list: People) => People) => {
-    setError("");
     setPeopleDraft((current) => {
       const live = b.latest().bootstrap, saved = savedPeople(live) ?? people!,
         from = draftHere(current, live) ? current : { generation, to: peopleDestination(live)!, base: saved, people: saved };
@@ -133,7 +132,6 @@ export default function PeopleScreen() {
   }
   /** Her first keystroke in a box fixes the saved value she's typing over, stamped with the baby's space. */
   const typeDoctor = (child: Child, field: DoctorField) => (value: string) => {
-    setError("");
     setDoctorDrafts((current) => {
       const live = b.latest().bootstrap,
         existing = current[child.id],
@@ -150,7 +148,6 @@ export default function PeopleScreen() {
   };
   /** Both phones changed this box: keep hers (now over the newer value), or take theirs and drop her edit of it. */
   const settleClash = (child: Child, field: DoctorField, keepMine: boolean) => {
-    setError("");
     setDoctorDrafts((current) => {
       const live = b.latest().bootstrap, existing = current[child.id];
       if (!existing || !doctorDraftHere(existing, child, live) || !existing.edits[field]) return current;
@@ -163,7 +160,6 @@ export default function PeopleScreen() {
   };
   /** Drop a restored doctor draft for one baby and clear it from storage. */
   const discardDoctor = (id: string) => {
-    setError("");
     const next = withoutKey(latestDoctors.current, id);
     latestDoctors.current = next;
     setDoctorDrafts(next);
@@ -188,8 +184,8 @@ export default function PeopleScreen() {
       }
       const edit = draft.edits;
       if (clashed(child, edit)) return `${babyLabel(child, b.state.bootstrap)}’s doctor changed on another phone. Choose which to keep, then save.`;
-      const doctor = contactFrom(shownField(child, edit, "name"), shownField(child, edit, "phone"));
-      if (JSON.stringify(doctor) !== JSON.stringify(contactFrom(savedField(child, "name"), savedField(child, "phone")))) {
+      const doctor = doctorShown(child, edit);
+      if (JSON.stringify(doctor) !== JSON.stringify(doctorShown(child, undefined))) {
         try {
           const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
           await b.commit((s) => {
@@ -200,6 +196,9 @@ export default function PeopleScreen() {
           // Only once the phone has kept the saved doctor, so a failed write leaves her typing to try again.
           latestDoctors.current = withoutKey(latestDoctors.current, id);
           setDoctorDrafts((current) => withoutKey(current, id));
+          // An API from before #893 keeps the office number and drops the after-hours one: said, never lost without a word.
+          if (doctor?.after_hours_phone && !result.details?.doctor?.after_hours_phone)
+            return `${babyLabel(child, b.state.bootstrap)}’s office number is saved. The after-hours number can’t be kept until Håfa is updated. Add it to People to call for now.`;
         } catch (e) {
           if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
             // Save stays held until the newest copy is in, so a second tap can't go against the revision just turned down.
@@ -220,16 +219,17 @@ export default function PeopleScreen() {
     }
     return "";
   }
+  /** What's wrong with Save, in a toast, so nothing appears over the boxes or pushes Save down (UI-07, #1009). */
+  const fail = (message: string) => { if (message) toast(message); };
   async function save() {
     if (working.current) return;
-    if (problem) return setError(problem);
+    if (problem) return fail(problem);
     working.current = true;
     setBusy(true);
-    setError("");
     try {
       const changed = (!!livePeople && !samePeople(livePeople.base, livePeople.people)) || babies.some((child) => !!liveDoctor(child)),
         listed = await savePeople() || await saveDoctors();
-      if (listed) return setError(listed);
+      if (listed) return fail(listed);
       if (changed) toast("People to call are saved.");
       router.back();
     } finally {
@@ -260,15 +260,15 @@ export default function PeopleScreen() {
       {doctorClash(child, "name")}
       <Field label="Office phone" purpose="phone" value={shownField(child, liveDoctor(child), "phone")} maxLength={40} disabled={busy} onChange={typeDoctor(child, "phone")} />
       {doctorClash(child, "phone")}
+      {/* The fever alert calls this one first (#893). */}
+      <Field label="After hours or emergency (optional)" purpose="phone" value={shownField(child, liveDoctor(child), "after_hours_phone")} maxLength={40} disabled={busy} onChange={typeDoctor(child, "after_hours_phone")} />
+      {doctorClash(child, "after_hours_phone")}
       {restoredDoctors.has(child.id) && !!liveDoctor(child) && (
         <Button variant="ghost" title="Discard changes" accessibilityLabel={`Discard changes to ${babyLabel(child, b.state.bootstrap)}’s doctor`} disabled={busy} onPress={() => discardDoctor(child.id)} />
       )}
     </Card>)}
   </View>;
-  const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <View style={{ gap: 8 }}>
-    {!!error && <Notice error>{error}</Notice>}
-    <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />
-  </View>;
+  const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />;
   // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
   return <Screen title="People to call" back footer={fontScale < 1.5 ? action : undefined}>
     {!!forDoctor && babyDoctors}

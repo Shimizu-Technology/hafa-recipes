@@ -77,9 +77,25 @@ describe("Help and the call sheet", () => {
     const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" },
       lee: Person = { id: "l", name: "Dr. Lee, pediatrician", phone: "671-555-0102", note: "Anytime", call: true },
       people = withList(list([clinic, sheih, lee, hospital]));
-    expect(feverCallNumber({ ...kai, details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } }, people)).toMatchObject({ heading: "Kai’s doctor", contact: { phone: "671-555-0101" } });
+    expect(feverCallNumber({ ...kai, details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101" } } }, people))
+      .toEqual({ heading: "Kai’s doctor", dials: [{ label: "Call Dr. Cruz\n671-555-0101", phone: "671-555-0101" }] });
     expect(feverCallNumber({ ...kai, details: {} }, people)).toBeNull();
     expect(feverCallNumber(undefined, people)).toBeNull();
+  });
+  it("calls the baby's doctor after hours first when there's a number for it, then the office, each said (#893)", () => {
+    const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" }, people = withList(list([clinic, sheih]));
+    expect(feverCallNumber({ ...kai, details: { doctor: { name: "Dr. Cruz", phone: "671-555-0101", after_hours_phone: "671-555-0911" } } }, people)).toEqual({ heading: "Kai’s doctor", dials: [
+      { label: "Call after hours or emergency\n671-555-0911", phone: "671-555-0911" }, { label: "Call Dr. Cruz, office\n671-555-0101", phone: "671-555-0101" }] });
+    // Only an after-hours number still calls it; one that can't be dialled is left out.
+    expect(feverCallNumber({ ...kai, details: { doctor: { after_hours_phone: "671-555-0911" } } }, people)?.dials.map((one) => one.phone)).toEqual(["671-555-0911"]);
+    expect(feverCallNumber({ ...kai, details: { doctor: { phone: "671-555-0101", after_hours_phone: "--" } } }, people)?.dials.map((one) => one.phone)).toEqual(["671-555-0101"]);
+  });
+  it("gives twins who share an office number each their own line, with only their own after-hours number (#893)", () => {
+    const twin = (id: string, name: string, doctor: object) => ({ id, name, revision: 1, birth_date: "2026-11-01", details: { doctor } }),
+      people = withList(list([clinic])), office = { name: "Dr. Cruz", phone: "671-555-0101" };
+    expect(feverCallNumber(twin("k", "Kai", office), people)).toEqual({ heading: "Kai’s doctor", dials: [{ label: "Call Dr. Cruz\n671-555-0101", phone: "671-555-0101" }] });
+    expect(feverCallNumber(twin("m", "Mia", { ...office, after_hours_phone: "671-555-0911" }), people)?.dials.map((one) => one.phone)).toEqual(["671-555-0911", "671-555-0101"]);
+    expect(feverCallNumber(twin("m", "Mia", { ...office, after_hours_phone: "671-555-0911" }), people)?.heading).toBe("Mia’s doctor");
   });
 });
 

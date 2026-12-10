@@ -49,7 +49,8 @@ export interface People {
 }
 /** Optional setup answers. Any of them may be missing, and an older API sends none. */
 export interface ChildDetails {
-  doctor?: CareContact | null;
+  /** `after_hours_phone` is newer (#893): an older API drops it on save and never sends it. */
+  doctor?: CareLine | null;
   sex?: "girl" | "boy" | null;
   weight_at_birth_g?: number | null;
   length_at_birth_cm?: number | null;

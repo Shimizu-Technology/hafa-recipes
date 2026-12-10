@@ -51,7 +51,7 @@ describe("a long labor the cache cut short (#991)", () => {
   });
   it("still raises after a real break of over 2 hours", () => {
     const later = every(300, 13, T + 5 * 3600_000, "n"), through = seenThrough(labor, dismissed);
-    const decision = decide([...later, ...kept], { ...dismissed, through }, defaultRule, new Date(T + 5 * 3600_000 + 60_000));
+    const decision = decide([...later, ...kept], dismissed, defaultRule, new Date(T + 5 * 3600_000 + 60_000));
     expect(decision).toMatchObject({ kind: "raise" });
     expect(stillItsSession({ ...dismissed, through }, defaultRule, decision)).toBe(false);
   });
