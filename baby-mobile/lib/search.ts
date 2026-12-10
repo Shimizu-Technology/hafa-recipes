@@ -16,19 +16,27 @@ export const screenful = 20;
 /** Pages a single step may read when its rows keep being dropped, so a run of flag-only hits can't load forever. */
 const stepPages = 6;
 
-/** Keys whose values are the app's own, never words she wrote. */
-const machineKeys = new Set(["id", "timezone", "provenance", "url", "thumbnail_url", "rrule", "seed", "birth_step"]);
-const machineKey = (key: string) => machineKeys.has(key) || /_ids?$/.test(key);
-/** A value the app wrote for itself: an id, an ISO time, a zone ("Pacific/Guam") or an enum ("caregiver_observation"). */
-const machineValue = (value: string) => !/\s/.test(value) && /[_/]|^\d{4}-\d{2}-\d{2}T|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(value);
+/**
+ * The `data` fields that hold her own words, by kind (#1039). Everything else in `data` is the app's: ids, times, zones,
+ * flags and enums like a category or a feed's state. Listing hers keeps "120/80", "OB/GYN" or "mg/dL" findable.
+ * A list or an inner object is read through the same names (a visit's checklist items, an occurrence's overrides).
+ */
+const herFields: Partial<Record<Kind, ReadonlySet<string>>> = {
+  event: new Set(["doctor", "results", "follow_up", "clinician_age", "location", "attendees", "category_label", "items", "label", "exceptions", "overrides", "title"]),
+  custom: new Set(["label"]),
+  medicine: new Set(["name", "dose"]),
+  diaper: new Set(["texture_note"]),
+};
 
-/** The words in a record's `data`: string values only. Keys, flags, numbers and the app's own values aren't hers. */
-export function dataText(value: unknown, key = ""): string[] {
-  if (machineKey(key)) return [];
-  if (typeof value === "string") return machineValue(value) ? [] : [value];
-  if (Array.isArray(value)) return value.flatMap((item) => dataText(item));
-  if (value && typeof value === "object") return Object.entries(value).flatMap(([inner, item]) => dataText(item, inner));
-  return [];
+/** The words in a record's `data`: string values of the fields she writes for its kind, and nothing else. */
+export function dataText(kind: Kind, value: unknown): string[] {
+  const fields = herFields[kind];
+  if (!fields) return [];
+  const read = (item: unknown): string[] => typeof item === "string" ? [item]
+    : Array.isArray(item) ? item.flatMap(read)
+    : item && typeof item === "object" ? Object.entries(item).flatMap(([key, inner]) => fields.has(key) ? read(inner) : [])
+    : [];
+  return value && typeof value === "object" && !Array.isArray(value) ? read(value) : [];
 }
 
 /**
@@ -36,10 +44,10 @@ export function dataText(value: unknown, key = ""): string[] {
  * JSON (`queries.py`), so "moment", "true" or "timezone" find rows by a flag or a key's name; those are dropped here.
  * It's the same phrase match as the API's, so a row it finds by its words is kept.
  */
-export function textMatches(row: Pick<BabyRecord, "title" | "body" | "data">, query: string) {
+export function textMatches(row: Pick<BabyRecord, "kind" | "title" | "body" | "data">, query: string) {
   const phrase = query.trim().toLocaleLowerCase();
   if (!phrase) return false;
-  return [row.title, row.body, ...dataText(row.data)].some((text) => typeof text === "string" && text.toLocaleLowerCase().includes(phrase));
+  return [row.title, row.body, ...dataText(row.kind, row.data)].some((text) => typeof text === "string" && text.toLocaleLowerCase().includes(phrase));
 }
 
 /**
@@ -53,26 +61,29 @@ export function searchRows(read: readonly BabyRecord[], local: readonly BabyReco
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || a.id.localeCompare(b.id));
 }
 
-/** The day each row is listed under: a calendar entry on its own clock, everything else on the family's. */
+/**
+ * The day each row is listed under: a calendar entry on its own clock, everything else on the family's. A visit in
+ * another zone can sort between two rows of one day, so rows gather by day rather than by run, newest day first.
+ */
 export function byDay(rows: readonly BabyRecord[], timeZone?: string | null) {
-  const days: { day: string; rows: BabyRecord[] }[] = [];
+  const days = new Map<string, BabyRecord[]>();
   for (const row of rows) {
     const day = recordDay(row.occurred_at, row.kind === "event" ? row.data.timezone ?? timeZone : timeZone);
-    const last = days[days.length - 1];
-    if (last?.day === day) last.rows.push(row);
-    else days.push({ day, rows: [row] });
+    days.set(day, [...days.get(day) ?? [], row]);
   }
-  return days;
+  return [...days].sort(([a], [b]) => b.localeCompare(a)).map(([day, on]) => ({ day, rows: on }));
 }
 
 /**
  * Reads pages from `offset` until `want` of them match on their words or the API has no more. A page can come back with
- * fewer rows that count than it holds, so a short page is never the end: only `has_more` says that.
+ * fewer rows that count than it holds, so a short page is never the end: only `has_more` says that. Once `isActive`
+ * says the screen has moved on (a new word, or she left), it stops before the next page.
  */
-export async function readMatches(load: (offset: number) => Promise<RecordPage>, query: string, offset: number, want = screenful) {
+export async function readMatches(load: (offset: number) => Promise<RecordPage>, query: string, offset: number, want = screenful, isActive: () => boolean = () => true) {
   const rows: BabyRecord[] = [];
   let kept = 0, more = true;
   for (let pages = 0; more && kept < want && pages < stepPages; pages++) {
+    if (pages && !isActive()) break;
     const page = await load(offset);
     offset += page.items.length;
     rows.push(...page.items);

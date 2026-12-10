@@ -12,12 +12,17 @@ export type EntryMode = "photo" | "note";
 export const photoLimit = 10;
 /**
  * Where a new entry's draft is kept. Flipping First never moves it, so no upload is let go (#977). Not `new:photo`: the
- * old Journal photo door keeps its drafts there until D2 retires it.
+ * old Journal photo door keeps its drafts there until D2 retires it. Photos from the birth are kept per baby, so one twin's
+ * unfinished draft never opens for the other (#1017); `new:photo-mode:born` is where they were kept before.
  */
-export const modeSlot = (mode: EntryMode, born = false) => (mode === "photo" ? (born ? "new:photo-mode:born" : "new:photo-mode") : "new:note");
+export const modeSlot = (mode: EntryMode, born = false, child?: string | null) =>
+  mode === "photo" ? (born ? (child ? `new:photo-mode:born:${child}` : "new:photo-mode:born") : "new:photo-mode") : "new:note";
 /** The mode a draft was kept in, from its slot alone, so a draft reopened from Journal's list opens as it was written. */
 export const slotMode = (slot: string): EntryMode | undefined =>
-  slot === "new:photo-mode" || slot === "new:photo-mode:born" ? "photo" : slot === "new:note" ? "note" : undefined;
+  slot === "new:photo-mode" || slot === "new:photo-mode:born" || slot.startsWith("new:photo-mode:born:") ? "photo" : slot === "new:note" ? "note" : undefined;
+/** A draft kept in a slot shared by every baby, as birth photos were before #1017: it opens only for the baby it's for. */
+const keptFor = (drafts: Readonly<Record<string, unknown>>, slot: string, child?: string) =>
+  !!drafts[slot] && (!child || (drafts[slot] as { child_id?: string | null }).child_id === child);
 
 /** A baby who's here. A first comes after the birth, and a milestone needs its baby. */
 export const isBorn = (child?: Pick<Child, "birth_date"> | null) => !!child?.birth_date;
@@ -110,12 +115,13 @@ export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknow
   if (route.from) return { slot: "book:" + route.from };
   if (route.scope) return { slot: `event:${route.id}:${route.scope}:${route.at}` };
   if (route.id) return { slot: "record:" + route.id };
-  if (route.mode) return { slot: modeSlot(route.mode, !!route.born), mode: route.mode };
+  if (route.mode) return { slot: route.born && keptFor(drafts, "new:photo-mode:born", route.child) ? "new:photo-mode:born" : modeSlot(route.mode, !!route.born, route.child), mode: route.mode };
   // Add → Visit keeps its own draft, so a half-made calendar entry never opens as a visit.
   if (route.kind === "event" && route.category === "appointment") return { slot: "new:visit" };
   const kind = route.kind ?? "journal", old = oldSlot(route),
     retired = kind === "milestone" || (kind === "journal" && !!(route.concern || route.moment || route.photo));
-  if (!retired || drafts[old]) return { slot: old };
-  const mode: EntryMode = route.concern ? "note" : "photo";
-  return { slot: modeSlot(mode, mode === "photo" && !!route.born), mode, ...(kind === "milestone" ? { first: true as const } : {}), ...(route.concern ? { concern: true as const } : {}) };
+  if (!retired || (old === "new:moment:born" ? keptFor(drafts, old, route.child) : drafts[old])) return { slot: old };
+  const mode: EntryMode = route.concern ? "note" : "photo", born = mode === "photo" && !!route.born;
+  if (born && keptFor(drafts, "new:photo-mode:born", route.child)) return { slot: "new:photo-mode:born", mode };
+  return { slot: modeSlot(mode, born, route.child), mode, ...(kind === "milestone" ? { first: true as const } : {}), ...(route.concern ? { concern: true as const } : {}) };
 }

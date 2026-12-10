@@ -16,6 +16,7 @@ vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/birth-day", () => ({ BirthTimeline: "BirthTimeline" }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: m.keep }));
+vi.mock("../lib/today-care", () => ({ useTodayCare: () => ({ all: [] }) }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Screen: "Screen", tap: vi.fn(), useToast: () => m.toast }));
 import BirthRecord from "../app/birth-record";
 import { birthSyncId, goingHomeWrite, hepBWrite } from "./birth-sync";
