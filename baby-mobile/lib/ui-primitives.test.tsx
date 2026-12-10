@@ -50,6 +50,7 @@ import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, T
 import { Choice, Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
+import { OfflineAccount } from "./offline-account";
 let renderer: ReactTestRenderer | undefined;
 async function mount(element: React.ReactElement) {
   await act(async () => { renderer = create(element); });
@@ -581,6 +582,17 @@ it("keeps an independent modal title and safe area inside a native tab", async (
   </NativeHeaderContext.Provider>);
   expect(renderer!.root.findAllByType("Text" as React.ElementType).map(t => t.props.children)).toContain("Choose category");
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toContain("top");
+});
+
+it("leaves the top inset to offline mode's banner, except in a modal, which still covers it", async () => {
+  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {} };
+  const edges = () => renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges;
+  await mount(<OfflineAccount.Provider value={session}><Screen title="Today"><Copy>Rows</Copy></Screen></OfflineAccount.Provider>);
+  expect(edges()).toEqual(["left", "right"]);
+  await mount(<OfflineAccount.Provider value={session}><Screen nativeHeader={false} title="Photo"><Copy>Photo</Copy></Screen></OfflineAccount.Provider>);
+  expect(edges()).toContain("top");
+  await mount(<Screen title="Today"><Copy>Rows</Copy></Screen>);
+  expect(edges()).toContain("top");
 });
 
 it("says who logged the last feed when it's given a name, and nothing when it isn't", async () => {

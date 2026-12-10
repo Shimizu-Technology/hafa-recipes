@@ -12,7 +12,7 @@ import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { clerkTokenCache } from "@/lib/clerk-token-cache";
 import { BabyProvider } from "@/lib/context";
 import { secret } from "@/lib/device-secret";
-import { OfflineAccount, offlineWaitMs, signInReachable, useSignInState, type OfflineSession } from "@/lib/offline-account";
+import { OfflineAccount, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
 import { OfflineFrame } from "@/components/offline-banner";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountGate } from "@/components/account-gate";
@@ -32,7 +32,7 @@ import { fontFiles } from "@/lib/fonts";
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 /** Clerk loads once per provider. `retry` makes a new one; `resume` reopens offline at once while it loads, not after the wait. */
-export function Routes({ retry, resume }: { retry: (resume: boolean) => void; resume: boolean }) {
+export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => void; resume: boolean; pace: ReconnectPace }) {
   const auth = useAuth(), clerk = useClerk(),
     { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`, resume ? 0 : offlineWaitMs),
     c = useColors();
@@ -42,15 +42,21 @@ export function Routes({ retry, resume }: { retry: (resume: boolean) => void; re
       account: offline, end,
       settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
     }, [offline]);
-  // Open offline: when she comes back to the app, the phone's network comes back, or she taps the banner, and sign-in
-  // answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive.
-  const reconnecting = useRef(false), reconnect = useRef(async () => {});
-  reconnect.current = async () => {
-    if (reconnecting.current || (clerk as { status?: string }).status === "loading") return;
+  // Open offline: when she comes back to the app, the phone's network comes back (both paced), or she taps the banner,
+  // and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive. Nor once
+  // this has closed, Clerk has loaded, or offline has ended meanwhile: there's nothing left to reload.
+  const reconnecting = useRef(false), reconnect = useRef(async (_tapped: boolean) => {}), live = useRef(false);
+  live.current = !!offline && !auth.isLoaded;
+  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
+  reconnect.current = async (tapped) => {
+    if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
     reconnecting.current = true;
     try {
       if (!(await signInReachable(configuration.clerkKey))) return;
       await Promise.all([...settlers].map((settle) => settle()));
+      if (!live.current) return;
+      pace.reloaded();
       retry(true);
     } finally {
       reconnecting.current = false;
@@ -58,11 +64,11 @@ export function Routes({ retry, resume }: { retry: (resume: boolean) => void; re
   };
   useEffect(() => {
     if (!offline) return;
-    const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(); });
+    const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(false); });
     let wasOn: boolean | undefined;
     const net = NetInfo.addEventListener((network) => {
       const on = network.isConnected !== false && network.isInternetReachable !== false;
-      if (on && wasOn === false) void reconnect.current();
+      if (on && wasOn === false) void reconnect.current(false);
       wasOn = on;
     });
     return () => { app.remove(); net(); };
@@ -164,7 +170,7 @@ export function Routes({ retry, resume }: { retry: (resume: boolean) => void; re
   );
   return (
     <OfflineAccount.Provider value={session}>
-      <OfflineFrame offline={!!offline} onRetry={() => void reconnect.current()}>{signedIn}</OfflineFrame>
+      <OfflineFrame offline={!!offline} onRetry={() => void reconnect.current(true)}>{signedIn}</OfflineFrame>
     </OfflineAccount.Provider>
   );
 }
@@ -175,8 +181,11 @@ function navigationTheme(scheme: string | null | undefined) {
 }
 export default function Root() {
   const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError,
-    // A new ClerkProvider each attempt: Clerk itself loads again, not only the screens under it.
-    [attempt, setAttempt] = useState({ count: 0, resume: false });
+    // A new ClerkProvider each attempt, so Clerk itself loads again. The old one is unmounted for a commit first: its
+    // cleanup is what lets go of the failed instance, and a provider mounted in the same commit would be handed it back.
+    [attempt, setAttempt] = useState({ resume: false, reloading: false }),
+    pace = useRef(createReconnectPace()).current;
+  useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
@@ -199,12 +208,16 @@ export default function Root() {
           <ShareIntentProvider
             options={{ resetOnBackground: false, scheme: "hafababy", debug: false, disabled: Platform.OS === "web" }}
           >
-            <ClerkProvider key={attempt.count} publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
+            {attempt.reloading ? (
+              <Screen brand title="Håfa Baby">
+                <Loading />
+              </Screen>
+            ) : <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
               <ShareSessionGuard />
               <StockShareBoundary>
-                <Routes resume={attempt.resume} retry={(resume) => setAttempt((now) => ({ count: now.count + 1, resume }))} />
+                <Routes resume={attempt.resume} pace={pace} retry={(resume) => setAttempt({ resume, reloading: true })} />
               </StockShareBoundary>
-            </ClerkProvider>
+            </ClerkProvider>}
           </ShareIntentProvider>
         )}
       </ToastProvider>

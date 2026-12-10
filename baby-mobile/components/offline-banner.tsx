@@ -20,6 +20,7 @@ export function OfflineFrame({ offline, onRetry, children }: PropsWithChildren<{
       setShown(true);
       return;
     }
+    if (!shown) return;
     const fade = Animated.timing(opacity, { toValue: 0, duration: 220, easing: easeOut, useNativeDriver: native });
     fade.start(({ finished }) => { if (finished) setShown(false); });
     return () => fade.stop();

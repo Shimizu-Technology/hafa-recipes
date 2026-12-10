@@ -99,8 +99,9 @@ export function useSignInState(
 }
 
 /**
- * Whether Clerk's frontend API answers at all now (any HTTP status), from the publishable key's own host. Clerk only loads
- * once per provider, so the app reloads it (a new provider) only when this says it can.
+ * Whether Clerk's frontend API is answering properly now: an OK JSON answer from the publishable key's own host, not an
+ * error page or a captive portal's. Clerk only loads once per provider, so the app reloads it (a new provider) only when
+ * this says it can.
  */
 export async function signInReachable(publishableKey: string, transport: typeof fetch = fetch, timeoutMs = 5000) {
   let host = "";
@@ -112,14 +113,37 @@ export async function signInReachable(publishableKey: string, transport: typeof 
   if (!/^[a-z0-9.-]+$/i.test(host)) return false;
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
-    await transport(`https://${host}/v1/environment?_is_native=1`, { signal: abort.signal });
-    return true;
+    const answer = await transport(`https://${host}/v1/environment?_is_native=1`, { signal: abort.signal });
+    if (!answer.ok) return false;
+    const body: unknown = await answer.json();
+    return !!body && typeof body === "object";
   } catch {
     return false;
   } finally {
     clearTimeout(timer);
   }
 }
+
+/**
+ * How often reloading Clerk may be tried by itself (coming back to the app, the network coming back), across reloads:
+ * after each reload the next waits twice as long, up to 10 minutes, so a flaky network doesn't reopen the app over and
+ * over. A tap on the banner always checks. A load that succeeds starts it afresh.
+ */
+export function createReconnectPace(now = Date.now, first = 30_000, longest = 10 * 60_000) {
+  let next = 0, pause = first;
+  return {
+    allows: () => now() >= next,
+    reloaded() {
+      next = now() + pause;
+      pause = Math.min(pause * 2, longest);
+    },
+    loaded() {
+      next = 0;
+      pause = first;
+    },
+  };
+}
+export type ReconnectPace = ReturnType<typeof createReconnectPace>;
 
 export interface OfflineSession {
   account: SavedAccount;

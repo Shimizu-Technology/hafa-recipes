@@ -5,14 +5,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 // The root screen when sign-in (Clerk) never loads (Dec 10): no endless spinner.
 const f = vi.hoisted(() => ({
   loaded: false, user: null as string | null, secrets: new Map<string, string>(),
-  // Each ClerkProvider mounted makes a new IsomorphicClerk, which calls clerk.load(): counted here.
-  loads: 0, status: "error",
+  // @clerk/react's IsomorphicClerk.getOrCreateInstance(): one shared instance, made (and loaded) only when there's none.
+  // A provider's effect cleanup lets go of it, after any provider rendered in the same commit has been handed it.
+  loads: 0, status: "error", instance: null as object | null,
   appState: (_status: string) => {}, network: (_state: { isConnected: boolean }) => {},
   reachable: false, insets: [] as number[], fades: [] as number[],
 }));
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
-    React.useState(() => { f.loads++; });
+    React.useRef(f.instance ?? (f.loads++, f.instance = {}));
+    React.useEffect(() => () => { f.instance = null; }, []);
     return children;
   },
   useClerk: () => ({ status: f.loaded ? "ready" : f.status }),
@@ -27,7 +29,7 @@ vi.mock("expo-router", () => {
   return { Stack, ThemeProvider: ({ children }: { children: React.ReactNode }) => children, DarkTheme: { colors: {} }, DefaultTheme: { colors: {} } };
 });
 vi.mock("react-native-safe-area-context", async () => {
-  const insets = { top: 47, bottom: 34, left: 0, right: 0 };
+  const insets = { top: 47, bottom: 34, left: 12, right: 14 };
   const SafeAreaInsetsContext = React.createContext(insets);
   return { SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children, SafeAreaInsetsContext,
     useSafeAreaInsets: () => React.useContext(SafeAreaInsetsContext) };
@@ -126,13 +128,14 @@ beforeEach(() => {
   f.user = null;
   f.secrets.clear();
   f.loads = 0;
+  f.instance = null;
   f.status = "error";
   f.reachable = false;
   f.insets = [];
   f.fades = [];
   vi.stubGlobal("fetch", vi.fn(async () => {
     if (!f.reachable) throw TypeError("Network request failed");
-    return new Response(null, { status: 200 });
+    return Response.json({ object: "environment" });
   }));
 });
 afterEach(async () => {
@@ -204,7 +207,7 @@ it("keeps the pages' own safe area under the banner, so full-screen sheets clear
   expect(f.insets.at(-1)).toBe(47);
   const live = view!.root.findAll((node) => String(node.type) === "AnimatedView")[0];
   expect(live.props.accessibilityLiveRegion).toBe("polite");
-  expect(banner().props.style).toMatchObject({ paddingLeft: 16, paddingRight: 16, paddingTop: 53 });
+  expect(banner().props.style).toMatchObject({ paddingLeft: 28, paddingRight: 30, paddingTop: 53 });
   expect(view!.root.findAll((node) => String(node.type) === "Copy" && node.props.children === offlineBanner)[0].props.limit).toBe(1.5);
 });
 
@@ -240,4 +243,50 @@ it("leaves Clerk's first load alone while it's still trying", async () => {
   await wait(offlineWaitMs);
   await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
   expect(f.loads).toBe(1);
+});
+
+it("paces reloads it starts by itself across reloads, and still reloads on a tap", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+  // The new provider fails too, and the app is offline again. Back to the app at once: paced, no reload.
+  await wait(1);
+  expect(texts()).toContain(offlineBanner);
+  await act(async () => { f.appState("active"); f.network({ isConnected: false }); f.network({ isConnected: true }); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+  // A tap still checks, and reloads.
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(3);
+  await wait(1);
+  // Now a minute (twice the first pause) has to pass before it tries by itself again.
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(3);
+  await wait(60_000);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(4);
+});
+
+it("doesn't reload when Clerk loaded while sign-in was being checked", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  let answer: (response: Response) => void = () => {};
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  f.loaded = true;
+  f.user = "first";
+  await act(async () => view!.update(<Root />));
+  await act(async () => { answer(Response.json({ object: "environment" })); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(texts()).toContain("BabyProvider");
+});
+
+it("never fades a banner that wasn't there", async () => {
+  f.loaded = true;
+  f.user = "first";
+  await open();
+  expect(f.fades).toEqual([]);
 });

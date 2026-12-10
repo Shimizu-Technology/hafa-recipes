@@ -64,6 +64,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
 import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
+import { OfflineAccount } from "./offline-account";
 
 /** A retired door's route (D2), opened on its old slot: the editor a draft already kept there still opens in. */
 const legacy = (route: EditRoute & Record<string, string>) => ({ ...route, draft: oldSlot(route) });
@@ -118,6 +119,15 @@ it("opens a new entry as a page: title first, then the body with the keyboard al
   expect(input("Your entry").props.selectionColor).toBe("clay");
   // Nothing to say yet, so nothing sits in the top bar to tap.
   expect(renderer!.root.findAll((node) => String(node.type) === "Pressable" && node.props.accessibilityLabel === "Details")).toHaveLength(0);
+});
+it("leaves the top inset to offline mode's banner while it's up", async () => {
+  setup();
+  await open();
+  expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toContain("top");
+  await act(async () => renderer!.unmount());
+  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {} };
+  await act(async () => { renderer = TestRenderer.create(<OfflineAccount.Provider value={session}><Edit /></OfflineAccount.Provider>); });
+  expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toEqual(["left", "right"]);
 });
 it("starts the page the same gap under its Back bar as every other screen (UI-08)", async () => {
   setup();

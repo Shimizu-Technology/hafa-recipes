@@ -63,7 +63,7 @@ vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: vi.fn() }
 vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pendingCareTaps: () => [] }));
 
 import { BabyProvider, unknownOwner, useBaby } from "./context";
-import { OfflineAccount, createSignedInRecord, offlineWaitMs, openableOffline, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
+import { OfflineAccount, createSignedInRecord, offlineWaitMs, createReconnectPace, openableOffline, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
 import { createVault } from "./vault";
 
 const instance = "development:pk_test_instance";
@@ -233,10 +233,31 @@ describe("waiting for sign-in, resumed", () => {
 describe("whether sign-in answers", () => {
   // pk_test_ + base64("clerk.example.test$")
   const key = `pk_test_${btoa("clerk.example.test$")}`;
-  it("asks the publishable key's own host, and counts any answer", async () => {
-    const transport = vi.fn(async () => new Response(null, { status: 401 }));
+  it("asks the publishable key's own host, and counts only a healthy JSON answer", async () => {
+    const transport = vi.fn(async () => Response.json({ object: "environment" }));
     expect(await signInReachable(key, transport as unknown as typeof fetch)).toBe(true);
     expect((transport.mock.calls[0] as unknown[])[0]).toBe("https://clerk.example.test/v1/environment?_is_native=1");
+  });
+  it("isn't reachable on a server error or a captive portal's page", async () => {
+    expect(await signInReachable(key, (async () => new Response("Bad gateway", { status: 502 })) as typeof fetch)).toBe(false);
+    expect(await signInReachable(key, (async () => new Response("<html>Sign in to Wi-Fi</html>", { status: 200, headers: { "Content-Type": "text/html" } })) as typeof fetch)).toBe(false);
+  });
+  it("paces the reloads it may start by itself, doubling to ten minutes, and starts afresh once Clerk loads", () => {
+    let now = 0;
+    const pace = createReconnectPace(() => now);
+    expect(pace.allows()).toBe(true);
+    pace.reloaded();
+    expect(pace.allows()).toBe(false);
+    now = 30_000;
+    expect(pace.allows()).toBe(true);
+    for (let i = 0; i < 8; i++) pace.reloaded();
+    now += 10 * 60_000 - 1;
+    expect(pace.allows()).toBe(false);
+    now += 1;
+    expect(pace.allows()).toBe(true);
+    pace.reloaded();
+    pace.loaded();
+    expect(pace.allows()).toBe(true);
   });
   it("is unreachable when the host can't be resolved or the key is unreadable", async () => {
     expect(await signInReachable(key, (async () => { throw TypeError("Network request failed"); }) as typeof fetch)).toBe(false);
