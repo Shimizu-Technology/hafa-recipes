@@ -100,9 +100,12 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     evictForeignCare: vi.fn((owner: string) => {
       let evicted = false, token: string | null = null;
       const held = identity();
-      if (held && held.owner !== owner) {
+      // As the Swift store: another account's state, or a token no session says is anyone's, is foreign.
+      if ((held && held.owner !== owner) || (!held && store.token)) {
         token = store.token;
-        store.session = null; store.snapshot = null; store.token = null; store.queue = null;
+        store.session = null; store.snapshot = null; store.queue = null;
+        // A Keychain delete that fails leaves the token where it was.
+        if (store.evictFails !== "keychain") store.token = null;
         evicted = true;
       }
       const mine = store.taps.filter((tap) => tap.owner === owner);
@@ -413,6 +416,22 @@ describe("a sign-in as someone else (signInAgain)", () => {
     await kami.widget.adopt("kami");
     expect(kami.transport).not.toHaveBeenCalled();
     expect(kami.revoke).toHaveBeenCalledWith("install-1");
+  });
+  it("sets up no token for the new account while the previous one's couldn't be cleared, and does once it can", async () => {
+    const { native, store } = leonsPhone();
+    store.evictFails = "keychain";
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.publish(state(), rows, "kami", alive, now);
+    // Leon's token is still in the Keychain: Kami's isn't written over it.
+    expect(store.token).toBe(heldToken);
+    expect(kami.issue).not.toHaveBeenCalled();
+    expect(native.configureCareSession).not.toHaveBeenCalled();
+    // The next sync clears it, revokes it with itself, and then sets Kami up.
+    store.evictFails = false;
+    await kami.widget.publish(state(), rows, "kami", alive, now);
+    expect(kami.calls).toContain(`revoke ${heldToken}`);
+    expect(native.configureCareSession).toHaveBeenCalledTimes(1);
+    expect(store.session).toMatchObject({ owner: "kami" });
   });
   it("falls back to revoking this installation as the new account on an API before #936", async () => {
     const { native } = leonsPhone();

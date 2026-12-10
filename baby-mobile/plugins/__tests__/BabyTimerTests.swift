@@ -473,35 +473,96 @@ struct BabyTimerTests {
     }
 
     do {
-      // #954 review: left, Switch #1 to the right, Switch #2 back to the left 2 minutes later (#1 still queued), then #1
-      // undone: the API has her on the left the whole time (#2 names the side she's on), so the card says left too.
-      let care = try store("undo-sides", snapshot(running: #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#))
-      let start = BabyTimerRequests.startContent(side: "left", at: at("2026-12-06T03:00:00Z"))
-      let oneAt = at("2026-12-06T03:06:00Z"), twoAt = at("2026-12-06T03:08:00Z"), later = at("2026-12-06T03:09:00Z")
-      guard let one = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: oneAt),
-        let two = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", now: twoAt) else { return try check(false, "switches") }
+      // #954 review: the card is put back from the sides the taps were made on, never from the snapshot, which can be
+      // older than a Switch (sent without a fetch after it, or made in the app). The snapshot here still says "left".
+      let running = #"{"record_id":"r1","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+      let startAt = at("2026-12-06T03:00:00Z"), oneAt = at("2026-12-06T03:06:00Z"), twoAt = at("2026-12-06T03:08:00Z")
+      let later = at("2026-12-06T03:09:00Z"), start = BabyTimerRequests.startContent(side: "left", at: startAt)
+      func hold(_ date: Date) -> BabyCareInstant { .wall(date.addingTimeInterval(5)) }
+
+      // Switch #1 to the right, Switch #2 back to the left 2 minutes later (#1 still queued), then #1 undone, then #2.
+      let care = try store("undo-sides", snapshot(running: running))
+      guard let one = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", sideBefore: "left", now: oneAt),
+        let two = try care.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: "right", now: twoAt) else { return try check(false, "switches") }
       let afterOne = start.switched(at: oneAt).undoable(one.id, action: "switch", until: oneAt.addingTimeInterval(10), before: start)
       let card = afterOne.switched(at: twoAt).undoable(two.id, action: "switch", until: twoAt.addingTimeInterval(10), before: afterOne)
       try check(card.side == "left" && card.seconds(at: later) == (420, 120), "the card before: left, 7 min left, 2 right")
-      let snapshot = try care.state().snapshot
-      let queued = try care.pending(), side = BabyCareStore.sideBefore(recordId: "r1", pending: queued, snapshot: snapshot)
-      try check(side == "left", "the side before the taps, as the API has it")
-      let unswitched = card.undoing(one.id, applied: queued, sideBefore: side)
+      let queued = try care.pending()
+      try check(try care.undoFeedTap(id: one.id, now: hold(oneAt))?.first?.id == one.id, "#1 taken back")
+      try check(try care.pending().first?.sideBefore == "left", "#2 now follows what came before #1: tapped from the left")
+      let unswitched = card.undoing(one.id, applied: queued)
       try check(unswitched.side == "left" && unswitched.seconds(at: later) == (540, 0), "#1 undone: left, all 9 minutes, as the API has it")
       try check(unswitched.undo?.tapId == two.id && unswitched.undo?.side == "left", "still offering #2's Undo, from the left")
-      // Then #2 undone too: still left, no Undo.
-      try check(try care.undoFeedTap(id: one.id, now: .wall(oneAt.addingTimeInterval(5)))?.first?.id == one.id, "#1 taken back")
       let left = try care.pending()
-      let neither = unswitched.undoing(two.id, applied: left, sideBefore: BabyCareStore.sideBefore(recordId: "r1", pending: left, snapshot: snapshot))
-      try check(neither.side == "left" && neither.undo == nil && neither.seconds(at: later) == (540, 0), "#2 undone: still left, 9 minutes")
-      // #2 undone first instead: back on the right, where #1 put her, with #1 still in it.
-      let afterTwo = card.undoing(two.id, applied: queued, sideBefore: side)
+      try check(try care.undoFeedTap(id: two.id, now: hold(twoAt))?.first?.id == two.id, "#2 taken back")
+      let neither = unswitched.undoing(two.id, applied: left)
+      try check(neither.side == "left" && neither.undo == nil && neither.seconds(at: later) == (540, 0), "#2 undone too: still left, 9 minutes")
+      // Then a Stop on top (its Undo is what the card offers) and #2 undone under it: #2 now changes nothing (she was on
+      // the left once #1 went), so she stopped on the left, all 9 minutes there. Only #2's recorded side says so: the
+      // card's Undo is the Stop's, and #2 itself points to the left.
+      let withStop = try store("undo-sides-stop", snapshot(running: running))
+      guard let sOne = try withStop.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", sideBefore: "left", now: oneAt),
+        let sTwo = try withStop.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: "right", now: twoAt),
+        let sStop = try withStop.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: "left", now: later) else { return try check(false, "with stop") }
+      let sStopped = card.ended(at: later).undoable(sStop.id, action: "finish", until: later.addingTimeInterval(10), before: card)
+      let sQueued = try withStop.pending()
+      _ = try withStop.undoFeedTap(id: sOne.id, now: hold(oneAt))
+      let sFirst = sStopped.undoing(sOne.id, applied: sQueued)
+      let sLeft = try withStop.pending()
+      _ = try withStop.undoFeedTap(id: sTwo.id, now: hold(twoAt))
+      let sBoth = sFirst.undoing(sTwo.id, applied: sLeft)
+      try check(sBoth.side == "left" && sBoth.endedAt == later && sBoth.seconds(at: later) == (540, 0) && sBoth.undo?.tapId == sStop.id,
+                "#2 undone under the Stop: stopped on the left, 9 minutes, the Stop's Undo still offered")
+      // #2 undone first instead: back on the right, where #1 put her.
+      let afterTwo = card.undoing(two.id, applied: queued)
       try check(afterTwo.side == "right" && afterTwo.seconds(at: later) == (360, 180), "#2 alone undone: right since #1")
-      // A queued Start says the side for a feed the snapshot doesn't have yet.
-      let fresh = try store("undo-sides-start")
-      guard let started = try fresh.enqueueFeedStart(now: oneAt) else { return try check(false, "started") }
-      try check(BabyCareStore.sideBefore(recordId: started.recordId, pending: try fresh.pending(), snapshot: try fresh.state().snapshot) == started.side,
-                "a queued Start's side")
+
+      // The same Switches from an older build, with no sides recorded: #1 undone goes by the first Switch, and #2 then by
+      // the Undo the card holds for it, not the first Switch again.
+      let older = try store("undo-sides-older", snapshot(running: running))
+      guard let oldOne = try older.enqueueFeedAction(recordId: "r1", action: "switch", side: "right", now: oneAt),
+        let oldTwo = try older.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", now: twoAt) else { return try check(false, "old switches") }
+      let oldAfterOne = start.switched(at: oneAt).undoable(oldOne.id, action: "switch", until: oneAt.addingTimeInterval(10), before: start)
+      let oldCard = oldAfterOne.switched(at: twoAt).undoable(oldTwo.id, action: "switch", until: twoAt.addingTimeInterval(10), before: oldAfterOne)
+      let oldQueued = try older.pending()
+      _ = try older.undoFeedTap(id: oldOne.id, now: hold(oneAt))
+      let oldUnswitched = oldCard.undoing(oldOne.id, applied: oldQueued)
+      let oldLeft = try older.pending()
+      let oldNeither = oldUnswitched.undoing(oldTwo.id, applied: oldLeft)
+      try check(oldUnswitched.side == "left" && oldNeither.side == "left" && oldNeither.seconds(at: later) == (540, 0),
+                "no sides recorded: left after each Undo, not flipped to the right")
+
+      // She switched to the right in the app at 3:04; the snapshot still says left. The card, from her rows, is right.
+      let inApp = BabyTimerAttributes.ContentState(side: "right", startedAt: startAt, sideStartedAt: at("2026-12-06T03:04:00Z"), leftSeconds: 240,
+                                                   rightSeconds: 0, staleAt: startAt.addingTimeInterval(3600), childLabel: "", endedAt: nil, note: nil)
+      // Stop, then Undo: running on the right again.
+      let stale = try store("undo-sides-stale-stop", snapshot(running: running))
+      guard let stop = try stale.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: inApp.side, now: oneAt) else { return try check(false, "stop") }
+      let stopped = inApp.ended(at: oneAt).undoable(stop.id, action: "finish", until: oneAt.addingTimeInterval(10), before: inApp)
+      let stopQueued = try stale.pending()
+      _ = try stale.undoFeedTap(id: stop.id, now: hold(oneAt))
+      let resumed = stopped.undoing(stop.id, applied: stopQueued)
+      try check(resumed.side == "right" && resumed.endedAt == nil && resumed.seconds(at: later) == (240, 300), "Stop undone: right, as the card was")
+      try check(resumed.sideStartedAt == inApp.sideStartedAt && resumed.leftSeconds == 240, "exactly as before the Stop, from the card's own Undo")
+      // Switch to the left, then Undo: back on the right.
+      let staleSwitch = try store("undo-sides-stale-switch", snapshot(running: running))
+      guard let toLeft = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: inApp.side, now: oneAt) else {
+        return try check(false, "switch")
+      }
+      let switchedLeft = inApp.switched(at: oneAt).undoable(toLeft.id, action: "switch", until: oneAt.addingTimeInterval(10), before: inApp)
+      let switchQueued = try staleSwitch.pending()
+      _ = try staleSwitch.undoFeedTap(id: toLeft.id, now: hold(oneAt))
+      let back = switchedLeft.undoing(toLeft.id, applied: switchQueued)
+      try check(back.side == "right" && back.seconds(at: later) == (240, 300), "Switch undone: right again, not left")
+      // And with a newer tap queued after it (so the card's Undo isn't for it): still from the side it was tapped on.
+      guard let thenStop = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "switch", side: "left", sideBefore: inApp.side, now: oneAt),
+        let stopAfter = try staleSwitch.enqueueFeedAction(recordId: "r1", action: "finish", sideBefore: "left", now: twoAt) else { return try check(false, "pair") }
+      let leftCard = inApp.switched(at: oneAt).undoable(thenStop.id, action: "switch", until: oneAt.addingTimeInterval(10), before: inApp)
+      let endedCard = leftCard.ended(at: twoAt).undoable(stopAfter.id, action: "finish", until: twoAt.addingTimeInterval(10), before: leftCard)
+      let pairQueued = try staleSwitch.pending()
+      let unswitchedStop = endedCard.undoing(thenStop.id, applied: pairQueued)
+      try check(unswitchedStop.side == "right" && unswitchedStop.endedAt == twoAt && unswitchedStop.seconds(at: twoAt) == (240, 240),
+                "the Switch under a Stop undone: stopped on the right")
     }
 
     do {

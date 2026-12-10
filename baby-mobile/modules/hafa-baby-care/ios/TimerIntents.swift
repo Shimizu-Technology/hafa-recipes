@@ -143,7 +143,8 @@ enum BabyTimerTaps {
     guard let side else { return reload() }
     let tap: BabyCarePendingTap?
     do {
-      tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, expected: BabyTimerActivities.binding(for: recordId), now: now)
+      tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, sideBefore: current?.side,
+                                        expected: BabyTimerActivities.binding(for: recordId), now: now)
     } catch BabyCareError.notBorn {
       return reload()
     } catch BabyCareError.wrongBinding {
@@ -165,7 +166,8 @@ enum BabyTimerTaps {
     if current?.endedAt != nil { return }
     let tap: BabyCarePendingTap?
     do {
-      tap = try store.enqueueFeedAction(recordId: recordId, action: "finish", expected: BabyTimerActivities.binding(for: recordId), now: now)
+      tap = try store.enqueueFeedAction(recordId: recordId, action: "finish", sideBefore: current?.side,
+                                        expected: BabyTimerActivities.binding(for: recordId), now: now)
     } catch BabyCareError.notBorn {
       return reload()
     } catch BabyCareError.wrongBinding {
@@ -201,8 +203,7 @@ enum BabyTimerTaps {
       // Worked out again from the taps left, so an older tap's Undo (from the widget) doesn't leave its change on the
       // card for the next Undo to bring back (#954).
       let applied = queued.filter { $0.identity == tap.identity && $0.feedAction?.recordId == action.recordId }
-      let sideBefore = BabyCareStore.sideBefore(recordId: action.recordId, pending: queued, snapshot: (try? store.state())?.snapshot)
-      await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied, sideBefore: sideBefore))
+      await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied))
     }
     reload()
   }

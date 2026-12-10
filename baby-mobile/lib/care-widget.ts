@@ -320,17 +320,20 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * Another account's widget state on this phone (a sign-in as someone else without a sign-out): its session, snapshot,
    * token and taps go before anything else, and its token is revoked with itself (#936), since the API lets the account
    * signed in now revoke only its own. `owner`'s own state is left as it is, so signing back in as the same person keeps
-   * everything.
+   * everything. False while any of the other account's state couldn't be cleared: then no token is set up for this one
+   * (the Keychain holds one token, and writing this account's over theirs would lose it before it's revoked), and the
+   * next sync tries again.
    */
   async function adopt(owner: string) {
-    if (!native.nativeCareAvailable || retired || !owner) return;
+    if (!native.nativeCareAvailable || retired || !owner) return true;
     let evicted: ReturnType<CareNative["evictForeignCare"]>;
     // A step that failed still hands back a token already off the phone (`failed`); the next adopt tries the rest again.
-    try { evicted = native.evictForeignCare(owner); } catch { return; }
+    try { evicted = native.evictForeignCare(owner); } catch { return false; }
     // An API before #936 can't revoke the other account's token from here: this installation's is revoked as this
     // account, as before, and theirs expires on its own (or with their sign-out or account deletion).
     if (evicted.token) await revokeToken(evicted.token);
     else if (evicted.evicted) await env.revoke(await installation()).catch(() => undefined);
+    return !evicted.failed;
   }
 
   /**
@@ -366,10 +369,10 @@ export function createCareWidget(env: CareWidgetEnvironment) {
 
   async function reconcile(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null, started: number) {
     const live = () => !retired && epoch === started && alive();
-    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends.
+    // Before any early return: nothing of another account's survives a sync by this one, however that sync ends. Until it
+    // has all gone, nothing of this account's is set up over it.
     if (!live()) return;
-    await adopt(owner);
-    if (!confirmedAt || !live()) return;
+    if (!await adopt(owner) || !confirmedAt || !live()) return;
     const bootstrap = state.bootstrap;
     // Unknown is never loss: with no confirmed spaces (#923's rule), nothing is purged, issued or published.
     if (!native.nativeCareAvailable || retired || !bootstrap || !owner || !accessConfirmed(bootstrap)) return;
