@@ -193,6 +193,24 @@ describe("waiting for sign-in", () => {
   });
 });
 
+describe("ending offline", () => {
+  it("has forgotten the saved account by the time end() resolves", async () => {
+    await createSignedInRecord(secrets, instance).save("first", "session-first");
+    const slow: SecretStorage = { ...secrets, deleteItemAsync: async (key) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await secrets.deleteItemAsync(key);
+    } };
+    let end: () => Promise<void> = async () => {};
+    function Probe() {
+      end = useSignInState({ isLoaded: false }, slow, instance).end;
+      return null;
+    }
+    await act(async () => { view = create(<Probe />); });
+    await act(async () => { await end(); });
+    expect(await createSignedInRecord(secrets, instance).read()).toBeNull();
+  });
+});
+
 describe("waiting for sign-in, resumed", () => {
   let seen: SignInState;
   function Probe({ wait }: { wait: number }) {

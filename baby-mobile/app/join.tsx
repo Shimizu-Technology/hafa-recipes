@@ -1,5 +1,5 @@
 import { Redirect, router } from "expo-router";
-import { useAccount } from "../lib/offline-account";
+import { useAccount } from "../lib/use-account";
 import { Button, Copy, Screen, Section } from "@/components/ui";
 
 /** Where a family link lands. `+native-intent` has already taken the code out of the address. */
