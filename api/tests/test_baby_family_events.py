@@ -155,7 +155,10 @@ async def test_caregiver_future_split_restores_hidden_source_before_contributor_
     baby_api.settings.baby_new_kinds_enabled = True
     c = baby_api.client
     source = {"text": "Visit words", "start": 0, "end": 11, "original": False}
-    body = shared.payload("event", body="Medical notes", data={"category": "appointment", "timezone": "Pacific/Guam", "recurrence": {"frequency": "daily"}, "paste_origin": source, "results": "Medical result"})
+    # A baby's visit: a parent's own is theirs alone to change (test_baby_parents_visit).
+    child = str(uuid4())
+    assert (await c.post(API + "/children", headers=records.headers(family), json={"id": child, "name": "Baby"})).status_code == 200
+    body = shared.payload("event", body="Medical notes", child_id=child, data={"category": "appointment", "timezone": "Pacific/Guam", "recurrence": {"frequency": "daily"}, "paste_origin": source, "results": "Medical result"})
     assert (await c.post(API + "/records", headers=records.headers(family), json=body)).status_code == 200
     async with baby_api.sessions() as db:
         (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"

@@ -64,6 +64,21 @@ def caregiver_visit(row, access):
             and medical_visit(row.data or {}) and access.grant(row).role == "caregiver")
 
 
+PARENTS_VISIT = "Only parents can change their own visits"
+
+
+def parents_visit(row, access, data=None, child_id=None):
+    """A parent's own doctor visit as a caregiver reads it: there on the calendar, and never theirs to change (Dec 10).
+
+    A family's appointment for no baby is a parent's (D3b): whoever it names, or with nobody named, whoever booked it.
+    One a caregiver booked for nobody stays theirs. Pass `data` and `child_id` to ask it of an edit's result instead.
+    """
+    data, child_id = (row.data, row.child_id) if data is None else (data, child_id)
+    if getattr(row, "kind", None) != "event" or not isinstance(data, dict) or data.get("category") != "appointment" or child_id is not None:
+        return False
+    return (data.get("for_member") or row.app_user_id) != access.actor and caregiving(row, access)
+
+
 def caregiver_hidden_photos(row, access):
     """A caregiver's row whose photos stay the parents': a diaper, an event's papers, or a milestone not shown to them."""
     return (getattr(access, "enabled", False) and getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS
