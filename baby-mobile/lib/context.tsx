@@ -10,16 +10,17 @@ import {
 import { importFinished } from "./import-status";
 import { openingAccount } from "./startup";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
-import { AppState, Platform } from "react-native";
-import { useAuth, useClerk } from "@clerk/expo";
-import * as SecureStore from "expo-secure-store";
+import { AppState } from "react-native";
+import { useClerk } from "@clerk/expo";
+import { useAccount, useOfflineAccount } from "./offline-account";
 import * as Crypto from "expo-crypto";
 import NetInfo from "@react-native-community/netinfo";
 import { configuration } from "./config";
 import { ApiError, MovedError, createBabyApi, type BabyApi } from "./api";
 import { undoableDelete } from "./quick-care";
-import { createVault, inVault, openDeviceVault, storageKey, type SecretStorage } from "./vault";
+import { createVault, inVault, openDeviceVault, storageKey } from "./vault";
 import { createDeviceVault } from "./device-vault";
+import { secret } from "./device-secret";
 import {
   emptyState,
   messageFor,
@@ -117,24 +118,6 @@ import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
-const webMemory = new Map<string, string>();
-const secret: SecretStorage =
-  Platform.OS === "web"
-    ? {
-        getItemAsync: async (k) => webMemory.get(k) ?? null,
-        setItemAsync: async (k, v) => {
-          webMemory.set(k, v);
-        },
-        deleteItemAsync: async (k) => {
-          webMemory.delete(k);
-        },
-      }
-    : {
-        getItemAsync: SecureStore.getItemAsync,
-        setItemAsync: (k, v) =>
-          SecureStore.setItemAsync(k, v, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),
-        deleteItemAsync: SecureStore.deleteItemAsync,
-      };
 interface BabyContext {
   api: BabyApi;
   owner: string;
@@ -189,10 +172,15 @@ export function useBabyIfSignedIn() {
   return useContext(Context);
 }
 export function BabyProvider({ children }: PropsWithChildren) {
-  const { getToken, userId, sessionId } = useAuth(),
+  const { getToken, userId, sessionId, offline } = useAccount(),
+    offlineAccount = useOfflineAccount(),
     clerk = useClerk(),
-    token = useRef(getToken);
+    token = useRef(getToken),
+    // Open from what's on this phone while sign-in can't be reached (lib/offline-account.ts): Clerk has no session to
+    // compare, and nothing is sent. Read when called, so what started offline checks Clerk's session once it's back.
+    offlineRef = useRef(offline);
   token.current = getToken;
+  offlineRef.current = offline;
   // Keep the existing Baby storage namespace (hb.* in this app's sandbox)
   // so updates reopen the same vault for this Clerk instance and user.
   const binding = `${configuration.clerkEnvironment}:${configuration.clerkKey}:${userId}`,
@@ -202,7 +190,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   liveBinding.current = binding;
   // Clerk can switch the session before React unmounts the previous account.
   const current = () => alive.current && liveBinding.current === binding && !!sessionId &&
-    clerk.session?.id === sessionId && clerk.session.user.id === userId;
+    (offlineRef.current || (clerk.session?.id === sessionId && clerk.session.user.id === userId));
   // Read when called: `closing` and `deleting` are set up below.
   const keeps = () => current() && !closing.current && !deleting.current;
   const api = useMemo(() => createBabyApi(
@@ -580,6 +568,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       reauthenticating.current ||
       initializing.current ||
       busy.current ||
+      offlineRef.current ||
       !current() ||
       !onlineRef.current ||
       (AppState.currentState === "background" && !leavingNow)
@@ -1136,7 +1125,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         let identity: { id: string } | null = null;
         try {
-          identity = await openingAccount(() => api.identity(), () => !cancelled && current());
+          if (!offlineRef.current) identity = await openingAccount(() => api.identity(), () => !cancelled && current());
         } catch (e) {
           if (e instanceof ApiError && !shouldRetry(e.status)) throw e;
         }
@@ -1161,6 +1150,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (upgraded.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
         }
         setReady(true);
+        // Offline there's no token to ask with: what's saved is all there is until sign-in is back.
+        if (offlineRef.current) return;
         await openingAccount(() => funcs.current.refresh(true), () => !cancelled && current());
       } catch (e) {
         if (!cancelled) noteFailure(e);
@@ -1198,6 +1189,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
       clearTimeout(heldSync.current);
     };
   }, [binding]);
+  // Sign-in is back for this account: what waited goes now, with a fresh token, after the same read an opening does.
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline) void funcs.current.refresh().then(() => funcs.current.sync());
+    wasOffline.current = offline;
+  }, [offline]);
   useEffect(() => {
     let cancelled = false;
     const lease = api.lease();
@@ -1275,6 +1272,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
       if (!current()) return;
       await clean();
       if (!current()) return;
+      // Clerk can't hear a sign-out now. This phone has been cleared, and the cleanup mark stays, so the next open that
+      // reaches sign-in finishes it (the `cleaning` start-up above).
+      if (offlineRef.current) return offlineAccount?.end();
       await clerk.signOut();
       await secret.deleteItemAsync(key);
     } catch (e) {

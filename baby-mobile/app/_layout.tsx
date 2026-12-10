@@ -1,15 +1,17 @@
 import { ClerkProvider, useAuth } from "@clerk/expo";
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
-import { Platform, useColorScheme } from "react-native";
+import { useEffect, useState, type PropsWithChildren } from "react";
+import { Platform, View, useColorScheme } from "react-native";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { ShareIntentProvider } from "expo-share-intent";
 import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { clerkTokenCache } from "@/lib/clerk-token-cache";
 import { BabyProvider } from "@/lib/context";
+import { secret } from "@/lib/device-secret";
+import { OfflineAccount, offlineBanner, useSignInState } from "@/lib/offline-account";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountGate } from "@/components/account-gate";
 import { SpaceBoundary } from "@/components/space-boundary";
@@ -22,20 +24,50 @@ import { ShareSessionGuard } from "@/lib/use-share-session";
 import { StockShareBoundary } from "@/components/stock-share-boundary";
 import { ShareCapture } from "@/components/share-capture";
 import { OrganizeRunner } from "../components/organize-waiting";
-import { Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors } from "@/components/ui";
+import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors } from "@/components/ui";
 import { fontFiles } from "@/lib/fonts";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-function Routes() {
-  const { isLoaded, isSignedIn, userId, sessionId } = useAuth(),
+/**
+ * Offline mode's banner, above every page while sign-in can't be reached. The same tree either way, so when Clerk loads
+ * for the same account nothing reopens: the page she's on stays, and the banner goes. Below it the top inset is spent.
+ */
+function OfflineFrame({ offline, children }: PropsWithChildren<{ offline: boolean }>) {
+  const c = useColors(), insets = useSafeAreaInsets();
+  return (
+    <View style={{ flex: 1 }}>
+      {offline && (
+        <View style={{ paddingTop: insets.top + 6, paddingBottom: 10, paddingHorizontal: 16, backgroundColor: c.tile, borderBottomWidth: 1, borderBottomColor: c.border }}>
+          <Copy kind="small" tone="muted">{offlineBanner}</Copy>
+        </View>
+      )}
+      <SafeAreaInsetsContext.Provider value={offline ? { ...insets, top: 0 } : insets}>{children}</SafeAreaInsetsContext.Provider>
+    </View>
+  );
+}
+export function Routes({ retry }: { retry: () => void }) {
+  const auth = useAuth(),
+    { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`),
     c = useColors();
-  if (!isLoaded)
+  if (signIn.kind === "waiting")
     return (
       <Screen brand title="Håfa Baby">
         <Loading />
       </Screen>
     );
+  if (signIn.kind === "unreachable")
+    return (
+      <Screen brand title="Can’t reach sign-in right now">
+        <Notice>Håfa Baby couldn’t reach its sign-in service. Nothing on this phone was changed.</Notice>
+        <Copy tone="muted">If this keeps happening, close Håfa Baby and open it again.</Copy>
+        <Button title="Try again" secondary onPress={retry} />
+      </Screen>
+    );
+  const offline = signIn.kind === "offline" ? signIn.account : null;
+  // Offline, the saved account stands in for Clerk's until Clerk loads; then Clerk's answer decides, as for any sign-in.
+  const isSignedIn = offline ? true : auth.isSignedIn, userId = offline ? offline.userId : auth.userId,
+    sessionId = offline ? offline.sessionId : auth.sessionId;
   const stack = (
     // Native push and sheet transitions, as the system draws them.
     <Stack screenOptions={{ headerShown: false, headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", headerShadowVisible: false, headerTintColor: c.action,
@@ -96,7 +128,7 @@ function Routes() {
       </Stack.Protected>
     </Stack>
   );
-  return isSignedIn ? (
+  const signedIn = isSignedIn ? (
     <SignupGate key={sessionId}>
       <BabyProvider key={userId}>
         <AccountGate>
@@ -114,6 +146,11 @@ function Routes() {
   ) : (
     stack
   );
+  return (
+    <OfflineAccount.Provider value={offline ? { account: offline, end } : null}>
+      <OfflineFrame offline={!!offline}>{signedIn}</OfflineFrame>
+    </OfflineAccount.Provider>
+  );
 }
 /** Navigation paints the same sand / warm-dark ground as the screens, so pushes and sheets never flash white or black. */
 function navigationTheme(scheme: string | null | undefined) {
@@ -121,7 +158,9 @@ function navigationTheme(scheme: string | null | undefined) {
   return { ...base, colors: { ...base.colors, background: c.background, card: c.background, text: c.text, border: c.tabBarBorder, primary: c.action } };
 }
 export default function Root() {
-  const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError;
+  const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError,
+    // Try again looks afresh: the saved account, and Clerk, after another wait.
+    [attempt, setAttempt] = useState(0);
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
@@ -146,7 +185,7 @@ export default function Root() {
           >
             <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
               <ShareSessionGuard />
-              <StockShareBoundary><Routes /></StockShareBoundary>
+              <StockShareBoundary><Routes key={attempt} retry={() => setAttempt((n) => n + 1)} /></StockShareBoundary>
             </ClerkProvider>
           </ShareIntentProvider>
         )}
