@@ -146,6 +146,8 @@ describe("the screen", () => {
     expect(all("PressTarget")[0].props.style).toMatchObject({ paddingVertical: 13, minHeight: 50, gap: 12 });
     expect(all("Field")).toEqual([]);
     expect(all("Screen")[0].props.footer.props.title).toBe("Add something");
+    // At the largest text it stays one line, docked, with the list above it (#1051 walk).
+    expect(all("Screen")[0].props.footer.props.maxFontSizeMultiplier).toBe(1.6);
   });
   it("in Edit, adds to a section and removes with Undo", async () => {
     setup([bag()]);

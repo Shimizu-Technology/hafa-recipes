@@ -79,8 +79,9 @@ export default function HospitalBag() {
     into = addable.find((section) => section.id === adding);
   return <Screen title={bagTitle} back subtitle={bag ? `${packedLine(bag)}${shared ? " · shared with your family" : ""}` : undefined} numericSubtitle
     action={bag && <HeaderAction title={editing ? "Done" : "Edit"} onPress={() => setEditing(!editing)} />}
-    // In Edit, one way to add, docked at the bottom: no field opens in every section and pushes the rest down.
-    footer={bag && editing && addable.length ? <Button size="lg" icon="add" title="Add something" onPress={() => { setDraft(""); setProblem(""); setAdding(addable[0].id as BagSection); }} /> : undefined}>
+    // In Edit, one way to add, docked at the bottom: no field opens in every section and pushes the rest down. Its words
+    // stop growing at 1.6×, so at the largest text it stays one line and leaves the list room above it.
+    footer={bag && editing && addable.length ? <Button size="lg" icon="add" title="Add something" maxFontSizeMultiplier={1.6} onPress={() => { setDraft(""); setProblem(""); setAdding(addable[0].id as BagSection); }} /> : undefined}>
     {!bag ? <Card tone="hero" style={{ gap: 12 }}>
       <Copy kind="heading">A list to pack from</Copy>
       <Copy tone="muted">{bagIntro(voice)}</Copy>
