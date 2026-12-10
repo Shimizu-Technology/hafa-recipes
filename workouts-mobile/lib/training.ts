@@ -670,6 +670,8 @@ export function createTrainingStore(
       };
     },
     snapshot: () => state,
+    /** Settles once the writes under way have: rejects if the last of them failed. */
+    idle: () => operations.then(() => undefined),
     /** Countdown for timed starts on this device: 0 (off) to 10 seconds. */
     getLeadIn: () => leadInSeconds,
     setLeadIn(seconds: number) {

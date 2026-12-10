@@ -1,6 +1,8 @@
 import { clearWatchPlans, resumeWatchSync } from "@/lib/watch-native";
 import { useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { useAuth, useClerk, useSession } from "@clerk/expo";
+import { useOfflineAccount } from "../lib/offline-account";
+import { forgetSignedIn } from "../lib/signed-in-store";
 import { ApiError, createWorkoutsApi } from "../lib/api";
 import { configuration } from "../lib/config";
 import { clearNativeShareSession } from "../lib/native-share-session";
@@ -18,6 +20,10 @@ export function SignupGate({ children }: PropsWithChildren) {
   const live = useRef({ sessionId, userId, session, getToken });
   live.current = { sessionId, userId, session, getToken };
   const retry = useRef(async (_finish = false) => {}), leave = useRef(async () => {});
+  // Offline, the saved account set up before: it was opened here, which only happens after setup. When Clerk comes back
+  // for it, what's open stays open while that's checked again; anything the check finds still shows.
+  const offline = useOfflineAccount(), wasOffline = useRef(false);
+  if (offline) wasOffline.current = true;
   const hydrated = isLoaded && sessionLoaded && !!sessionId && !!userId &&
     session?.id === sessionId && session.user.id === userId &&
     clerk.session?.id === sessionId && clerk.session.user.id === userId;
@@ -58,6 +64,7 @@ export function SignupGate({ children }: PropsWithChildren) {
       if (working || !current() || !sessionId || !userId) return;
       working = true; setBusy(true); setError("");
       try {
+        await forgetSignedIn();
         await clearNativeShareSession();
         if (!current()) return;
         try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }
@@ -69,7 +76,8 @@ export function SignupGate({ children }: PropsWithChildren) {
     void run();
     return () => { active = false; };
   }, [hydrated, sessionId, userId]);
-  if (configuration.clerkEnvironment !== "production" || (hydrated && !!scope && readyScope === scope)) return children;
+  if (configuration.clerkEnvironment !== "production" || offline || (hydrated && !!scope && readyScope === scope) ||
+    (wasOffline.current && !error && !needsFinish)) return children;
   return <Screen title={needsFinish ? "Finish account setup" : "Getting your account ready"}>
     {(busy || !hydrated) && <Copy>Preparing your private Håfa account…</Copy>}
     {!busy && needsFinish && <Copy>Your account was created, but setup is unfinished. Finish setup to start using Workouts.</Copy>}

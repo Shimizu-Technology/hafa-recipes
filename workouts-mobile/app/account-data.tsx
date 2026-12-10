@@ -1,7 +1,7 @@
 import { nativeWatchBridge } from "@/lib/watch-native";
 import { watchAccountKey } from "@/lib/watch-sync";
 import { useEffect, useRef, useState } from "react";
-import { useAuth } from "@clerk/expo";
+import { useAccount } from "@/lib/use-account";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Choice, Copy, Notice, Screen } from "@/components/ui";
 import { useTraining } from "@/lib/context";
@@ -19,7 +19,7 @@ export default function AccountData() {
   const generation = enrollment?.generation ?? 0;
   const currentEnrollment = useRef(enrollment);
   currentEnrollment.current = enrollment;
-  const { userId, sessionId } = useAuth();
+  const { userId, sessionId } = useAccount();
   const exports = useExportJob(logoutBinding(configuration.clerkEnvironment, configuration.clerkKey, userId ?? ""));
   const exportView = exports.view;
   const cache = useQueryClient();

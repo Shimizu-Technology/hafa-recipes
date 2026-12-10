@@ -28,6 +28,7 @@ import { BrandLockup, BrandMark } from "../brand-mark";
 import { headerActions, headerBack, useNativeHeader } from "../native-tab-stack";
 import { TabScrollToTop, tabScrollProps, useScrollRest } from "../tab-scroll-to-top";
 import { Copy, GroupedPage, useGroupedPage, SurfaceProvider, useColors, useReducedMotion, useSurface } from "./foundation";
+import { BannerShown } from "../../lib/offline-account";
 import { Chip, HeaderButton, IconButton, type IconName } from "./controls";
 import { animatedPressableComponent, usePressScale } from "./press";
 
@@ -100,6 +101,8 @@ export function Screen({
   const c = useColors();
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  // Under offline mode's banner, which has taken the top inset.
+  const underBanner = useContext(BannerShown);
   back = back || dismiss;
   // Main tabs name the screen in a centered bar (like Håfa Recipes) instead of a lockup plus a large title.
   const tabHeader = useNativeHeader();
@@ -142,7 +145,7 @@ export function Screen({
         onPress={() => router.canGoBack?.() ? router.back() : router.replace("/(tabs)/library")} /> : undefined),
       headerTitleStyle: { color: c.text, fontFamily: fonts.semibold }, headerLargeTitleStyle: { color: c.text, fontFamily: fonts.display }, ...headerActions(action ? <>{action}</> : undefined) }} />}
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: pageColor, paddingTop: root ? 0 : insets.top }}
+      style={{ flex: 1, backgroundColor: pageColor, paddingTop: root || underBanner ? 0 : insets.top }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       {!root && <View

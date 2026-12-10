@@ -1,6 +1,8 @@
 import { it, expect, vi } from "vitest";
 const auth = vi.hoisted(() => ({ value: { isLoaded: true, isSignedIn: false } }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => auth.value }));
+// Clerk's account, or offline the saved one (lib/offline-routes.test.tsx).
+vi.mock("@/lib/use-account", () => ({ useAccount: () => auth.value }));
 vi.mock("expo-router", () => ({ Redirect: () => null, useSegments: () => ["(tabs)", "library"], useLocalSearchParams: () => ({ source: "legacy", session_id: "saved" }) }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("react", async () => ({ ...await vi.importActual<object>("react"), useEffect: () => undefined }));

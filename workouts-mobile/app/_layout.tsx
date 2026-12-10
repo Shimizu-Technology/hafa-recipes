@@ -2,14 +2,15 @@ import { useFirstForeground } from "@/lib/use-first-foreground";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { fonts } from "@/constants/theme";
+import { fontFiles } from "@/lib/font-files";
 import { RemindersProvider } from "@/components/reminders-provider";
-import { router } from "expo-router";
+import { router, useSegments } from "expo-router";
 import { pendingShare } from "@/lib/sharing";
 import { ShareIntentProvider } from "expo-share-intent";
 import { ShareCapture } from "@/components/share-capture";
 import { NativeShareAccountGuard } from "@/components/native-share-session";
 import { DamagedCleanupRecordError, recoverPrivateDeviceCleanup } from "@/lib/private-device";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
 import { clerkTokenCache as tokenCache } from "@/lib/clerk-token-cache";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -19,12 +20,17 @@ import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, View, Platform, AppState } from "react-native";
 import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { TrainingProvider } from "@/lib/context";
-import { Screen, Copy, Notice, Button, IconButton, ToastProvider, useColors } from "@/components/ui";
+import { Screen, Copy, Notice, Button, IconButton, ToastProvider, useColors, useToast } from "@/components/ui";
 import { LogoutRecoveryBoundary } from "@/components/logout-recovery-boundary";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountIdentityProvider } from "@/components/account-identity";
 import { logoutRecovery } from "@/lib/logout-recovery-native";
 import { logoutBinding, clearLogoutQueries } from "@/lib/logout-recovery";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { OfflineAccount, beforeReload, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
+import { secret, signInInstance } from "@/lib/signed-in-store";
+import { useAccount } from "@/lib/use-account";
+import { OfflineFrame } from "@/components/offline-banner";
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -33,13 +39,16 @@ export const unstable_settings = { anchor: "(tabs)" };
 // Screens share cached reads for 30 seconds instead of refetching on every mount.
 // Saves still invalidate or refetch the data they change.
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } });
-function AccountLogoutRecovery() {
-  const { isLoaded, userId, sessionId } = useAuth();
+type Reload = { retry: (resume: boolean) => void; resume: boolean; pace: ReconnectPace };
+function AccountLogoutRecovery(reload: Reload) {
+  // Offline, the saved account: it never has a sign-out waiting here (it wouldn't have opened), and none starts until
+  // Clerk has loaded.
+  const { isLoaded, userId, sessionId, offline } = useAccount();
   const clerk = useClerk();
   const cache = useQueryClient();
   return <LogoutRecoveryBoundary
     controller={logoutRecovery}
-    auth={{ loaded: isLoaded, subject: userId ?? null, sessionId: sessionId ?? null,
+    auth={{ loaded: isLoaded && !offline, subject: userId ?? null, sessionId: sessionId ?? null,
       binding: userId ? logoutBinding(configuration.clerkEnvironment, configuration.clerkKey, userId) : null }}
     signOut={(options) => clerk.signOut(options)}
     clearPrivate={(record) => clearLogoutQueries(cache, record)}
@@ -50,11 +59,72 @@ function AccountLogoutRecovery() {
       {loading ? <ActivityIndicator accessibilityLabel="Checking account recovery" /> :
         <Button title="Retry cleanup and sign-out" busy={busy} onPress={retry} />}
     </Screen>}
-  ><Routes /></LogoutRecoveryBoundary>;
+  ><Routes {...reload} /></LogoutRecoveryBoundary>;
 }
-function Routes() {
-  const { isLoaded, isSignedIn, userId, sessionId } = useAuth();
-  const c = useColors();
+/** Clerk loads once per provider. `retry` makes a new one; `resume` reopens offline at once while it loads, not after the wait. */
+export function Routes({ retry, resume, pace }: Reload) {
+  const auth = useAuth(), clerk = useClerk(), c = useColors(), toast = useToast(),
+    signIn = useSignInState(auth, secret, AsyncStorage, signInInstance, resume ? 0 : offlineWaitMs);
+  const offline = signIn.kind === "offline" ? signIn.account : null,
+    settlers = useRef(new Set<() => Promise<unknown>>()).current,
+    session = useMemo<OfflineSession | null>(() => offline && {
+      account: offline,
+      settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
+    }, [offline]);
+  // A reload reopens the app at Train: one it starts by itself waits until they're on a tab's own page (not a workout
+  // in progress, a sheet or an editor), so nothing they're in the middle of is closed under them.
+  const segments = useSegments() as string[],
+    resting = segments[0] === "(tabs)" && segments.length <= 2,
+    deferred = useRef(false), restingNow = useRef(resting);
+  restingNow.current = resting;
+  // Open offline: when they come back to the app (paced) or tap the banner, and sign-in answers, Clerk is reloaded.
+  // Not while its first load is still trying: that one may yet arrive. Nor once this has closed, Clerk has loaded, or
+  // offline has ended meanwhile: there's nothing left to reload.
+  const reconnecting = useRef(false), reconnect = useRef(async (_tapped: boolean) => {}), live = useRef(false);
+  live.current = !!offline && !auth.isLoaded;
+  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
+  // Read when asked, after each wait too: they may have started a workout or opened a page meanwhile.
+  const putOff = (tapped: boolean) => {
+    if (tapped || restingNow.current) return false;
+    deferred.current = true;
+    return true;
+  };
+  reconnect.current = async (tapped) => {
+    if (putOff(tapped)) return;
+    if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
+    deferred.current = false;
+    reconnecting.current = true;
+    try {
+      if (!(await signInReachable(configuration.clerkKey)) || !live.current || putOff(tapped)) return;
+      if (!(await beforeReload(settlers))) {
+        toast("Your workout couldn’t be saved, so sign-in wasn’t reopened. It’s still open. Try again in a moment.", "error");
+        return;
+      }
+      if (!live.current || putOff(tapped)) return;
+      pace.reloaded();
+      retry(true);
+    } finally {
+      reconnecting.current = false;
+    }
+  };
+  useEffect(() => {
+    if (offline && resting && deferred.current) void reconnect.current(false);
+  }, [resting, segments.join("/")]);
+  useEffect(() => {
+    if (!offline) return;
+    const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(false); });
+    return () => app.remove();
+  }, [!!offline]);
+  // Back from offline: what failed to load while it was meanwhile loads again, now with a token.
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (offline) wasOffline.current = true;
+    else if (auth.isLoaded && wasOffline.current) { wasOffline.current = false; void queryClient.invalidateQueries(); }
+  }, [!!offline, auth.isLoaded]);
+  // Offline, the saved account stands in for Clerk's until Clerk loads; then Clerk's answer decides, as for any sign-in.
+  const isLoaded = !!offline || auth.isLoaded, isSignedIn = offline ? true : auth.isSignedIn,
+    userId = offline ? offline.userId : auth.userId, sessionId = offline ? offline.sessionId : auth.sessionId;
   const previousOwner = useRef<string | null>(null);
   useEffect(() => {
     if (previousOwner.current && previousOwner.current !== userId) {
@@ -65,11 +135,19 @@ function Routes() {
     if (isLoaded && isSignedIn && pendingShare())
       router.replace({ pathname: "/shared/[token]", params: { token: pendingShare()! } });
   }, [userId, isLoaded, isSignedIn]);
-  if (!isLoaded)
+  if (signIn.kind === "waiting")
     return (
       <View style={{ flex: 1, backgroundColor: c.background, justifyContent: "center" }}>
         <ActivityIndicator color={c.action} accessibilityLabel="Loading your account" />
       </View>
+    );
+  if (signIn.kind === "unreachable")
+    return (
+      <Screen title="Can’t reach sign-in right now">
+        <Notice>Håfa Workouts couldn’t reach its sign-in service. Nothing on this phone was changed.</Notice>
+        <Copy tone="muted">If this keeps happening, close Håfa Workouts and open it again.</Copy>
+        <Button title="Try again" variant="secondary" onPress={() => retry(false)} />
+      </Screen>
     );
   const stack = (
     <Stack
@@ -135,7 +213,7 @@ function Routes() {
       </Stack.Protected>
     </Stack>
   );
-  return isSignedIn ? (
+  const signedIn = isSignedIn ? (
     <SignupGate key={sessionId}><TrainingProvider key={userId}>
       <AccountIdentityProvider>
         <RemindersProvider>
@@ -147,18 +225,23 @@ function Routes() {
   ) : (
     stack
   );
+  return (
+    <OfflineAccount.Provider value={session}>
+      <OfflineFrame offline={!!offline} onRetry={() => void reconnect.current(true)}>{signedIn}</OfflineFrame>
+    </OfflineAccount.Provider>
+  );
 }
 export default function Root() {
   const foregrounded = useFirstForeground();
   return foregrounded ? <ForegroundRoot /> : null;
 }
 function ForegroundRoot() {
-  const [fontsLoaded, fontError] = useFonts({
-    Inter_400Regular: require("@expo-google-fonts/inter/400Regular/Inter_400Regular.ttf"),
-    Inter_600SemiBold: require("@expo-google-fonts/inter/600SemiBold/Inter_600SemiBold.ttf"),
-    Inter_700Bold: require("@expo-google-fonts/inter/700Bold/Inter_700Bold.ttf"),
-    BarlowCondensed_700Bold: require("@expo-google-fonts/barlow-condensed/700Bold/BarlowCondensed_700Bold.ttf"),
-  });
+  // A new ClerkProvider each attempt, so Clerk itself loads again. The old one is unmounted for a commit first: its
+  // cleanup is what lets go of the failed instance, and a provider mounted in the same commit would be handed it back.
+  const [attempt, setAttempt] = useState({ resume: false, reloading: false });
+  const pace = useRef(createReconnectPace()).current;
+  useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
+  const [fontsLoaded, fontError] = useFonts(fontFiles);
   useEffect(() => { if (fontsLoaded || fontError) void SplashScreen.hideAsync(); }, [fontsLoaded, fontError]);
   const c = useColors();
   const [cleanupReady, setCleanupReady] = useState(false);
@@ -216,12 +299,16 @@ function ForegroundRoot() {
         <ShareIntentProvider
           options={{ resetOnBackground: false, scheme: "hafaworkouts", debug: false, disabled: Platform.OS === "web" }}
         >
-          <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={tokenCache}>
+          {attempt.reloading ? (
+            <View style={{ flex: 1, backgroundColor: c.background, justifyContent: "center" }}>
+              <ActivityIndicator color={c.action} accessibilityLabel="Loading your account" />
+            </View>
+          ) : <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={tokenCache}>
             <QueryClientProvider client={queryClient}>
-              <AccountLogoutRecovery />
+              <AccountLogoutRecovery resume={attempt.resume} pace={pace} retry={(resume) => setAttempt({ resume, reloading: true })} />
               <NativeShareAccountGuard />
             </QueryClientProvider>
-          </ClerkProvider>
+          </ClerkProvider>}
         </ShareIntentProvider>
       )}
       </ToastProvider>
