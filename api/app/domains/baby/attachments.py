@@ -562,23 +562,75 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
     return metadata(row, access)
 
 
+# A photo's small picture for album tiles and Today's cards: about three times a tile's width.
+THUMB_SIDE = 512
+THUMB_MAX_BYTES = 512 * 1024
+
+
+def thumbnail_key(row):
+    """Beside the photo, under its own prefix, so every cleanup that removes the photo removes this too."""
+    return stored_prefix(row) + f"thumb-{THUMB_SIDE}"
+
+
+async def thumbnail_bytes(row):
+    """The small picture, made once from the photo and kept with it. None when it can't be made."""
+    key = thumbnail_key(row)
+
+    def cached():
+        try:
+            payload = storage.read(key, THUMB_MAX_BYTES, service=storage_service)
+        except Exception:
+            return None
+        return payload if 0 < len(payload) <= THUMB_MAX_BYTES else None
+
+    if payload := await asyncio.to_thread(cached):
+        return payload
+    original = await read_bytes(row)
+    try:
+        valid = await asyncio.to_thread(
+            validate_image_bytes, original, max_bytes=MAX_BYTES,
+            declared_content_type=row.mime_type, allow_heif=True,
+        )
+        small = (await asyncio.to_thread(normalize_thumbnail_image, valid, max_dimension=THUMB_SIDE)).data
+    except ImageValidationError:
+        return None
+    if len(small) <= THUMB_MAX_BYTES:
+        try:
+            await asyncio.to_thread(storage.put, key, small, "image/webp", service=storage_service)
+        except Exception:
+            pass  # Served anyway; made again next time.
+    return small
+
+
 @router.get("/attachments/{identifier}")
-async def get_attachment(identifier: UUID, user: User, db: Database, access: Access = None):
+async def get_attachment(identifier: UUID, user: User, db: Database, access: Access = None,
+                         size: str | None = None):
+    """The file. `size=thumb` asks for a photo's small picture; anything else, or a file that isn't a photo, is the file."""
     if not access.enabled:
         await membership_for(db, user.id, write=True)
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
     await acquire_recipe_media_lock(db, identifier)
-    payload = await read_bytes(row)
+    # Read again under the lock: one deleted meanwhile is gone, and nothing is made for it.
+    row = await db.get(BabyAttachment, identifier, populate_existing=True)
+    if row is None or row.state != "ready":
+        raise HTTPException(404, "Attachment unavailable")
+    payload = media_type = None
+    if size == "thumb" and row.mime_type.startswith("image/"):
+        payload = await thumbnail_bytes(row)
+        media_type = "image/webp"
+    if payload is None:
+        payload, media_type = await read_bytes(row), row.mime_type
     from urllib.parse import quote
 
     return Response(
         payload,
-        media_type=row.mime_type,
+        media_type=media_type,
         headers={
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(row.name)}",
             "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
         },
     )
 

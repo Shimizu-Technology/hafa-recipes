@@ -19,6 +19,7 @@ const mobile = vi.hoisted(() => ({
   clearPendingShares: vi.fn(),
   revokeShareSession: vi.fn(),
   push: vi.fn(),
+  clearPhotos: vi.fn(),
 }));
 vi.mock("@clerk/expo", () => ({
   useAuth: () => ({ userId: mobile.user, sessionId: `session-${mobile.user}`, getToken: mobile.getToken }),
@@ -30,6 +31,9 @@ vi.mock("@clerk/expo", () => ({
 vi.mock("./config", () => ({
   configuration: { apiBase: "https://baby.test", clerkEnvironment: "development", clerkKey: "pk_test_instance" },
 }));
+// The account clears its photo caches when it closes (lib/photo-cache.ts).
+vi.mock("expo-image", () => ({ Image: {} }));
+vi.mock("./photo-cache", () => ({ clearPhotoCaches: mobile.clearPhotos }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: {}, ScrollView: "ScrollView", View: "View",
@@ -312,6 +316,20 @@ it("keeps the first user's queue private and purges work for the family they lef
   afterLeavingFamily = true;
   await returnAndSyncOnce("private-log");
   expect(account.state.outbox).toEqual([]);
+});
+
+it("forgets every photo, file type and token it kept in memory when the account switches or signs out (Leon, Dec 10)", async () => {
+  await render();
+  expect(mobile.clearPhotos).not.toHaveBeenCalled();
+  mobile.user = "second";
+  await render();
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(1);
+  mobile.online = true;
+  await render();
+  await act(async () => account.signOut());
+  expect(mobile.clearFiles).toHaveBeenCalled();
+  // Once as it cleans up, and once as the account closes.
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(3);
 });
 
 it("stops an old provider's request if Clerk switches accounts during token lookup", async () => {

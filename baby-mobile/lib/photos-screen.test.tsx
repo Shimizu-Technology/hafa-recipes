@@ -33,6 +33,7 @@ vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
 import { rememberAttachmentType } from "./concerns";
 import { changeTodayPhotos } from "./use-today-photos";
+import { attachmentInfo, fileToken } from "./photo-cache";
 import Photo from "../app/photo";
 import { peekRoom } from "../components/detail-chrome";
 
@@ -396,6 +397,67 @@ describe("The album (Leon, Dec 9)", () => {
     expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
     expect(mock.baby.state.bootstrap.profile.today_photos).toEqual(others);
     expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+  });
+  it("shows a photo on Today and takes one off at once, with the write behind it, and puts it back and says so if the write fails (Leon, Dec 10)", async () => {
+    parent();
+    mock.baby.state.bootstrap.profile.today_photos = [{ id: "milestone-file", child: "mia" }];
+    await mount();
+    const profile = mock.baby.api.profile, writes: { done: () => void; fail: () => void }[] = [];
+    mock.baby.api.profile = vi.fn((change: any) => new Promise((done, fail) => { writes.push({ done: () => done(profile(change)), fail: () => fail(Error("offline")) }); }));
+    const sunny = (id: string) => tile(id).props.accessibilityLabel.endsWith(", on Today");
+    await act(async () => { tile("moment-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Show on Today" } }); });
+    // On its tile and said, while the write is still on its way.
+    expect(sunny("moment-file")).toBe(true);
+    expect(mock.toast).toHaveBeenLastCalledWith("On Today.");
+    await act(async () => { writes[0].fail(); });
+    expect(sunny("moment-file")).toBe(false);
+    expect(mock.toast.mock.calls.at(-1)![0]).toMatch(/^Today didn’t change\./);
+    // Off Today: gone from the tile at once, and it stays off once the write lands.
+    await act(async () => { tile("milestone-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+    expect(sunny("milestone-file")).toBe(false);
+    expect(mock.toast).toHaveBeenLastCalledWith("Removed from Today.");
+    await act(async () => { writes[1].done(); });
+    expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([]);
+    expect(sunny("milestone-file")).toBe(false);
+  });
+  it("takes removed photos off the grid at once, and brings them back and says so if they can't be removed (Leon, Dec 10)", async () => {
+    parent();
+    await mount();
+    await act(async () => { header().props.onPress(); });
+    await act(async () => { tile("journal-file").props.onPress(); });
+    await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+    const commit = mock.baby.commit;
+    let release!: () => void;
+    mock.baby.commit = vi.fn((change: (s: any) => any) => new Promise<void>((done) => { release = () => done(commit(change)); }));
+    // Her place in the family moves while she's asked, so the write will refuse it.
+    const fam = mock.baby.state.bootstrap.spaces[1];
+    mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, spaces: [mock.baby.state.bootstrap.spaces[0], { ...fam, access_version: 2 }] } };
+    await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
+    expect(tiles()).not.toContain("journal-file");
+    expect(header().props.title).toBe("Select");
+    await act(async () => { release(); });
+    await act(async () => undefined);
+    expect(tiles()).toContain("journal-file");
+    expect(mock.baby.state.outbox).toEqual([]);
+    expect(mock.toast).toHaveBeenLastCalledWith("This photo couldn’t be removed here. Open its entry to change it.");
+  });
+  it("drops a photo taken back from the open viewer at once, however much of it this phone holds in memory (Leon, Dec 10)", async () => {
+    parent("caregiver");
+    await mount();
+    // Its type and a token are already here, as after the album has drawn it.
+    mock.baby.api.attachment = vi.fn(async (id: string) => ({ id, mime_type: "image/jpeg" }));
+    await attachmentInfo(mock.baby, "moment-file");
+    await fileToken(mock.baby);
+    const older = row("older", "milestone", { caregivers: true });
+    mock.baby.records = [...mock.baby.records, older];
+    await act(async () => { renderer!.update(<Photos />); });
+    await act(async () => { tile("moment-file").props.onPress(); });
+    expect(all("FlatList")[0].props.data.map((one: { key: string }) => one.key)).toContain("moment-file");
+    mock.baby.state = { ...mock.baby.state, removed: ["fam:moment"] };
+    mock.baby.records = [older];
+    await act(async () => { renderer!.update(<Photos />); });
+    expect(all("FlatList")[0].props.data.map((one: { key: string }) => one.key)).toEqual(["older-file"]);
+    expect(tiles()).not.toContain("moment-file");
   });
   /** The long-press menu, once open. */
   const sheet = () => all("Modal").find((n) => n.props.onDismiss)!;

@@ -130,3 +130,86 @@ async def test_account_cleanup_uses_stored_object_key(baby_api, family, upload):
         row.object_key = prefix + "asset"
         await db.commit()
         assert await owned_cleanup_prefixes(db, "owner") == [prefix]
+
+
+async def test_thumbnail_is_made_once_kept_beside_the_photo_and_read_only_by_who_can_read_it(baby_api, family, monkeypatch, tmp_path):
+    """Album tiles ask for `size=thumb`: a small WebP, made once from the photo and stored under its own prefix."""
+    from app.domains.baby import attachments
+
+    monkeypatch.setattr(storage, "local_root", lambda: tmp_path)
+    photo = BytesIO()
+    Image.new("RGB", (1600, 1200), "teal").save(photo, "JPEG")
+    identifier, c = str(uuid4()), baby_api.client
+    owner, other = records.headers(family), records.headers(family, "other")
+    upload = await c.post("/api/v1/baby/attachments", headers={**owner, "Idempotency-Key": identifier},
+                          files={"file": ("photo.jpg", photo.getvalue(), "image/jpeg")})
+    assert upload.status_code == 200, upload.text
+    path = f"/api/v1/baby/attachments/{identifier}"
+    # Unreferenced, it's the uploader's alone: the small picture is no different.
+    assert (await c.get(path + "?size=thumb", headers=other)).status_code == 404
+    full = await c.get(path, headers=owner)
+    thumb = await c.get(path + "?size=thumb", headers=owner)
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/webp"
+    assert full.headers["cache-control"] == thumb.headers["cache-control"] == "private, no-store"
+    with Image.open(BytesIO(thumb.content)) as small:
+        assert max(small.size) == attachments.THUMB_SIDE
+    assert len(thumb.content) < len(full.content)
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyAttachment, identifier)
+        prefix = row.object_key.removesuffix("asset")
+    assert (tmp_path / prefix / f"thumb-{attachments.THUMB_SIDE}").read_bytes() == thumb.content
+
+    # Kept: the next ask reads it back without making it again.
+    def never(*args, **kwargs):
+        raise AssertionError("made again")
+
+    monkeypatch.setattr(attachments, "normalize_thumbnail_image", never)
+    assert (await c.get(path + "?size=thumb", headers=owner)).content == thumb.content
+    # Any other size is the photo itself.
+    assert (await c.get(path + "?size=huge", headers=owner)).content == full.content
+
+    # Deleted: gone for everyone, and its cleanup removes the small picture with the photo.
+    assert (await c.delete(path, headers=owner)).status_code == 204
+    assert (await c.get(path + "?size=thumb", headers=owner)).status_code == 404
+    async with baby_api.sessions() as db:
+        cleanup = await db.scalar(select(DeletionCleanupJob).where(DeletionCleanupJob.status == "queued"))
+        assert cleanup.storage_prefixes == [prefix]
+    await storage.delete_private_prefix(prefix)
+    assert not (tmp_path / prefix).exists()
+
+
+async def test_thumbnail_of_a_file_that_isnt_a_photo_is_the_file(baby_api, family, upload, monkeypatch):
+    """A PDF on a journal entry asked for as a tile gets itself back, and nothing is made for it."""
+    from app.domains.baby import attachments
+
+    identifier = await upload()
+
+    async def png_only(row):
+        raise AssertionError("not for this file")
+
+    path = f"/api/v1/baby/attachments/{identifier}"
+    full = await baby_api.client.get(path, headers=records.headers(family))
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyAttachment, identifier)
+        row.mime_type = "application/pdf"
+        await db.commit()
+    monkeypatch.setattr(attachments, "thumbnail_bytes", png_only)
+    answer = await baby_api.client.get(path + "?size=thumb", headers=records.headers(family))
+    assert answer.status_code == 200
+    assert answer.headers["content-type"] == "application/pdf" and answer.content == full.content
+
+
+async def test_thumbnail_falls_back_to_the_photo_when_it_cant_be_made(baby_api, family, upload, monkeypatch):
+    from app.domains.baby import attachments
+    from app.image_validation import ImageValidationError
+
+    identifier = await upload()
+
+    def broken(*args, **kwargs):
+        raise ImageValidationError("no")
+
+    monkeypatch.setattr(attachments, "normalize_thumbnail_image", broken)
+    path = f"/api/v1/baby/attachments/{identifier}"
+    full = await baby_api.client.get(path, headers=records.headers(family))
+    answer = await baby_api.client.get(path + "?size=thumb", headers=records.headers(family))
+    assert answer.status_code == 200 and answer.content == full.content

@@ -112,6 +112,7 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
+import { clearPhotoCaches } from "./photo-cache";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
@@ -1096,7 +1097,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   funcs.current = { refresh, sync, release, pass };
   useLayoutEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    // Another account, or none: no picture, file type or token read as this one is kept for the next.
+    return () => { alive.current = false; clearPhotoCaches(); };
   }, [binding]);
   useEffect(() => {
     let cancelled = false;
@@ -1247,6 +1249,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     await care.current.clear();
     await clearReminders(ownerRef.current);
     await clearFiles(ownerRef.current);
+    clearPhotoCaches();
     await vault.current?.clear();
     await identityVault.clear();
     ref.current = emptyState();
