@@ -272,7 +272,7 @@ describe("Håfa Baby care widget target", () => {
     expect(reconcile).toMatch(/await endAll\(\)[\s\S]*return desired\.feeds\.isEmpty/);
     // Sign-out clears the store before ending the cards, so a reconcile resuming in between finds no session.
     const clear = module.slice(module.indexOf('Function("clearSession")'));
-    expect(clear).toMatch(/defer \{ Task \{ await BabyTimerActivities\.endAll\(\) \} \}\s*try BabyCareStore\.shared\.clearSession\(\)/);
+    expect(clear).toMatch(/defer \{ Task \{ await BabyTimerActivities\.endAll\(\) \} \}\s*let token = try BabyCareStore\.shared\.clearSession\(\)/);
     // settle decides a stopped card with afterStop; the expanded Island shows where to finish an overdue feed.
     expect(readFileSync(sourcePath("TimerIntents.swift"), "utf8")).toContain("switch BabyTimerPlan.afterStop(read, recordId: recordId, fetched: fetched, snapshot: state?.snapshot)");
     const island = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
