@@ -71,6 +71,16 @@ it("puts a new event on the baby once born, and on the parent while expecting", 
   expect(defaultChild("event", null, [born], "2026-12-09")).toBeNull();
   expect(defaultChild("event", null, [born], "2026-12-10")).toBe("mia");
 });
+it("under Everything with a baby and a pregnancy, files care under the one born (#970)", () => {
+  const born = { id: "mia", birth_date: "2026-12-01" }, bump = { id: "bump", birth_date: null };
+  for (const kind of ["feeding", "sleep", "diaper"] as const) expect(defaultChild(kind, null, [bump, born], "2026-12-10")).toBe("mia");
+  // The pregnancy selected stays hers to choose; two born babies, or a birth date still ahead, are hers to choose too.
+  expect(defaultChild("diaper", "bump", [bump, born], "2026-12-10")).toBe("bump");
+  expect(defaultChild("diaper", null, [born, { id: "noa", birth_date: "2026-12-01" }, bump], "2026-12-10")).toBeNull();
+  expect(defaultChild("diaper", null, [{ id: "soon", birth_date: "2026-12-20" }, bump], "2026-12-10")).toBeNull();
+  // Not a journal entry: that stays general.
+  expect(defaultChild("journal", null, [bump, born], "2026-12-10")).toBeNull();
+});
 it("files care under a baby by default while general notes stay general", () => {
   const kids = [{ id: "a" }, { id: "b" }];
   expect(defaultChild("feeding", null, [{ id: "a" }])).toBe("a");

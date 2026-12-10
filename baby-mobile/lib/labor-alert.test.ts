@@ -3,7 +3,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => null }));
 vi.mock("./labor-alert-effects", () => ({ alertEffects: {} }));
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
-import { decideAlert, defaultRule, type LaborAlert, type LaborRule } from "./labor-rule";
+import { alertOver, decideAlert, defaultRule, type LaborAlert, type LaborRule } from "./labor-rule";
 import { onlyLetGo, seenThrough, sessionEndOf, stillItsSession } from "./labor-alert";
 import type { HeldLaborAlert } from "./models";
 import { cachedContractionLimit } from "./labor-rule";
@@ -76,8 +76,17 @@ describe("a dismissed alert in a labor longer than the cache keeps (#991)", () =
     const decision = decide(kept, dismissed);
     expect(decision).toEqual({ kind: "retract" });
     expect(onlyLetGo({ ...dismissed, through }, kept, decision, now)).toBe(true);
-    // The banner and its notice are timed from where the session was last seen, not from the alert let go.
-    expect(sessionEndOf({ ...dismissed, through }, kept, now).at).toBe(through);
+    // The banner and its notice are timed from what's kept, which runs on to where the session was last seen, not from the alert let go.
+    const end = sessionEndOf({ ...dismissed, through }, kept, now);
+    expect(end.at).toBe(kept.at(-1)!.occurred_at);
+    expect(alertOver(kept, end, now)).toBe(false);
+  });
+  it("ends the banner once what's kept ends, even when the last contraction it was seen to reach was deleted since (#1054)", () => {
+    // Kept: the slow run's oldest hour. Where the session was last seen (the newest) was deleted, and so was everything after that hour.
+    const left = kept.filter((row) => Date.parse(row.occurred_at) < Date.parse(slow[8].occurred_at) || early.includes(row)),
+      later = new Date(Date.parse(slow[8].occurred_at) + 2 * 3600_000 + 60_000);
+    expect(alertOver(left, { ...dismissed, at: through }, later)).toBe(false);
+    expect(alertOver(left, sessionEndOf({ ...dismissed, through }, left, later), later)).toBe(true);
   });
   it("is still withdrawn when its contraction is inside what's kept and was deleted", () => {
     const inside = slow[0], held: LaborAlert = { at: inside.occurred_at, anchorId: inside.id, rule: defaultRule, dismissed: true },

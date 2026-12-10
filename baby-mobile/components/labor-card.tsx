@@ -90,14 +90,16 @@ export function LaborCard({ child, today, running, week, family: known }: { chil
       onPress={() => void tell(partners)} /> : !others.length ? null : <Button secondary title="Tell your family" icon="notifications-outline" onPress={() => { setProblem(""); setChoosing(true); }} />)}
     {canTell && members && others.length > 0 && partners.length > 0 && <Button variant="ghost" title="Tell someone else too" onPress={() => { setProblem(""); setChoosing(true); }} />}
     {/* Who else, over the page: the timer and the lines under it never move for the list (UI-07). */}
-    <Sheet visible={!!canTell && !!members && others.length > 0 && choosing} title="Who should know?" busy={busy} onClose={() => { setChoosing(false); setPicked([]); }}>
+    {/* Closed only once nothing is on its way, read from the ref, so Cancel tapped with Tell in the same moment can't close it.
+        Who she ticked can't change mid-send, so a failed send keeps exactly who it was for. */}
+    <Sheet visible={!!canTell && !!members && others.length > 0 && choosing} title="Who should know?" busy={busy} onClose={() => { if (!sending.current) { setChoosing(false); setPicked([]); } }}>
       <View style={{ gap: 4 }}>
-        {others.map((member) => <Choice key={member.app_user_id} label={memberName(member)} selected={picked.includes(member.app_user_id)}
+        {others.map((member) => <Choice key={member.app_user_id} label={memberName(member)} disabled={busy} selected={picked.includes(member.app_user_id)}
           onPress={() => setPicked((all) => all.includes(member.app_user_id) ? all.filter((one) => one !== member.app_user_id) : [...all, member.app_user_id])} />)}
       </View>
       <Button title={picked.length ? `Tell ${recipientWords(others, picked)}` : "Choose who to tell"} busy={busy} disabled={!picked.length} onPress={() => void tell(picked, true)} />
       <SheetProblem>{problem}</SheetProblem>
-      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => { setChoosing(false); setPicked([]); }} />
+      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => { if (!sending.current) { setChoosing(false); setPicked([]); } }} />
     </Sheet>
     {canTell && (!maybeHers || !!members?.length) && <Copy kind="small" tone="muted">They see it in Håfa Baby, and get a notification if they’ve turned them on. Nothing is sent outside your family.</Copy>}
     {/* Mid-contraction these rest rather than go, so Start and Stop never move what's under them. */}

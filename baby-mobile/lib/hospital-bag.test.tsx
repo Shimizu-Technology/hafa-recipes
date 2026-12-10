@@ -192,6 +192,21 @@ describe("the screen", () => {
       await act(async () => { release(); });
       expect(all("Sheet")).toEqual([]);
     });
+    it("stays open when Cancel or a tap above lands in the same moment as Add, and rests its fields while it's on its way (#1054)", async () => {
+      setup([bag()]);
+      let release!: () => void;
+      m.baby.queue = vi.fn(() => new Promise<void>((done) => { release = done; }));
+      await mount();
+      await openSheet();
+      // All from the same frame: Cancel and the sheet still have the props they had before Add was tapped.
+      const sheet = all("Sheet")[0], cancel = sheet.findAll((node) => String(node.type) === "Button" && node.props.title === "Cancel")[0];
+      await act(async () => { void addButton().props.onPress(); cancel.props.onPress(); sheet.props.onClose(); });
+      expect(all("Sheet")).toHaveLength(1);
+      expect(all("Field")[0].props.disabled).toBe(true);
+      expect(all("Chips")[0].props.disabled).toBe(true);
+      await act(async () => { release(); });
+      expect(all("Sheet")).toEqual([]);
+    });
     it("keeps what she typed and says why in the sheet when it can't be kept", async () => {
       setup([bag()]);
       m.baby.queue = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });

@@ -283,6 +283,51 @@ describe("deleting several logs in one tap", () => {
     expect(action.until).toBe(start.getTime() + 1000 + 8000);
     expect(b.state.outbox.map((m) => (m as Extract<Mutation, { type: "delete" }>).hold_until)).toEqual([new Date(action.until + 500).toISOString(), new Date(action.until + 500).toISOString()]);
   });
+  it("starts Undo's time once the longer hold is written too, so a slow write doesn't cut Undo short (#1054)", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!;
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async (change) => { vi.setSystemTime(Date.now() + 300); await commit(change); });
+    await act(async () => { await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone"); });
+    const action = scope.toast.mock.calls[0][1];
+    expect(action.until).toBe(start.getTime() + 300 + 8000);
+    // The write ate into the grace, and Undo still ends before the hold does.
+    const held = new Date((b.state.outbox[0] as Extract<Mutation, { type: "delete" }>).hold_until!).getTime();
+    expect(held).toBe(start.getTime() + 8500);
+    expect(action.until).toBeLessThan(held);
+  });
+  it("still offers Undo, and says nothing failed, when the deletes are written but the longer hold isn't (#1054)", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!, left = vi.fn();
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async () => { throw Error("This phone is full."); });
+    let deleted: boolean | undefined;
+    await act(async () => { deleted = await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone", left); });
+    expect(deleted).toBe(true);
+    expect(left).toHaveBeenCalledOnce();
+    // For the time Undo shows, which the hold they were queued with covers.
+    const [message, action] = scope.toast.mock.calls[0];
+    expect(message).toBe("Milestone deleted.");
+    expect(action).toMatchObject({ label: "Undo", until: start.getTime() + 8000 });
+    await act(async () => { await action.onPress(); });
+    expect(b.state.outbox).toEqual([]);
+  });
+  it.each([
+    ["was sent before the toast", (state: DeviceState) => ({ ...state, outbox: state.outbox.map((m) => ({ ...m, sent: true }) as Mutation) })],
+    ["was purged before the toast", (state: DeviceState) => ({ ...state, outbox: [] })],
+    ["was let go before the toast", (state: DeviceState) => ({ ...state, outbox: state.outbox.map((m) => ({ ...m, hold_until: undefined }) as Mutation) })],
+  ] as const)("says it's deleted with no Undo when a delete %s, since Undo could only fail (#1058)", async (_when, change) => {
+    const b = family(), commit = b.commit.getMockImplementation()!, left = vi.fn();
+    // The longer hold's write finds them so, and fails.
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async () => { b.state = change(b.state); throw Error("gone"); });
+    let deleted: boolean | undefined;
+    await act(async () => { deleted = await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone", left); });
+    expect(deleted).toBe(true);
+    expect(left).toHaveBeenCalledOnce();
+    expect(scope.toast.mock.calls).toEqual([["Milestone deleted."]]);
+  });
+  it("says it's deleted with no Undo once the hold has run out by the time the toast would show (#1058)", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!;
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async () => { vi.setSystemTime(Date.now() + 9000); throw Error("slow"); });
+    await act(async () => { await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone"); });
+    expect(scope.toast.mock.calls).toEqual([["Milestone deleted."]]);
+  });
   it("takes the toast away once any delete from the tap can't be taken back", async () => {
     const b = family();
     await act(async () => { renderer = create(<HeldDeletes />); });

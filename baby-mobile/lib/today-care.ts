@@ -118,7 +118,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         missing = (state: DeviceState, row: BabyRecord) => row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff,
         // Pages read one after another can shift as another phone writes between them, so a contraction they don't have may only
         // have been skipped. Each is asked about by itself, a few a read, and goes once the API says it doesn't exist (#991). One
-        // it still has was skipped: it joins the answer. Anything else (no signal, a refusal) ends the asking, and nothing goes.
+        // it still has was skipped: it joins the answer. Anything else (no signal, a refusal) ends the asking: the ones the API
+        // already said don't exist still go, and the rest wait for the next read.
         confirmed = new Set<string>(),
         // What a lookup found that no longer counts here (moved to another baby, or another time): it goes over the copy kept,
         // so that copy stops being asked about and the next ones get their turn.

@@ -44,7 +44,7 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const field = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!;
 const devButton = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => String(n.props.accessibilityLabel).startsWith("Development only"));
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("shows reviewed ages and both schedule links in a release build", async () => {
@@ -122,9 +122,23 @@ it("logs one shot on a double tap, and can't be closed while it's saving (#1051 
   expect(button("Save shot").props.busy).toBe(true);
   expect(button("Cancel").props.disabled).toBe(true);
   await act(async () => { release(); await m.hold; });
-  m.hold = undefined;
   expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
   expect(m.logged).toHaveLength(1);
+});
+
+it("stays open when Cancel or a tap above lands in the same moment as Save, and rests its fields while it saves (#1054)", async () => {
+  let release!: () => void;
+  m.hold = new Promise<void>((done) => { release = done; });
+  await mount();
+  await act(async () => button("Record a shot").props.onPress());
+  await act(async () => field("Which shot").props.onChange("Hep B"));
+  // All from the same frame: Cancel and the sheet still have the props they had before Save was tapped.
+  const sheet = renderer!.root.findByType("Sheet" as React.ElementType), cancel = button("Cancel");
+  await act(async () => { void button("Save shot").props.onPress(); cancel.props.onPress(); sheet.props.onClose(); });
+  expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(1);
+  expect([field("Which shot"), field("Note (optional)"), sheet.findByType("DateField" as React.ElementType)].map((n) => n.props.disabled)).toEqual([true, true, true]);
+  await act(async () => { release(); await m.hold; });
+  expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
 });
 
 it("won't take a shot dated before birth or in the future", async () => {
