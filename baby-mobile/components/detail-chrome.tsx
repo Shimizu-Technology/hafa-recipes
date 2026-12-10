@@ -6,7 +6,8 @@ import { HeaderIconButton } from "./tab-stack";
 
 /** One choice in a detail page's ⋯ menu. Destructive ones are drawn in the error colour and confirm before they act. */
 export interface MenuAction { title: string; icon: IconName; onPress: () => void; destructive?: boolean; detail?: string;
-  /** Greyed while something it would wait on is still going. */ disabled?: boolean }
+  /** Greyed while something it would wait on is still going. */ disabled?: boolean;
+  /** Runs as she taps, while the sheet fades: for a choice that opens nothing over it. */ now?: boolean }
 
 /** The floating Ask pill's height; Screen leaves this much room (plus a gap) under the content. */
 const ASK_BUTTON_HEIGHT = FLOATING_HEIGHT;
@@ -27,7 +28,8 @@ export function peekRoom({ width, height, top, bottom, fontScale }: { width: num
 /**
  * Choices as a sheet the app draws itself: the same Soft surface on iOS 18, iOS 26 and Android, instead of
  * the system action sheet, which changes look between iOS versions. A choice runs once the sheet has gone,
- * so a confirmation alert or the next screen never collides with it closing. With a `preview`, it's a long-press peek:
+ * so a confirmation alert or the next screen never collides with it closing (iOS drops one shown over a sheet that's still
+ * going); one that opens nothing (`now`) runs at once. With a `preview`, it's a long-press peek:
  * the picture large above the choices, and a tap on it opens it.
  */
 export function ActionSheet({ visible, title, message, actions, onClose, cancelTitle = "Cancel", preview }: {
@@ -39,8 +41,9 @@ export function ActionSheet({ visible, title, message, actions, onClose, cancelT
     peek = preview ? peekRoom({ width, height, top, bottom, fontScale }) : undefined,
     pending = useRef<(() => void) | null>(null);
   function flush() { const run = pending.current; pending.current = null; run?.(); }
-  function choose(action: Pick<MenuAction, "onPress">) {
+  function choose(action: Pick<MenuAction, "onPress" | "now">) {
     tap();
+    if (action.now) { onClose(); return action.onPress(); }
     pending.current = action.onPress;
     onClose();
     // iOS reports the dismissal; elsewhere (and if it never does) the choice runs just after.

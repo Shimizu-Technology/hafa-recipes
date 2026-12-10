@@ -71,7 +71,7 @@ function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRec
 }
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 /** The stack's photos, the top one first. */
-const shown = () => all("Image").map((n) => n.props.source.uri.replace("https://api/", "")).reverse();
+const shown = () => all("Image").map((n) => n.props.source.uri.replace("https://api/", "").replace("?size=thumb", "")).reverse();
 /** The stack's cards, the top one first. */
 const cards = () => all("PressTarget").filter((n) => n.props.accessibilityHint === "Opens your album" && n.props.accessibilityLabel !== "Photos").reverse();
 const room = stackHeight(1);
@@ -245,11 +245,15 @@ it("tells her when saving fails, and stays", async () => {
   expect(mock.back).not.toHaveBeenCalled();
 });
 
-it("asks only for this baby's entries and ones on no baby, and never keeps a photo in memory", async () => {
+it("asks only for this baby's entries and ones on no baby, and keeps a card's small picture in memory only, never under its token", async () => {
   setup("parent", pick("moment"));
   await mount(<Today />);
   expect(mock.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ child_id: "mia", include_general: true }));
-  expect(all("Image")[0].props.cachePolicy).toBe("none");
+  const { cachePolicy, source } = all("Image")[0].props;
+  expect(cachePolicy).toBe("memory");
+  expect(source.uri).toBe("https://api/moment-file?size=thumb");
+  expect(source.cacheKey).toMatch(/moment-file:thumb$/);
+  expect(source.cacheKey).not.toContain("token");
 });
 it("draws no photo until Reduce Motion is known", async () => {
   mock.reduced = null;

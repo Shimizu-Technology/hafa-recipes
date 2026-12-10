@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, FlatList, Modal, ScrollView, StatusBar, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBaby } from "@/lib/context";
 import type { LocalFile } from "../lib/models";
+import { fileToken, peekFileToken, savedPhotoSource, type PhotoSize } from "../lib/photo-cache";
 import { Icon, PressTarget, fonts, typeScale } from "./ui";
 
 /** One photo the viewer shows: a saved one by its id, or one still on this phone on its way (`file`). */
@@ -19,24 +20,26 @@ export interface ViewerPhoto {
 }
 
 /**
- * A signed-in token for private files, fresh each time `active` turns on, and again on `refresh`. When a refresh fails,
- * the last one stays, so a photo already showing keeps showing.
+ * A signed-in token for private files: the one in memory while it's good, so a picture already drawn shows on the first
+ * frame, and a fresh one each time `active` turns on, and again on `refresh`. When a refresh fails, the last one stays,
+ * so a photo already showing keeps showing.
  */
 export function useFileToken(active = true) {
-  const b = useBaby(), [token, setToken] = useState<string | null>(null), live = useRef(true);
+  const b = useBaby(), [token, setToken] = useState<string | null>(() => peekFileToken(b)), live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const refresh = useCallback(() => b.getToken().then((value) => { if (live.current && value) setToken(value); }).catch(() => undefined), [b.owner]);
+  const refresh = useCallback(() => fileToken(b).then((value) => { if (live.current && value) setToken(value); }).catch(() => undefined), [b.owner]);
   useEffect(() => { if (active) void refresh(); }, [active, b.owner, b.online, refresh]);
   return { token, refresh };
 }
 
 /**
- * Where a photo's picture comes from. Never cached, like every private file in Baby, so a photo taken back can't keep
- * showing from memory; one still on this phone is its own copy there. Null until a saved one has a token.
+ * Where a photo's picture comes from: a saved one from memory once it's been drawn (lib/photo-cache.ts), never from disk;
+ * what may show is still only what the caller lists, so a photo taken back leaves at once. One still on this phone is its
+ * own copy there. Null until a saved one has a token.
  */
-export function photoSource(b: ReturnType<typeof useBaby>, photo: Pick<ViewerPhoto, "key" | "file">, token: string | null) {
+export function photoSource(b: ReturnType<typeof useBaby>, photo: Pick<ViewerPhoto, "key" | "file">, token: string | null, size: PhotoSize = "full") {
   if (photo.file) return { uri: photo.file.uri };
-  return token ? { uri: b.api.attachmentUrl(photo.key), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } } : null;
+  return token ? savedPhotoSource(b, photo.key, size, token) : null;
 }
 
 /** How far down a pull has to go, at normal zoom, to put the viewer away. */
@@ -50,7 +53,7 @@ export const dismissPull = 72;
 export function PhotoViewer({ photos, start, onClose, actions, notice }: { photos: readonly ViewerPhoto[]; start: string; onClose: () => void;
   actions?: (photo: ViewerPhoto) => ReactNode;
   /** What an action needs to say, here because the viewer covers the page's toasts. A new `at` says it again. */ notice?: { text: string; at: number } }) {
-  const b = useBaby(), { width, height } = useWindowDimensions(), insets = useSafeAreaInsets(), { token } = useFileToken(),
+  const { width, height } = useWindowDimensions(), insets = useSafeAreaInsets(), { token } = useFileToken(), close = useRef(onClose),
     [at, setAt] = useState(() => Math.max(0, photos.findIndex((one) => one.key === start))), [key, setKey] = useState(start),
     pull = useRef(new Animated.Value(0)).current,
     // A notice is about the photo it was said on, so it goes when she swipes to another.
@@ -60,6 +63,7 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
   useEffect(() => { if (!photos.length) onClose(); }, [photos.length]);
   useEffect(() => { setNoticeOn(notice?.text ? key : null); }, [notice?.at]);
   useEffect(() => { if (current && current.key !== key) { setKey(current.key); setAt(index); } }, [current?.key]);
+  close.current = onClose;
   if (!current) return null;
   const turnTo = (page: number) => { const one = photos[Math.max(0, Math.min(photos.length - 1, page))]; if (one) { setAt(photos.indexOf(one)); setKey(one.key); } };
   const fade = pull.interpolate({ inputRange: [-300, 0, 300], outputRange: [0.4, 1, 0.4], extrapolate: "clamp" });
@@ -67,20 +71,13 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
     <StatusBar barStyle="light-content" />
     <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={{ flex: 1 }}>
       <Animated.View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: "#000", opacity: fade }} />
-      {/* Drawn again when the list changes, so it opens on the one she was on. */}
+      {/* Drawn again when the list changes, so it opens on the one she was on. Only that photo and the ones either side
+          are drawn, so the one she tapped comes first and a swipe finds the next one already there. */}
       <FlatList key={photos.map((one) => one.key).join()} testID="photo-viewer" data={photos} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
         initialScrollIndex={index} getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })} keyExtractor={(one) => one.key}
+        windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2}
         onMomentumScrollEnd={(e) => turnTo(Math.round(e.nativeEvent.contentOffset.x / width))}
-        renderItem={({ item }) => {
-          const source = photoSource(b, item, token);
-          return <ScrollView style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={4} minimumZoomScale={1} centerContent bouncesZoom
-            alwaysBounceVertical showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
-            onScroll={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01) pull.setValue(e.nativeEvent.contentOffset.y); }}
-            onScrollEndDrag={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01 && e.nativeEvent.contentOffset.y < -dismissPull) onClose(); }}>
-            {source && <Image accessibilityLabel={item.caption} accessibilityIgnoresInvertColors cachePolicy="none" contentFit="contain" source={source}
-              style={{ width, height }} />}
-          </ScrollView>;
-        }} />
+        renderItem={({ item }) => <Page id={item.key} uri={item.file?.uri} caption={item.caption} token={token} width={width} height={height} pull={pull} close={close} />} />
       <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 8, left: 12, right: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <PressTarget accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={6}
           style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.16)" }}>
@@ -105,6 +102,25 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
     </View>
   </Modal>;
 }
+
+/**
+ * One photo, zoomable, and pulled down to put away. The small picture the album already drew shows at once, and the whole
+ * photo sharpens over it when it comes. Drawn again only when its own photo or the token changes, not as the page around it does.
+ */
+const Page = memo(function Page({ id, uri, caption, token, width, height, pull, close }: { id: string; uri?: string; caption: string; token: string | null;
+  width: number; height: number; pull: Animated.Value; close: { current: () => void } }) {
+  const b = useBaby(), photo = { key: id, file: uri ? { uri } as LocalFile : undefined },
+    small = photo.file ? null : photoSource(b, photo, token, "thumb"), whole = photoSource(b, photo, token),
+    fill = { position: "absolute", top: 0, left: 0, width, height } as const;
+  return <ScrollView style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={4} minimumZoomScale={1} centerContent bouncesZoom
+    alwaysBounceVertical showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+    onScroll={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01) pull.setValue(e.nativeEvent.contentOffset.y); }}
+    onScrollEndDrag={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01 && e.nativeEvent.contentOffset.y < -dismissPull) close.current(); }}>
+    {small && <Image accessibilityIgnoresInvertColors cachePolicy="memory" contentFit="contain" source={small} priority="high" style={fill} />}
+    {whole && <Image accessibilityLabel={caption} accessibilityIgnoresInvertColors cachePolicy={photo.file ? "none" : "memory"} contentFit="contain" source={whole}
+      style={fill} />}
+  </ScrollView>;
+});
 
 /** A light-on-dark pill for the viewer's own actions. */
 export function ViewerButton({ icon, title, onPress, busy = false }: { icon: Parameters<typeof Icon>[0]["name"]; title: string; onPress: () => void; busy?: boolean }) {

@@ -1,29 +1,54 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
-import { rememberAttachmentType } from "../lib/concerns";
+import { knownNotPhoto, knownPhoto } from "../lib/concerns";
+import { attachmentInfo, fileToken, peekFileToken, savedPhotoSource, type PhotoSize } from "../lib/photo-cache";
 import { Icon, useColors } from "./ui";
+
+type Source = ReturnType<typeof savedPhotoSource> | "file" | null;
+/** What can show at once, from memory: a known photo with a good token, a known file's mark, or nothing yet. */
+function ready(b: ReturnType<typeof useBaby>, id: string, size: PhotoSize): Source {
+  if (knownNotPhoto(id)) return "file";
+  const token = knownPhoto(id) ? peekFileToken(b) : null;
+  return token ? savedPhotoSource(b, id, size, token) : null;
+}
 
 /**
  * A photo saved earlier, which only a signed-in request can read. Its tile stays empty while it loads, and shows a file's
- * mark only once it's known not to be a photo, so a photo never flashes up as a document first. Kept in memory only.
+ * mark only once it's known not to be a photo, so a photo never flashes up as a document first. A small picture by
+ * default; `sharp` lays the whole photo over it once it comes. Kept in memory only (lib/photo-cache.ts), so one this phone
+ * has already drawn shows on the first frame, and its type is asked for once.
  */
-export function SavedThumb({ id, onKnown, onError }: { id: string; /** Its type is known now, so a row can say "photo" or "file". */ onKnown?: () => void;
+export function SavedThumb({ id, sharp = false, onKnown, onError }: { id: string; /** The whole photo over the small one, for a large look. */ sharp?: boolean;
+  /** Its type is known now, so a row can say "photo" or "file". */ onKnown?: () => void;
   /** It couldn't be read or drawn. */ onError?: () => void }) {
-  const b = useBaby(), c = useColors(), [source, setSource] = useState<{ uri: string; headers: Record<string, string> } | "file" | null>(null);
+  const b = useBaby(), c = useColors(), [source, setSource] = useState<Source>(() => ready(b, id, "thumb")), drawn = useRef(id),
+    [full, setFull] = useState<Source>(null);
   useEffect(() => {
     let active = true;
     // Another item now: the last one's picture mustn't stand in for it while this one loads.
-    setSource(null);
-    void b.api.attachment(id).then(async (item) => {
-      rememberAttachmentType(id, item.mime_type);
+    const now = drawn.current === id ? source : ready(b, id, "thumb");
+    drawn.current = id;
+    setSource(now);
+    setFull(null);
+    if (now === "file") return;
+    // Already showing from memory: only the whole photo, for a large look, is still to come.
+    const known = !!now, coming = known ? fileToken(b) : attachmentInfo(b, id).then((item) => {
       if (active) onKnown?.();
-      const token = item.mime_type.startsWith("image/") ? await b.getToken() : null;
-      if (active) setSource(token ? { uri: b.api.attachmentUrl(id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } } : "file");
-    }).catch(() => { if (active) { setSource("file"); onError?.(); } });
+      return item.mime_type.startsWith("image/") ? fileToken(b) : null;
+    });
+    void coming.then((token) => {
+      if (!active) return;
+      if (!known) setSource(token ? savedPhotoSource(b, id, "thumb", token) : "file");
+      if (sharp && token) setFull(savedPhotoSource(b, id, "full", token));
+    }).catch(() => { if (active && !known) { setSource("file"); onError?.(); } });
     return () => { active = false; };
   }, [id]);
-  return source && source !== "file" ? <Image source={source} cachePolicy="none" contentFit="cover" style={{ flex: 1 }} onError={() => { setSource("file"); onError?.(); }} />
-    : <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>{source === "file" && <Icon name="document-outline" color={c.muted} />}</View>;
+  if (!source || source === "file")
+    return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>{source === "file" && <Icon name="document-outline" color={c.muted} />}</View>;
+  return <View style={{ flex: 1 }}>
+    <Image source={source} cachePolicy="memory" contentFit="cover" style={{ flex: 1 }} onError={() => { setSource("file"); onError?.(); }} />
+    {full && full !== "file" && <Image source={full} cachePolicy="memory" contentFit="cover" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />}
+  </View>;
 }

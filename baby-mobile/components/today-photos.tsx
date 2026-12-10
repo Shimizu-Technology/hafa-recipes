@@ -162,7 +162,8 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
   return <View testID="today-photos" {...swipe.panHandlers} style={{ height }}>
     {/* Nothing until Reduce Motion is known, so a reduced phone never sees a turn first. Before her photos are read, one empty card holds the place. */}
     {reduced !== null && (count ? cards : !rows && !failed ? [{ one: null, depth: 0 }] : []).map(({ one, depth }) => {
-      const source = one && photoSource(b, one, token);
+      // A card is about a tile's size, so it takes the small picture, from memory once the album or Today has drawn it.
+      const source = one && photoSource(b, one, token, "thumb");
       return <Animated.View key={one?.key ?? "waiting"} pointerEvents={depth ? "none" : "auto"} accessibilityElementsHidden={!!depth}
         importantForAccessibility={depth ? "no-hide-descendants" : "auto"}
         style={[{ position: "absolute", left: "50%", marginLeft: -size.width / 2, top: (height - size.height) / 2, width: size.width, height: size.height },
@@ -174,7 +175,7 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
           style={{ flex: 1, padding: frame, paddingBottom: 0, borderRadius: 4, backgroundColor: c.polaroid,
             shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } }}>
           <View style={{ width: photoSide(fontScale), height: photoSide(fontScale), backgroundColor: c.soft }}>
-            {source && <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={source} style={{ flex: 1 }}
+            {source && <Image accessibilityIgnoresInvertColors cachePolicy={one.file ? "none" : "memory"} contentFit="cover" source={source} style={{ flex: 1 }}
               onError={() => setBroken((now) => now.includes(one.key) ? now : [...now, one.key])} />}
           </View>
           <View style={{ height: captionStrip, justifyContent: "center", paddingHorizontal: 2 }}>

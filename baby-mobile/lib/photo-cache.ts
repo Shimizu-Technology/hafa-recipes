@@ -1,0 +1,89 @@
+import { Image } from "expo-image";
+import type { Attachment } from "./models";
+import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
+
+/**
+ * What makes a saved photo quick to show again, kept in memory only and per account: each file's metadata, read once,
+ * the signed-in token for files while it's still good, and (through expo-image's memory cache) the pictures already
+ * drawn. None of it decides what may show: `useGallery` does, so a photo taken back leaves the album, the viewer and
+ * Today at once even while its picture is still here. Nothing is written to disk, and a token is never part of a key.
+ * Signing out or switching account clears it all (`clearPhotoCaches`).
+ */
+interface Api { attachment: (id: string) => Promise<Attachment>; attachmentUrl: (id: string) => string; fileHeaders: () => Record<string, string> }
+interface Account { api: Api; getToken: () => Promise<string | null>; /** False while she signs out or erases (context.tsx). */ keeps?: () => boolean }
+interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: Promise<string | null> }
+
+/** Pictures this account has drawn, at most this much decoded in memory, so a long album can't take the phone's memory. */
+const memoryBudget = 160 * 1024 * 1024;
+let scopes = new WeakMap<object, Scope>(), made = 0, configured = false;
+function scopeOf(api: Api) {
+  let scope = scopes.get(api);
+  if (!scope) scopes.set(api, scope = { key: `p${++made}`, info: new Map() });
+  if (!configured) { configured = true; Image.configureCache?.({ maxMemoryCost: memoryBudget }); }
+  return scope;
+}
+
+/** Still the account's caches it was asked in, not cleared by sign-out or a switch since, and not signing out or erasing now. */
+const current = (b: Pick<Account, "api" | "keeps">, scope: Scope) => scopes.get(b.api) === scope && b.keeps?.() !== false;
+
+/**
+ * A file's metadata, asked for once per id and account; one still on its way is shared, and a failure is asked again.
+ * One that lands after a sign-out or a switch tells the next person's caches nothing.
+ */
+export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
+  const scope = scopeOf(b.api), { info } = scope;
+  let found = info.get(id);
+  if (!found) {
+    found = b.api.attachment(id).then((one) => { if (current(b, scope)) rememberAttachmentType(id, one.mime_type); return one; });
+    found.catch(() => { if (info.get(id) === found) info.delete(id); });
+    info.set(id, found);
+  }
+  return found;
+}
+
+/** When a token stops being good, from its own `exp`; one that can't be read counts for a short while. */
+function tokenUntil(token: string, now: number) {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), exp = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, "="))).exp;
+    if (typeof exp === "number") return exp * 1000;
+  } catch { /* An opaque token. */ }
+  return now + 20_000;
+}
+/** Left on a token before it's not used for a new picture, so a slow download never starts on one about to lapse. */
+const tokenMargin = 15_000;
+
+/** This account's token for files, if one is still good: drawn at once, so a picture already in memory shows on the first frame. */
+export function peekFileToken(b: Pick<Account, "api">) {
+  const token = scopeOf(b.api).token;
+  return token && token.until - tokenMargin > Date.now() ? token.value : null;
+}
+/** A good token for files, asked for at most once at a time per account; none if the caches were cleared meanwhile. */
+export function fileToken(b: Account): Promise<string | null> {
+  const scope = scopeOf(b.api), ready = peekFileToken(b);
+  if (ready) return Promise.resolve(ready);
+  scope.asking ??= b.getToken().then((value) => {
+    if (!current(b, scope)) return null;
+    if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
+    return value;
+  }).finally(() => { scope.asking = undefined; });
+  return scope.asking;
+}
+
+/** A small picture for tiles and cards, or the whole photo for the viewer. */
+export type PhotoSize = "thumb" | "full";
+/**
+ * Where a saved photo's picture comes from. The key names this account and the photo, never the token. An API without
+ * small pictures ignores `size` and sends the whole photo, so older APIs keep working.
+ */
+export function savedPhotoSource(b: Pick<Account, "api">, id: string, size: PhotoSize, token: string) {
+  const url = b.api.attachmentUrl(id);
+  return { uri: size === "thumb" ? `${url}?size=thumb` : url, cacheKey: `${scopeOf(b.api).key}:${id}:${size}`,
+    headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } };
+}
+
+/** Signing out or switching account: every picture, type and token this phone holds in memory goes. */
+export function clearPhotoCaches() {
+  scopes = new WeakMap();
+  forgetAttachmentTypes();
+  void Image.clearMemoryCache?.().catch(() => undefined);
+}
