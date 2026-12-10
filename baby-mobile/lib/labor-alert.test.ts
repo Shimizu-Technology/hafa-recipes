@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/context", () => ({ useBaby: () => null }));
+vi.mock("./labor-alert-effects", () => ({ alertEffects: {} }));
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
 import { decideAlert, defaultRule, type LaborAlert, type LaborRule } from "./labor-rule";
+import { seenThrough, stillItsSession } from "./labor-alert";
+import { cachedContractionLimit } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
 const row = (id: string, before: number, seconds = 60, at = T): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
@@ -28,5 +32,27 @@ describe("which alert is which: by time and rule, never by a contraction's id (#
   });
   it("doesn't raise from rows that are only the newest few when the alert is held for the same session", () => {
     expect(decide(every(300, 13).slice(0, 12), { ...held, at: new Date(T - 3600_000).toISOString() })).toBeNull();
+  });
+});
+
+describe("a long labor the cache cut short (#991)", () => {
+  // Every 5 minutes for 48 hours: more than the 500 a relaunch keeps. Her alert came in the first hour, and she dismissed it.
+  const labor = every(300, 576), alerted = labor[labor.length - 13], dismissed: LaborAlert = { at: alerted.occurred_at, anchorId: alerted.id, rule: defaultRule, dismissed: true },
+    kept = labor.slice(0, cachedContractionLimit);
+  it("takes the history cut short for a new session without what the alert saw, and raises it again", () => {
+    expect(decide(kept, dismissed)).toMatchObject({ kind: "raise" });
+  });
+  it("keeps the dismissed alert when its session was seen running into what's kept", () => {
+    const through = seenThrough(labor, dismissed);
+    expect(through).toBe(labor[0].occurred_at);
+    expect(stillItsSession({ ...dismissed, through }, defaultRule, decide(kept, dismissed))).toBe(true);
+    // After a relaunch the kept rows carry it on, and never take it back.
+    expect(seenThrough(kept, { ...dismissed, through })).toBe(through);
+  });
+  it("still raises after a real break of over 2 hours", () => {
+    const later = every(300, 13, T + 5 * 3600_000, "n"), through = seenThrough(labor, dismissed);
+    const decision = decide([...later, ...kept], { ...dismissed, through }, defaultRule, new Date(T + 5 * 3600_000 + 60_000));
+    expect(decision).toMatchObject({ kind: "raise" });
+    expect(stillItsSession({ ...dismissed, through }, defaultRule, decision)).toBe(false);
   });
 });

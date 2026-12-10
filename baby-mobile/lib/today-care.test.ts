@@ -463,15 +463,33 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     const live = await read(answer([contraction("kept")]), (account) => { account.state.bootstrap = { ...account.state.bootstrap!, spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }] as never, personal_space_id: "p" }; });
     expect(live.state.records.map((r) => r.id)).toContain("deleted-elsewhere");
   });
-  it("is left alone when more than one page answered the read, even when the totals agree: pages read one after another can shift as another phone writes", async () => {
-    // Two pages, each reporting a total of 2: the two distinct rows add up to it, and it still isn't one snapshot.
+  /** Two pages, each reporting a total of 2, then the API's word on each contraction they didn't have. */
+  const twoPages = (lookup: (id: string) => Response) => {
     let calls = 0;
-    const account = setup(async () => { calls += 1; return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
-      : Response.json({ items: [contraction("second")], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" }); });
+    const asked: string[] = [];
+    const account = setup(async (url) => {
+      const one = /\/records\/([^/?]+)$/.exec(new URL(url).pathname);
+      if (one) { asked.push(one[1]); return lookup(one[1]); }
+      calls += 1;
+      return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
+        : Response.json({ items: [contraction("second")], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" });
+    });
     account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
-    await act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
-    expect(calls).toBe(2);
+    return { account, asked, calls: () => calls };
+  };
+  const readMany = () => act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
+  it("is left alone when more than one page answered the read and the API still has it: pages read one after another can shift as another phone writes", async () => {
+    // The two distinct rows add up to the total, and it still isn't one snapshot: one could have been skipped.
+    const { account, asked, calls } = twoPages(() => Response.json(contraction("deleted-elsewhere")));
+    await readMany();
+    expect(calls()).toBe(2);
+    expect(asked).toEqual(["deleted-elsewhere"]);
     expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "kept", "second"]);
+  });
+  it("is dropped after a read of more than one page once the API says it doesn't exist, so a long labor's deleted anchor goes (#991)", async () => {
+    const { account } = twoPages(() => Response.json({ detail: "Not found" }, { status: 404 }));
+    await readMany();
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "second"]);
   });
   it("compares its window as instants: a bound written with an offset is the same moment as one written in Z", async () => {
     // 10:00+10:00 is 00:00Z. A string comparison would call a row at 00:30Z earlier than the bound and leave it.

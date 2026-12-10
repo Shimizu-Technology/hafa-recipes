@@ -187,7 +187,11 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       fileIds = new Set([...Object.values(drafts).flatMap((draft) => draft.files), ...heldFiles({ ...state, heldDrafts }), ...outbox.flatMap((m) => ("files" in m ? m.files : []))].map((file) => file.id)),
       babyDrafts = Object.entries(childDrafts ?? {}).filter(([id]) => familyBaby(id)),
       // A surviving family whose snapshot is coming back has none of its babies here for a moment: its alerts wait with it, as in `sanitizeFamilyAccess`.
-      midReset = (id: string) => (!!changes?.resync?.some(kept) || (!!changes?.more && surviving.size > 0)) && !state.bootstrap?.children?.some((child) => child.id === id);
+      midReset = (id: string) => (!!changes?.resync?.some(kept) || (!!changes?.more && surviving.size > 0)) && !state.bootstrap?.children?.some((child) => child.id === id),
+      // An alert raised for a family stays only with that family at that generation (#991). An older one is placed by its baby, as before.
+      keptAlert = ([id, alert]: [string, NonNullable<DeviceState["laborAlerts"]>[string]]) => alert.space_id
+        ? kept(alert.space_id) && (alert.generation === undefined || spaces?.find((now) => now.id === alert.space_id)?.generation === alert.generation)
+        : familyBaby(id) || midReset(id);
     return {
       ...rest,
       records: state.records.filter((row) => kept(row.space_id)),
@@ -200,7 +204,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       selectedChild: familyBaby(state.selectedChild) ? state.selectedChild : null,
       ...(feedTimer && familyBaby(feedTimer.child_id) ? { feedTimer } : {}),
       ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => kept(key.slice(0, key.lastIndexOf(":"))))) } : {}),
-      ...(laborAlerts && Object.keys(laborAlerts).some((id) => familyBaby(id) || midReset(id)) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => familyBaby(id) || midReset(id))) } : {}),
+      ...(laborAlerts && Object.entries(laborAlerts).some(keptAlert) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(keptAlert)) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
       ...birthSyncedFor(state, familyBaby),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
@@ -215,7 +219,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       goneBaby = (id: string) => gone(state.bootstrap?.children?.find((child) => child.id === id)?.space_id);
     return {
       ...rest,
-      ...(rest.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(rest.laborAlerts).filter(([id]) => !goneBaby(id))) } : {}),
+      ...(rest.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(rest.laborAlerts).filter(([id, alert]) => alert.space_id ? !gone(alert.space_id) : !goneBaby(id))) } : {}),
       ...birthSyncedFor(state, (id) => !goneBaby(id)),
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
@@ -474,7 +478,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
     records: state.records.filter((row) => row.space_id !== space),
     imports: state.imports.filter((job) => job.space_id !== space),
-    ...(state.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(state.laborAlerts).filter(([id]) => !lost.has(id))) } : {}),
+    ...(state.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(state.laborAlerts).filter(([id, alert]) => alert.space_id ? alert.space_id !== space : !lost.has(id))) } : {}),
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter((item) => item.space_id !== space) } : {}),
     ...(state.familyParents ? { familyParents: Object.fromEntries(Object.entries(state.familyParents).filter(([key]) => !key.startsWith(`${space}:`))) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter((item) => item.space_id !== space) } : {}),

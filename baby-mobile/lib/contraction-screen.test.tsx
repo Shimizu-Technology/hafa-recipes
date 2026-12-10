@@ -727,6 +727,14 @@ describe("when her rule is met (#979)", () => {
     expect(json().indexOf("When to go: 5-1-1")).toBeLessThan(json().indexOf("Tap Start when one begins"));
   });
 
+  it("keeps the family and generation an alert was raised for, and the contraction its session has reached (#991)", async () => {
+    const b = term({ space_id: "fam" });
+    b.state = { ...b.state, records: almost(), bootstrap: { ...b.state.bootstrap!, personal_space_id: "p",
+      spaces: [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7, access_version: 1 }] } as DeviceState["bootstrap"] };
+    await mount();
+    await timeOne();
+    expect(b.state.laborAlerts!.baby).toMatchObject({ space_id: "fam", generation: 7, through: start.toISOString() });
+  });
   it("raises a banner with a haptic after the stop that completes the hour, once, and keeps it through later contractions", async () => {
     const b = term();
     b.state = { ...b.state, records: almost() };
@@ -740,7 +748,8 @@ describe("when her rule is met (#979)", () => {
     expect(effects.buzz).toHaveBeenCalledTimes(1);
     expect(effects.announce).toHaveBeenCalledWith(`${headline} ${action}`);
     expect(effects.lockScreen).toHaveBeenCalledWith("kami", "baby", "mine", `${b.state.laborAlerts!.baby.at}:5-1-1`);
-    expect(b.state.laborAlerts!.baby).toEqual({ at: start.toISOString(), anchorId: saves()[0].record.id, rule: { apart_min: 5, long_min: 1, hours: 1 }, notice: start.toISOString(), author: "kami" });
+    const { through: _through, space_id: _space, generation: _generation, ...raised } = b.state.laborAlerts!.baby;
+    expect(raised).toEqual({ at: start.toISOString(), anchorId: saves()[0].record.id, rule: { apart_min: 5, long_min: 1, hours: 1 }, notice: start.toISOString(), author: "kami" });
     // It doesn't nag: more contractions, slower ones too, keep the same banner and raise nothing.
     await act(async () => { vi.advanceTimersByTime(20 * 60_000); });
     await timeOne(30);
@@ -1337,7 +1346,9 @@ describe("when her rule is met (#979)", () => {
       // The next page has it again, and the pass is done: the same alert, still dismissed, nothing buzzes.
       b.state = { ...b.state, records: full, changes: { cursor: { f: 9 }, access: { f: 2 } } };
       await refreshWatcher();
-      expect(b.state.laborAlerts!.baby).toEqual(held);
+      // The same alert, with how far its session has run kept beside it (#991).
+      const { through: _through, ...same } = b.state.laborAlerts!.baby;
+      expect(same).toEqual(held);
       expect(effects.buzz).not.toHaveBeenCalled();
       expect(effects.lockScreen).not.toHaveBeenCalled();
     });
