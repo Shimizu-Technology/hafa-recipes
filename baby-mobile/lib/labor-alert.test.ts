@@ -4,7 +4,8 @@ vi.mock("./labor-alert-effects", () => ({ alertEffects: {} }));
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
 import { decideAlert, defaultRule, type LaborAlert, type LaborRule } from "./labor-rule";
-import { onlyLetGo, seenThrough, stillItsSession } from "./labor-alert";
+import { onlyLetGo, seenThrough, sessionEndOf, stillItsSession } from "./labor-alert";
+import type { HeldLaborAlert } from "./models";
 import { cachedContractionLimit } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
@@ -45,7 +46,7 @@ describe("a long labor the cache cut short (#991)", () => {
   it("keeps the dismissed alert when its session was seen running into what's kept", () => {
     const through = seenThrough(labor, dismissed);
     expect(through).toBe(labor[0].occurred_at);
-    expect(stillItsSession({ ...dismissed, through }, defaultRule, decide(kept, dismissed))).toBe(true);
+    expect(stillItsSession({ ...dismissed, through }, defaultRule, decide(kept, dismissed), kept, now)).toBe(true);
     // After a relaunch the kept rows carry it on, and never take it back.
     expect(seenThrough(kept, { ...dismissed, through })).toBe(through);
   });
@@ -53,24 +54,44 @@ describe("a long labor the cache cut short (#991)", () => {
     const later = every(300, 13, T + 5 * 3600_000, "n"), through = seenThrough(labor, dismissed);
     const decision = decide([...later, ...kept], dismissed, defaultRule, new Date(T + 5 * 3600_000 + 60_000));
     expect(decision).toMatchObject({ kind: "raise" });
-    expect(stillItsSession({ ...dismissed, through }, defaultRule, decision)).toBe(false);
+    expect(stillItsSession({ ...dismissed, through }, defaultRule, decision, [...later, ...kept], new Date(T + 5 * 3600_000 + 60_000))).toBe(false);
+  });
+  it("raises the new session a deleted bridging contraction leaves behind, whatever `through` says (#991)", () => {
+    // One run ends 5 hours ago, the next began an hour ago: the contraction that joined them was deleted, after `through` had moved on.
+    const first = every(300, 13, T - 5 * 3600_000, "f"), second = every(300, 13, T, "n"), rows = [...second, ...first],
+      held: HeldLaborAlert = { at: first[0].occurred_at, anchorId: first[0].id, rule: defaultRule, dismissed: true, through: second[0].occurred_at },
+      decision = decide(rows, held);
+    expect(decision).toMatchObject({ kind: "raise" });
+    expect(stillItsSession(held, defaultRule, decision, rows, now)).toBe(false);
   });
 });
 
 describe("a dismissed alert in a labor longer than the cache keeps (#991)", () => {
-  // Contractions every 5 minutes for 40 hours, the alert from the first hour; then labor slows to 15 minutes apart, so the rule no longer holds.
-  const early = every(300, 480, T - 3 * 3600_000, "e"), slow = every(900, 12, T, "s"), alerted = early[early.length - 13],
+  // Contractions every 5 minutes for 50 hours, past the 2 days the cache keeps, the alert from the first hour; then labor
+  // slows to 15 minutes apart, so the rule no longer holds.
+  const early = every(300, 600, T - 3 * 3600_000, "e"), slow = every(900, 12, T, "s"), alerted = early[early.length - 13],
     dismissed: LaborAlert = { at: alerted.occurred_at, anchorId: alerted.id, rule: defaultRule, dismissed: true },
     kept = [...slow, ...early.slice(0, 300)], through = seenThrough([...slow, ...early], dismissed);
   it("isn't withdrawn when its contraction is only older than what's kept, and its session ran on into it", () => {
     const decision = decide(kept, dismissed);
     expect(decision).toEqual({ kind: "retract" });
-    expect(onlyLetGo({ ...dismissed, through }, kept, decision)).toBe(true);
+    expect(onlyLetGo({ ...dismissed, through }, kept, decision, now)).toBe(true);
+    // The banner and its notice are timed from where the session was last seen, not from the alert let go.
+    expect(sessionEndOf({ ...dismissed, through }, kept, now).at).toBe(through);
   });
   it("is still withdrawn when its contraction is inside what's kept and was deleted", () => {
     const inside = slow[0], held: LaborAlert = { at: inside.occurred_at, anchorId: inside.id, rule: defaultRule, dismissed: true },
       deleted = kept.filter((row) => row.id !== inside.id), decision = decide(deleted, held);
     expect(decision).toEqual({ kind: "retract" });
-    expect(onlyLetGo({ ...held, through }, deleted, decision)).toBe(false);
+    expect(onlyLetGo({ ...held, through }, deleted, decision, now)).toBe(false);
+  });
+  it("is withdrawn when its contraction and the hour before it were deleted, leaving it older than what's left (#991)", () => {
+    // Nothing the cache could have let go: two recent contractions, well short of 500.
+    const rows = [row("a", 30 * 60), row("b", 15 * 60)],
+      held: HeldLaborAlert = { at: new Date(T - 45 * 60_000).toISOString(), anchorId: "gone", rule: defaultRule, dismissed: true, through: rows[1].occurred_at },
+      decision = decide(rows, held);
+    expect(decision).toEqual({ kind: "retract" });
+    expect(onlyLetGo(held, rows, decision, now)).toBe(false);
+    expect(sessionEndOf(held, rows, now).at).toBe(held.at);
   });
 });

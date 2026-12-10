@@ -20,7 +20,8 @@ const clashOf = (child: Child, edit: DoctorEdit | undefined, field: DoctorField)
   return mine && mine.over !== theirs && mine.value.trim() !== theirs ? theirs : null;
 };
 const clashed = (child: Child, edit: DoctorEdit | undefined) => (["name", "phone", "after_hours_phone"] as const).some((field) => clashOf(child, edit, field) !== null);
-const doctorShown = (child: Child, edit: DoctorEdit | undefined) => doctorFrom(shownField(child, edit, "name"), shownField(child, edit, "phone"), shownField(child, edit, "after_hours_phone"));
+const doctorShown = (child: Child, edit: DoctorEdit | undefined) =>
+  doctorFrom(shownField(child, edit, "name"), shownField(child, edit, "phone"), shownField(child, edit, "after_hours_phone"), !!savedField(child, "after_hours_phone"));
 const withoutKey = <T,>(record: Record<string, T>, key: string) => Object.fromEntries(Object.entries(record).filter(([one]) => one !== key));
 /**
  * A save's answer goes over the baby this phone holds only while that's the same baby, in the same space and generation it

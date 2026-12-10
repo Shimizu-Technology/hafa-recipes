@@ -3,7 +3,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState, HeldLaborAlert } from "./models";
 import { generationOf, spaceOf, spacesLive } from "./spaces";
 import { sessionGap } from "./contractions";
-import { alertId, alertNotice, alertOver, decideAlert, matchWords, ruleName, sameRule, type LaborDecision, type LaborRule } from "./labor-rule";
+import { alertId, alertNotice, alertOver, cachedContractionHours, cachedContractionLimit, decideAlert, matchWords, ruleName, sameRule, type LaborDecision, type LaborRule } from "./labor-rule";
 import type { Voice } from "./labor";
 import { alertEffects } from "./labor-alert-effects";
 
@@ -42,24 +42,45 @@ export function seenThrough(rows: readonly BabyRecord[], held: HeldLaborAlert) {
 }
 
 /**
- * A raise for the session the alert already holds: the run it was last seen in reaches into this match's chain, so there was
- * no break of over 2 hours, only history the cache cut short (over 500 contractions in 2 days). It stays the alert it was,
- * dismissed or not (#991).
+ * Whether contractions older than the alert could have been let go from this phone rather than deleted: the cache keeps
+ * the last 2 days, and the newest 500 of them at most (`persistedCache`). Short of both, what's here is the whole history,
+ * so a break or a deletion it shows is real (#991).
  */
-export function stillItsSession(held: HeldLaborAlert | undefined, rule: LaborRule | null, decision: LaborDecision) {
-  return decision?.kind === "raise" && !!held && !held.retracted && !!held.through && !!rule && sameRule(held.rule, rule)
-    && Date.parse(held.through) >= decision.met.chainStart - sessionGap;
+export function cacheCutShort(held: Pick<HeldLaborAlert, "at">, rows: readonly BabyRecord[], now: Date) {
+  return rows.length >= cachedContractionLimit || Date.parse(held.at) < now.getTime() - cachedContractionHours * 3600_000;
+}
+/** The alert's own contraction is older than everything kept, which the cache could have let go, and its session was seen running on into what's kept. */
+function ranIntoKept(held: HeldLaborAlert, rows: readonly BabyRecord[], now: Date) {
+  const oldest = Math.min(...rows.map((row) => Date.parse(row.occurred_at)));
+  return !!held.through && !!rows.length && cacheCutShort(held, rows, now) && Date.parse(held.at) < oldest && Date.parse(held.through) >= oldest - sessionGap
+    ? oldest : null;
 }
 
 /**
- * A retraction only because the alert's own contraction is older than anything the cache kept (a labor past 2 days, or the
- * newest 500): its session was seen running unbroken into the kept rows, so its contraction wasn't deleted, only let go.
- * One inside what's kept that's really gone is still withdrawn (#991).
+ * A raise for the session the alert already holds: history the cache cut short hides the run that joined them, and the kept
+ * rows run unbroken back to where it was cut. A break the kept rows show is real, so that raise stands (#991).
  */
-export function onlyLetGo(held: HeldLaborAlert | undefined, rows: readonly BabyRecord[], decision: LaborDecision) {
-  if (decision?.kind !== "retract" || !held?.through || !rows.length) return false;
-  const oldest = Math.min(...rows.map((row) => Date.parse(row.occurred_at)));
-  return Date.parse(held.at) < oldest && Date.parse(held.through) >= oldest - sessionGap;
+export function stillItsSession(held: HeldLaborAlert | undefined, rule: LaborRule | null, decision: LaborDecision, rows: readonly BabyRecord[], now: Date) {
+  if (decision?.kind !== "raise" || !held || held.retracted || !rule || !sameRule(held.rule, rule)) return false;
+  const oldest = ranIntoKept(held, rows, now);
+  return oldest !== null && decision.met.chainStart <= oldest;
+}
+
+/**
+ * A retraction only because the alert's own contraction was let go by the cache, not deleted. With nothing the cache could
+ * have let go, or an anchor inside what's kept, a missing contraction was deleted, and the alert is withdrawn (#991).
+ */
+export function onlyLetGo(held: HeldLaborAlert | undefined, rows: readonly BabyRecord[], decision: LaborDecision, now: Date) {
+  return decision?.kind === "retract" && !!held && ranIntoKept(held, rows, now) !== null;
+}
+
+/**
+ * Where the alert's session is judged from to tell whether it's over: the latest contraction it was seen to reach, when the
+ * cache let its own go; otherwise the alert itself, so a break the kept rows show ends it. The banner and its Lock Screen
+ * notice use the same, so neither outlasts the other (#991).
+ */
+export function sessionEndOf(held: HeldLaborAlert, rows: readonly BabyRecord[], now: Date): HeldLaborAlert {
+  return ranIntoKept(held, rows, now) !== null && Date.parse(held.through!) > Date.parse(held.at) ? { ...held, at: held.through! } : held;
 }
 
 /**
@@ -80,7 +101,7 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
       // from some of the rows may not hold on all of them: early), nor a move or a retraction (a contraction missing now may be on a later page, and a retraction followed
       // by a raise would lose a dismissal). It's decided on the last page: a pass left unfinished offline delays the alert for that family until the next complete one.
       if (partial) continue;
-      const decided = decideAlert(rows, rule, now, held, b.owner), decision = stillItsSession(held, rule, decided) || onlyLetGo(held, rows, decided) ? null : decided;
+      const decided = decideAlert(rows, rule, now, held, b.owner), decision = stillItsSession(held, rule, decided, rows, now) || onlyLetGo(held, rows, decided, now) ? null : decided;
       if (!decision) {
         // Kept up to date while the session runs, so it's there to go by after a relaunch.
         const through = held && !held.retracted ? seenThrough(rows, held) : undefined;
@@ -141,7 +162,7 @@ export function useLaborAlert(childId: string | null, rows: readonly BabyRecord[
   // Mid-pass the rows are only some of what's coming, so the session isn't judged over from them: what is held stays as it is.
   // From the latest it was seen to reach, so a cache cut short after a relaunch doesn't end a session still going (#991).
   const b = useBaby(), held = childId ? b.state.laborAlerts?.[childId] : undefined,
-    over = !!held && !midPass(b.state, childId) && alertOver(rows, held.through && Date.parse(held.through) > Date.parse(held.at) ? { ...held, at: held.through } : held, now),
+    over = !!held && !midPass(b.state, childId) && alertOver(rows, sessionEndOf(held, rows, now), now),
     live = !!childId && !!held && !held.retracted && !over;
   // Only that alert's `dismissed`, and only while it's still there: a stale Undo never brings back one that was withdrawn, cleared or replaced by another rule.
   const set = (dismissed: boolean) => !childId || !held ? Promise.resolve() : b.commit((s) => {

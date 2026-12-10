@@ -406,6 +406,23 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(f.child.mock.calls.map(([write]: any[]) => write.id)).toEqual(["k", "m"]);
     expect(f.toast.mock.calls.at(-1)![0]).toMatch(/^Kai’s doctor is saved, but not the after-hours number/);
   });
+  it("clears a saved after-hours number with an explicit null, since the API keeps one a save leaves out (#893)", async () => {
+    // As the live API answers: an after-hours number it was sent stays, and one left out stays too.
+    f.boot = { ...f.boot, children: [{ ...kai, details: { ...kai.details, doctor: { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: "671-555-0911" } } }] };
+    await reopen();
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+    await type("After hours or emergency (optional)", 0, "");
+    await press("Save");
+    expect(f.child.mock.calls[0][0]).toEqual({ id: "k", details: { doctor: { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: null } }, revision: 4 });
+    expect(f.back).toHaveBeenCalled();
+  });
+  it("on the live API, keeps an after-hours number with no older-API note", async () => {
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.toast.mock.calls.map(([words]: string[]) => words)).toEqual(["People to call are saved."]);
+    expect(f.back).toHaveBeenCalled();
+  });
   it("won't save an after-hours number that can't be dialled", async () => {
     await type("After hours or emergency (optional)", 0, "later");
     await press("Save");

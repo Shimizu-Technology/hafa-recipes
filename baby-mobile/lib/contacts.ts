@@ -54,10 +54,13 @@ export function contactFrom(name: string, phone: string): CareContact | null {
   const n = name.trim(), p = plainPhone(phone);
   return n || p ? { ...(n ? { name: n } : {}), ...(p ? { phone: p } : {}) } : null;
 }
-/** A baby's doctor from its three boxes, the after-hours number only when there is one: null if all are empty. */
-export function doctorFrom(name: string, phone: string, afterHours: string): CareLine | null {
+/**
+ * A baby's doctor from its three boxes: null if all are empty, which clears it. The API keeps an after-hours number a save
+ * leaves out, so one she's emptied is sent as null to clear it (`had`); otherwise it's left out, as older builds send it.
+ */
+export function doctorFrom(name: string, phone: string, afterHours: string, had = false): CareLine | null {
   const late = plainPhone(afterHours), office = contactFrom(name, phone);
-  return late ? { ...office, after_hours_phone: late } : office;
+  return late ? { ...office, after_hours_phone: late } : office && had ? { ...office, after_hours_phone: null } : office;
 }
 /** Only the boxes she's typed in. Everything else shows and sends whatever this phone has heard most recently. */
 export type ContactEdits = Partial<Record<keyof CareContacts, { name?: string; phone?: string; after_hours_phone?: string }>>;

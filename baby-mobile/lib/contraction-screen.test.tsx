@@ -1644,6 +1644,20 @@ describe("when her rule is met (#979)", () => {
     expect(scope.toast).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a dismissed alert's notice and stays quiet when the cache let its own contraction go in a labor still running (#991)", async () => {
+    const b = term();
+    // The newest 500, every 5 minutes: over 41 hours. The alert came 52 hours ago, and its session was seen running up to now.
+    const kept = Array.from({ length: 500 }, (_, k) => ended(`k${k}`, 5 * k, 60)), at = new Date(start.getTime() - 52 * 3600_000).toISOString();
+    b.state = { ...b.state, records: kept, laborAlerts: { baby: { at, anchorId: "let-go", rule: { apart_min: 5, long_min: 1, hours: 1 }, notice: at, dismissed: true, through: kept[0].occurred_at } } };
+    scope.path = "/";
+    await act(async () => { renderer = create(<LaborAlertWatcher />); });
+    await act(async () => renderer!.update(<LaborAlertWatcher />));
+    expect(effects.clearLockScreen).not.toHaveBeenCalled();
+    expect(effects.buzz).not.toHaveBeenCalled();
+    expect(b.state.laborAlerts!.baby).toMatchObject({ at, dismissed: true });
+    expect(b.state.laborAlerts!.baby.retracted).toBeUndefined();
+  });
+
   it("clears the notice at once when the baby is born, and the alert once its session is over", async () => {
     const b = term();
     b.state = { ...b.state, records: almost(), laborAlerts: { baby: { at: start.toISOString(), anchorId: "h0", rule: { apart_min: 5, long_min: 1, hours: 1 } } } };

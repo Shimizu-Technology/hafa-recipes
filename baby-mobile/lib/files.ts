@@ -21,6 +21,8 @@ function inTurn<T>(work: () => Promise<T>) {
 }
 /** Made since the last clear, and maybe still on the way into a draft, where a clear can't see them yet. */
 const justMade = new Set<string>();
+/** The largest file Baby keeps, as the API takes it. */
+const maxFileBytes = 25 * 1024 * 1024;
 export async function preserveFile(
   owner: string,
   file: { uri: string; name?: string; mimeType?: string; size?: number }
@@ -29,7 +31,7 @@ export async function preserveFile(
   if (!mime)
     throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
   const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
-  if (size != null && size > 25 * 1024 * 1024)
+  if (size != null && size > maxFileBytes)
     throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
   const id = Crypto.randomUUID(),
     name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
@@ -54,7 +56,10 @@ export async function preserveFile(
 export async function fileDigest(uri: string): Promise<string | null> {
   if (Platform.OS === "web") return null;
   try {
-    const hash = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, await new File(uri).bytes());
+    // One too big to keep is refused by `preserveFile` from its size alone: it's never read in whole just to be hashed.
+    const file = new File(uri);
+    if (file.size > maxFileBytes) return null;
+    const hash = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, await file.bytes());
     return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   } catch {
     return null;

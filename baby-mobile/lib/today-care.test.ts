@@ -493,6 +493,12 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     await readMany();
     expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "second"]);
   });
+  it("keeps what a lookup found when it's another baby's now, so that copy stops being asked about (#991)", async () => {
+    const { account } = twoPages((id) => Response.json({ ...contraction(id), child_id: "twin" }));
+    await readMany();
+    expect(account.state.records.filter((r) => r.child_id === "twin").map((r) => r.id).sort()).toEqual(["also-missing", "deleted-elsewhere"]);
+    expect(result.all.map((r) => r.id).sort()).toEqual(["kept", "second"]);
+  });
   it.each([
     ["no signal", () => { throw new TypeError("Network request failed"); }],
     ["a server error", () => Response.json({ detail: "Oops" }, { status: 500 })],

@@ -297,4 +297,12 @@ describe("telling the same photo picked twice (#1030)", () => {
     native.bytes.mockRejectedValueOnce(Error("gone"));
     expect(await fileDigest("file:///gone.jpg")).toBeNull();
   });
+  it("never reads a file too big to keep just to hash it", async () => {
+    native.bytes.mockClear();
+    const size = native.size;
+    native.size = 26 * 1024 * 1024;
+    expect(await fileDigest("file:///huge.jpg")).toBeNull();
+    expect(native.bytes).not.toHaveBeenCalled();
+    native.size = size;
+  });
 });
