@@ -19,6 +19,13 @@ export function medicalVisit(data: EditorDraft["data"]) {
   return data.category === "appointment" || data.medical_visit === true || data.birth_record === true || [data.results, data.result_status, data.follow_up, data.from_visit, data.clinician_age, data.due_date_snapshot, data.provider_default_at].some((value) => value != null);
 }
 
+/**
+ * Whether a visit gets the pregnancy's weeks ("Estimated from due date", "Clinic’s stated week"). A baby's visit does. A
+ * parent's own visit does only when that parent is the one expecting, as the family has it, so the other parent's "Me"
+ * visit never says 37 weeks. With nobody named, or no parent to tell apart, it stays as it was.
+ */
+export const visitHasWeeks = (visit: Pick<EditorDraft, "child_id">, parent: string | null | undefined, pregnancy: Pick<Child, "details"> | undefined) =>
+  !!visit.child_id || !parent || !pregnancy?.details?.expecting_member || pregnancy.details.expecting_member === parent;
 /** Recover the pregnancy behind a babyless visit's due-date snapshot, including after birth. */
 export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data">, children: Child[], space?: string): Child | undefined {
   const linked = children.find((child) => child.id === visit.child_id);

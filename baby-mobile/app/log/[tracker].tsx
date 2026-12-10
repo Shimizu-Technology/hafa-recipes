@@ -12,7 +12,8 @@ import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { profileToday, timingChild, trackerStage } from "@/lib/timing";
 import { dayKey, realPastDay } from "@/lib/tracker";
-import { trackerById, trackersFor } from "../../lib/trackers";
+import { trackerById } from "../../lib/trackers";
+import { offeredTrackers } from "../../lib/spaces";
 import { readingFever } from "../../lib/fever-call";
 
 const one = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
@@ -57,7 +58,7 @@ export default function LogSheet() {
     tracker = trackerById(id ?? ""),
     // Only what this baby's stage offers: a link can't open a newborn's form for a baby who's due.
     form = tracker?.opens === "panel" ? tracker : undefined,
-    offered = !!child && !!form && trackersFor(trackerStage(child, profileToday(now, timezone))).includes(form),
+    offered = !!child && !!form && offeredTrackers(b.state.bootstrap, child, trackerStage(child, profileToday(now, timezone))).includes(form),
     /** She lands back on the page exactly where she left it, with Undo in the toast that outlives the sheet. */
     back = () => (navigation.canGoBack() ? navigation.goBack() : router.replace("/(tabs)/(today)")),
     leave = (go: () => void = back) => {

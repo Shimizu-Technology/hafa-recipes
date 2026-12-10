@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatedAge, snapshotVisit } from "./prenatal";
+import { estimatedAge, snapshotVisit, visitHasWeeks } from "./prenatal";
 import { pasteVisits, validDay, withPasteYear } from "./paste-visits";
 import type { EditorDraft } from "./models";
 describe("pregnancy history without interpretation", () => {
@@ -94,4 +94,17 @@ it("finds the birth behind a babyless snapshot in its own space, preserving pren
   expect(estimatedAge("2026-12-09", visit.data.due_date_snapshot, source?.birth_date)).not.toBeNull();
   expect(pregnancyForVisit(visit, [born], "personal")?.birth_date).toBe("2026-12-10");
   expect(pregnancyForVisit(visit, [{ ...born, due_date: "2026-12-11" }], "family")?.birth_date).toBe("2026-12-10");
+});
+
+describe("whose visit gets the pregnancy's weeks (P3)", () => {
+  const bump = { details: { expecting_member: "kami" } };
+  it("is the baby's visit, or the expecting parent's own", () => {
+    expect(visitHasWeeks({ child_id: "bump" }, undefined, bump)).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, "kami", bump)).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, "leon", bump)).toBe(false);
+  });
+  it("stays as it was with nobody named as expecting, or no parent to tell apart", () => {
+    expect(visitHasWeeks({ child_id: null }, "leon", { details: {} })).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, undefined, bump)).toBe(true);
+  });
 });

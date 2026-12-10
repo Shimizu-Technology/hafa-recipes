@@ -11,11 +11,11 @@ import { kindIcon } from "@/components/record-row";
 import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
-import { canAddBaby, canChangeBaby, familySpaces } from "../lib/spaces";
+import { canAddBaby, canChangeBaby, familySpaces, offeredTrackers } from "../lib/spaces";
 import { readParents } from "../lib/visits";
 import { careChild, profileToday, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
-import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
+import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
 
 const tileRow = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
@@ -43,7 +43,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
     // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
-    listed = trackersFor(stage).filter(inAdd),
+    listed = offeredTrackers(b.state.bootstrap, child, stage).filter(inAdd),
     panel = quick.flow.panel;
   function open(tracker: Tracker) {
     if (tracker.opens === "quick-log") return quick.toggle(tracker.id as Parameters<typeof quick.toggle>[0]);

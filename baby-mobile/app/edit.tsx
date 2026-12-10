@@ -9,7 +9,7 @@ import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
-import { uploadDigest } from "../lib/upload-digests";
+import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
@@ -377,21 +377,27 @@ export default function Edit() {
         // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
         // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
         // A saved one counts when this phone uploaded it (#1054): its hash is in memory, never read back from the API.
+        // So does the library's name for it, which still matches when the picker hands the same photo back as other bytes.
         let seen: Set<string> | undefined;
+        const access = () => b.latest ? b.latest() : b.state, named = (asset?: string | null) => asset ? "asset:" + asset : null;
         const onDraft = async () => seen ??= new Set([...await Promise.all(latest.current!.files.map((file) =>
           file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null))),
-          ...(latest.current!.data.attachment_ids ?? []).map((id) => uploadDigest(b, b.latest ? b.latest() : b.state, id))].filter((hash): hash is string => !!hash));
+          ...latest.current!.files.map((file) => named(uploadAsset(b, access(), file.id))),
+          ...(latest.current!.data.attachment_ids ?? []).flatMap((id) => [uploadDigest(b, access(), id), named(uploadAsset(b, access(), id))])].filter((hash): hash is string => !!hash));
         // Never more than there's room for, whatever the picker hands back.
         for (const asset of result.assets.slice(0, room)) {
-          const sha256 = type === "photo" && asset.type !== "video" ? await fileDigest(asset.uri) : null;
-          if (sha256 && (await onDraft()).has(sha256)) { twice++; continue; }
-          if (sha256) seen!.add(sha256);
+          const library = type === "photo" && asset.type !== "video",
+            sha256 = library ? await fileDigest(asset.uri) : null, name = library ? named(asset.assetId) : null;
+          const keys = [sha256, name].filter((key): key is string => !!key), known = keys.length ? await onDraft() : undefined;
+          if (known && keys.some((key) => known.has(key))) { twice++; continue; }
+          for (const key of keys) known!.add(key);
           const kept = await preserveFile(b.owner, {
             uri: asset.uri,
             name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
             mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
             size: asset.fileSize,
           });
+          if (name) rememberPickedAsset(b, access(), kept.id, asset.assetId!);
           files.push(sha256 ? { ...kept, sha256 } : kept);
         }
       }

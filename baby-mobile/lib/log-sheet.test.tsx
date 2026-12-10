@@ -696,3 +696,34 @@ describe("the log sheet", () => {
     expect(all("ScrollView")[0].props.contentContainerStyle.paddingBottom).toBe(26 + 34);
   });
 });
+
+describe("a caregiver on the pregnancy (F5)", () => {
+  const hers = ["How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"];
+  const caregiver = () => {
+    const b = setup([{ ...expecting, space_id: "fam" }]);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "me",
+      spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"] };
+    return b;
+  };
+  it("Today has the pregnancy's kicks and contractions, and none of the pregnant parent's own trackers", async () => {
+    caregiver();
+    await show(false);
+    expect(tile("Kick counter")).toBeDefined();
+    for (const label of hers) expect(tile(label), label).toBeUndefined();
+  });
+  it("Tracker's Day has none of hers either", async () => {
+    Page = Tracker;
+    caregiver();
+    await show(false);
+    await act(async () => all("Segmented")[0].props.onChange("day"));
+    for (const label of hers) expect(tile(label), label).toBeUndefined();
+  });
+  it("a link straight to one opens nothing to log, and says nothing changed", async () => {
+    const b = caregiver();
+    scope.params = { tracker: "my_weight", child: "due" };
+    await show(true);
+    expect(all("TrackerPanel")).toHaveLength(0);
+    expect(texts()).toContain("My weight isn’t offered for Lani right now. Nothing has changed.");
+    expect(b.state.outbox).toEqual([]);
+  });
+});

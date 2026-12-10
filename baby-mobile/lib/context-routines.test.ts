@@ -57,7 +57,8 @@ const network = vi.hoisted(() => ({ listener: undefined as ((state: { isConnecte
 vi.mock("@react-native-community/netinfo", () => ({ default: { addEventListener: (listener: typeof network.listener) => { network.listener = listener; return () => {}; } } }));
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "test", clerkKey: "test", apiBase: "test" } }));
 vi.mock("./api", async (original) => ({ ...(await original<object>()), createBabyApi: () => mock.api }));
-vi.mock("./vault", () => ({
+vi.mock("./vault", async (original) => ({
+  openDeviceVault: (await original<typeof import("./vault")>()).openDeviceVault,
   storageKey: () => "key",
   createVault: () => ({ write: async () => {}, read: async () => null, clear: async () => {}, retire() {} }),
 }));
@@ -105,7 +106,7 @@ import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
 import { removePhotos, undoRemoval } from "./album";
 import { rememberAttachmentType } from "./concerns";
-import { uploadDigest } from "./upload-digests";
+import { rememberPickedAsset, uploadAsset, uploadDigest } from "./upload-digests";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 import { goingHomeWrite, hepBWrite } from "./birth-sync";
@@ -210,6 +211,16 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(sent()).toEqual([["kept", "server-a", "server-b"]]);
     expect(uploadDigest(baby, baby.state, "server-a")).toBe("sha-a");
     expect(uploadDigest(baby, baby.state, "server-b")).toBeUndefined();
+  });
+  it("notes the library's name for an uploaded photo picked on this phone, by its saved id, and sends it nowhere (F1)", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [visit] } as unknown as DeviceState;
+    await mount();
+    // Picked in the editor, then saved: the change waits with its files until it's sent.
+    rememberPickedAsset(baby, baby.state, "a", "LIB-A/L0/001");
+    await act(async () => { await baby.commit((s) => ({ ...s, outbox: [{ ...change, files: [{ ...file("a"), sha256: "sha-a" }, file("b")] }] } as DeviceState)); });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect([uploadAsset(baby, baby.state, "server-a"), uploadDigest(baby, baby.state, "server-a"), uploadAsset(baby, baby.state, "server-b")]).toEqual(["LIB-A/L0/001", "sha-a", undefined]);
+    expect(JSON.stringify([mock.api.save.mock.calls, vi.mocked(uploadFile).mock.calls, baby.state])).not.toContain("LIB-A");
   });
   it("comes off again when taken off while the visit's save is on its way", async () => {
     mock.api.save.mockImplementationOnce(async (r: BabyRecord) => { await takeOff("a"); return { ...r, revision: 3 }; });

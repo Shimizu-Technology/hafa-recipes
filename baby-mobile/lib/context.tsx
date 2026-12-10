@@ -18,7 +18,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { configuration } from "./config";
 import { ApiError, MovedError, createBabyApi, type BabyApi } from "./api";
 import { undoableDelete } from "./quick-care";
-import { createVault, storageKey, type SecretStorage } from "./vault";
+import { createVault, openDeviceVault, storageKey, type SecretStorage } from "./vault";
 import { createDeviceVault } from "./device-vault";
 import {
   emptyState,
@@ -113,7 +113,7 @@ import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
 import { clearPhotoCaches } from "./photo-cache";
-import { rememberUploadDigest } from "./upload-digests";
+import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
@@ -422,7 +422,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       if (!storageReady.current) {
         if (!vault.current) throw Error("Connect once to restore your private account before retrying.");
-        const saved = await vault.current.read<DeviceState>();
+        const saved = await openDeviceVault<DeviceState>(vault.current);
         if (!current() || closing.current || deleting.current) return;
         if (saved) {
           const upgraded = sanitizeFamilyAccess(upgradedState(saved));
@@ -815,8 +815,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               if (keeps()) rememberAttachmentType(uploaded.id, file.mime_type);
-              // And its hash, so picking it again for the entry it's saved on is caught (#1054). Memory only, cleared with the photos.
-              if (file.sha256) rememberUploadDigest({ api, keeps }, ref.current, uploaded.id, file.sha256);
+              // And its hash and library name, so picking it again for the entry it's saved on is caught (#1054). Memory only, cleared with the photos.
+              rememberUploadDigest({ api, keeps }, ref.current, uploaded.id, file.sha256, uploadAsset({ api }, ref.current, file.id));
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
               // Onto the files the change holds now, so one taken off while it uploaded stays off, and its copy on the
               // server is let go once nothing else on this phone holds it.
@@ -1149,7 +1149,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         // Another account's widget state, left by a sign-in as someone else, goes now, offline or not.
         void care.current.adopt(identity.id);
         vault.current = createDeviceVault(secret, "data:" + identity.id + ":" + binding, Crypto.randomUUID);
-        const saved = await vault.current.read<DeviceState>();
+        const saved = await openDeviceVault<DeviceState>(vault.current);
         if (cancelled || !current()) return;
         storageReady.current = true;
         closing.current = false;

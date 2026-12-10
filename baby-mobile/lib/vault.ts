@@ -6,6 +6,16 @@ export interface SecretStorage {
   setItemAsync(k: string, v: string): Promise<void>;
   deleteItemAsync(k: string): Promise<void>;
 }
+/** What she reads when what's saved on this phone can't be opened: plain words, never a native error or a file path. */
+export const vaultProblem = "Håfa Baby couldn’t open what’s saved on this phone. Nothing was removed. Try again, and if it keeps happening, update Håfa Baby.";
+/** Her saved state, or null for a fresh start. Any failure reads as `vaultProblem`, with what went wrong kept as its cause. */
+export async function openDeviceVault<T>(vault: { read<V>(): Promise<V | null> }) {
+  try {
+    return await vault.read<T>();
+  } catch (cause) {
+    throw Object.assign(Error(vaultProblem), { cause });
+  }
+}
 export function storageKey(binding: string) {
   let a = 2166136261,
     b = 5381;

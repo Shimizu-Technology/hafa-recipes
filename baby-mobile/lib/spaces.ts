@@ -1,6 +1,6 @@
 import type { Fence } from "./api";
 import type { Bootstrap, BabySpace, DeviceState, EditorDraft, Kind, RecordData, RecordWrite } from "./models";
-import { trackerFor } from "./trackers";
+import { trackerFor, trackersFor, type Stage } from "./trackers";
 
 /** The API listed this account's spaces, which it only does with the family stack on. */
 export const spacesLive = (bootstrap?: Pick<Bootstrap, "spaces"> | null) => !!bootstrap?.spaces?.length;
@@ -179,6 +179,12 @@ export function visibilityWord(row: { kind: Kind; space_id?: string }, bootstrap
  * Whether a diaper in this space can take photos from this account. They're for a family's parents (#977): the API gives a
  * caregiver the log without them and refuses a caregiver's upload, so a caregiver is never offered one. Her own space can.
  */
+/**
+ * The trackers a baby's page offers at this stage. A caregiver logs the baby's or the pregnancy's care, never the
+ * pregnant parent's own weight, blood pressure or vitamins, so on a baby in a family she helps in, those aren't offered.
+ */
+export const offeredTrackers = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, child: { space_id?: string } | null | undefined, stage: Stage) =>
+  trackersFor(stage).filter((tracker) => tracker.about !== "her" || familySpaces(bootstrap).find((one) => one.id === child?.space_id)?.role !== "caregiver");
 export const addsDiaperPhotos = (bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, space?: string | null) =>
   familySpaces(bootstrap).find((one) => one.id === space)?.role !== "caregiver";
 /** Helping in a family, not running it. The API refuses them the rest: this is so she's never offered what it'd refuse. */
