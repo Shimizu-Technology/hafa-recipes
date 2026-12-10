@@ -130,6 +130,8 @@ interface BabyContext {
   online: boolean;
   /** The last sync or refresh couldn't reach Håfa. Nothing has gone wrong with her work, which waits on this phone. */
   unreachable: boolean;
+  /** Open offline because sign-in can't be reached (lib/offline-account.ts): nothing can send until it's back. */
+  signInUnreachable: boolean;
   /** Moves on when another phone's changes arrive, so a screen showing what the API worked out reads again. */
   changeTick: number;
   refresh: () => Promise<void>;
@@ -171,6 +173,8 @@ export function useBaby() {
 export function useBabyIfSignedIn() {
   return useContext(Context);
 }
+/** The cleanup mark for a sign-out before this phone knew whose data it was: still a mark, matching no account's files. */
+export const unknownOwner = "(owner unknown)";
 export function BabyProvider({ children }: PropsWithChildren) {
   const { getToken, userId, sessionId, offline } = useAccount(),
     offlineAccount = useOfflineAccount(),
@@ -1084,7 +1088,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
     // nothing held there's nothing to do.
     // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
-    if (!onlineRef.current || !ref.current.bootstrap || initializing.current || withHeldReleased(ref.current) === ref.current) return;
+    if (offlineRef.current || !onlineRef.current || !ref.current.bootstrap || initializing.current || withHeldReleased(ref.current) === ref.current) return;
     await commit((s) => withHeldReleased(s));
     heldReleased();
     await pass(true);
@@ -1105,7 +1109,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const cleanupKey = storageKey(binding) + ".cleanup";
         const cleaning = await inVault(() => secret.getItemAsync(cleanupKey));
         if (cancelled || !current()) return;
-        if (cleaning) {
+        // Any mark at all, unknownOwner included: a sign-out left half done is finished, never skipped.
+        if (cleaning !== null) {
           closing.current = true;
           setReady(false);
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
@@ -1189,12 +1194,29 @@ export function BabyProvider({ children }: PropsWithChildren) {
       clearTimeout(heldSync.current);
     };
   }, [binding]);
-  // Sign-in is back for this account: what waited goes now, with a fresh token, after the same read an opening does.
+  // Sign-in is back for this account: what waited goes now, with a fresh token. A sync pass reads the bootstrap, sends and
+  // pulls under `busy`, so nothing it sent is undone by a read that raced it. With nothing saved yet, the opening's read
+  // runs first, as an opening (`initializing` holds passes off), and the pass only if it answered.
   const wasOffline = useRef(offline);
   useEffect(() => {
-    if (wasOffline.current && !offline) void funcs.current.refresh().then(() => funcs.current.sync());
-    wasOffline.current = offline;
+    if (!wasOffline.current || offline) {
+      wasOffline.current = offline;
+      return;
+    }
+    wasOffline.current = false;
+    if (ref.current.bootstrap) {
+      void funcs.current.sync();
+      return;
+    }
+    if (initializing.current) return;
+    initializing.current = true;
+    void funcs.current.refresh(true).then(() => true, (e) => { noteFailure(e); return false; }).then((answered) => {
+      initializing.current = false;
+      if (answered) void funcs.current.sync();
+    });
   }, [offline]);
+  // While open offline, a reload of Clerk (a new provider) waits for what's being saved.
+  useEffect(() => offlineAccount?.settles(() => serialized.current.catch(() => undefined)), [offlineAccount]);
   useEffect(() => {
     let cancelled = false;
     const lease = api.lease();
@@ -1268,13 +1290,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
     clearPhotoCaches();
     const key = storageKey(binding) + ".cleanup";
     try {
-      await secret.setItemAsync(key, ownerRef.current);
+      await secret.setItemAsync(key, ownerRef.current || unknownOwner);
       if (!current()) return;
       await clean();
       if (!current()) return;
       // Clerk can't hear a sign-out now. This phone has been cleared, and the cleanup mark stays, so the next open that
       // reaches sign-in finishes it (the `cleaning` start-up above).
-      if (offlineRef.current) return offlineAccount?.end();
+      if (offlineRef.current) return await offlineAccount?.end();
       await clerk.signOut();
       await secret.deleteItemAsync(key);
     } catch (e) {
@@ -1311,7 +1333,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         needsSignIn,
         syncing,
         online,
-        unreachable: unreachable && !!error,
+        unreachable: (unreachable && !!error) || offline,
+        signInUnreachable: offline,
         changeTick,
         refresh,
         sync,

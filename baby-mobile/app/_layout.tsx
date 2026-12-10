@@ -1,9 +1,10 @@
-import { ClerkProvider, useAuth } from "@clerk/expo";
+import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
-import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState, type PropsWithChildren } from "react";
-import { Platform, View, useColorScheme } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Platform, useColorScheme } from "react-native";
+import NetInfo from "@react-native-community/netinfo";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { ShareIntentProvider } from "expo-share-intent";
@@ -11,7 +12,8 @@ import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { clerkTokenCache } from "@/lib/clerk-token-cache";
 import { BabyProvider } from "@/lib/context";
 import { secret } from "@/lib/device-secret";
-import { OfflineAccount, offlineBanner, useSignInState } from "@/lib/offline-account";
+import { OfflineAccount, offlineWaitMs, signInReachable, useSignInState, type OfflineSession } from "@/lib/offline-account";
+import { OfflineFrame } from "@/components/offline-banner";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountGate } from "@/components/account-gate";
 import { SpaceBoundary } from "@/components/space-boundary";
@@ -29,27 +31,42 @@ import { fontFiles } from "@/lib/fonts";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-/**
- * Offline mode's banner, above every page while sign-in can't be reached. The same tree either way, so when Clerk loads
- * for the same account nothing reopens: the page she's on stays, and the banner goes. Below it the top inset is spent.
- */
-function OfflineFrame({ offline, children }: PropsWithChildren<{ offline: boolean }>) {
-  const c = useColors(), insets = useSafeAreaInsets();
-  return (
-    <View style={{ flex: 1 }}>
-      {offline && (
-        <View style={{ paddingTop: insets.top + 6, paddingBottom: 10, paddingHorizontal: 16, backgroundColor: c.tile, borderBottomWidth: 1, borderBottomColor: c.border }}>
-          <Copy kind="small" tone="muted">{offlineBanner}</Copy>
-        </View>
-      )}
-      <SafeAreaInsetsContext.Provider value={offline ? { ...insets, top: 0 } : insets}>{children}</SafeAreaInsetsContext.Provider>
-    </View>
-  );
-}
-export function Routes({ retry }: { retry: () => void }) {
-  const auth = useAuth(),
-    { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`),
+/** Clerk loads once per provider. `retry` makes a new one; `resume` reopens offline at once while it loads, not after the wait. */
+export function Routes({ retry, resume }: { retry: (resume: boolean) => void; resume: boolean }) {
+  const auth = useAuth(), clerk = useClerk(),
+    { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`, resume ? 0 : offlineWaitMs),
     c = useColors();
+  const offline = signIn.kind === "offline" ? signIn.account : null,
+    settlers = useRef(new Set<() => Promise<unknown>>()).current,
+    session = useMemo<OfflineSession | null>(() => offline && {
+      account: offline, end,
+      settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
+    }, [offline]);
+  // Open offline: when she comes back to the app, the phone's network comes back, or she taps the banner, and sign-in
+  // answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive.
+  const reconnecting = useRef(false), reconnect = useRef(async () => {});
+  reconnect.current = async () => {
+    if (reconnecting.current || (clerk as { status?: string }).status === "loading") return;
+    reconnecting.current = true;
+    try {
+      if (!(await signInReachable(configuration.clerkKey))) return;
+      await Promise.all([...settlers].map((settle) => settle()));
+      retry(true);
+    } finally {
+      reconnecting.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!offline) return;
+    const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(); });
+    let wasOn: boolean | undefined;
+    const net = NetInfo.addEventListener((network) => {
+      const on = network.isConnected !== false && network.isInternetReachable !== false;
+      if (on && wasOn === false) void reconnect.current();
+      wasOn = on;
+    });
+    return () => { app.remove(); net(); };
+  }, [!!offline]);
   if (signIn.kind === "waiting")
     return (
       <Screen brand title="Håfa Baby">
@@ -61,10 +78,9 @@ export function Routes({ retry }: { retry: () => void }) {
       <Screen brand title="Can’t reach sign-in right now">
         <Notice>Håfa Baby couldn’t reach its sign-in service. Nothing on this phone was changed.</Notice>
         <Copy tone="muted">If this keeps happening, close Håfa Baby and open it again.</Copy>
-        <Button title="Try again" secondary onPress={retry} />
+        <Button title="Try again" secondary onPress={() => retry(false)} />
       </Screen>
     );
-  const offline = signIn.kind === "offline" ? signIn.account : null;
   // Offline, the saved account stands in for Clerk's until Clerk loads; then Clerk's answer decides, as for any sign-in.
   const isSignedIn = offline ? true : auth.isSignedIn, userId = offline ? offline.userId : auth.userId,
     sessionId = offline ? offline.sessionId : auth.sessionId;
@@ -147,8 +163,8 @@ export function Routes({ retry }: { retry: () => void }) {
     stack
   );
   return (
-    <OfflineAccount.Provider value={offline ? { account: offline, end } : null}>
-      <OfflineFrame offline={!!offline}>{signedIn}</OfflineFrame>
+    <OfflineAccount.Provider value={session}>
+      <OfflineFrame offline={!!offline} onRetry={() => void reconnect.current()}>{signedIn}</OfflineFrame>
     </OfflineAccount.Provider>
   );
 }
@@ -159,8 +175,8 @@ function navigationTheme(scheme: string | null | undefined) {
 }
 export default function Root() {
   const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError,
-    // Try again looks afresh: the saved account, and Clerk, after another wait.
-    [attempt, setAttempt] = useState(0);
+    // A new ClerkProvider each attempt: Clerk itself loads again, not only the screens under it.
+    [attempt, setAttempt] = useState({ count: 0, resume: false });
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
@@ -183,9 +199,11 @@ export default function Root() {
           <ShareIntentProvider
             options={{ resetOnBackground: false, scheme: "hafababy", debug: false, disabled: Platform.OS === "web" }}
           >
-            <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
+            <ClerkProvider key={attempt.count} publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
               <ShareSessionGuard />
-              <StockShareBoundary><Routes key={attempt} retry={() => setAttempt((n) => n + 1)} /></StockShareBoundary>
+              <StockShareBoundary>
+                <Routes resume={attempt.resume} retry={(resume) => setAttempt((now) => ({ count: now.count + 1, resume }))} />
+              </StockShareBoundary>
             </ClerkProvider>
           </ShareIntentProvider>
         )}

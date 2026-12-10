@@ -45,7 +45,7 @@ export async function openableOffline(storage: SecretStorage, saved: SavedAccoun
   if (!saved) return false;
   const binding = `${saved.instance}:${saved.userId}`;
   try {
-    if (await storage.getItemAsync(storageKey(binding) + ".cleanup")) return false;
+    if ((await storage.getItemAsync(storageKey(binding) + ".cleanup")) !== null) return false;
     const identity = await createVault(storage, "identity:" + binding, () => "unused").read<{ id?: string }>();
     return typeof identity?.id === "string" && !!identity.id;
   } catch {
@@ -68,7 +68,7 @@ export function useSignInState(
   storage: SecretStorage,
   instance: string,
   wait = offlineWaitMs
-): { state: SignInState; end: () => void } {
+): { state: SignInState; end: () => Promise<void> } {
   const record = useRef(createSignedInRecord(storage, instance)).current;
   const [saved, setSaved] = useState<SavedAccount | null | undefined>(undefined),
     [late, setLate] = useState(false);
@@ -84,23 +84,53 @@ export function useSignInState(
     if (auth.isLoaded) return;
     const timer = setTimeout(() => setLate(true), wait);
     return () => clearTimeout(timer);
-  }, [auth.isLoaded]);
+  }, [auth.isLoaded, wait]);
   useEffect(() => {
     if (!auth.isLoaded) return;
     if (auth.isSignedIn && auth.userId && auth.sessionId) void record.save(auth.userId, auth.sessionId).catch(() => undefined);
     else if (!auth.isSignedIn) void record.clear().catch(() => undefined);
   }, [auth.isLoaded, auth.isSignedIn, auth.userId, auth.sessionId]);
-  const end = () => {
+  const end = async () => {
     setSaved(null);
-    void record.clear().catch(() => undefined);
+    await record.clear().catch(() => undefined);
   };
   if (auth.isLoaded) return { state: { kind: "clerk" }, end };
   if (!late || saved === undefined) return { state: { kind: "waiting" }, end };
   return { state: saved ? { kind: "offline", account: saved } : { kind: "unreachable" }, end };
 }
 
-/** Set only while the app is open offline for the saved account. `end` closes it (after an offline sign-out). */
-export const OfflineAccount = createContext<{ account: SavedAccount; end: () => void } | null>(null);
+/**
+ * Whether Clerk's frontend API answers at all now (any HTTP status), from the publishable key's own host. Clerk only loads
+ * once per provider, so the app reloads it (a new provider) only when this says it can.
+ */
+export async function signInReachable(publishableKey: string, transport: typeof fetch = fetch, timeoutMs = 5000) {
+  let host = "";
+  try {
+    host = atob(publishableKey.split("_")[2] ?? "").replace(/\$$/, "");
+  } catch {
+    return false;
+  }
+  if (!/^[a-z0-9.-]+$/i.test(host)) return false;
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    await transport(`https://${host}/v1/environment?_is_native=1`, { signal: abort.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface OfflineSession {
+  account: SavedAccount;
+  /** Closes offline mode (after an offline sign-out): the saved account is forgotten. */
+  end: () => Promise<void>;
+  /** Clerk is reloaded with a new provider, which reopens the account: what's being saved finishes first. */
+  settles: (pending: () => Promise<unknown>) => () => void;
+}
+/** Set only while the app is open offline for the saved account. */
+export const OfflineAccount = createContext<OfflineSession | null>(null);
 export const useOfflineAccount = () => useContext(OfflineAccount);
 
 /** Thrown in place of a token: the API client reads it as being offline (status 0), so queued work waits. */

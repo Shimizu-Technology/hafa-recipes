@@ -13,6 +13,8 @@ const mobile = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
   getToken: vi.fn<(_options?: object) => Promise<string | null>>(),
   clerkSignOut: vi.fn(),
+  appState: (_status: string) => {},
+  identityStatus: 200,
   clearFiles: vi.fn(),
   clearReminders: vi.fn(),
 }));
@@ -31,7 +33,10 @@ vi.mock("./config", () => ({
 vi.mock("expo-image", () => ({ Image: {} }));
 vi.mock("./photo-cache", () => ({ clearPhotoCaches: vi.fn() }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+  Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: (_event: string, changed: (status: string) => void) => {
+    mobile.appState = changed;
+    return { remove() {} };
+  } },
 }));
 vi.mock("@react-native-community/netinfo", () => ({
   default: { addEventListener: (changed: (network: { isConnected: boolean }) => void) => {
@@ -57,8 +62,8 @@ vi.mock("./share-session-state", () => ({ revokeShareSession: vi.fn() }));
 vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: vi.fn() }));
 vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pendingCareTaps: () => [] }));
 
-import { BabyProvider, useBaby } from "./context";
-import { OfflineAccount, createSignedInRecord, offlineWaitMs, openableOffline, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
+import { BabyProvider, unknownOwner, useBaby } from "./context";
+import { OfflineAccount, createSignedInRecord, offlineWaitMs, openableOffline, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
 import { createVault } from "./vault";
 
 const instance = "development:pk_test_instance";
@@ -81,11 +86,13 @@ beforeEach(() => {
   mobile.user = "first";
   mobile.online = true;
   mobile.secrets.clear();
+  mobile.identityStatus = 200;
   mobile.getToken.mockImplementation(async () => mobile.user);
   vi.stubGlobal("fetch", async (url: string, request: RequestInit) => {
     const path = new URL(url).pathname, user = new Headers(request.headers).get("Authorization")!.slice("Bearer ".length);
-    requests(request.method, path);
-    if (path === "/api/users/me/identity") return Response.json({ id: `app-${user}` });
+    requests(request.method, path, new URL(url).search);
+    if (path === "/api/users/me/identity")
+      return mobile.identityStatus === 200 ? Response.json({ id: `app-${user}` }) : new Response(null, { status: mobile.identityStatus });
     if (path.endsWith("/bootstrap")) return Response.json(bootstrap(user));
     if (path.endsWith("/changes")) return Response.json({ cursor: {}, spaces: [], removed_space_ids: [], has_more: false });
     if (path === "/api/v1/baby/records" && request.method === "GET") return Response.json({ items: [], total: 0, has_more: false });
@@ -134,11 +141,11 @@ describe("the saved account", () => {
 
 describe("waiting for sign-in", () => {
   let seen: SignInState;
-  function Probe() {
+  function Probe({ wait = offlineWaitMs }: { wait?: number }) {
     const auth = mobile.loaded
       ? { isLoaded: true, isSignedIn: !!mobile.user, userId: mobile.user, sessionId: mobile.user && `session-${mobile.user}` }
       : { isLoaded: false };
-    seen = useSignInState(auth, secrets, instance).state;
+    seen = useSignInState(auth, secrets, instance, wait).state;
     return null;
   }
   async function open() {
@@ -186,10 +193,44 @@ describe("waiting for sign-in", () => {
   });
 });
 
+describe("waiting for sign-in, resumed", () => {
+  let seen: SignInState;
+  function Probe({ wait }: { wait: number }) {
+    seen = useSignInState({ isLoaded: false }, secrets, instance, wait).state;
+    return null;
+  }
+  it("restarts the wait when it changes: a reload that resumes offline doesn't sit out the full wait again", async () => {
+    await createSignedInRecord(secrets, instance).save("first", "session-first");
+    await identityVault("first").write({ id: "app-first" });
+    vi.useFakeTimers();
+    await act(async () => { view = create(<Probe wait={offlineWaitMs} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(seen).toEqual({ kind: "waiting" });
+    await act(async () => { view!.update(<Probe wait={0} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(seen).toEqual({ kind: "offline", account: saved("first") });
+  });
+});
+
+describe("whether sign-in answers", () => {
+  // pk_test_ + base64("clerk.example.test$")
+  const key = `pk_test_${btoa("clerk.example.test$")}`;
+  it("asks the publishable key's own host, and counts any answer", async () => {
+    const transport = vi.fn(async () => new Response(null, { status: 401 }));
+    expect(await signInReachable(key, transport as unknown as typeof fetch)).toBe(true);
+    expect((transport.mock.calls[0] as unknown[])[0]).toBe("https://clerk.example.test/v1/environment?_is_native=1");
+  });
+  it("is unreachable when the host can't be resolved or the key is unreadable", async () => {
+    expect(await signInReachable(key, (async () => { throw TypeError("Network request failed"); }) as typeof fetch)).toBe(false);
+    expect(await signInReachable("pk_test_%%%", vi.fn() as unknown as typeof fetch)).toBe(false);
+  });
+});
+
 describe("offline mode", () => {
   let account: ReturnType<typeof useBaby>;
   let offline: SavedAccount | null = null;
-  const end = vi.fn(() => { offline = null; });
+  const end = vi.fn(async () => { offline = null; });
+  const settles = vi.fn(() => () => {});
   function Probe() {
     account = useBaby();
     return null;
@@ -197,8 +238,8 @@ describe("offline mode", () => {
   // As app/_layout.tsx draws it: the saved account until Clerk loads, then Clerk's.
   const tree = () => {
     const user = offline ? offline.userId : mobile.user;
-    return <OfflineAccount.Provider value={offline ? { account: offline, end } : null}>
-      {user ? <BabyProvider key={user}><Probe /></BabyProvider> : <>Sign in</>}
+    return <OfflineAccount.Provider value={offline ? { account: offline, end, settles } : null}>
+      {user && (offline || mobile.loaded) ? <BabyProvider key={user}><Probe /></BabyProvider> : <>Sign in</>}
     </OfflineAccount.Provider>;
   };
   async function render() {
@@ -278,5 +319,76 @@ describe("offline mode", () => {
     expect(await dataVault("first").read()).toBeNull();
     expect(mobile.secrets.get(storageKey(`${instance}:first`) + ".cleanup")).toBe("app-first");
     expect(await openableOffline(secrets, saved("first"))).toBe(false);
+  });
+  it("recovers with one sync pass, not a separate read racing it", async () => {
+    await signedInBefore();
+    await openOffline();
+    await queue("offline-feed");
+    mobile.loaded = true;
+    offline = null;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(writes).toHaveBeenCalled()); });
+    expect(requests.mock.calls.filter(([, path]) => path.endsWith("/bootstrap"))).toHaveLength(1);
+    // The opening's page of rows (refresh), read beside the pass rather than inside it.
+    expect(requests.mock.calls.filter(([method, path, search]) => method === "GET" && path === "/api/v1/baby/records" && search.includes("limit=100") && !search.includes("kind="))).toEqual([]);
+  });
+
+  it("keeps Undo holds while offline when she leaves the app", async () => {
+    await signedInBefore();
+    await openOffline();
+    const until = new Date(Date.now() + 60_000).toISOString();
+    await act(async () => account.commit((s) => ({ ...s, outbox: [{
+      type: "save", id: "held-feed", space_id: "personal-first", generation: 1, files: [], hold_until: until,
+      record: { id: "held-feed", kind: "feeding", title: "", body: "", child_id: null, occurred_at: new Date(0).toISOString(), data: {} },
+    } as Mutation] })));
+    await act(async () => mobile.appState("background"));
+    expect((account.state.outbox[0] as { hold_until?: string }).hold_until).toBe(until);
+    expect(requests).not.toHaveBeenCalled();
+  });
+
+  it("finishes Clerk's sign-out when it's back, after signing out offline", async () => {
+    await signedInBefore();
+    await openOffline();
+    await act(async () => account.signOut());
+    expect(mobile.clerkSignOut).not.toHaveBeenCalled();
+    await render();
+    expect(view!.toJSON()).toBe("Sign in");
+    mobile.loaded = true;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(mobile.clerkSignOut).toHaveBeenCalledOnce()); });
+    await act(async () => { await vi.waitFor(() => expect(mobile.secrets.has(storageKey(`${instance}:first`) + ".cleanup")).toBe(false)); });
+  });
+
+  it("marks a sign-out before the account was known, so it's finished and never reopens offline", async () => {
+    mobile.identityStatus = 403;
+    await render();
+    expect(account.owner).toBe("");
+    mobile.clerkSignOut.mockRejectedValueOnce(Error("Sign-in can’t be reached."));
+    await act(async () => { await account.signOut().catch(() => undefined); });
+    const mark = storageKey(`${instance}:first`) + ".cleanup";
+    expect(mobile.secrets.get(mark)).toBe(unknownOwner);
+    expect(await openableOffline(secrets, saved("first"))).toBe(false);
+    await act(async () => view!.unmount());
+    view = undefined;
+    mobile.identityStatus = 200;
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(mobile.clerkSignOut).toHaveBeenCalledTimes(2)); });
+    await act(async () => { await vi.waitFor(() => expect(mobile.secrets.has(mark)).toBe(false)); });
+  });
+
+  it("finishes a sign-out whose mark was left empty by an earlier build", async () => {
+    await signedInBefore();
+    await secrets.setItemAsync(storageKey(`${instance}:first`) + ".cleanup", "");
+    expect(await openableOffline(secrets, saved("first"))).toBe(false);
+    await render();
+    await act(async () => { await vi.waitFor(() => expect(mobile.clerkSignOut).toHaveBeenCalledOnce()); });
+  });
+
+  it("reports sign-in as what's holding changes, and registers its saves to settle before Clerk reloads", async () => {
+    await signedInBefore();
+    await openOffline();
+    expect(account.signInUnreachable).toBe(true);
+    expect(account.unreachable).toBe(true);
+    expect(settles).toHaveBeenCalled();
   });
 });

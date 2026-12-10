@@ -3,9 +3,19 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // The root screen when sign-in (Clerk) never loads (Dec 10): no endless spinner.
-const f = vi.hoisted(() => ({ loaded: false, user: null as string | null, secrets: new Map<string, string>() }));
+const f = vi.hoisted(() => ({
+  loaded: false, user: null as string | null, secrets: new Map<string, string>(),
+  // Each ClerkProvider mounted makes a new IsomorphicClerk, which calls clerk.load(): counted here.
+  loads: 0, status: "error",
+  appState: (_status: string) => {}, network: (_state: { isConnected: boolean }) => {},
+  reachable: false, insets: [] as number[], fades: [] as number[],
+}));
 vi.mock("@clerk/expo", () => ({
-  ClerkProvider: ({ children }: { children: React.ReactNode }) => children,
+  ClerkProvider: ({ children }: { children: React.ReactNode }) => {
+    React.useState(() => { f.loads++; });
+    return children;
+  },
+  useClerk: () => ({ status: f.loaded ? "ready" : f.status }),
   useAuth: () => f.loaded
     ? { isLoaded: true, isSignedIn: !!f.user, userId: f.user, sessionId: f.user && `session-${f.user}`, getToken: async () => f.user }
     : { isLoaded: false, getToken: async () => null },
@@ -22,13 +32,31 @@ vi.mock("react-native-safe-area-context", async () => {
   return { SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children, SafeAreaInsetsContext,
     useSafeAreaInsets: () => React.useContext(SafeAreaInsetsContext) };
 });
-vi.mock("react-native", () => ({ Platform: { OS: "ios" }, View: "View", useColorScheme: () => "light" }));
+vi.mock("react-native", () => {
+  class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } }
+  return {
+    Platform: { OS: "ios" }, View: "View", useColorScheme: () => "light",
+    AppState: { currentState: "active", addEventListener: (_event: string, changed: (status: string) => void) => {
+      f.appState = changed;
+      return { remove() {} };
+    } },
+    Animated: { Value, View: "AnimatedView", timing: (value: Value, { toValue }: { toValue: number }) => ({
+      start: (done: (result: { finished: boolean }) => void) => { f.fades.push(toValue); value.setValue(toValue); done({ finished: true }); },
+      stop: () => {},
+    }) },
+  };
+});
+vi.mock("@react-native-community/netinfo", () => ({ default: { addEventListener: (changed: typeof f.network) => {
+  f.network = changed;
+  changed({ isConnected: true });
+  return () => {};
+} } }));
 vi.mock("expo-status-bar", () => ({ StatusBar: "StatusBar" }));
 vi.mock("expo-font", () => ({ useFonts: () => [true, null] }));
 vi.mock("expo-splash-screen", () => ({ preventAutoHideAsync: async () => {}, hideAsync: async () => {} }));
 vi.mock("expo-share-intent", () => ({ ShareIntentProvider: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/lib/config", () => ({
-  configuration: { clerkKey: "pk_test_instance", clerkEnvironment: "development", environment: "development" },
+  configuration: { clerkKey: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==", clerkEnvironment: "development", environment: "development" },
   checkAuthConfiguration: () => "",
 }));
 vi.mock("@/lib/clerk-token-cache", () => ({ clerkTokenCache: undefined }));
@@ -41,7 +69,12 @@ vi.mock("@/lib/offline-account", () => import("./offline-account"));
 vi.mock("@/lib/context", () => ({ BabyProvider: ({ children }: { children: React.ReactNode }) => React.createElement("BabyProvider", null, children) }));
 vi.mock("@/components/signup-gate", () => ({ SignupGate: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/account-gate", () => ({ AccountGate: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/space-boundary", () => ({ SpaceBoundary: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/components/space-boundary", async () => {
+  const { useSafeAreaInsets } = await import("react-native-safe-area-context");
+  function InsetProbe() { f.insets.push(useSafeAreaInsets().top); return null; }
+  return { SpaceBoundary: ({ children }: { children: React.ReactNode }) => <><InsetProbe />{children}</> };
+});
+vi.mock("@/components/offline-banner", () => import("../components/offline-banner"));
 vi.mock("@/components/notification-response-handler", () => ({ NotificationResponseHandler: () => null }));
 vi.mock("@/components/labor-alert-watcher", () => ({ LaborAlertWatcher: () => null }));
 vi.mock("../components/news-runner", () => ({ NewsRunner: () => null }));
@@ -52,18 +85,20 @@ vi.mock("@/components/stock-share-boundary", () => ({ StockShareBoundary: ({ chi
 vi.mock("@/components/share-capture", () => ({ ShareCapture: () => null }));
 vi.mock("../components/organize-waiting", () => ({ OrganizeRunner: () => null }));
 vi.mock("@/lib/fonts", () => ({ fontFiles: {} }));
-vi.mock("@/components/ui", () => ({
-  Button: "Button", Copy: "Copy", Loading: "Loading", Notice: "Notice", Screen: "Screen",
+const ui = vi.hoisted(() => () => ({
+  Button: "Button", Copy: "Copy", PressTarget: "PressTarget", easeOut: undefined, Loading: "Loading", Notice: "Notice", Screen: "Screen",
   ToastProvider: ({ children }: { children: React.ReactNode }) => children, NativeHeaderContext: React.createContext(false),
   fonts: {}, palettes: { light: { background: "", text: "", tabBarBorder: "", action: "" }, dark: {} },
   useColors: () => ({ background: "sand", tile: "tile", border: "border", text: "ink", action: "ink" }),
 }));
+vi.mock("@/components/ui", ui);
+vi.mock("../components/ui", ui);
 
 import Root from "../app/_layout";
 import { createSignedInRecord, offlineBanner, offlineWaitMs } from "./offline-account";
 import { createVault, type SecretStorage } from "./vault";
 
-const instance = "development:pk_test_instance";
+const instance = "development:pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==";
 const secrets: SecretStorage = {
   getItemAsync: async (key) => f.secrets.get(key) ?? null,
   setItemAsync: async (key, value) => { f.secrets.set(key, value); },
@@ -90,6 +125,15 @@ beforeEach(() => {
   f.loaded = false;
   f.user = null;
   f.secrets.clear();
+  f.loads = 0;
+  f.status = "error";
+  f.reachable = false;
+  f.insets = [];
+  f.fades = [];
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    if (!f.reachable) throw TypeError("Network request failed");
+    return new Response(null, { status: 200 });
+  }));
 });
 afterEach(async () => {
   await act(async () => view?.unmount());
@@ -115,8 +159,10 @@ it("shows the plain screen with Try again when no account was signed in on this 
   expect(titled("Can’t reach sign-in right now")).toBeDefined();
   expect(texts()).not.toContain("BabyProvider");
   expect(texts()).not.toContain(offlineBanner);
-  // Try again looks afresh, after another wait.
+  // Try again loads Clerk again (a new provider), then waits again.
+  expect(f.loads).toBe(1);
   await act(async () => view!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Try again")[0].props.onPress());
+  expect(f.loads).toBe(2);
   expect(titled("Håfa Baby")).toBeDefined();
   await wait(offlineWaitMs);
   expect(titled("Can’t reach sign-in right now")).toBeDefined();
@@ -131,6 +177,8 @@ it("drops the banner and keeps the same app open when sign-in comes back for the
   f.user = "first";
   await act(async () => view!.update(<Root />));
   expect(texts()).not.toContain(offlineBanner);
+  // Faded, then its room given back.
+  expect(f.fades).toEqual([0]);
   // The same instance: nothing she had open was closed and reopened.
   expect(view!.root.findAll((node) => String(node.type) === "BabyProvider")[0]).toBe(provider);
 });
@@ -144,4 +192,52 @@ it("goes to sign-in, and forgets the saved account, when sign-in comes back with
   expect(texts()).not.toContain("BabyProvider");
   expect(view!.root.findAll((node) => String(node.type) === "StackScreen").map((node) => node.props.name)).toContain("sign-in");
   expect(await createSignedInRecord(secrets, instance).read()).toBeNull();
+});
+
+const banner = () => view!.root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Checks sign-in again")[0];
+
+it("keeps the pages' own safe area under the banner, so full-screen sheets clear the notch", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  expect(texts()).toContain(offlineBanner);
+  expect(f.insets.at(-1)).toBe(47);
+  const live = view!.root.findAll((node) => String(node.type) === "AnimatedView")[0];
+  expect(live.props.accessibilityLiveRegion).toBe("polite");
+  expect(banner().props.style).toMatchObject({ paddingLeft: 16, paddingRight: 16, paddingTop: 53 });
+  expect(view!.root.findAll((node) => String(node.type) === "Copy" && node.props.children === offlineBanner)[0].props.limit).toBe(1.5);
+});
+
+it("reloads Clerk from offline once sign-in answers, and reopens offline at once while it loads", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  expect(f.loads).toBe(1);
+  // Still unreachable: back to the app, then a tap on the banner. Nothing reloads, nothing closes.
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(texts()).toContain("BabyProvider");
+  // Reachable again when the phone's network comes back.
+  f.reachable = true;
+  await act(async () => { f.network({ isConnected: false }); f.network({ isConnected: true }); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+  await wait(1);
+  expect(texts()).toContain("BabyProvider");
+  expect(texts()).toContain(offlineBanner);
+  // Clerk loads for her: the banner goes.
+  f.loaded = true;
+  f.user = "first";
+  await act(async () => view!.update(<Root />));
+  expect(texts()).not.toContain(offlineBanner);
+});
+
+it("leaves Clerk's first load alone while it's still trying", async () => {
+  await signedInHereBefore();
+  f.status = "loading";
+  f.reachable = true;
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
 });

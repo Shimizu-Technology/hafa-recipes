@@ -94,7 +94,7 @@ export default function Settings() {
         {(b.needsSignIn || deviceWorkCount(b.state) > 0 || widgetTaps !== 0 || waiting > 0) && <Row
           title="Saved changes & recovery"
           numericDetail
-          detail={`${recovery}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.online ? "Online" : "Offline"}`}
+          detail={`${recovery}${waiting ? ` · ${waiting} ${waiting === 1 ? "share" : "shares"} waiting` : ""} · ${b.signInUnreachable ? "Waiting for sign-in" : b.online ? "Online" : "Offline"}`}
           icon="cloud-upload-outline"
           onPress={() => router.push("/sync")}
         />}

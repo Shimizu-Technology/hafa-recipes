@@ -13,6 +13,7 @@ import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { savedDetails } from "../lib/saved-details";
 import { signInAgainNotice } from "../lib/auth-recovery";
+import { offlineBanner } from "../lib/offline-account";
 import { recordDay } from "@/lib/tracker";
 import { startLocked } from "../lib/contractions";
 import { trackerForKey } from "../lib/trackers";
@@ -88,12 +89,15 @@ export default function Sync() {
       <Notice>
         {b.needsSignIn
           ? signInAgainNotice
+          : b.signInUnreachable
+          ? offlineBanner
           : b.online && !b.unreachable
           ? "Changes sync independently. Failed changes wait for your review; later changes to the same entry wait too."
           : "You’re offline. Your entries and drafts are kept privately on this device."}
       </Notice>
       {b.needsSignIn ? <Button title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} /> : <Button
-        title={b.syncing ? "Syncing…" : "Sync now"}
+        title={b.signInUnreachable ? "Waiting for sign-in" : b.syncing ? "Syncing…" : "Sync now"}
+        disabled={b.signInUnreachable}
         icon="sync-outline"
         busy={b.syncing || busy}
         onPress={() => void run(b.sync)}
