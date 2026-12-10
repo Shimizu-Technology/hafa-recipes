@@ -6,6 +6,8 @@ import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type E
 const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismissTo: vi.fn(), toast: vi.fn(), alerts: [] as any[], ids: 0 }));
 vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
+vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
+vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
@@ -66,7 +68,7 @@ const pick = async (title: string) => {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 420)); });
 };
 /** Opens the ⋯ menu at the top right and chooses from it. */
-const menu = async (title: string) => { await act(async () => { await sheetItem("More actions").props.onPress(); }); await pick(title); };
+const menu = async (title: string) => { await act(async () => { await sheetItem("Edit").props.onPress(); }); await pick(title); };
 // Event fixtures are in November 2026; relative labels must not depend on the run date.
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -156,7 +158,7 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
   mock.params = { id: "class" };
   await mount(EventDetail);
-  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  await act(async () => { await sheetItem("Edit").props.onPress(); });
   expect(sheetItem("Edit event")).toBeUndefined();
   expect(sheetItem("Delete event")).toBeUndefined();
 });
@@ -1024,7 +1026,7 @@ it("hides follow-up when the event's family is no longer held", async () => {
   mock.params = { id: row.id };
   await mount(EventDetail);
   expect(renderer!.root.findAll((node) => node.props.title === "Add a follow-up")).toHaveLength(0);
-  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  await act(async () => { await sheetItem("Edit").props.onPress(); });
   expect(renderer!.root.findAll((node) => node.props.accessibilityLabel === "Make a follow-up calendar item")).toHaveLength(0);
 });
 

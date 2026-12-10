@@ -78,7 +78,7 @@ const texts = () => renderer!.root.findAll((n) => String(n.type) === "Text" || S
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row");
 const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>[];
 /** What's named on screen, in the order it's shown. */
-const order = () => renderer!.root.findAll((n) => ["Pressable", "Row"].includes(String(n.type)) || (["Text", "Copy"].includes(String(n.type)) && ["Track", "More to track", "Keep"].some((word) => [n.props.children].flat().join("").startsWith(word))))
+const order = () => renderer!.root.findAll((n) => ["Pressable", "Row"].includes(String(n.type)) || (["Text", "Copy"].includes(String(n.type)) && ["Track", "More to track", "Save"].some((word) => [n.props.children].flat().join("").startsWith(word))))
   .map((n) => n.props.accessibilityLabel ?? n.props.title ?? [n.props.children].flat().join(""));
 
 beforeEach(() => {
@@ -90,14 +90,14 @@ beforeEach(() => {
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Add", () => {
-  const heads = ["Track", "Keep", "For Mia", "For you"];
+  const heads = ["Track", "Save", "For Mia", "For you"];
   const shown = () => renderer!.root.findAll((n) => ["Pressable", "Row"].includes(String(n.type)) || (["Text", "Copy"].includes(String(n.type)) && heads.some((word) => [n.props.children].flat().join("") === word || [n.props.children].flat().join("").startsWith("Track for") || [n.props.children].flat().join("").startsWith("For "))))
     .map((n) => n.props.accessibilityLabel ?? n.props.title ?? [n.props.children].flat().join(""));
   it("goes Track, then Keep, then the rest for the baby, then the rest for her", async () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit",
+      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit",
       "For Mia", "Medicine", "Temperature", "Shots",
       "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "What shows"]);
   });
@@ -121,7 +121,7 @@ describe("Add", () => {
   it("D2: Photo opens the Photo editor about this baby, and Note the Note editor, ahead of what she keeps", async () => {
     setup([newborn]);
     await mount();
-    const labels = shown(), keep = labels.indexOf("Keep");
+    const labels = shown(), keep = labels.indexOf("Save");
     expect(labels.slice(keep + 1, keep + 3)).toEqual(["Photo", "Note"]);
     await press("Photo");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "journal", mode: "photo", child: "baby" } });
@@ -221,12 +221,12 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "What shows"]);
+      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "What shows"]);
   });
   it("brings in a tracker from another stage only when it's on, and What shows still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
     await mount();
-    expect(shown().slice(1, shown().indexOf("Keep"))).toContain("Diaper");
+    expect(shown().slice(1, shown().indexOf("Save"))).toContain("Diaper");
     expect(shown()).not.toContain("Sleep");
   });
   it("logs a feed in two taps, closes, and offers Undo on the screen beneath", async () => {
@@ -387,7 +387,7 @@ describe("Add", () => {
     setup([{ ...newborn, details: { tracking: { diaper: false, pumping: true, kicks: true } } }]);
     await mount();
     const seen = shown();
-    expect(seen.slice(1, seen.indexOf("Keep"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Kick counter", "Pumping", "Growth", "Milestones"]);
+    expect(seen.slice(1, seen.indexOf("Save"))).toEqual(["Breastfeed", "Bottle", "Sleep", "Kick counter", "Pumping", "Growth", "Milestones"]);
     expect(seen.slice(seen.indexOf("For Mia"))).toContain("Diaper");
   });
   it("leads with setting up a baby when there is none, with nothing to track", async () => {
@@ -397,7 +397,7 @@ describe("Add", () => {
     expect(seen[0]).toBe("Set up your baby");
     expect(seen).not.toContain("Track");
     expect(seen).not.toContain("Breastfeed");
-    expect(shown().slice(1)).toEqual(["Keep", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit"]);
+    expect(shown().slice(1)).toEqual(["Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit"]);
     await act(async () => rows()[0].props.onPress());
     expect(scope.replace).toHaveBeenCalledWith("/child");
   });

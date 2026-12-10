@@ -205,6 +205,16 @@ describe("an entry's own words and failures", () => {
     await mount(<RecordDetail />);
     expect(renderer!.root.findAll((n) => n.props.icon === "bookmark-outline" && typeof n.props.onPress === "function").map((n) => n.props.title)).toEqual(["Saved post"]);
   });
+  it("names a doctor's instruction and an entry's photos in plain words (#909)", async () => {
+    const told = { ...row("Doctor said", "journal"), data: { provenance: "clinician_instruction" as const, attachment_ids: ["photo-1"] } };
+    mock.baby = { ...mock.baby, records: [told], state: { ...mock.baby.state, records: [told] } };
+    mock.params = { id: "Doctor said" };
+    await mount(<RecordDetail />);
+    const words = JSON.stringify(renderer!.toJSON());
+    expect(words).toContain("From your doctor · marked by you. Keep the original context and date with this note.");
+    expect(words).toContain("Photos & files");
+    expect(words).not.toMatch(/Clinician instruction|Private attachments/);
+  });
 });
 describe("an entry that goes away while it's open", () => {
   const titled = () => renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
@@ -319,7 +329,7 @@ describe("an entry's ⋯ menu", () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
     expect(sheet().props.visible).toBe(false);
-    await press("More actions");
+    await press("Edit");
     expect(sheet().props.visible).toBe(true);
     expect(choices()).toEqual(["Add to a category", "Edit", "Share link", "Delete"]);
     const below = renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
@@ -329,7 +339,7 @@ describe("an entry's ⋯ menu", () => {
   it("names a saved post by its own title, and says Saved post when it has none", async () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     const heading = sheet().findAllByType("Text" as React.ElementType).find((n) => n.props.accessibilityRole === "header")!;
     expect(heading.props.children).toBe("Observation Saved source");
     const bare = optimisticRecord({ id: "bare", kind: "source", title: "Saved source", body: "", child_id: null, data: {}, occurred_at: "2026-10-30T00:00:00Z" });
@@ -340,7 +350,7 @@ describe("an entry's ⋯ menu", () => {
     for (const id of ["Journal observation", "Bottle observation"]) {
       mock.params = { id };
       await mount(<RecordDetail />);
-      await press("More actions");
+      await press("Edit");
       expect(choices()).toEqual(["Edit", "Delete"]);
       await act(async () => renderer!.unmount()); renderer = undefined;
     }
@@ -350,15 +360,15 @@ describe("an entry's ⋯ menu", () => {
     post.data = { url: "javascript:alert(1)" }; post.cache_partial = true; mock.baby.api.record = vi.fn(async () => post);
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     expect(choices()).toEqual(["Edit", "Delete"]);
   });
   it("opens the editor once the sheet has gone", async () => {
     mock.params = { id: "Journal observation" };
     mock.stack = [{ pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
-    await press("More actions");
     await press("Edit");
+    await act(async () => sheet().findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === "Edit")!.props.onPress());
     expect(sheet().props.visible).toBe(false);
     await settle();
     expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { id: "Journal observation", kind: "journal" } });
@@ -370,7 +380,7 @@ describe("an entry's ⋯ menu", () => {
     mock.params = { id: "Journal observation" };
     mock.stack = [{ pathname: "/journal" }, { pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     await press("Delete");
     await settle();
     const [title, , buttons] = vi.mocked(Alert.alert).mock.calls.at(-1)! as [string, string, { text: string; onPress?: () => void }[]];

@@ -183,7 +183,7 @@ export default function RecordDetail() {
     heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
   return (
     <Screen
-      // A saved post's own title is its heading, so the bar just says back and ⋯.
+      // A saved post’s own title is its heading, so the bar just says back and Edit.
       title={source ? "" : heading}
       back
       numericSubtitle
@@ -193,14 +193,14 @@ export default function RecordDetail() {
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
-      {/* Edit, organize, share and delete live in the ⋯ menu at the top right; Ask floats at the bottom right. */}
+      {/* Edit, organize, share and delete live behind Edit at the top right; Ask floats at the bottom right. */}
       <RecordMenu record={record} title={heading} onError={fail} />
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
         : !!title && !summaryHoldsTitle(record.kind, title, summary) && title !== (data.label ?? kindName[record.kind]) && <Copy kind="heading">{title}</Copy>}
       <DeleteQuestions recordId={record.id} />
       {record.data.provenance === "clinician_instruction" && (
-        <Notice>Clinician instruction · labeled by you. Keep the original context and date with this note.</Notice>
+        <Notice>From your doctor · marked by you. Keep the original context and date with this note.</Notice>
       )}
       {record.cache_partial && (
         <Notice>This device has a partial offline copy. Reconnect to load the complete source before editing.</Notice>
@@ -329,7 +329,7 @@ export default function RecordDetail() {
         </Section>
       )}
       {((data.attachment_ids ?? []).length > 0 || localFiles.length > 0) && (
-        <Section title="Private attachments">
+        <Section title="Photos & files">
           {localFiles.map((file) => (
             <Card key={file.id}>
               {file.mime_type.startsWith("image/") && (

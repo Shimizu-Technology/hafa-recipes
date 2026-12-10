@@ -19,7 +19,8 @@ import { visitAfter, visitFollowUps, visitMember, visitNotes, visitQuestions } f
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
-import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
+import { ActionSheet, AskButton, type MenuAction } from "../../components/detail-chrome";
+import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
 
 /** One event, on the date she opened. A repeating event says which dates a change reaches before making it. */
@@ -96,7 +97,7 @@ export default function EventDetail() {
     if (!b.latest().drafts[slot]) return;
     router.push({ pathname: "/edit", params: { draft: slot, kind: "event" } });
   }
-  // Everything that used to wait at the bottom of the page, in the ⋯ menu at the top right. Book next stays on the page.
+  // Everything that used to wait at the bottom of the page, behind Edit at the top right. Book next stays on the page.
   const actions: MenuAction[] = [
     // A caregiver sees the birth record on the calendar, but it's the parents' to change.
     ...(parentsOnly ? [] : [{ title: "Edit event", icon: "pencil-outline" as const, onPress: () => repeating && !birthRecord ? setAsking("edit") : edit() }]),
@@ -109,7 +110,7 @@ export default function EventDetail() {
   return <Screen title={eventKindName(shown) || "Event"} back
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
-    <Stack.Screen options={headerActions(<MenuButton label="More actions" onPress={() => setMenu(true)} />)} />
+    <Stack.Screen options={headerActions(<EditButton onPress={() => setMenu(true)} />)} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={!!asking} title={asking === "edit" ? "This event repeats. What should change?" : "This event repeats. What should go?"}
       actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(null)} />

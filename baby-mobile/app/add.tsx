@@ -42,7 +42,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    // Note and Custom aren't here: Keep has Note, and Custom is switched on in What shows.
+    // Note and Custom aren't here: Save has Note, and Custom is switched on in What shows.
     listed = trackersFor(stage).filter(inAdd),
     panel = quick.flow.panel;
   function open(tracker: Tracker) {
@@ -96,7 +96,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
  */
 function Keep({ child }: { child?: Child }) {
   return <View style={{ gap: 8 }}>
-    <Copy kind="heading">Keep</Copy>
+    <Copy kind="heading">Save</Copy>
     <View style={tileRow}>
       {/* Her photos open straight away, then Save. The baby here is who it's about. */}
       <LogTile icon="image-outline" label="Photo" hint="Pick photos, add a line if you like"
