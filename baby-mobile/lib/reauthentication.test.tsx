@@ -328,8 +328,8 @@ it("forgets every photo, file type and token it kept in memory when the account 
   await render();
   await act(async () => account.signOut());
   expect(mobile.clearFiles).toHaveBeenCalled();
-  // Once as it cleans up, and once as the account closes.
-  expect(mobile.clearPhotos).toHaveBeenCalledTimes(3);
+  // As it starts cleaning up, once more when it's done, and as the account closes.
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(4);
 });
 
 it("forgets them before any cleanup step that can fail, and when an unfinished sign-out is picked up again (Neon, #1050)", async () => {
@@ -337,7 +337,8 @@ it("forgets them before any cleanup step that can fail, and when an unfinished s
   await render();
   mobile.clearFiles.mockRejectedValueOnce(Error("disk busy"));
   await act(async () => { await account.signOut().catch(() => undefined); });
-  expect(mobile.clearPhotos).toHaveBeenCalledTimes(1);
+  // Before the step that failed, and again after it.
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(2);
   await act(async () => view?.unmount());
   view = undefined;
   // The app closed mid sign-out: the next launch finishes it, and forgets first even if a later step fails again.
@@ -358,7 +359,46 @@ it("forgets them as soon as Delete Baby data has erased her data, before the pho
   expect(account.ready).toBe(true);
   mobile.clearReminders.mockRejectedValueOnce(Error("notifications busy"));
   await act(async () => { await account.erase().catch(() => undefined); });
-  expect(mobile.clearPhotos).toHaveBeenCalledTimes(1);
+  // Before the step that failed, and again after it.
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(2);
+});
+
+it("gives no token for files while she signs out, even to one asked for just before, and forgets again when sign-out fails (Neon, #1050)", async () => {
+  mobile.online = true;
+  await render();
+  let issue!: (value: string) => void, fail!: (error: Error) => void;
+  mobile.getToken.mockImplementationOnce(() => new Promise((done) => { issue = done; }));
+  const asked = account.getToken();
+  mobile.clearFiles.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  let leaving!: Promise<void>;
+  await act(async () => { leaving = account.signOut().catch(() => undefined); });
+  expect(account.keeps()).toBe(false);
+  issue("first");
+  expect(await asked).toBeNull();
+  expect(await account.getToken()).toBeNull();
+  // Cleanup fails: the provider stays, signed in but closed, and nothing put back meanwhile is kept.
+  await act(async () => { fail(Error("disk busy")); await leaving; });
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(2);
+  expect(account.keeps()).toBe(false);
+  expect(await account.getToken()).toBeNull();
+});
+
+it("gives no token for files while Delete Baby data runs, and forgets again once it's done (Neon, #1050)", async () => {
+  mobile.online = true;
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) =>
+    new URL(url).pathname === "/api/v1/baby/data" && request.method === "DELETE" ? new Response(null, { status: 204 }) : answer(url, request));
+  await render();
+  let done!: () => void;
+  mobile.clearReminders.mockImplementationOnce(() => new Promise<void>((resolve) => { done = resolve; }));
+  let erasing!: Promise<void>;
+  await act(async () => { erasing = account.erase(); });
+  expect(account.keeps()).toBe(false);
+  expect(await account.getToken()).toBeNull();
+  await act(async () => { done(); await erasing; });
+  // Once when the API had erased it, and once more at the end.
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(2);
+  expect(account.keeps()).toBe(true);
 });
 
 it("stops an old provider's request if Clerk switches accounts during token lookup", async () => {

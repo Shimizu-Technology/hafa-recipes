@@ -160,6 +160,8 @@ interface BabyContext {
   saveDraft: (key: string, draft: EditorDraft | null, valid?: () => boolean) => Promise<void>;
   getToken: () => Promise<string | null>;
   current: () => boolean;
+  /** Still this account's, and not signing out or erasing: whether what it reads may be kept in memory (lib/photo-cache.ts). */
+  keeps: () => boolean;
   signInAgain: () => Promise<void>;
   signOut: () => Promise<void>;
   erase: () => Promise<void>;
@@ -200,6 +202,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   // Clerk can switch the session before React unmounts the previous account.
   const current = () => alive.current && liveBinding.current === binding && !!sessionId &&
     clerk.session?.id === sessionId && clerk.session.user.id === userId;
+  // Read when called: `closing` and `deleting` are set up below.
+  const keeps = () => current() && !closing.current && !deleting.current;
   const api = useMemo(() => createBabyApi(
     configuration.apiBase,
     (options) => token.current(options ?? {}),
@@ -809,7 +813,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 throw failure;
               }
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
-              rememberAttachmentType(uploaded.id, file.mime_type);
+              if (keeps()) rememberAttachmentType(uploaded.id, file.mime_type);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
               // Onto the files the change holds now, so one taken off while it uploaded stays off, and its copy on the
               // server is let go once nothing else on this phone holds it.
@@ -1272,6 +1276,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
     } catch (e) {
       if (current()) setError("Device cleanup or sign-out needs another attempt. Your private space stays closed.");
       throw e;
+    } finally {
+      // Again, for anything a request already on its way put back while she was leaving.
+      clearPhotoCaches();
     }
   }
   async function signInAgain() {
@@ -1309,10 +1316,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         careStopped: (recordId) => care.current.stopped(recordId),
         bootstrapFresh: () => freshIn.current.api === api && freshIn.current.at === reconnects.current,
         current,
+        keeps,
+        // None while she signs out or erases, so nothing read then can be kept for a picture.
         getToken: async () => {
-          if (!current() || reauthenticating.current) return null;
+          if (!keeps() || reauthenticating.current) return null;
           const result = await token.current({});
-          return current() && !reauthenticating.current ? result : null;
+          return keeps() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {
           let discardedHeld = false;
@@ -1391,6 +1400,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
               setError("Your Baby data was erased. Device cleanup needs another attempt. Choose Try again.");
             throw e;
           } finally {
+            // Again, for anything a request already on its way put back while it was erased.
+            if (removed) clearPhotoCaches();
             deleting.current = false;
             setReady(!removed || cleaned);
           }

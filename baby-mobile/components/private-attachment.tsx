@@ -28,7 +28,7 @@ export function PrivateAttachment({ id }: { id: string }) {
         if (!active || !b.current()) return;
         if (!auth) throw Error("Sign in again to open this file.");
         setMetadata(item);
-        rememberAttachmentType(id, item.mime_type);
+        if (b.keeps()) rememberAttachmentType(id, item.mime_type);
         setToken(auth);
       } catch (e) {
         if (active && b.current()) setError(messageFor(e));

@@ -10,7 +10,7 @@ import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
  * Signing out or switching account clears it all (`clearPhotoCaches`).
  */
 interface Api { attachment: (id: string) => Promise<Attachment>; attachmentUrl: (id: string) => string; fileHeaders: () => Record<string, string> }
-interface Account { api: Api; getToken: () => Promise<string | null> }
+interface Account { api: Api; getToken: () => Promise<string | null>; /** False while she signs out or erases (context.tsx). */ keeps?: () => boolean }
 interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: Promise<string | null> }
 
 /** Pictures this account has drawn, at most this much decoded in memory, so a long album can't take the phone's memory. */
@@ -23,18 +23,18 @@ function scopeOf(api: Api) {
   return scope;
 }
 
-/** Still the account's caches it was asked in: not cleared by sign-out or a switch since. */
-const current = (api: Api, scope: Scope) => scopes.get(api) === scope;
+/** Still the account's caches it was asked in, not cleared by sign-out or a switch since, and not signing out or erasing now. */
+const current = (b: Pick<Account, "api" | "keeps">, scope: Scope) => scopes.get(b.api) === scope && b.keeps?.() !== false;
 
 /**
  * A file's metadata, asked for once per id and account; one still on its way is shared, and a failure is asked again.
  * One that lands after a sign-out or a switch tells the next person's caches nothing.
  */
-export function attachmentInfo(b: Pick<Account, "api">, id: string) {
+export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
   const scope = scopeOf(b.api), { info } = scope;
   let found = info.get(id);
   if (!found) {
-    found = b.api.attachment(id).then((one) => { if (current(b.api, scope)) rememberAttachmentType(id, one.mime_type); return one; });
+    found = b.api.attachment(id).then((one) => { if (current(b, scope)) rememberAttachmentType(id, one.mime_type); return one; });
     found.catch(() => { if (info.get(id) === found) info.delete(id); });
     info.set(id, found);
   }
@@ -62,7 +62,7 @@ export function fileToken(b: Account): Promise<string | null> {
   const scope = scopeOf(b.api), ready = peekFileToken(b);
   if (ready) return Promise.resolve(ready);
   scope.asking ??= b.getToken().then((value) => {
-    if (!current(b.api, scope)) return null;
+    if (!current(b, scope)) return null;
     if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
     return value;
   }).finally(() => { scope.asking = undefined; });

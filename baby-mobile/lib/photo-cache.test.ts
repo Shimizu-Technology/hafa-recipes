@@ -84,3 +84,20 @@ it("lets a type or a token that lands after a sign-out or a switch go, so the ne
   expect(await token).toBeNull();
   expect(peekFileToken(b)).toBeNull();
 });
+
+it("keeps nothing a request brings back while she signs out or erases (Neon, #1050)", async () => {
+  let open = true;
+  const b = { ...account(), keeps: () => open };
+  let typed!: () => void, signed!: () => void;
+  b.api.attachment.mockImplementationOnce((id: string) => new Promise((done) => { typed = () => done({ id, name: "a", mime_type: "image/webp", size: 1 }); }));
+  b.getToken.mockImplementationOnce(() => new Promise((done) => { signed = () => done(jwt(60)); }));
+  const info = attachmentInfo(b, "leaving"), token = fileToken(b);
+  // Signing out has begun, and cleared; the caches it starts afresh stay empty.
+  open = false;
+  typed();
+  signed();
+  await info;
+  expect(knownPhoto("leaving")).toBe(false);
+  expect(await token).toBeNull();
+  expect(peekFileToken(b)).toBeNull();
+});
