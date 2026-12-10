@@ -5,7 +5,7 @@ import { offlineRecipes } from '@/lib/offlineRecipes';
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from 'expo-router/react-navigation';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { ClerkProvider, ClerkLoaded, useAuth, useUser } from '@clerk/expo';
+import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/expo';
 import { useFonts } from 'expo-font';
 // One face per weight, imported by path so only these files are bundled.
 import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
@@ -18,7 +18,9 @@ import { Stack } from 'expo-router';
 import { UsageAnalyticsScreenTracker } from '@/components/UsageAnalyticsScreenTracker';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { View, useColorScheme as useSystemColorScheme } from 'react-native';
+import { AppState, View, useColorScheme as useSystemColorScheme } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
+import * as SecureStore from 'expo-secure-store';
 import 'react-native-reanimated';
 import { ShareIntentProvider } from 'expo-share-intent';
 
@@ -36,6 +38,8 @@ import { tokenCache, CLERK_PUBLISHABLE_KEY, getRecipesApiToken } from '@/lib/aut
 import { api } from '@/lib/api';
 import { bindOfflineGroceryIdentity } from '@/lib/offlineStorage';
 import { AppLoadingSkeleton } from '@/components/Skeleton';
+import { SignInUnreachable } from '@/components/SignInUnreachable';
+import { createReconnectPace, signInReachable, signInWaitMs, useSignInState, type ReconnectPace } from '@/lib/signInFallback';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { EnvironmentBanner } from '@/components/EnvironmentBanner';
 import { FloatingTimerOverlay } from '@/components/FloatingTimerOverlay';
@@ -65,8 +69,11 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync();
 
 function RootLayout() {
-  // The in-app theme loads after fonts; match the splash, which follows the system appearance.
-  const systemScheme = useSystemColorScheme();
+  // A new ClerkProvider each attempt, so Clerk itself loads again. The old one is unmounted for a commit first: its
+  // cleanup is what lets go of the failed instance, and a provider mounted in the same commit would be handed it back.
+  const [attempt, setAttempt] = useState({ resume: false, reloading: false });
+  const pace = useRef(createReconnectPace()).current;
+  useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
   const [loaded, error] = useFonts({
     // Calm: Figtree for the UI, Fraunces 500 for recipe titles only.
     Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold, Figtree_700Bold, Figtree_400Regular_Italic, Fraunces_500Medium,
@@ -86,30 +93,80 @@ function RootLayout() {
   }, [loaded]);
 
   // Show skeleton loading instead of blank/splash screen
-  if (!loaded) {
-    return (
-      <View style={{ flex: 1, backgroundColor: Colors[systemScheme === 'dark' ? 'dark' : 'light'].background }}>
-        <AppLoadingSkeleton />
-      </View>
-    );
-  }
+  if (!loaded) return <Loading />;
 
   return (
     <ThemeProvider>
       <ShareIntentProvider options={{ resetOnBackground: false }}>
-        <ClerkProvider 
-          publishableKey={CLERK_PUBLISHABLE_KEY} 
-          tokenCache={tokenCache}
-        >
-          <ClerkLoaded>
-            <ClerkMigrationBridge>
-              <RootLayoutNav />
-            </ClerkMigrationBridge>
-          </ClerkLoaded>
-        </ClerkProvider>
+        {attempt.reloading ? <Loading /> : (
+          <ClerkProvider 
+            publishableKey={CLERK_PUBLISHABLE_KEY} 
+            tokenCache={tokenCache}
+          >
+            <SignInGate resume={attempt.resume} pace={pace} retry={(resume) => setAttempt({ resume, reloading: true })}>
+              <ClerkMigrationBridge>
+                <RootLayoutNav />
+              </ClerkMigrationBridge>
+            </SignInGate>
+          </ClerkProvider>
+        )}
       </ShareIntentProvider>
     </ThemeProvider>
   );
+}
+
+function Loading() {
+  // The in-app theme loads after fonts; match the splash, which follows the system appearance.
+  const systemScheme = useSystemColorScheme();
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors[systemScheme === 'dark' ? 'dark' : 'light'].background }}>
+      <AppLoadingSkeleton />
+    </View>
+  );
+}
+
+/**
+ * Clerk loads once per provider. Until it has, the loading screen; if it hasn't in time (sign-in can't be reached,
+ * Dec 10), a plain screen says so, with Try again and what this phone kept, read-only. `retry` makes a new provider;
+ * `resume` shows that screen again at once while it loads, for reloads the app starts by itself.
+ */
+export function SignInGate({ retry, resume, pace, children }: {
+  retry: (resume: boolean) => void; resume: boolean; pace: ReconnectPace; children: React.ReactNode;
+}) {
+  const auth = useAuth(), clerk = useClerk(),
+    signIn = useSignInState(auth, SecureStore, CLERK_PUBLISHABLE_KEY, resume ? 0 : signInWaitMs);
+  const unreachable = signIn.kind === 'unreachable', live = useRef(false), reconnecting = useRef(false);
+  live.current = unreachable && !auth.isLoaded;
+  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
+  // Coming back to the app, or the network coming back, reloads Clerk once sign-in answers (paced). Not while its
+  // load is still trying, nor once it has loaded or this screen has closed meanwhile.
+  const reconnect = useRef(async () => {});
+  reconnect.current = async () => {
+    if (reconnecting.current || (clerk as { status?: string }).status === 'loading' || !pace.allows()) return;
+    reconnecting.current = true;
+    try {
+      if (!(await signInReachable(CLERK_PUBLISHABLE_KEY)) || !live.current) return;
+      pace.reloaded();
+      retry(true);
+    } finally {
+      reconnecting.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!unreachable) return;
+    const app = AppState.addEventListener('change', (status) => { if (status === 'active') void reconnect.current(); });
+    let wasOn: boolean | undefined;
+    const net = NetInfo.addEventListener((network) => {
+      const on = network.isConnected !== false && network.isInternetReachable !== false;
+      if (on && wasOn === false) void reconnect.current();
+      wasOn = on;
+    });
+    return () => { app.remove(); net(); };
+  }, [unreachable]);
+  if (signIn.kind === 'waiting') return <Loading />;
+  if (signIn.kind === 'unreachable') return <SignInUnreachable shelf={signIn.shelf} onRetry={() => retry(false)} />;
+  return <>{children}</>;
 }
 
 // Wrap with Sentry for error boundary and performance tracking

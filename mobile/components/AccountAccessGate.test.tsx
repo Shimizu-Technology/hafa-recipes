@@ -109,6 +109,7 @@ vi.mock('@/lib/clerkMigration', () => ({
 }));
 vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn() }));
 vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: vi.fn() }));
+vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn(async () => {}) }));
 vi.mock('@/lib/sentry', () => ({ captureError: vi.fn() }));
 vi.mock('@/lib/socialAuthentication', () => ({
   inspectOAuthCallback: vi.fn(),

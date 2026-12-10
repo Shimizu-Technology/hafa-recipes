@@ -103,6 +103,7 @@ vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ themePreference: 'dark', setThemePreference: mocks.setThemePreference }),
 }));
 vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: vi.fn() }));
+vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn(async () => {}) }));
 vi.mock('@/lib/chatDrafts', () => ({ clearAccountChatStorage: vi.fn() }));
 vi.mock('@/lib/clerkMigration', () => ({ CLERK_ENVIRONMENT: 'production', markMigrationSignedOut: vi.fn() }));
 vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn() }));

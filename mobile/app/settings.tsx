@@ -22,6 +22,7 @@ import { API_BASE_URL, SHOW_DEVELOPER_TOOLS } from '@/lib/api';
 import { captureMessage, captureError } from '@/lib/sentry';
 import { useTheme, ThemePreference } from '@/contexts/ThemeContext';
 import { clearAllOfflineGroceryData } from '@/lib/offlineStorage';
+import { forgetSignedIn } from '@/lib/signInFallback';
 import { clearAccountChatStorage } from '@/lib/chatDrafts';
 import { CLERK_ENVIRONMENT, markMigrationSignedOut } from '@/lib/clerkMigration';
 import { clearGroceryWidgetSession } from '@/lib/groceryWidget';
@@ -218,6 +219,7 @@ export default function SettingsScreen() {
             // migration so a future production build cannot sign it back in.
             try {
               if (!sessionId) throw new Error('Clerk session is unavailable');
+              await forgetSignedIn();
               await markMigrationSignedOut(sessionId);
               await clearVerifiedAccountOwner();
               await clearAccountOnboarding();
@@ -291,6 +293,7 @@ export default function SettingsScreen() {
                       assertRecipeScope(creationScope);
                       await api.deleteAccount();
                       accountDeleted = true;
+                      await forgetSignedIn().catch(() => undefined);
                       chatCleanupFailed = !appUserId;
                       if (appUserId) {
                         await (await import('@/lib/pantryWrites')).clearPendingPantry(appUserId);

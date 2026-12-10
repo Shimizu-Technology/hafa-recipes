@@ -34,6 +34,7 @@ import {
   markMigrationSignedOut,
   onboardProductionAccount,
 } from '@/lib/clerkMigration';
+import { forgetSignedIn } from '@/lib/signInFallback';
 import { clearGroceryWidgetSession } from '@/lib/groceryWidget';
 import { clearAllOfflineGroceryData } from '@/lib/offlineStorage';
 import { captureError } from '@/lib/sentry';
@@ -112,6 +113,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
 
   const securelySignOut = useCallback(async () => {
     if (!sessionId) throw new Error('The current account session is unavailable');
+    await forgetSignedIn();
     await markMigrationSignedOut(sessionId);
     await clearVerifiedAccountOwner();
     await clearGroceryWidgetSession(true).catch((error: unknown) => {
