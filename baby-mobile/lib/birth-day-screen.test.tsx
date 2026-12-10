@@ -136,6 +136,36 @@ describe("the birth day's step sheet (#1023)", () => {
     await undo();
     expect(row("Water broke")(renderer!.root)).toBeDefined();
   });
+  // The sheet covers the app's toasts, so a problem is said in it, under Done and Delete, in room kept from the start.
+  const problem = () => all("Copy").find((node) => node.props.tone === "error");
+  it("says inside the sheet when a new time can't be kept, under the buttons, moving nothing (UI-07)", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await press(row("Water broke"));
+    m.toast.mockClear();
+    expect(problem()!.props.children).toBe("");
+    const commit = m.baby.commit;
+    m.baby.commit = vi.fn(async () => { throw Error("This phone is out of space."); });
+    await expectNothingAboveMoves(renderer!, button("Delete"), () => all("DateField")[0].props.onChange("2026-12-09T12:00:00.000Z"));
+    expect(problem()!.props.children).toBe("This phone is out of space.");
+    expect(m.toast).not.toHaveBeenCalled();
+    expect(all("Modal")).toHaveLength(1);
+    m.baby.commit = commit;
+  });
+  it("says inside the sheet when a delete didn't happen, and keeps it open", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await press(row("Water broke"));
+    m.toast.mockClear();
+    // Her place in the family changes as she taps: nothing is deleted.
+    const commit = m.baby.commit;
+    m.baby.commit = vi.fn(async (change: (s: DeviceState) => DeviceState) => commit((s: DeviceState) =>
+      change({ ...s, bootstrap: { ...s.bootstrap!, spaces: s.bootstrap!.spaces!.map((one) => ({ ...one, generation: 2 })) } } as DeviceState)));
+    await press(button("Delete"));
+    expect(problem()!.props.children).toBe("That couldn’t be deleted. Try again.");
+    expect(all("Modal")).toHaveLength(1);
+    expect(row("Water broke")(renderer!.root)).toBeDefined();
+  });
   it("opens over the page, so switching from a fixed step to one of hers moves nothing (UI-07)", async () => {
     await mount();
     await press(row("Checked in"));

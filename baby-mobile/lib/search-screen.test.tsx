@@ -141,6 +141,21 @@ describe("Search everything (D6)", () => {
     expect(shown()).not.toContain("stale");
   });
 
+  it("lists one taken out and put back before Load more read it again, and keeps out one taken out since (#1039)", async () => {
+    const hits = Array.from({ length: 20 }, (_, n) => row(`h${n}`, "journal", "A moment", {}, `2026-12-08T${String(n).padStart(2, "0")}:00:00Z`));
+    m.baby.api.search = vi.fn(async (_q: string, _k: unknown, _c: unknown, { offset }: { offset: number }) =>
+      offset === 0 ? page(hits, true) : page([row("back", "journal", "A moment again", {}, "2026-12-01T00:00:00Z")], false));
+    m.baby.latest = () => m.baby.state;
+    await act(async () => { renderer = create(<Search />); });
+    await type("moment");
+    // A partner moved "back" to Just me and back (its removal stays on the list), and took h0 back since the first read.
+    m.baby.state = { ...m.baby.state, removed: ["fam:back", "fam:h0"] };
+    await act(async () => { await all("Button").find((n) => n.props.title === "Load more matches")!.props.onPress(); });
+    expect(shown()).toContain("back");
+    expect(shown()).not.toContain("h0");
+    expect(shown()).toHaveLength(20);
+  });
+
   it("says a batch of only flag hits isn't the end while there's more to read (#1039)", async () => {
     m.baby.api.search = vi.fn(async () => page([row("f", "journal", "Photo", { moment: true })], true));
     await act(async () => { renderer = create(<Search />); });

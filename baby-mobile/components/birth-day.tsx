@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Modal, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
@@ -59,23 +59,39 @@ export function BirthDaySteps({ child, onEdit }: { child: Child; onEdit: (row: B
   </View>;
 }
 
+/** Room under the buttons for what went wrong, kept from the start so a problem never moves them (UI-07). */
+const roomForProblem = "That time couldn’t be saved. Check your connection and try again.";
+
 /**
  * A logged step's time, to fix with the minute buttons or the picker, or to delete with Undo. It's a sheet over the page,
- * so opening it, or switching to another step, moves no row she's reaching for (UI-07, #1023).
+ * so opening it, or switching to another step, moves no row she's reaching for (UI-07, #1023). A toast would show behind
+ * the sheet, so what went wrong is said in it, under the buttons.
  */
 export function StepEditor({ row, onDone }: { row: BabyRecord; onDone: () => void }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone;
+  const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState("");
   // Undo stays as long as its toast does, which is longer with VoiceOver on (`deleteWithUndo`).
-  const remove = () => deleteWithUndo(b, toast, [row], row.title, onDone).catch((e) => toast(messageFor(e)));
+  async function remove() {
+    setProblem("");
+    try {
+      if (!(await deleteWithUndo(b, toast, [row], row.title, onDone))) setProblem("That couldn’t be deleted. Try again.");
+    } catch (e) { setProblem(messageFor(e)); }
+  }
+  const move = (iso: string) => {
+    setProblem("");
+    void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => setProblem(messageFor(e)));
+  };
   return <Modal transparent animationType="slide" onRequestClose={onDone}>
     <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
       <Card>
         <Copy kind="label">{row.title}</Copy>
-        <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })}
-          onChange={(iso) => void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => toast(messageFor(e)))} />
+        <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })} onChange={move} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Button title="Done" onPress={onDone} />
           <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
+        </View>
+        <View>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}><Copy kind="small" lines={2}>{roomForProblem}</Copy></View>
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}><Copy kind="small" tone="error" lines={2}>{problem}</Copy></View>
         </View>
       </Card>
     </View>

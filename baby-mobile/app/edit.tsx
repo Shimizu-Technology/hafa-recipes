@@ -40,13 +40,13 @@ import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { isGoingHome } from "../lib/birth-sync";
 import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
-import { doorFor, firstHeld, firstProblem, firstsWhere, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
+import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
-import { birthPhotoInstant } from "../lib/birth";
+import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
@@ -209,9 +209,7 @@ export default function Edit() {
         const baby = params.born && made ? b.state.bootstrap!.children.find((one) => one.id === d!.child_id) : undefined;
         if (baby?.birth_date) d = { ...d, occurred_at: birthPhotoInstant(baby, timezone).toISOString(), born_on: baby.birth_date };
         // One left unfinished before the birth date was corrected goes to the new date, unless she chose another day (#1017).
-        const reborn = !made && d.born_on && !d.existing ? b.state.bootstrap!.children.find((one) => one.id === d!.child_id) : undefined;
-        if (reborn?.birth_date && reborn.birth_date !== d.born_on && recordDay(d.occurred_at, timezone) === d.born_on)
-          d = { ...d, occurred_at: birthPhotoInstant(reborn, timezone).toISOString(), born_on: reborn.birth_date };
+        if (!made) d = onCorrectedBirth(d, b.state.bootstrap!.children, timezone);
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -392,10 +390,22 @@ export default function Edit() {
       }
       // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared. One she
       // chose herself, or kept in a draft she left, stays as it was, even when it matches the baby she's leaving (#1001).
-      const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
-      // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
-      return change({ child_id: id, ...placed, ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
-        ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
+      const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
+        // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save. The birth
+        // date it was put on was the other baby's, so a correction to that one no longer moves it (#1017).
+        next: Partial<EditorDraft> = { child_id: id, ...placed, ...(d.born_on ? { born_on: undefined } : {}), ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
+          ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) },
+        // Photos from the birth are kept per baby: they go to the new baby's draft, so either baby's link opens them there.
+        to = id && from.startsWith("new:photo-mode:born") ? modeSlot("photo", true, id) : from;
+      if (to === from) return change(next);
+      const held = state.drafts[to];
+      if (held && held.id !== d.id && keepDraft(held, true))
+        return void toast(`${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`);
+      slotRef.current = to;
+      change(next);
+      // The autosave keeps it in its new place; the old place is let go now, so that baby's link starts fresh.
+      void b.commit((current) => { const { [from]: _, ...drafts } = current.drafts; return { ...current, drafts }; }).catch((e) => fail(messageFor(e)));
+      return;
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
     // draft she left: one for a baby who's only hers starts Just me. What the page then shows is what Save sends.
@@ -523,8 +533,10 @@ export default function Edit() {
       const id = Crypto.randomUUID();
       const splitId = Crypto.randomUUID();
       // Everything saved from this draft, including the second half of a split, goes with the baby it shows.
-      const build = (given: EditorDraft, state: DeviceState): Extract<Mutation, { type: "save" }> | null => {
-        const boot = state.bootstrap ?? b.state.bootstrap!;
+      const build = (kept: EditorDraft, state: DeviceState): Extract<Mutation, { type: "save" }> | null => {
+        const boot = state.bootstrap ?? b.state.bootstrap!,
+          // A correction that arrived while the page was open counts too.
+          given = onCorrectedBirth(kept, boot.children, timezone);
         const records = state === b.state ? b.records : pendingRecords(state);
         // A first is fitted as the milestone it becomes, so a baby who's only hers stays its baby.
         const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, savedShape(boot, item), records.find((row) => row.id === item.id)) });

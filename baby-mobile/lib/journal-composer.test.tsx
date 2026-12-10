@@ -1687,6 +1687,46 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(account.state.drafts["new:photo-mode:born:mia"].occurred_at.slice(0, 10)).toBe("2026-12-01");
       expect(isOn("First")).toBe(false);
     });
+    it("takes a photo from the birth to the other twin's own draft when About changes, and lets the first twin's go (#1017)", async () => {
+      const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ child_id: "mia", born_on: "2026-12-01" });
+      await act(async () => about().props.onChange("ana"));
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toBeUndefined();
+      expect(account.state.drafts["new:photo-mode:born:ana"]).toMatchObject({ child_id: "ana", files: [{ id: "a" }] });
+      expect(account.state.drafts["new:photo-mode:born:ana"].born_on).toBeUndefined();
+    });
+    it("never puts a photo from the birth over the other twin's unfinished one", async () => {
+      const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
+      account.state.drafts["new:photo-mode:born:ana"] = { id: "theirs", kind: "journal", title: "Ana's first nap", body: "", child_id: "ana", occurred_at: "2026-12-01T02:00:00.000Z",
+        data: { moment: true }, files: [{ id: "b", uri: "file:///kept/b.jpg", name: "b.jpg", mime_type: "image/jpeg", size: 1 }] };
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      await act(async () => about().props.onChange("ana"));
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:ana"]).toMatchObject({ id: "theirs", title: "Ana's first nap" });
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ child_id: "mia" });
+      expect(scope.toast).toHaveBeenLastCalledWith("Ana already has unfinished photos from the birth. Save or discard these first, then open that one.");
+      expect(about().props.value).toBe("mia");
+    });
+    it("puts a photo from the birth on a birth date corrected while the page is open (#1017)", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      // The other phone corrects the birth date while she's still writing.
+      account.state.bootstrap = { ...account.state.bootstrap, children: [{ ...(mia as object), birth_date: "2026-11-30" }] };
+      await type("What happened", "Hello, Mia");
+      const saved = await saveAs("Save photo");
+      expect(saved.record.occurred_at.slice(0, 10)).toBe("2026-11-30");
+    });
     it("moves an unfinished photo from the birth to a corrected birth date, and never one she put on another day (#1017)", async () => {
       for (const [day, expected] of [["2026-12-01", "2026-11-30"], ["2026-12-03", "2026-12-03"]] as const) {
         const account = family([{ ...(mia as object), birth_date: "2026-11-30" } as never]);

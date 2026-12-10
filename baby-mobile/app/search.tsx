@@ -65,7 +65,10 @@ export default function Search() {
     setLoading(true);
     try {
       const page = await read(found.offset, active);
-      if (active() && b.current()) setFound({ ...found, rows: [...found.rows, ...page.rows], offset: page.offset, more: page.more });
+      // The rows read before, less any /changes has said left since, go on with this page's removals: a row taken out
+      // and put back before this page was read lists again, and one taken out after it still drops (`stillThere`).
+      const earlier = stillThere(found.rows, found.seen, { ...(b.latest ? b.latest() : b.state), records: b.records });
+      if (active() && b.current()) setFound({ key, rows: [...earlier, ...page.rows], offset: page.offset, more: page.more, seen: page.seen });
     } catch {
       if (active()) setFailed(true);
     } finally {

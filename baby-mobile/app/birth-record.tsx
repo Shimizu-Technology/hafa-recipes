@@ -117,18 +117,14 @@ export default function BirthRecord() {
     </View>
     <Copy kind="heading">What the papers say</Copy>
     <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} hepBRow={hepBRow} weightNote={weightNote} />
+    {/* Last, since they can arrive after the page opens: nothing she can see moves when they do (UI-07). */}
+    <BirthDayMoments child={child} />
   </Screen>;
 }
 
-/**
- * The baby's photos stay moments, shared as each one says; this only lists the birth day's and adds one there. The
- * birth day's moments and firsts are read for that day, so ones past the phone's newest 100 rows still list (#1017).
- * They go under Add, so the button never moves when they arrive.
- */
+/** The baby's photos stay moments, shared as each one says; this adds one on the birth day. They're listed at the end (`BirthDayMoments`). */
 function BirthPhotos({ child, babyName, family }: { child: Child; babyName: string; family: boolean }) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
-    care = useTodayCare({ kinds: ["journal", "milestone"], child: child.id, occurred_from: day.from, occurred_to: day.to, pages: 2, limit: 200, poll: false }),
-    moments = birthMoments([...new Map([...care.all, ...b.records ?? []].map((row) => [row.id, row])).values()], child, timeZone),
+  const b = useBaby(),
     // As her "New entries start as" says: a moment starts Just me when she's chosen that.
     shared = startsShared(b.state.bootstrap);
   return <View style={{ gap: 10 }}>
@@ -138,6 +134,24 @@ function BirthPhotos({ child, babyName, family }: { child: Child; babyName: stri
       : "Kept as moments on the birth day. Each starts as Just me; you can share it when you save."}</Copy>
     <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
       onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
-    {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
+  </View>;
+}
+
+/**
+ * The birth day's moments and firsts, read for that day, so ones past the phone's newest 100 rows still list (#1017). With
+ * none to show and a read that failed, it says so, with Try again; what's on the phone stays listed either way.
+ */
+function BirthDayMoments({ child }: { child: Child }) {
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
+    care = useTodayCare({ kinds: ["journal", "milestone"], child: child.id, occurred_from: day.from, occurred_to: day.to, pages: 2, limit: 200, poll: false }),
+    moments = birthMoments([...new Map([...care.all, ...b.records ?? []].map((row) => [row.id, row])).values()], child, timeZone);
+  if (!moments.length && !care.error) return null;
+  return <View style={{ gap: 10 }}>
+    <Copy kind="heading">From the birth day</Copy>
+    {moments.length ? <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>
+      : <>
+        <Copy kind="small" tone="muted">The birth day’s photos couldn’t load. They’re still in Journal and Photos & papers.</Copy>
+        <Button secondary title="Try again" busy={care.loading} onPress={() => void care.refresh()} />
+      </>}
   </View>;
 }
