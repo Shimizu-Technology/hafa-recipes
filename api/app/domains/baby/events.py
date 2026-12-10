@@ -454,6 +454,11 @@ async def change_occurrence(
     if change in event.exceptions:
         return record_response(row, access)
     event.exceptions = [*kept, change]
+    # A parent making one date of a caregiver's series a visit claims it, as the same change through PATCH does.
+    from app.domains.baby.router import claimed_by_parent
+    claimed = await claimed_by_parent(db, access, row, event.model_dump(mode="json"), row.child_id)
+    if claimed.get("for_member") and not event.for_member:
+        event.for_member = claimed["for_member"]
     return await save_series(db, row, event, body.revision, access)
 
 

@@ -215,3 +215,28 @@ async def test_a_caregiver_cant_take_a_log_off_a_parents_visit(baby_api, family)
     assert edited.status_code == 200, edited.text
     stored = (await as_stored(baby_api, measured["id"]))[2]
     assert stored["weight"] == 4.2 and stored["event_id"] == visit["id"]
+
+
+async def test_a_parent_making_one_date_of_a_caregivers_series_a_visit_claims_it_through_either_route(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
+    await set_member(baby_api, family, "other", role="caregiver")
+    second = "2026-10-21T12:00:00+10:00"
+    by_date, by_patch, renamed = (
+        await event(c, carer, category="other", recurrence=DAILY), await event(c, carer, category="other", recurrence=DAILY),
+        await event(c, carer, category="other", recurrence=DAILY))
+    made = await c.put(f"{API}/events/{by_date['id']}/occurrences", headers=parent,
+                       json={"original_start": second, "overrides": {"category": "appointment"}, "revision": 1})
+    assert made.status_code == 200, made.text
+    one_date = {**by_patch["data"], "exceptions": [{"original_start": second, "overrides": {"category": "appointment"}}]}
+    patched = await c.patch(f"{API}/records/{by_patch['id']}", headers=parent, json={"revision": 1, "data": one_date})
+    assert patched.status_code == 200, patched.text
+    # Both routes make it the parent's; a plain rename of one date doesn't.
+    assert (await as_stored(baby_api, by_date["id"]))[2].get("for_member") == "owner"
+    assert (await as_stored(baby_api, by_patch["id"]))[2].get("for_member") == "owner"
+    title = await c.put(f"{API}/events/{renamed['id']}/occurrences", headers=parent,
+                        json={"original_start": second, "overrides": {"title": "Late lunch"}, "revision": 1})
+    assert title.status_code == 200, title.text
+    assert (await as_stored(baby_api, renamed["id"]))[2].get("for_member") is None
+    refused(await c.put(f"{API}/events/{by_date['id']}/occurrences", headers=carer,
+                        json={"original_start": second, "cancelled": True, "revision": 2}))
