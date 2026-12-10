@@ -158,6 +158,8 @@ it("keeps Today's baby switcher to one row that scrolls sideways, so it never wr
   const b = setup([expecting, newborn]);
   await show(false);
   expect(all("ChildFilter").map((n) => n.props.scroll)).toEqual([true]);
+  // The date beside the sync mark stops at twice its size, so it never breaks mid-word at the largest text (#909 walk).
+  expect(all("Copy").find((n) => /December/.test(String(n.props.children)))!.props.limit).toBe(2);
   b.state = { ...b.state, selectedChild: "baby" };
   await show(false);
   expect(all("ChildFilter").map((n) => n.props.scroll)).toEqual([true]);

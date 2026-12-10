@@ -10,7 +10,7 @@ import { messageFor, type BabyRecord } from "@/lib/models";
 import { inheritedFiles, mutationRecordIds, replaceRecord } from "@/lib/outbox";
 import { dayKey, recordDay, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
-import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
+import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, sectionHeadingLimit, useToast } from "@/components/ui";
 import { CategoryTile, openEvent } from "@/components/event-row";
 import { EventNotes, VisitLinks, VisitSections } from "@/components/visit-sections";
 import { VisitPapers } from "@/components/visit-papers";
@@ -118,7 +118,8 @@ export default function EventDetail() {
     <Card tone="hero" style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <CategoryTile category={shown.category} size={44} />
-        <View style={{ flex: 1 }}><Copy kind="heading">{shown.title}</Copy></View>
+        {/* Capped like a section heading, so a title never breaks mid-word beside its tile at the largest text. */}
+        <View style={{ flex: 1 }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
       </View>
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}

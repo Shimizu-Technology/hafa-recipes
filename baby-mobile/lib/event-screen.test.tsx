@@ -33,7 +33,7 @@ vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => mock.upcoming }));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/phone-calendar", () => ({ phoneCalendarAvailable: () => mock.phone.available, phoneEvent: () => ({ title: "from-helper" }), phoneEventLine: () => "Only the title, time and place are copied.", addToPhoneCalendar: async (event: unknown) => { mock.phone.added.push(event); return mock.phone.result; } }));
 vi.mock("@/components/event-fields", () => import("../components/event-fields"));
-const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, FLOATING_HEIGHT: 52, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section",
+const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, FLOATING_HEIGHT: 52, tap: () => undefined, FilterChips: "FilterChips", Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Section: "Section", sectionHeadingLimit: 2.2,
   Screen: ({ children, footer, title, floating }: { children: unknown; footer?: unknown; title?: string; floating?: unknown }) => { mock.title = title; mock.floating = floating; return [children, footer]; }, useToast: () => mock.toast, useColors: () => ({ categories: {} }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -110,6 +110,12 @@ it("takes one date off, keeping everything else the event holds, through the out
   const [change] = b.state.outbox;
   expect(change).toMatchObject({ type: "save", record: { id: "class", revision: 4, data: { reminder_minutes: [60], exceptions: [{ original_start: "2026-11-09T00:00:00.000Z", cancelled: true, overrides: null }] } } });
   expect(mock.back).toHaveBeenCalled();
+});
+it("caps the event's title like a section heading, so it never breaks mid-word at the largest text (#909 walk)", async () => {
+  setup([event({ recurrence: null })]);
+  mock.params = { id: "class" };
+  await mount(EventDetail);
+  expect(found("Copy", (p) => p.kind === "heading")!.props.limit).toBe(2.2);
 });
 it("says a failed delete in a toast and stays, with nothing new above the event (UI-07, #1009)", async () => {
   const b = setup([event()]);
