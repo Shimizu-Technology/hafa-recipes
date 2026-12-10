@@ -377,13 +377,34 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(f.boot.children[0].details.doctor).toEqual({ phone: "671-555-0102", after_hours_phone: "671-555-0911" });
     expect(f.back).toHaveBeenCalled();
   });
-  it("says so when an API from before #893 keeps the office number and drops the after-hours one", async () => {
+  it("says so when an API from before #893 keeps the office number and drops the after-hours one, keeping what she typed", async () => {
     f.child.mockImplementation(async (write: any) => ({ ...kai, revision: 5, details: { ...kai.details, doctor: { phone: write.details.doctor.phone } } }));
     await type("Office phone", 0, "671-555-0102");
     await type("After hours or emergency (optional)", 0, "671-555-0911");
     await press("Save");
-    expect(f.toast.mock.calls.at(-1)![0]).toMatch(/Kai’s office number is saved\. The after-hours number can’t be kept until Håfa is updated/);
+    expect(f.toast.mock.calls.at(-1)![0]).toBe("Kai’s doctor is saved, but not the after-hours number: Håfa needs an update before it can keep one. It’s still in its box.");
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+    expect(fields("Office phone")[0].props.value).toBe("671-555-0102");
     expect(f.back).not.toHaveBeenCalled();
+  });
+  it("never says an office number was saved when she gave only an after-hours one", async () => {
+    f.child.mockImplementation(async () => ({ ...kai, revision: 5, details: { ...kai.details } }));
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await press("Save");
+    expect(f.toast.mock.calls.at(-1)![0]).toBe("Kai’s after-hours number isn’t saved: Håfa needs an update before it can keep one. It’s still in its box.");
+    expect(fields("After hours or emergency (optional)")[0].props.value).toBe("671-555-0911");
+  });
+  it("still saves the next baby's doctor after an older API drops one baby's after-hours number", async () => {
+    const mia = { ...kai, id: "m", name: "Mia" };
+    f.boot = { ...f.boot, children: [kai, mia] };
+    f.child.mockImplementation(async (write: any) => ({ ...(write.id === "k" ? kai : mia), revision: 5, details: { doctor: { phone: write.details.doctor.phone } } }));
+    await reopen();
+    await type("Office phone", 0, "671-555-0102");
+    await type("After hours or emergency (optional)", 0, "671-555-0911");
+    await type("Office phone", 1, "671-555-0103");
+    await press("Save");
+    expect(f.child.mock.calls.map(([write]: any[]) => write.id)).toEqual(["k", "m"]);
+    expect(f.toast.mock.calls.at(-1)![0]).toMatch(/^Kai’s doctor is saved, but not the after-hours number/);
   });
   it("won't save an after-hours number that can't be dialled", async () => {
     await type("After hours or emergency (optional)", 0, "later");

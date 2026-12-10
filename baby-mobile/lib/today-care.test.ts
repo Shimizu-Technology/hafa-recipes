@@ -474,22 +474,34 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
       return calls === 1 ? Response.json({ items: [contraction("kept")], total: 2, has_more: true, server_now: "2026-12-08T01:00:00Z" })
         : Response.json({ items: [contraction("second")], total: 2, has_more: false, server_now: "2026-12-08T01:00:00Z" });
     });
-    account.state.records = [contraction("kept"), contraction("deleted-elsewhere")];
+    account.state.records = [contraction("kept"), contraction("deleted-elsewhere"), contraction("also-missing")];
     return { account, asked, calls: () => calls };
   };
-  const readMany = () => act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 1 }); return null; })); });
+  const readMany = () => act(async () => { renderer = TestRenderer.create(React.createElement(function Many() { result = useTodayCare({ kinds: ["contraction"], child: "baby", pages: 2, limit: 10 }); return null; })); });
   it("is left alone when more than one page answered the read and the API still has it: pages read one after another can shift as another phone writes", async () => {
     // The two distinct rows add up to the total, and it still isn't one snapshot: one could have been skipped.
-    const { account, asked, calls } = twoPages(() => Response.json(contraction("deleted-elsewhere")));
+    const { account, asked, calls } = twoPages((id) => Response.json(contraction(id)));
     await readMany();
     expect(calls()).toBe(2);
-    expect(asked).toEqual(["deleted-elsewhere"]);
-    expect(account.state.records.map((r) => r.id).sort()).toEqual(["deleted-elsewhere", "kept", "second"]);
+    expect(asked).toEqual(["deleted-elsewhere", "also-missing"]);
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["also-missing", "deleted-elsewhere", "kept", "second"]);
+    // Skipped by the pages, so it joins the answer and lists (#991).
+    expect(result.all.map((r) => r.id).sort()).toEqual(["also-missing", "deleted-elsewhere", "kept", "second"]);
   });
   it("is dropped after a read of more than one page once the API says it doesn't exist, so a long labor's deleted anchor goes (#991)", async () => {
     const { account } = twoPages(() => Response.json({ detail: "Not found" }, { status: 404 }));
     await readMany();
     expect(account.state.records.map((r) => r.id).sort()).toEqual(["kept", "second"]);
+  });
+  it.each([
+    ["no signal", () => { throw new TypeError("Network request failed"); }],
+    ["a server error", () => Response.json({ detail: "Oops" }, { status: 500 })],
+    ["a refusal", () => Response.json({ detail: "Forbidden" }, { status: 403 })],
+  ])("stops asking and drops nothing after %s (#991)", async (_, lookup) => {
+    const { account, asked } = twoPages(lookup as () => Response);
+    await readMany();
+    expect(asked).toEqual(["deleted-elsewhere"]);
+    expect(account.state.records.map((r) => r.id).sort()).toEqual(["also-missing", "deleted-elsewhere", "kept", "second"]);
   });
   it("compares its window as instants: a bound written with an offset is the same moment as one written in Z", async () => {
     // 10:00+10:00 is 00:00Z. A string comparison would call a row at 00:30Z earlier than the bound and leave it.

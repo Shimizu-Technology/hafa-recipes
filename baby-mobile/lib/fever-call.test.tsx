@@ -38,4 +38,11 @@ describe("the fever line's call (#893)", () => {
     await mount({ phone: "671-555-0101", after_hours_phone: "671-555-0911" });
     expect(buttons().map((one) => one.props.title)).toEqual(["Call after hours or emergency", "Call the office"]);
   });
+  it("at the largest text, says a nameless office number once, under a plain Call", async () => {
+    m.fontScale = 2.5;
+    await mount({ phone: "671-555-0101" });
+    expect(buttons().map((one) => one.props.title)).toEqual(["Call"]);
+    const numbers = renderer!.root.findAll((node) => String(node.type) === "Copy" && node.props.children === "671-555-0101");
+    expect(numbers).toHaveLength(1);
+  });
 });

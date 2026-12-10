@@ -172,6 +172,8 @@ export default function PeopleScreen() {
    * they're saved. A box both phones changed is never sent until she's chosen; a profile changed elsewhere is read again.
    */
   async function saveDoctors() {
+    // Said once every baby's doctor has had its turn, so one baby's note never stops another's save.
+    const notes: string[] = [];
     for (const [id, draft] of Object.entries(latestDoctors.current)) {
       const live = b.latest().bootstrap, child = live?.children.find((one) => one.id === id);
       if (!child || !doctorDraftHere(draft, child, live)) {
@@ -187,18 +189,23 @@ export default function PeopleScreen() {
       const doctor = doctorShown(child, edit);
       if (JSON.stringify(doctor) !== JSON.stringify(doctorShown(child, undefined))) {
         try {
-          const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation));
+          const result = await b.api.child({ id, details: { doctor }, revision: child.revision }, rowFence(child, generation)),
+            // An API from before #893 keeps the rest and drops the after-hours number: it stays in its box, as she typed it,
+            // over what's saved now, and she's told. Never lost without a word.
+            dropped = !!doctor?.after_hours_phone && !result.details?.doctor?.after_hours_phone,
+            kept: DoctorDraft = { ...draft, edits: { after_hours_phone: { value: edit.after_hours_phone?.value ?? doctor!.after_hours_phone!, over: "" } } },
+            rest = (drafts: Record<string, DoctorDraft>) => dropped ? { ...drafts, [id]: kept } : withoutKey(drafts, id);
           await b.commit((s) => {
             const updated = sameSpace(s, generation) && answerFits(s.bootstrap!.children.find((one) => one.id === id), child, result)
               ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s;
-            return withDoctorDrafts(updated, withoutKey(latestDoctors.current, id), generation);
+            return withDoctorDrafts(updated, rest(latestDoctors.current), generation);
           });
           // Only once the phone has kept the saved doctor, so a failed write leaves her typing to try again.
-          latestDoctors.current = withoutKey(latestDoctors.current, id);
-          setDoctorDrafts((current) => withoutKey(current, id));
-          // An API from before #893 keeps the office number and drops the after-hours one: said, never lost without a word.
-          if (doctor?.after_hours_phone && !result.details?.doctor?.after_hours_phone)
-            return `${babyLabel(child, b.state.bootstrap)}’s office number is saved. The after-hours number can’t be kept until Håfa is updated. Add it to People to call for now.`;
+          latestDoctors.current = rest(latestDoctors.current);
+          setDoctorDrafts(rest);
+          if (dropped) notes.push(doctor!.name || doctor!.phone
+            ? `${babyLabel(child, b.state.bootstrap)}’s doctor is saved, but not the after-hours number: Håfa needs an update before it can keep one. It’s still in its box.`
+            : `${babyLabel(child, b.state.bootstrap)}’s after-hours number isn’t saved: Håfa needs an update before it can keep one. It’s still in its box.`);
         } catch (e) {
           if (e instanceof ApiError && (e.status === 409 || e.status === 404)) {
             // Save stays held until the newest copy is in, so a second tap can't go against the revision just turned down.
@@ -217,7 +224,7 @@ export default function PeopleScreen() {
         await b.commit((s) => withDoctorDrafts(s, latestDoctors.current, generation)).catch(() => undefined);
       }
     }
-    return "";
+    return notes.join(" ");
   }
   /** What's wrong with Save, in a toast, so nothing appears over the boxes or pushes Save down (UI-07, #1009). */
   const fail = (message: string) => { if (message) toast(message); };

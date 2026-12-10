@@ -4,7 +4,7 @@ vi.mock("./labor-alert-effects", () => ({ alertEffects: {} }));
 import { optimisticRecord, type BabyRecord } from "./models";
 import { ownContractions } from "./contractions";
 import { decideAlert, defaultRule, type LaborAlert, type LaborRule } from "./labor-rule";
-import { seenThrough, stillItsSession } from "./labor-alert";
+import { onlyLetGo, seenThrough, stillItsSession } from "./labor-alert";
 import { cachedContractionLimit } from "./labor-rule";
 
 const now = new Date("2026-12-08T02:00:00.000Z"), T = now.getTime() - 10 * 60_000;
@@ -54,5 +54,23 @@ describe("a long labor the cache cut short (#991)", () => {
     const decision = decide([...later, ...kept], dismissed, defaultRule, new Date(T + 5 * 3600_000 + 60_000));
     expect(decision).toMatchObject({ kind: "raise" });
     expect(stillItsSession({ ...dismissed, through }, defaultRule, decision)).toBe(false);
+  });
+});
+
+describe("a dismissed alert in a labor longer than the cache keeps (#991)", () => {
+  // Contractions every 5 minutes for 40 hours, the alert from the first hour; then labor slows to 15 minutes apart, so the rule no longer holds.
+  const early = every(300, 480, T - 3 * 3600_000, "e"), slow = every(900, 12, T, "s"), alerted = early[early.length - 13],
+    dismissed: LaborAlert = { at: alerted.occurred_at, anchorId: alerted.id, rule: defaultRule, dismissed: true },
+    kept = [...slow, ...early.slice(0, 300)], through = seenThrough([...slow, ...early], dismissed);
+  it("isn't withdrawn when its contraction is only older than what's kept, and its session ran on into it", () => {
+    const decision = decide(kept, dismissed);
+    expect(decision).toEqual({ kind: "retract" });
+    expect(onlyLetGo({ ...dismissed, through }, kept, decision)).toBe(true);
+  });
+  it("is still withdrawn when its contraction is inside what's kept and was deleted", () => {
+    const inside = slow[0], held: LaborAlert = { at: inside.occurred_at, anchorId: inside.id, rule: defaultRule, dismissed: true },
+      deleted = kept.filter((row) => row.id !== inside.id), decision = decide(deleted, held);
+    expect(decision).toEqual({ kind: "retract" });
+    expect(onlyLetGo({ ...held, through }, deleted, decision)).toBe(false);
   });
 });

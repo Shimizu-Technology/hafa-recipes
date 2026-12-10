@@ -52,6 +52,17 @@ export function stillItsSession(held: HeldLaborAlert | undefined, rule: LaborRul
 }
 
 /**
+ * A retraction only because the alert's own contraction is older than anything the cache kept (a labor past 2 days, or the
+ * newest 500): its session was seen running unbroken into the kept rows, so its contraction wasn't deleted, only let go.
+ * One inside what's kept that's really gone is still withdrawn (#991).
+ */
+export function onlyLetGo(held: HeldLaborAlert | undefined, rows: readonly BabyRecord[], decision: LaborDecision) {
+  if (decision?.kind !== "retract" || !held?.through || !rows.length) return false;
+  const oldest = Math.min(...rows.map((row) => Date.parse(row.occurred_at)));
+  return Date.parse(held.at) < oldest && Date.parse(held.through) >= oldest - sessionGap;
+}
+
+/**
  * THE ONE DECIDER for every baby's alert (#979). It reads one set of rows per baby (`b.records` with the outbox's deletes,
  * saves and undone stops applied, which the watcher hands in), and the alert this phone holds, and acts on `decideAlert`:
  *  - raise: keep it (`laborAlerts`), haptic, say it aloud, schedule the Lock Screen notice;
@@ -69,7 +80,7 @@ export function useLaborWatcher(watched: readonly Watched[], now: Date, onRaised
       // from some of the rows may not hold on all of them: early), nor a move or a retraction (a contraction missing now may be on a later page, and a retraction followed
       // by a raise would lose a dismissal). It's decided on the last page: a pass left unfinished offline delays the alert for that family until the next complete one.
       if (partial) continue;
-      const decided = decideAlert(rows, rule, now, held, b.owner), decision = stillItsSession(held, rule, decided) ? null : decided;
+      const decided = decideAlert(rows, rule, now, held, b.owner), decision = stillItsSession(held, rule, decided) || onlyLetGo(held, rows, decided) ? null : decided;
       if (!decision) {
         // Kept up to date while the session runs, so it's there to go by after a relaunch.
         const through = held && !held.retracted ? seenThrough(rows, held) : undefined;

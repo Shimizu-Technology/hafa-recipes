@@ -22,7 +22,7 @@ export function FeverCall({ childId }: { childId: string }) {
     {line ? <>
       <Copy kind="label">{line.heading}</Copy>
       {line.dials.map(({ label, phone }) => <View key={label} style={{ gap: 4 }}>
-        <Button numeric secondary title={apart ? label.split("\n")[0] : label} accessibilityLabel={label.replace("\n", ", ")}
+        <Button numeric secondary title={apart ? (label.includes("\n") ? label.split("\n")[0] : "Call") : label} accessibilityLabel={label.replace("\n", ", ")}
           onPress={() => void Linking.openURL(dialUrl(phone)!).catch(() => toast(`This device couldn’t do that. The number is ${phone}.`))} />
         {apart && <Copy numeric kind="small" tone="muted">{phone}</Copy>}
       </View>)}

@@ -1288,6 +1288,25 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(files.preserveFile).not.toHaveBeenCalled();
     expect(account.state.drafts["new:photo-mode"].files).toHaveLength(2);
   });
+  it("Photo: a photo kept on the draft before hashes were stored is still matched, and a pick of only repeats changes nothing (#1030)", async () => {
+    const account = family([mia]);
+    // Kept by an earlier build: no hash on it.
+    account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z",
+      data: { moment: true }, files: [{ id: "a", uri: "file:///kept/a.jpg", name: "a.jpg", mime_type: "image/jpeg", size: 1 }], on_today: true };
+    files.fileDigest.mockImplementation(async (uri: string) => (uri.endsWith("/a.jpg") ? "sha-a" : `sha-${uri}`));
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    const writes = account.saveDraft.mock.calls.length;
+    picks("a");
+    files.preserveFile.mockReset();
+    await act(async () => { await control("Add photos").props.onPress(); });
+    await settle();
+    expect(files.preserveFile).not.toHaveBeenCalled();
+    expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
+    expect(account.saveDraft.mock.calls.length).toBe(writes);
+    expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+  });
   it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);
     photoMode();

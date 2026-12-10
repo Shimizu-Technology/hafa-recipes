@@ -343,12 +343,15 @@ export default function Edit() {
               });
         if (result.canceled) return;
         // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
-        const seen = new Set(latest.current!.files.flatMap((file) => (file.sha256 ? [file.sha256] : [])));
+        // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
+        let seen: Set<string> | undefined;
+        const onDraft = async () => seen ??= new Set((await Promise.all(latest.current!.files.map((file) =>
+          file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null)))).filter((hash): hash is string => !!hash));
         // Never more than there's room for, whatever the picker hands back.
         for (const asset of result.assets.slice(0, room)) {
           const sha256 = type === "photo" && asset.type !== "video" ? await fileDigest(asset.uri) : null;
-          if (sha256 && seen.has(sha256)) { twice++; continue; }
-          if (sha256) seen.add(sha256);
+          if (sha256 && (await onDraft()).has(sha256)) { twice++; continue; }
+          if (sha256) seen!.add(sha256);
           const kept = await preserveFile(b.owner, {
             uri: asset.uri,
             name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
@@ -365,8 +368,11 @@ export default function Edit() {
         throw Error(tooBig);
       }
       if (!b.current()) return;
-      change({ files: [...latest.current!.files, ...files] });
-      await b.saveDraft(slotRef.current, latest.current!);
+      // Every one already here: nothing changed, so the draft isn't marked as changed or written again.
+      if (files.length) {
+        change({ files: [...latest.current!.files, ...files] });
+        await b.saveDraft(slotRef.current, latest.current!);
+      }
       if (twice) toast(twice === 1 ? "That photo is already here, so it wasn’t added again." : `${twice} of those are already here, so they weren’t added again.`);
     });
   }

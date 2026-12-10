@@ -117,12 +117,20 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         sweeps = (state: DeviceState) => !overlapped && !response.has_more && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction"),
         missing = (state: DeviceState, row: BabyRecord) => row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff,
         // Pages read one after another can shift as another phone writes between them, so a contraction they don't have may only
-        // have been skipped. Each is asked about by itself, a few a read, and goes once the API says it doesn't exist (#991).
+        // have been skipped. Each is asked about by itself, a few a read, and goes once the API says it doesn't exist (#991). One
+        // it still has was skipped: it joins the answer. Anything else (no signal, a refusal) ends the asking, and nothing goes.
         confirmed = new Set<string>();
       const now = latest.current.state;
       if (!onePage && sweeps(now)) {
         for (const row of now.records.filter((one) => missing(now, one)).slice(0, 5)) {
-          try { await account.api.record(row.id); } catch (failure) { if (failure instanceof ApiError && failure.status === 404) confirmed.add(row.id); }
+          if (!valid()) return;
+          try {
+            const live = await account.api.record(row.id);
+            if (live.kind === "contraction" && live.child_id === childId && window(live) && !seen.has(live.id)) { seen.add(live.id); answered.add(live.id); items.push(live); }
+          } catch (failure) {
+            if (!(failure instanceof ApiError && failure.status === 404)) break;
+            confirmed.add(row.id);
+          }
         }
         account.api.assertLease(lease);
         if (!valid()) return;

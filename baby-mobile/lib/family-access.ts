@@ -170,8 +170,10 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.medicineChecks ? { medicineChecks: state.medicineChecks.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(state.pendingNews ? { pendingNews: state.pendingNews.filter((row) => keepsChild(row.child_id)) } : {}),
     ...(feedTimer && keepsChild(feedTimer.child_id) ? { feedTimer } : {}),
-    // Her baby's "rule met" alerts go with the baby, or the family it's in.
-    ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id]) => keepsChild(id) || midReset(id))) } : {}),
+    // Her baby's "rule met" alerts go with the baby, or the family it's in. One that says which family and generation it was
+    // raised for goes with that one too, whatever the snapshot holds of the baby, as `fencedState` and `withoutFamily` do (#991).
+    ...(laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(([id, alert]) =>
+      (!alert.space_id || held(alert.space_id, alert.generation)) && (keepsChild(id) || midReset(id)))) } : {}),
     // What the Birth record made for a baby goes with the baby, as its alerts do.
     ...birthSyncedFor(state, (id) => keepsChild(id) || midReset(id)),
     // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
