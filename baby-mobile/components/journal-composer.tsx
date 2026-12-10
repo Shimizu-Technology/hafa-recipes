@@ -128,7 +128,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     page = useRef({ height: 0, offset: 0, bodyTop: 0, text: draft.body, caret: draft.body.length }),
     measureLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     [titleUntouched, setTitleUntouched] = useState(titleHidden), [measuring, setMeasuring] = useState<string | null>(null),
-    [keyboard, setKeyboard] = useState(false), [sheet, setSheet] = useState(false), [picking, setPicking] = useState<Date | null>(null);
+    [keyboard, setKeyboard] = useState(false), [sheet, setSheet] = useState(false), [picking, setPicking] = useState<Date | null>(null),
+    // The details sheet stays drawn while it fades out, so it can say when it's gone; what was chosen in it waits till then.
+    [sheetDrawn, setSheetDrawn] = useState(false), sheetOpen = useRef(false), afterSheet = useRef<(() => void) | null>(null);
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboard(true));
     const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboard(false));
@@ -167,12 +169,28 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   }
   function openSheet() {
     stepAside();
+    sheetOpen.current = true;
+    setSheetDrawn(true);
     setSheet(true);
   }
-  function closeSheet() {
+  /** The sheet has gone: what she chose in it runs now, once. */
+  function sheetGone() {
+    const then = afterSheet.current;
+    afterSheet.current = null;
+    if (!sheetOpen.current) setSheetDrawn(false);
+    then?.();
+  }
+  /**
+   * Closes the sheet, and runs `then` once it has gone: iOS drops an alert shown over a sheet that's still closing, as
+   * ActionSheet guards against. iOS says when it's gone; elsewhere, and if it never says, it runs just after.
+   */
+  function closeSheet(then?: () => void) {
+    sheetOpen.current = false;
+    afterSheet.current = then ?? null;
     setSheet(false);
     // The Modal's native window keeps focus until its fade ends, so a focus() here would be lost.
-    setTimeout(() => lastFocused.current?.focus(), 350);
+    if (!then) setTimeout(() => lastFocused.current?.focus(), 350);
+    setTimeout(sheetGone, Platform.OS === "ios" ? 400 : 0);
   }
   function attach() {
     // A Photo takes photos only, so there's no file to choose.
@@ -267,19 +285,20 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         </PressTarget>
       </View>
     </KeyboardAvoidingView>
-    {sheet && <Modal transparent animationType="fade" onRequestClose={closeSheet}>
+    {sheetDrawn && <Modal visible={sheet} transparent animationType="fade" onRequestClose={() => closeSheet()} onDismiss={sheetGone}>
       <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: c.scrim }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close details" onPress={closeSheet} style={{ flexGrow: 1, minHeight: 44 }} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Close details" onPress={() => closeSheet()} style={{ flexGrow: 1, minHeight: 44 }} />
         <View style={{ maxHeight: "88%", borderTopLeftRadius: radii.hero, borderTopRightRadius: radii.hero, backgroundColor: c.background }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22, gap: 18 }}>
             {details}
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
-            {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => { setSheet(false); onDiscard(); }} />}
-            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => { setSheet(false); deleting.onPress(); }} />}
+            {/* Each asks first, so each waits for the sheet to go. */}
+            {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
+            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
-            <Button secondary title="Done" onPress={closeSheet} />
+            <Button secondary title="Done" onPress={() => closeSheet()} />
           </View>
         </View>
       </View>

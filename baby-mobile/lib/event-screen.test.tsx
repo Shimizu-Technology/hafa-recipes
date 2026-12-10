@@ -3,8 +3,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
-vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: async () => false }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, reader: undefined as Promise<boolean> | undefined, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader ?? Promise.resolve(false) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
@@ -39,6 +39,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 import EventDetail from "../app/event/[id]";
+import { occurrenceDraft } from "./events";
 import { openEvent } from "@/components/event-row";
 import { EventFields } from "../components/event-fields";
 import Edit from "../app/edit";
@@ -74,7 +75,7 @@ const tapEdit = () => act(async () => { await sheetItem("Edit").props.onPress();
 /** Opens the event in the editor and taps Delete event at the bottom (#1054). */
 const editorDelete = async (params: Record<string, string>) => { mock.params = { kind: "event", ...params }; await mount(Edit); await press("Button", "Delete event"); };
 // Event fixtures are in November 2026; relative labels must not depend on the run date.
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("asks which dates an edit to a repeating event reaches, in plain words, before opening the editor", async () => {
@@ -141,6 +142,75 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     await act(async () => { await mock.alerts[0][2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
     expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", hold_until: expect.any(String) })]);
     expect(mock.toast).toHaveBeenCalledWith("Diaper deleted.", expect.objectContaining({ label: "Undo" }));
+    expect(mock.back).toHaveBeenCalledOnce();
+  });
+  const diaper = () => ({ ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-02T00:00:00.000Z", data: { type: "wet" } }), revision: 4 });
+  const confirmDelete = () => act(async () => { await mock.alerts.at(-1)[2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
+  it("is there on a saved entry's draft reopened from Journal or Library, with no id in the link (#1056)", async () => {
+    const j = optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} }), b = setup([j]);
+    b.state = { ...b.state, drafts: { "record:j": { ...j, body: "We walked far", files: [], existing: true } } };
+    mock.params = { draft: "record:j" };
+    await mount(Edit);
+    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete entry", onPress: expect.any(Function) });
+  });
+  it("on a reopened draft of one date of a repeating event, takes that date off (#1056)", async () => {
+    const b = setup([event()]);
+    b.state = { ...b.state, drafts: { "record:class": { ...event(), files: [], existing: true, ...occurrenceDraft(event(), "2026-11-09T00:00:00.000Z", "one") } } };
+    mock.params = { draft: "record:class", kind: "event" };
+    await mount(Edit);
+    await press("Button", "Delete event");
+    await pick("Just this one");
+    expect(b.state.outbox[0]).toMatchObject({ type: "save", record: { id: "class", data: { exceptions: [{ original_start: "2026-11-09T00:00:00.000Z", cancelled: true }] } } });
+  });
+  it("shares Save's guard: Delete doesn't ask while a save is on its way, and Save waits while a delete is (#1056)", async () => {
+    const b = setup([diaper()]);
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    // A delete on its way: Save and Discard rest, and Save does nothing.
+    let answer!: (reader: boolean) => void;
+    mock.reader = new Promise((done) => { answer = done; });
+    await press("Button", "Delete entry");
+    // Confirmed, and still on its way.
+    await act(async () => { void mock.alerts.at(-1)[2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
+    expect(found("Button", (p) => p.title === "Save changes").props.busy).toBe(true);
+    expect(found("Button", (p) => p.title === "Discard this draft").props.disabled).toBe(true);
+    await act(async () => { found("Button", (p) => p.title === "Save changes").props.onPress(); });
+    expect(b.state.outbox).toEqual([]);
+    await act(async () => { answer(false); });
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete" })]);
+    expect(mock.back).toHaveBeenCalledOnce();
+  });
+  it("doesn't ask to delete while a save is on its way (#1056)", async () => {
+    const b = setup([diaper()]);
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    let release!: () => void;
+    const commit = b.commit.getMockImplementation();
+    b.commit = vi.fn((change: (s: DeviceState) => DeviceState) => new Promise<void>((done) => { release = () => { void commit(change).then(done); }; }));
+    await act(async () => { void found("Button", (p) => p.title === "Save changes").props.onPress(); });
+    await act(async () => { found("Button", (p) => p.title === "Delete entry").props.onPress(); });
+    expect(mock.alerts).toEqual([]);
+    await act(async () => { release(); });
+  });
+  it("offers Delete on a partial copy that can't open offline, as its page's menu did (#1056)", async () => {
+    const b = setup([{ ...diaper(), cache_partial: true }]);
+    b.api.record = vi.fn(async () => { throw Error("No connection. Try again when you're online."); });
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    expect(mock.title).toBe("Your draft");
+    await press("Button", "Delete entry");
+    await confirmDelete();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: "diaper" }) })]);
+  });
+  it("lets the draft go before it leaves, so nothing reopens what was deleted (#1056)", async () => {
+    const b = setup([event({ recurrence: null })]);
+    let stored!: () => void;
+    const save = b.saveDraft.getMockImplementation();
+    await editorDelete({ id: "class" });
+    b.saveDraft = vi.fn((key: string, draft: EditorDraft | null) => new Promise<void>((done) => { stored = () => { void save(key, draft).then(done); }; }));
+    await act(async () => { await mock.alerts[0][2].find((one: { text: string }) => one.text === "Delete event").onPress(); });
+    expect(mock.back).not.toHaveBeenCalled();
+    await act(async () => { stored(); });
     expect(mock.back).toHaveBeenCalledOnce();
   });
   it("is in a saved journal entry's details, and not in a new one's", async () => {

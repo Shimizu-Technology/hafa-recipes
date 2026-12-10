@@ -42,29 +42,37 @@ export function screensToLeave(state: { index: number; routes: { name: string; p
  * Undo (`deleteWithUndo`); anything else goes as it did from the old menu. A repeating event asks which dates go.
  * `leave` runs once it's gone. Null for an entry she can't delete, or one that isn't saved yet.
  */
-export function useDeleteEntry(id: string | undefined, at: string | undefined, leave: () => void): { title: string; ask: () => void; sheet: ReactNode } | null {
+export function useDeleteEntry(id: string | undefined, at: string | undefined, leave: () => void, guard?: {
+  /** The page's own in-flight guard, so a save and a delete never run together. */
+  run: (work: () => Promise<void>) => Promise<void>;
+  /** Something is already on its way: Delete doesn't ask. */
+  busy: () => boolean;
+}): { title: string; ask: () => void; sheet: ReactNode } | null {
   const b = useBaby(), toast = useToast(), [asking, setAsking] = useState(false), going = useRef(false),
     row = id ? b.records.find((one) => one.id === id) : undefined;
   if (!row || !deletable(b.state.bootstrap, row)) return null;
   const stored = row;
-  /** Once, however fast she taps; a failure says why in a toast and she stays where she is. */
+  /** Once, however fast she taps, and never with a save; a failure says why in a toast and she stays where she is. */
   async function remove(change: () => Promise<unknown>, message?: string) {
-    if (going.current) return;
+    if (going.current || guard?.busy()) return;
     going.current = true;
-    try {
-      await change();
-      if (message) { toast(message); leave(); }
-    } catch (e) { toast(messageFor(e)); } finally { going.current = false; }
+    const work = async () => {
+      try {
+        await change();
+        if (message) { toast(message); leave(); }
+      } catch (e) { toast(messageFor(e)); }
+    };
+    try { await (guard ? guard.run(work) : work()); } finally { going.current = false; }
   }
   if (stored.kind !== "event") {
     const log = undoableDelete(stored), name = entryName(stored);
-    return { title: "Delete entry", sheet: null, ask: () => Alert.alert("Delete this entry?",
+    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert("Delete this entry?",
       log ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.", [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log
           ? remove(() => deleteWithUndo(b, toast, [stored], name, leave))
           : remove(() => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record: stored }), "Entry removed.") },
-      ]) };
+      ])) };
   }
   const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone)),
     shown = occurrenceAt(stored, at), original = shown.original_start,
@@ -82,7 +90,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
       onPress: () => { const ended = withoutFuture(stored, original); void remove(() => ended ? save(ended) : deleteAll(), ended ? `Removed ${inSentence} and later dates.` : "Event removed."); } },
   ];
   // The birth record never repeats, and deleting it always says its papers go with it (#986).
-  const ask = () => stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert("Delete this event?", birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
+  const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert("Delete this event?", birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => remove(deleteAll, "Event removed.") },
   ]);

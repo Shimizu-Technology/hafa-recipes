@@ -136,16 +136,23 @@ export default function Edit() {
     });
     return stop;
   }, []);
-  /** Once it's deleted, the draft goes with it, and so does the editor, and the entry's own page if it's under it. */
-  function leaveDeleted() {
+  /**
+   * Once it's deleted, the draft goes with it, and so does the editor, and the entry's own page if it's under it. The
+   * draft is let go first, as far as it can be, so nothing reopens the deleted entry.
+   */
+  async function leaveDeleted() {
+    const id = latest.current?.id ?? draft?.id ?? params.id!;
     retired.current = true;
     latest.current = null;
-    void b.saveDraft(slotRef.current, null).catch(() => undefined);
-    const count = screensToLeave(navigation.getState?.(), params.id!);
+    await b.saveDraft(slotRef.current, null).catch(() => undefined);
+    const count = screensToLeave(navigation.getState?.(), id);
     if (count > 1 && router.canDismiss()) router.dismiss(count);
     else router.back();
   }
-  const deleteEntry = useDeleteEntry(draft?.existing ? params.id : undefined, params.at, leaveDeleted),
+  // A saved entry's own, however it was opened: from its page, or as a draft reopened from Journal or Library. One that
+  // couldn't open (a partial copy, offline) can still be deleted from here, as its menu could.
+  const deleteEntry = useDeleteEntry(draft?.existing ? draft.id : !draft && error ? params.id : undefined,
+      params.at ?? draft?.event_edit?.original_start, () => void leaveDeleted(), { run, busy: () => working.current }),
     deleteButton = deleteEntry && <>
       <Button variant="destructive" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
       {deleteEntry.sheet}
@@ -840,6 +847,7 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
+        {deleteButton}
       </Screen>
     );
   if (draft.kind === "event") return (

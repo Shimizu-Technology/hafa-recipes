@@ -322,7 +322,16 @@ it("tucks the rest away, and only offers Discard once there's something to throw
   await type("Your entry", "Something");
   expect(buttons()).toContain("Discard this draft");
   await act(async () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Discard this draft")[0].props.onPress());
+  // It asks once the sheet has gone, as iOS says when it has: an alert over a sheet still closing would be dropped (#1056).
+  const modal = renderer!.root.findAll((node) => String(node.type) === "Modal")[0];
+  expect(modal.props.visible).toBe(false);
+  expect(scope.alerts).toHaveLength(0);
+  await act(async () => modal.props.onDismiss());
   expect(scope.alerts.at(-1)?.title).toBe("Discard this draft?");
+  // The fallback that follows doesn't ask a second time.
+  await act(async () => { vi.advanceTimersByTime(400); });
+  expect(scope.alerts).toHaveLength(1);
+  expect(renderer!.root.findAll((node) => String(node.type) === "Modal")).toHaveLength(0);
 });
 it("offers the photo, camera and file through one small control", async () => {
   setup();
@@ -486,6 +495,11 @@ it("puts a saved entry's Delete last in its details, and closes them as it asks 
     titles = sheet.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
   expect(titles.at(-1)).toBe("Delete entry");
   await act(async () => sheet.findAll((node) => String(node.type) === "Button" && node.props.title === "Delete entry")[0].props.onPress());
+  // Not while the sheet is still closing: iOS would drop the alert, and the entry couldn't be deleted (#1056).
+  expect(renderer!.root.findAll((node) => String(node.type) === "Modal")[0].props.visible).toBe(false);
+  expect(scope.deleting.ask).not.toHaveBeenCalled();
+  // iOS didn't say it had gone: it asks just after anyway, once.
+  await act(async () => { vi.advanceTimersByTime(400); });
   expect(scope.deleting.ask).toHaveBeenCalledOnce();
   expect(control("Close details")).toBeUndefined();
 });
