@@ -119,6 +119,8 @@ export default function LogSheet() {
       {/* Under the form from the first draw, so it never moves it: the only other way to the chart is Tracker → Stats. */}
       {/* The sheet goes first and the chart opens on the page: pushed from inside the sheet, it never drew (iOS 18.5). */}
       {!!child && form?.id === "growth" && offered && <QuietRow title="Growth chart" detail="Your measurements on CDC’s WHO charts" onPress={() => {
+        // On its way out already, a second tap can't ask again.
+        if (closing.current || removed.current) return;
         const go = () => leave(() => { back(); router.push({ pathname: "/growth", params: { child: child.id } }); });
         if (typed) confirmDiscard(go); else go();
       }} />}

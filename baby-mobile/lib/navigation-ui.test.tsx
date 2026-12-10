@@ -97,7 +97,7 @@ import CareHistory from "../app/care-history";
 import CareLogs from "../app/care-logs";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import RecordDetail from "../app/record/[id]";
-import { Grouped, Screen } from "../components/ui";
+import { Grouped, Notice, Screen } from "../components/ui";
 import AskEntry from "../app/ask-entry";
 import AskTab from "../app/(tabs)/ask/index";
 import { ApiError } from "./api";
@@ -186,6 +186,35 @@ it("sends Doctor questions to the one-page summary, for the selected baby", asyn
   await press("Doctor summary");
   expect(mock.stack.at(-1)!.pathname).toBe("/doctor-summary");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["question"]);
+});
+describe("an entry's own words and failures", () => {
+  it("says a failed change in a toast, with nothing new above what she tapped (UI-07, #1009)", async () => {
+    const list = { ...row("bag", "journal"), kind: "routine" as const, data: { routine_type: "checklist" as const, items: [{ id: "a", label: "Diapers", done: false }] } };
+    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, queue: async () => { throw Error("This phone is full. Free up some space and try again."); } };
+    mock.params = { id: "bag" };
+    await mount(<RecordDetail />);
+    const before = renderer!.root.findAllByType(Notice).length;
+    await act(async () => renderer!.root.findAll((n) => n.props.label === "Diapers" && typeof n.props.onPress === "function")[0]!.props.onPress());
+    expect(mock.toasts.at(-1)![0]).toBe("This phone is full. Free up some space and try again.");
+    expect(renderer!.root.findAllByType(Notice)).toHaveLength(before);
+  });
+  it("calls a category's post that isn't on this phone yet a saved post (#1029)", async () => {
+    const category = { ...row("Tips", "journal"), kind: "collection" as const, data: { record_ids: ["not-here"] } };
+    mock.baby = { ...mock.baby, records: [category], state: { ...mock.baby.state, records: [category] } };
+    mock.params = { id: "Tips" };
+    await mount(<RecordDetail />);
+    expect(renderer!.root.findAll((n) => n.props.icon === "bookmark-outline" && typeof n.props.onPress === "function").map((n) => n.props.title)).toEqual(["Saved post"]);
+  });
+  it("names a doctor's instruction and an entry's photos in plain words (#909)", async () => {
+    const told = { ...row("Doctor said", "journal"), data: { provenance: "clinician_instruction" as const, attachment_ids: ["photo-1"] } };
+    mock.baby = { ...mock.baby, records: [told], state: { ...mock.baby.state, records: [told] } };
+    mock.params = { id: "Doctor said" };
+    await mount(<RecordDetail />);
+    const words = JSON.stringify(renderer!.toJSON());
+    expect(words).toContain("From your doctor · marked by you. Keep the original context and date with this note.");
+    expect(words).toContain("Photos & files");
+    expect(words).not.toMatch(/Clinician instruction|Private attachments/);
+  });
 });
 describe("an entry that goes away while it's open", () => {
   const titled = () => renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
@@ -300,7 +329,7 @@ describe("an entry's ⋯ menu", () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
     expect(sheet().props.visible).toBe(false);
-    await press("More actions");
+    await press("Edit");
     expect(sheet().props.visible).toBe(true);
     expect(choices()).toEqual(["Add to a category", "Edit", "Share link", "Delete"]);
     const below = renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
@@ -310,7 +339,7 @@ describe("an entry's ⋯ menu", () => {
   it("names a saved post by its own title, and says Saved post when it has none", async () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     const heading = sheet().findAllByType("Text" as React.ElementType).find((n) => n.props.accessibilityRole === "header")!;
     expect(heading.props.children).toBe("Observation Saved source");
     const bare = optimisticRecord({ id: "bare", kind: "source", title: "Saved source", body: "", child_id: null, data: {}, occurred_at: "2026-10-30T00:00:00Z" });
@@ -321,7 +350,7 @@ describe("an entry's ⋯ menu", () => {
     for (const id of ["Journal observation", "Bottle observation"]) {
       mock.params = { id };
       await mount(<RecordDetail />);
-      await press("More actions");
+      await press("Edit");
       expect(choices()).toEqual(["Edit", "Delete"]);
       await act(async () => renderer!.unmount()); renderer = undefined;
     }
@@ -331,15 +360,15 @@ describe("an entry's ⋯ menu", () => {
     post.data = { url: "javascript:alert(1)" }; post.cache_partial = true; mock.baby.api.record = vi.fn(async () => post);
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     expect(choices()).toEqual(["Edit", "Delete"]);
   });
   it("opens the editor once the sheet has gone", async () => {
     mock.params = { id: "Journal observation" };
     mock.stack = [{ pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
-    await press("More actions");
     await press("Edit");
+    await act(async () => sheet().findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === "Edit")!.props.onPress());
     expect(sheet().props.visible).toBe(false);
     await settle();
     expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { id: "Journal observation", kind: "journal" } });
@@ -351,7 +380,7 @@ describe("an entry's ⋯ menu", () => {
     mock.params = { id: "Journal observation" };
     mock.stack = [{ pathname: "/journal" }, { pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
-    await press("More actions");
+    await press("Edit");
     await press("Delete");
     await settle();
     const [title, , buttons] = vi.mocked(Alert.alert).mock.calls.at(-1)! as [string, string, { text: string; onPress?: () => void }[]];
@@ -491,15 +520,19 @@ it("leads Saved's header with one Help, beside Select and the account, and fits 
   expect(labels().filter(l => l === "Help")).toHaveLength(1);
   mock.fontScale = 1;
 });
-it("keeps untitled sources distinguishable when selecting posts for categories", async () => {
+it("keeps the same rows when selecting posts for categories, and leaves an untitled source's title alone", async () => {
   const record = mock.baby.records.find((entry: any) => entry.kind === "source");
   record.title = "Saved source";
   record.body = "Pack spare diapers before leaving home. A second sentence stays in the original.";
   await mount(<Library />);
+  // Select keeps the same rows, each a saved row at its own size that takes a tick (saved-post-row.test.tsx), so the list keeps its shape (UI-07, #1009).
+  const rows = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map(node => node.props.record.id);
+  const before = rows();
+  expect(before).toEqual([record.id]);
   await press("Select");
-  const choices = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType)
-    .filter(node => node.props.accessibilityRole === "checkbox");
-  expect(choices.map(node => node.props.accessibilityLabel)).toEqual(["Pack spare diapers before leaving home."]);
+  expect(rows()).toEqual(before);
+  // Not swapped for compact Choice rows.
+  expect(renderer!.root.findAll(node => node.props.accessibilityRole === "checkbox")).toEqual([]);
   expect(record.title).toBe("Saved source");
 });
 
@@ -844,6 +877,31 @@ it("orders Saved's chips All saved, For now, Coming up, Uncategorized, then her 
   expect(checked()).toEqual(["Categories"]);
   await press("Hospital bag. 0 saved posts");
   expect(checked()).toEqual(["Hospital bag"]);
+});
+it("in Select, ticks only the shelves' rows: For now rests unticked and out of VoiceOver's way, and See all keeps her ticks (#1051 review)", async () => {
+  const due = new Date(Date.now() + 39 * 86400000), iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
+  const folder = { ...optimisticRecord({ id: "bag", kind: "collection", title: "Hospital bag", body: "", child_id: null,
+    occurred_at: "2026-10-30T00:00:00Z", data: { record_ids: ["Bag"] } }), revision: 1 };
+  const records = [tip("Bag", {}), folder];
+  mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records, bootstrap: { ...mock.baby.state.bootstrap,
+    children: [{ id: "kid", name: "Isla", due_date: iso, revision: 1 }] } } };
+  // At this size For now draws saved rows too, the ones that could have picked up a tick.
+  mock.fontScale = 2;
+  await mount(<Library />);
+  await press("Select");
+  const resting = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityElementsHidden === true && n.props.importantForAccessibility === "no-hide-descendants");
+  expect(resting).toHaveLength(1);
+  const shelfRows = resting[0].findAll((n) => n.props.accessibilityRole === "button" && String(n.props.accessibilityLabel).startsWith("Bag"));
+  expect(shelfRows.length).toBeGreaterThan(0);
+  expect(resting[0].findAll((n) => n.props.accessibilityRole === "checkbox")).toEqual([]);
+  const ticks = () => renderer!.root.findAll((n) => typeof n.type === "string" && n.props.accessibilityRole === "checkbox");
+  expect(ticks().length).toBeGreaterThan(0);
+  await act(async () => ticks()[0].props.onPress());
+  // A section heading's See all does nothing while she selects, so her tick stays.
+  const sections = renderer!.root.findAll((n) => typeof n.props.onOpenCategory === "function")[0];
+  await act(async () => { sections.props.onOpenCategory("bag"); sections.props.onSeeUnsorted(); });
+  expect(ticks()[0].props.accessibilityState).toMatchObject({ checked: true });
+  expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Cancel").length).toBeGreaterThan(0);
 });
 it("falls back to All saved when For now has no current week, such as a due date past 44 weeks", async () => {
   const records = [tip("Pregnancy tea", { relevance: { stage: "pregnancy" } })];

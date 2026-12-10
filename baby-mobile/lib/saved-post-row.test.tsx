@@ -10,7 +10,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("../components/ui", () => ({ Copy: "Copy", Icon: "Icon", PressTarget: "Pressable", fonts: { displayItalic: "italic" }, radii: { thumb: 14 }, typeScale: {},
   useColors: () => ({ tile: "#eee", border: "#ddd", placeholder: "blush", placeholderInk: "clay" }) }));
 import { router } from "expo-router";
-import { SavedPostRow } from "../components/saved-post-row";
+import { SavedPostRow, SavedSelection } from "../components/saved-post-row";
 import { optimisticRecord } from "./models";
 const row = optimisticRecord({ id: "post", kind: "source", title: "Packing a diaper bag", body: "", child_id: null,
   occurred_at: "2026-10-30T00:00:00Z", data: { status: "ready", platform: "instagram", creator: "Example parent" } });
@@ -95,9 +95,32 @@ it("adds the summary's first sentence as a takeaway, and the timing as a pill be
   expect(renderer.root.findAll(n => n.props.label === "From 36 weeks")).toHaveLength(1);
   expect(renderer.root.findByType("Pressable" as React.ElementType).props.accessibilityLabel)
     .toBe("Packing a diaper bag. An L&D nurse packs a small bag. From 36 weeks. Example parent");
-  // A status that matters replaces the pill line.
+  // A status that matters goes beside the pill, which stays, so the row keeps its height (UI-07, #1009).
+  const line = () => renderer.root.findAll(n => String(n.type) === "View" && n.props.style?.flexWrap === "wrap");
   await act(async () => renderer.update(<SavedPostRow record={{ ...record, data: { ...record.data, status: "processing" } }} pending={false} />));
-  expect(renderer.root.findAll(n => n.props.label === "From 36 weeks")).toHaveLength(0);
+  expect(renderer.root.findAll(n => n.props.label === "From 36 weeks")).toHaveLength(1);
+  expect(line()).toHaveLength(1);
   expect(renderer.root.findAll(n => String(n.type) === "Copy").at(-1)!.props.children).toBe("Organizing…");
+  await act(async () => renderer.update(<SavedPostRow record={record} pending />));
+  expect(line()).toHaveLength(1);
+  expect(renderer.root.findAll(n => String(n.type) === "Copy").at(-1)!.props.children).toBe("Saved on this device");
+  await act(async () => renderer.unmount());
+});
+
+it("in Saved's Select, is a checkbox at its own size, ticked on its cover, and opens nothing (UI-07, #1009)", async () => {
+  vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const toggle = vi.fn();
+  vi.mocked(router.push).mockClear();
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => { renderer = create(<SavedPostRow record={row} pending={false} />); });
+  const target = () => renderer.root.findByType("Pressable" as React.ElementType);
+  const { style, accessibilityLabel } = target().props;
+  await act(async () => renderer.update(<SavedSelection.Provider value={{ selected: ["post"], toggle }}><SavedPostRow record={row} pending={false} /></SavedSelection.Provider>));
+  expect(target().props).toMatchObject({ accessibilityRole: "checkbox", accessibilityState: { checked: true }, accessibilityLabel });
+  expect(target().props.style({ pressed: false })).toEqual(style({ pressed: false }));
+  expect(renderer.root.findAll(n => n.props.name === "checkmark-circle")).toHaveLength(1);
+  await act(async () => target().props.onPress());
+  expect(toggle).toHaveBeenCalledWith("post");
+  expect(router.push).not.toHaveBeenCalled();
   await act(async () => renderer.unmount());
 });

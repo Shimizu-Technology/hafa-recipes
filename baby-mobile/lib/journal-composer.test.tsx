@@ -181,6 +181,8 @@ it("keeps the timer's doctor note findable after its opening is edited in Journa
   scope.params = { id: "old" };
   await open();
   expect(input("Title, optional").props.value).toBe(doctorNoteTitle);
+  // In plain words, whose instruction it is (#909).
+  expect(renderer!.root.findAll((node) => String(node.type) === "Copy").map((node) => node.props.children)).toContain("From your doctor · marked by you");
   await type("Your entry", "Rest and fluids");
   const record = await save(account);
   expect(record.title).toBe(doctorNoteTitle);

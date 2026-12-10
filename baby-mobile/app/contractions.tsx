@@ -141,8 +141,6 @@ export default function Contractions() {
       {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}
       {/* Some calls come before any timing: this never waits on the numbers below it. */}
       {!!guidance && <Notice>{guidance}</Notice>}
-      {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. */}
-      <SyncStatus only="alerts" />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
       {others.map((row) => {
         const seconds = (now.getTime() - new Date(row.occurred_at).getTime()) / 1000;
@@ -153,6 +151,9 @@ export default function Contractions() {
           <Button secondary title="Stop" accessibilityLabel="Stop this one" maxFontSizeMultiplier={1.3} onPress={() => void stop(row)} />
         </View>;
       })}
+      {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. Under every
+          Stop, so one showing up never moves a button she's about to tap. */}
+      <SyncStatus only="alerts" />
       <StatStrip stats={sessionStats(session)} rule={rule ? ruleLine(rule) : ""} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}

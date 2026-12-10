@@ -10,6 +10,9 @@ vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
+/** The sheet over the page, drawn only while it's open, as a Modal is. */
+vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
+  SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
 vi.mock("@/components/call-contact", () => ({ CallContact: "CallContact" }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/expecting-ask", () => ({ ExpectingAsk: "ExpectingAsk" }));
@@ -66,15 +69,37 @@ it("doesn't offer it to a caregiver in this family who's a parent somewhere else
   await mount();
   expect(all("Button")).toHaveLength(0);
 });
-it("adds Grandma when she chooses to", async () => {
+it("adds Grandma when she chooses to, from a sheet over the page, so nothing under the timer moves (UI-07, #1009)", async () => {
   await mount();
+  const page = () => JSON.stringify(renderer!.toJSON(), (_, value) => Array.isArray(value) ? value.filter((one) => one?.type !== "Sheet") : value);
+  const before = page();
   await act(async () => { button("Tell someone else too")!.props.onPress(); });
+  expect(all("Sheet")[0].findAll((node) => String(node.type) === "Choice").map((node) => node.props.label)).toEqual(["Grandma"]);
+  expect(page()).toEqual(before);
   await act(async () => { all("Choice")[0].props.onPress(); });
   await act(async () => { await button("Tell Grandma")!.props.onPress(); });
   expect(m.baby.state.pendingNews[0].to).toEqual(["nana"]);
+  expect(all("Sheet")).toEqual([]);
   // The partner button still says what it does: it tells Leon, and Leon hasn't been told.
   expect(button("Tell Leon")).toBeTruthy();
   expect(button("Told Grandma. Tell again")).toBeUndefined();
+});
+it("rests the sheet while the news is kept, and says why in it when it can't be, keeping who she ticked (#1051 review)", async () => {
+  await mount();
+  let fail!: () => void;
+  m.baby.commit = vi.fn(() => new Promise<void>((_, reject) => { fail = () => reject(Error("full")); }));
+  await act(async () => { button("Tell someone else too")!.props.onPress(); });
+  await act(async () => { all("Choice")[0].props.onPress(); });
+  await act(async () => { void button("Tell Grandma")!.props.onPress(); });
+  expect(all("Sheet")[0].props.busy).toBe(true);
+  expect(button("Tell Grandma")!.props.busy).toBe(true);
+  expect(button("Cancel")!.props.disabled).toBe(true);
+  await act(async () => { fail(); });
+  expect(all("Sheet")).toHaveLength(1);
+  expect(all("Choice")[0].props.selected).toBe(true);
+  expect(all("SheetProblem")[0].props.children).toBe("That couldn’t be kept on this phone. Try again.");
+  expect(m.toast).not.toHaveBeenCalled();
+  expect(button("Cancel")!.props.disabled).toBe(false);
 });
 it("names 5-1-1 only from 37 weeks, as a source's guidance with her provider first", async () => {
   await mount(expecting, 36);

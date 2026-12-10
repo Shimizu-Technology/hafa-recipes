@@ -97,10 +97,11 @@ export default function Today() {
       <Row key="journal" title="Journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => router.navigate(journalHome())} />,
     ];
   const titleText = child?.name.trim() || "Today";
+  // The date stops growing at twice its size, so beside the sync mark it never breaks mid-word at the largest text.
   // The quiet sync line keeps its room at the end of the date, so a log's "syncing" never moves the page under her thumb,
   // and no empty line sits under the date (Leon, Dec 9). What needs her still gets its own row.
   const dateLine = <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-      <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted">{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy></View>
+      <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted" limit={2}>{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy></View>
       <SyncMark />
     </View>,
     // Her chosen photos, under the date. From 37 weeks the contraction timer stays above them.
@@ -149,7 +150,7 @@ export default function Today() {
         <SyncStatus only="alerts" />
       </View>}
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
-      {children.length > 1 && <ChildFilter />}
+      {children.length > 1 && <ChildFilter scroll />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />
@@ -201,7 +202,7 @@ export default function Today() {
         <SyncStatus only="alerts" />
       </View>
       {/* The baby switch goes above the photos, so switching babies never moves it. */}
-      {children.length > 1 && <ChildFilter />}
+      {children.length > 1 && <ChildFilter scroll />}
       {photoStrip}
       <DeleteQuestions />
       <DueReminders />

@@ -44,7 +44,7 @@ export default function Birth() {
     // What the section held when the screen opened: only what she changes from it is sent (`hospitalEdit`).
     [opened] = useState(() => child?.details?.hospital ?? null),
     [members, setMembers] = useState<FamilyMember[] | null>(null), [read, setRead] = useState<FamilyMember[] | null>(null), [to, setTo] = useState<string[]>([]),
-    [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false);
+    [loadError, setLoadError] = useState(false), [tellParents, setTellParents] = useState(true), [saving, setSaving] = useState(false), saved = useRef(false);
   const family = familySpaces(bootstrap).find((space) => space.id === child?.space_id), canTell = !!family && newsAvailable(bootstrap, family.id),
     // No signal in a delivery room: "the other parents" still works, and who they are is read when it goes.
     unread = canTell && (!members || loadError);
@@ -80,7 +80,7 @@ export default function Birth() {
   // Side by side until the text is large, then one under the other, as in Settings.
   const pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 12 }, half = { flex: 1, flexBasis: "auto" as const },
     measure = (change: Parameters<typeof typedMeasure>[1]) => setMeasures((current) => typedMeasure(current, change));
-  // A measurement she has to fix is said in a toast, so nothing on the screen moves under her thumb for it.
+  // A measurement she has to fix, or a save that failed, is said in a toast, so nothing on the screen moves under her thumb for it.
   function switchUnit(unit: BirthMeasures["unit"]) {
     const read = birthMeasured(measures);
     if ("error" in read) return toast(read.error);
@@ -96,8 +96,8 @@ export default function Birth() {
     const papers = hospitalEdit(opened, hospital, measures.unit);
     if ("error" in papers) return toast(papers.error);
     const today = birthParts(new Date().toISOString(), timezone, true);
-    if (time && day === today.birth_date && time > today.birth_time!) return setError("That time hasn’t come yet today. Check the time of birth, or remove it.");
-    saved.current = true; setSaving(true); setError("");
+    if (time && day === today.birth_date && time > today.birth_time!) return toast("That time hasn’t come yet today. Check the time of birth, or remove it.");
+    saved.current = true; setSaving(true);
     // Sent only after Undo has gone from the screen, however long that is for her: VoiceOver keeps it up longer.
     // One moment for both, so the news always leaves after Undo has gone.
     const until = Date.now() + undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
@@ -138,7 +138,7 @@ export default function Birth() {
       router.back();
     } catch (failure) {
       saved.current = false;
-      setError(messageFor(failure));
+      toast(messageFor(failure));
     } finally { setSaving(false); }
   }
   return <Screen title="Baby is here" back
@@ -146,7 +146,6 @@ export default function Birth() {
     {/* One word that never breaks: at the largest text it shrinks to the width instead. */}
     <Copy tone="muted" fit>Congratulations.</Copy>
     <Copy tone="muted">Add what you know now. Everything here but the day can wait, and you can change it later in Settings.</Copy>
-    {!!error && <Notice error>{error}</Notice>}
     <Field label="Baby’s name (optional)" value={name} onChange={setName} maxLength={120} capitalize="words" />
     <Section title="Born">
       <DateField label="Day" value={day} dateOnly maximumDate={new Date()} onChange={(value) => value && setDay(value)} />
