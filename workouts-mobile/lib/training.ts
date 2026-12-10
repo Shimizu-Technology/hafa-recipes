@@ -441,6 +441,8 @@ export function createTrainingStore(
   // The device's countdown choice, mirrored in by the reminders provider; none until it says.
   let leadInSeconds = 0;
   let operations = Promise.resolve();
+  // Each update until its storage write settles: rejected only when that write failed, never for a refused change.
+  const writes = new Set<Promise<void>>();
   let syncing: Promise<void> | null = null;
   let transport = Promise.resolve();
   const recoveries = new Map<string, Promise<string>>();
@@ -452,6 +454,7 @@ export function createTrainingStore(
   const listeners = new Set<() => void>();
   const key = trainingKey(owner, generation);
   function update(work: (previous: TrainingState) => TrainingState) {
+    let writeFailed = false;
     const result = operations
       .catch(() => undefined)
       .then(async () => {
@@ -468,11 +471,19 @@ export function createTrainingStore(
         if (next.active)
           next.active.checkpoint_at = Math.max(clock(), next.active.checkpoint_at,
             leadInRemaining(next.active, clock()) > 0 ? 0 : next.active.active_started_at ?? 0);
-        await storage.setItem(key, JSON.stringify(next));
+        try {
+          await storage.setItem(key, JSON.stringify(next));
+        } catch (error) {
+          writeFailed = true;
+          throw error;
+        }
         state = next;
         listeners.forEach((fn) => fn());
       });
     operations = result;
+    const write = result.then(() => undefined, (error) => { if (writeFailed) throw error; });
+    writes.add(write);
+    void write.finally(() => writes.delete(write)).catch(() => undefined);
     return result;
   }
   function acceptSaved(s: TrainingState, local: SavedLocalSession, saved: SessionSaveResult) {
@@ -670,8 +681,11 @@ export function createTrainingStore(
       };
     },
     snapshot: () => state,
-    /** Settles once the writes under way have: rejects if the last of them failed. */
-    idle: () => operations.then(() => undefined),
+    /** Settles once the updates under way now have: rejects if one of their writes failed (not for a refused change). */
+    async idle() {
+      const failed = (await Promise.allSettled([...writes])).find((write) => write.status === "rejected");
+      if (failed) throw failed.reason;
+    },
     /** Countdown for timed starts on this device: 0 (off) to 10 seconds. */
     getLeadIn: () => leadInSeconds,
     setLeadIn(seconds: number) {

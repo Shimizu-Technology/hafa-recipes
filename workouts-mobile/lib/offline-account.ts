@@ -19,9 +19,11 @@ type SecretStorage = {
   setItemAsync(key: string, value: string): Promise<void>;
   deleteItemAsync(key: string): Promise<void>;
 };
+/** While open offline and active, how often a paced check of sign-in is offered. */
+export const reconnectEveryMs = 30_000;
 /** How long the spinner stays before offline mode (or the plain "can't reach sign-in" screen) is offered. */
 export const offlineWaitMs = 8000;
-export const offlineBanner = "Can’t reach sign-in right now. Workouts you log are saved on this phone and will sync when it’s back.";
+export const offlineBanner = "Can’t reach sign-in right now. Workouts you log are saved on this phone and will sync when it’s back. Tap to check again.";
 const recordKey = "hafa-workouts.signed-in";
 
 /** The account Clerk last said was signed in on this phone. Cleared whenever Clerk says nobody is, and first at sign-out. */
@@ -130,15 +132,15 @@ export async function signInReachable(publishableKey: string, transport: typeof 
 }
 
 /**
- * How often reloading Clerk may be tried by itself (coming back to the app), across reloads: after each reload the next
- * waits twice as long, up to 10 minutes, so a flaky network doesn't reopen the app over and over. A tap on the banner
- * always checks. A load that succeeds starts it afresh.
+ * How often sign-in may be checked (and Clerk reloaded) by itself: coming back to the app or to a tab, or while open.
+ * After each check or reload the next waits twice as long, up to 10 minutes, so a flaky network doesn't reopen the app
+ * over and over. A tap on the banner always checks. A load that succeeds starts it afresh.
  */
 export function createReconnectPace(now = Date.now, first = 30_000, longest = 10 * 60_000) {
   let next = 0, pause = first;
   return {
     allows: () => now() >= next,
-    reloaded() {
+    tried() {
       next = now() + pause;
       pause = Math.min(pause * 2, longest);
     },
@@ -152,8 +154,11 @@ export type ReconnectPace = ReturnType<typeof createReconnectPace>;
 
 export interface OfflineSession {
   account: SavedAccount;
-  /** Clerk is reloaded with a new provider, which reopens the account: the training store's writes finish first. */
-  settles: (pending: () => Promise<unknown>) => () => void;
+  /**
+   * Clerk is reloaded with a new provider, which reopens the account: the training store's writes finish first, and
+   * while `busy` says a workout is in progress it waits.
+   */
+  settles: (pending: () => Promise<unknown>, busy?: () => boolean) => () => void;
 }
 /** Set only while the app is open offline for the saved account. */
 export const OfflineAccount = createContext<OfflineSession | null>(null);

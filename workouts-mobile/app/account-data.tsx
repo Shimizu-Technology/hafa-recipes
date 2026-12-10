@@ -2,6 +2,7 @@ import { nativeWatchBridge } from "@/lib/watch-native";
 import { watchAccountKey } from "@/lib/watch-sync";
 import { useEffect, useRef, useState } from "react";
 import { useAccount } from "@/lib/use-account";
+import { forgetSignedIn } from "@/lib/signed-in-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Choice, Copy, Notice, Screen } from "@/components/ui";
 import { useTraining } from "@/lib/context";
@@ -159,6 +160,8 @@ export default function AccountData() {
         if (!userId || !sessionId) throw Error("Verify your current sign-in before deleting the account.");
         const acknowledgement = { version: 1 as const, owner, subject: userId, sessionId,
           binding: logoutBinding(configuration.clerkEnvironment, configuration.clerkKey, userId) };
+        // As at every sign-out, the saved account goes first: a deleted account never opens offline.
+        await forgetSignedIn();
         const result = await api.deleteHafaAccount();
         await logoutRecovery.acknowledge(acknowledgement, (record) => clearLogoutQueries(cache, record));
         invalidateAccount();

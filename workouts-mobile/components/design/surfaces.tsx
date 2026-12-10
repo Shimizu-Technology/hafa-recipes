@@ -101,8 +101,8 @@ export function Screen({
   const c = useColors();
   const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  // Under offline mode's banner, which has taken the top inset.
-  const underBanner = useContext(BannerShown);
+  // Under offline mode's banner, which has taken the top inset; a modal sits apart from it and keeps its own.
+  const underBanner = useContext(BannerShown) && !dismiss;
   back = back || dismiss;
   // Main tabs name the screen in a centered bar (like Håfa Recipes) instead of a lockup plus a large title.
   const tabHeader = useNativeHeader();

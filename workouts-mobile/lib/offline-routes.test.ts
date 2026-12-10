@@ -10,11 +10,15 @@ const f = vi.hoisted(() => ({
   loads: 0, status: "error", instance: null as object | null,
   appState: (_status: string) => {}, reachable: false, segments: ["(tabs)", "train"],
   write: async (): Promise<unknown> => undefined, toast: vi.fn(), fades: [] as number[], insets: [] as boolean[],
+  // A workout in progress, as the training store says; and a fade held until the test lets it finish.
+  active: false, holdFade: false, fadeDone: null as (() => void) | null,
 }));
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: ({ children }: { children: ReactNode }) => {
-    useRef(f.instance ?? (f.loads++, f.instance = {}));
-    useEffect(() => () => { f.instance = null; }, []);
+    const own = useRef<object | null>(null);
+    own.current ??= f.instance ?? (f.loads++, f.instance = {});
+    // Lets go of the instance only if it's still the one this provider was handed.
+    useEffect(() => () => { if (f.instance === own.current) f.instance = null; }, []);
     return children;
   },
   useClerk: () => ({ status: f.loaded ? "ready" : f.status, signOut: vi.fn() }),
@@ -32,7 +36,11 @@ vi.mock("react-native", () => {
       return { remove() {} };
     } },
     Animated: { Value, View: "AnimatedView", timing: (value: Value, { toValue }: { toValue: number }) => ({
-      start: (done: (result: { finished: boolean }) => void) => { f.fades.push(toValue); value.setValue(toValue); done({ finished: true }); },
+      start: (done: (result: { finished: boolean }) => void) => {
+        f.fades.push(toValue);
+        const finish = () => { value.setValue(toValue); done({ finished: true }); };
+        if (f.holdFade) f.fadeDone = finish; else finish();
+      },
       stop: () => {},
     }) },
   };
@@ -87,7 +95,7 @@ vi.mock("@/lib/context", async () => {
   return { TrainingProvider: ({ children }: { children: ReactNode }) => {
     const session = useOfflineAccount();
     f.insets.push(useContext(BannerShown));
-    useEffect(() => (session ? session.settles(() => f.write()) : undefined), [session]);
+    useEffect(() => (session ? session.settles(() => f.write(), () => f.active) : undefined), [session]);
     return createElement("TrainingProvider", null, children);
   } };
 });
@@ -121,6 +129,11 @@ const banner = () => view!.root.findAll((node) => String(node.type) === "Pressab
 async function open() {
   await act(async () => { view = create(createElement(Root)); });
 }
+async function goTo(...segments: string[]) {
+  f.segments = segments;
+  await act(async () => { view!.update(createElement(Root)); await vi.advanceTimersByTimeAsync(1); });
+}
+const checks = () => vi.mocked(fetch).mock.calls.length;
 async function wait(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
@@ -135,6 +148,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   f.loaded = false; f.user = null; f.secrets.clear(); f.disk.clear(); f.loads = 0; f.instance = null; f.status = "error";
   f.reachable = false; f.segments = ["(tabs)", "train"]; f.write = async () => undefined; f.toast = vi.fn(); f.fades = []; f.insets = [];
+  f.active = false; f.holdFade = false; f.fadeDone = null;
   vi.stubGlobal("fetch", vi.fn(async () => {
     if (!f.reachable) throw TypeError("Network request failed");
     return Response.json({ object: "environment" });
@@ -198,28 +212,112 @@ it("opens nothing offline for another Clerk instance, an unverified account, or 
   await wait(offlineWaitMs);
   expect(titled("Can’t reach sign-in right now")).toBeDefined();
   expect(texts()).not.toContain("TrainingProvider");
+  await act(async () => view!.unmount());
+  // Verified, but this phone's private data for it is still being cleaned up.
+  f.disk.delete(logoutRecoveryKey(`${instance}:first`));
+  f.disk.set(`hafa-workouts:device-cleanup:v1:${encodeURIComponent("app-first")}`, "{}");
+  await open();
+  await wait(offlineWaitMs);
+  expect(titled("Can’t reach sign-in right now")).toBeDefined();
+  expect(texts()).not.toContain("TrainingProvider");
+  // Without either, it opens.
+  f.disk.delete(`hafa-workouts:device-cleanup:v1:${encodeURIComponent("app-first")}`);
+  await act(async () => view!.unmount());
+  await open();
+  await wait(offlineWaitMs);
+  expect(texts()).toContain("TrainingProvider");
 });
 
 it("reloads Clerk from offline once sign-in answers, paced, and reopens offline at once while it loads", async () => {
   await signedInHereBefore();
   await open();
   await wait(offlineWaitMs);
+  expect(banner().props.accessibilityHint).toBe("Checks sign-in again");
+  expect(offlineBanner).toContain("Tap to check again.");
   // Still unreachable: back to the app, then a tap on the banner. Nothing reloads, nothing closes.
   await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
   await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
   expect(f.loads).toBe(1);
+  expect(checks()).toBe(2);
   f.reachable = true;
+  // Checked by itself a moment ago: coming back again doesn't check again yet. A tap always does.
   await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(checks()).toBe(2);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
   expect(f.loads).toBe(2);
   await wait(1);
   expect(texts()).toContain("TrainingProvider");
   expect(texts()).toContain(offlineBanner);
-  // Paced: coming back again at once doesn't reload; after 30 s it may.
+  // Paced: coming back again at once doesn't reload; once the wait is over, the check while it's open does.
   await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
   expect(f.loads).toBe(2);
-  await wait(30_000);
-  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  await wait(61_000);
   expect(f.loads).toBe(3);
+});
+
+it("checks by itself while open, and when they come back to a tab from another page, within the pace", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  f.reachable = true;
+  await wait(30_000);
+  expect(f.loads).toBe(2);
+  // Reopened offline (Clerk still loading). Away on a page and back to a tab: too soon after that reload.
+  await wait(1);
+  await goTo("settings");
+  await goTo("(tabs)", "train");
+  expect(f.loads).toBe(2);
+  // Away until the wait is over (the check while open waits for a tab), then back: it reloads.
+  await goTo("settings");
+  await wait(61_000);
+  expect(f.loads).toBe(2);
+  await goTo("(tabs)", "library");
+  expect(f.loads).toBe(3);
+});
+
+it("never reloads under a workout in progress, even on a tab: a tap says it waits, and it reloads once it's done", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.active = true;
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  await wait(30_000);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(checks()).toBe(0);
+  expect(f.toast).toHaveBeenCalledWith(expect.stringContaining("after you finish it"), "info");
+  // They finish it on the workout's page and come back to a tab.
+  await goTo("training");
+  f.active = false;
+  await goTo("(tabs)", "train");
+  expect(f.loads).toBe(2);
+});
+
+it("leaves a tap alone while Clerk's own load is still trying", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.status = "loading";
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(checks()).toBe(0);
+  expect(f.loads).toBe(1);
+});
+
+it("doesn't reload when Clerk loads by itself while sign-in is being checked", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  f.loaded = true;
+  f.user = "first";
+  await act(async () => { view!.update(createElement(Root)); });
+  await act(async () => { answer(Response.json({ object: "environment" })); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(texts()).not.toContain(offlineBanner);
 });
 
 it("doesn't reload under a workout in progress by itself, and does once they're back on a tab", async () => {
@@ -270,11 +368,17 @@ it("drops the banner and keeps the same training open when sign-in comes back fo
   await open();
   await wait(offlineWaitMs);
   const training = view!.root.findAll((node) => String(node.type) === "TrainingProvider")[0];
+  f.holdFade = true;
   f.loaded = true;
   f.user = "first";
   await act(async () => view!.update(createElement(Root)));
-  expect(texts()).not.toContain(offlineBanner);
+  // While the banner fades it keeps its room: the pages under it still leave the top inset to it.
   expect(f.fades).toEqual([0]);
+  expect(texts()).toContain(offlineBanner);
+  expect(f.insets.at(-1)).toBe(true);
+  await act(async () => f.fadeDone!());
+  expect(texts()).not.toContain(offlineBanner);
+  expect(f.insets.at(-1)).toBe(false);
   expect(view!.root.findAll((node) => String(node.type) === "TrainingProvider")[0]).toBe(training);
   expect(await record.read()).toEqual({ instance, userId: "first", sessionId: "session-first" });
 });

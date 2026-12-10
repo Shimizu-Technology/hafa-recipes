@@ -12,6 +12,8 @@ import AccountData from "../app/account-data";
 let controller: LogoutRecovery;
 let screenContext: Record<string, unknown>;
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ userId: "subject-A", sessionId: "session-A" }) }));
+const forget = vi.hoisted(() => ({ calls: [] as string[] }));
+vi.mock("@/lib/signed-in-store", () => ({ forgetSignedIn: async () => { forget.calls.push("forget"); } }));
 vi.mock("@/lib/watch-native", () => ({ nativeWatchBridge: async () => null }));
 vi.mock("@/lib/context", () => ({ useTraining: () => screenContext }));
 vi.mock("@/lib/logout-recovery-native", () => ({ get logoutRecovery() { return controller; } }));
@@ -59,7 +61,7 @@ function fixture() {
   cache.setQueryData(["A", "profile", 1], "PRIVATE_A");
   cache.setQueryData(["identity", binding], { id: "A" });
   cache.setQueryData(["B", "profile", 1], "PRIVATE_B");
-  const deleted = vi.fn(async () => ({ message: "Deleted", cleanup: { status: "pending" } }));
+  const deleted = vi.fn(async () => { forget.calls.push("delete"); return { message: "Deleted", cleanup: { status: "pending" } }; });
   screenContext = { owner: "A", enrollment: { enrolled: true, generation: 1 }, storage: f.registry.capture("A"),
     api: { deleteHafaAccount: deleted }, eraseLocalData: () => f.cleanup("A", binding), invalidateAccount: vi.fn() };
   return { ...f, cache, deleted };
@@ -98,7 +100,7 @@ function mount(f: ReturnType<typeof fixture>, sdk: (options: { sessionId: string
     async close() { await act(async () => { tree!.unmount(); }); f.cache.clear(); },
   };
 }
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); forget.calls.length = 0; });
 
 it("mounted real AccountData acknowledges deletion once, clears private queries, and retries only rejected SDK sign-out", async () => {
   const f = fixture(); let app: ReturnType<typeof mount>;
@@ -109,6 +111,8 @@ it("mounted real AccountData acknowledges deletion once, clears private queries,
   await act(async () => { button(tree, "I understand my data in every Håfa app will be erased.").props.onClick(); });
   await act(async () => { button(tree, "Delete my whole Håfa account").props.onClick(); }); await settle();
   expect(f.deleted).toHaveBeenCalledOnce(); expect(sdk).toHaveBeenCalledWith({ sessionId: "session-A" });
+  // As at every sign-out, the account saved for offline is forgotten before the deletion starts.
+  expect(forget.calls).toEqual(["forget", "delete"]);
   expect(tree.root.findAll((node) => String(node.type) === "private-route")).toHaveLength(0);
   expect(f.cache.getQueryData(["A", "profile", 1])).toBeUndefined();
   expect(f.cache.getQueryData(["identity", binding])).toBeUndefined();

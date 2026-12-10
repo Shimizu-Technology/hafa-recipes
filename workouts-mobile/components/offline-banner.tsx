@@ -32,7 +32,7 @@ export function OfflineFrame({ offline, onRetry, children }: PropsWithChildren<{
           <Pressable accessibilityRole="button" accessibilityHint="Checks sign-in again" disabled={!offline} onPress={onRetry}
             style={{ paddingTop: insets.top + 6, paddingBottom: 10, paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
               backgroundColor: c.surface, borderBottomWidth: 1, borderBottomColor: c.border }}>
-            <Copy kind="small" tone="muted">{offlineBanner}</Copy>
+            <Copy kind="small" tone="muted" maxScale={1.5}>{offlineBanner}</Copy>
           </Pressable>
         </Animated.View>
       )}

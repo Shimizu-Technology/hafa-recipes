@@ -27,9 +27,8 @@ import { AccountIdentityProvider } from "@/components/account-identity";
 import { logoutRecovery } from "@/lib/logout-recovery-native";
 import { logoutBinding, clearLogoutQueries } from "@/lib/logout-recovery";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { OfflineAccount, beforeReload, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
+import { OfflineAccount, beforeReload, createReconnectPace, offlineWaitMs, reconnectEveryMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
 import { secret, signInInstance } from "@/lib/signed-in-store";
-import { useAccount } from "@/lib/use-account";
 import { OfflineFrame } from "@/components/offline-banner";
 
 void SplashScreen.preventAutoHideAsync();
@@ -41,14 +40,14 @@ export const unstable_settings = { anchor: "(tabs)" };
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } });
 type Reload = { retry: (resume: boolean) => void; resume: boolean; pace: ReconnectPace };
 function AccountLogoutRecovery(reload: Reload) {
-  // Offline, the saved account: it never has a sign-out waiting here (it wouldn't have opened), and none starts until
-  // Clerk has loaded.
-  const { isLoaded, userId, sessionId, offline } = useAccount();
+  // Clerk's own answer, above offline mode: while it hasn't loaded nothing is checked, and none starts. The saved account
+  // offline never has a sign-out waiting here (it wouldn't have opened).
+  const { isLoaded, userId, sessionId } = useAuth();
   const clerk = useClerk();
   const cache = useQueryClient();
   return <LogoutRecoveryBoundary
     controller={logoutRecovery}
-    auth={{ loaded: isLoaded && !offline, subject: userId ?? null, sessionId: sessionId ?? null,
+    auth={{ loaded: isLoaded, subject: userId ?? null, sessionId: sessionId ?? null,
       binding: userId ? logoutBinding(configuration.clerkEnvironment, configuration.clerkKey, userId) : null }}
     signOut={(options) => clerk.signOut(options)}
     clearPrivate={(record) => clearLogoutQueries(cache, record)}
@@ -66,55 +65,66 @@ export function Routes({ retry, resume, pace }: Reload) {
   const auth = useAuth(), clerk = useClerk(), c = useColors(), toast = useToast(),
     signIn = useSignInState(auth, secret, AsyncStorage, signInInstance, resume ? 0 : offlineWaitMs);
   const offline = signIn.kind === "offline" ? signIn.account : null,
-    settlers = useRef(new Set<() => Promise<unknown>>()).current,
+    settlers = useRef(new Set<{ pending: () => Promise<unknown>; busy?: () => boolean }>()).current,
     session = useMemo<OfflineSession | null>(() => offline && {
       account: offline,
-      settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
+      settles: (pending, busy) => {
+        const entry = { pending, busy };
+        settlers.add(entry);
+        return () => { settlers.delete(entry); };
+      },
     }, [offline]);
-  // A reload reopens the app at Train: one it starts by itself waits until they're on a tab's own page (not a workout
-  // in progress, a sheet or an editor), so nothing they're in the middle of is closed under them.
+  // A reload reopens the app at Train. Never while a workout is in progress, even on a tab; one it starts by itself also
+  // waits until they're on a tab's own page (not a sheet or an editor), so nothing they're in the middle of is closed.
   const segments = useSegments() as string[],
     resting = segments[0] === "(tabs)" && segments.length <= 2,
-    deferred = useRef(false), restingNow = useRef(resting);
+    deferred = useRef(false), restingNow = useRef(resting), wasResting = useRef(resting);
   restingNow.current = resting;
-  // Open offline: when they come back to the app (paced) or tap the banner, and sign-in answers, Clerk is reloaded.
-  // Not while its first load is still trying: that one may yet arrive. Nor once this has closed, Clerk has loaded, or
-  // offline has ended meanwhile: there's nothing left to reload.
+  // Open offline: when they come back to the app or to a tab, every so often while it's open (all paced), or when they
+  // tap the banner, and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet
+  // arrive. Nor once this has closed, Clerk has loaded, or offline has ended meanwhile: there's nothing left to reload.
   const reconnecting = useRef(false), reconnect = useRef(async (_tapped: boolean) => {}), live = useRef(false);
   live.current = !!offline && !auth.isLoaded;
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
   // Read when asked, after each wait too: they may have started a workout or opened a page meanwhile.
   const putOff = (tapped: boolean) => {
-    if (tapped || restingNow.current) return false;
+    const working = [...settlers].some(({ busy }) => busy?.());
+    if (!working && (tapped || restingNow.current)) return false;
     deferred.current = true;
+    if (working && tapped) toast("Your workout is still open, so sign-in will reopen after you finish it. It’s saved on this phone.", "info");
     return true;
   };
   reconnect.current = async (tapped) => {
     if (putOff(tapped)) return;
     if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
     deferred.current = false;
+    if (!tapped) pace.tried();
     reconnecting.current = true;
     try {
       if (!(await signInReachable(configuration.clerkKey)) || !live.current || putOff(tapped)) return;
-      if (!(await beforeReload(settlers))) {
+      if (!(await beforeReload([...settlers].map(({ pending }) => pending)))) {
         toast("Your workout couldn’t be saved, so sign-in wasn’t reopened. It’s still open. Try again in a moment.", "error");
         return;
       }
       if (!live.current || putOff(tapped)) return;
-      pace.reloaded();
+      // A reload it was asked for paces the next check by itself too.
+      if (tapped) pace.tried();
       retry(true);
     } finally {
       reconnecting.current = false;
     }
   };
   useEffect(() => {
-    if (offline && resting && deferred.current) void reconnect.current(false);
+    const back = resting && !wasResting.current;
+    wasResting.current = resting;
+    if (offline && resting && (deferred.current || back)) void reconnect.current(false);
   }, [resting, segments.join("/")]);
   useEffect(() => {
     if (!offline) return;
     const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(false); });
-    return () => app.remove();
+    const timer = setInterval(() => { if (AppState.currentState === "active") void reconnect.current(false); }, reconnectEveryMs);
+    return () => { app.remove(); clearInterval(timer); };
   }, [!!offline]);
   // Back from offline: what failed to load while it was meanwhile loads again, now with a token.
   const wasOffline = useRef(false);
