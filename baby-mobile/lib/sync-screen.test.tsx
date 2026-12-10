@@ -54,6 +54,15 @@ it("says what's holding changes while sign-in can't be reached, instead of a Syn
   expect(button.props.disabled).toBe(true);
 });
 
+it("offers Sync now, enabled, while sign-in is answering", async () => {
+  setup([]);
+  await act(async () => { renderer = create(<Sync />); });
+  expect(notices()).not.toContain(offlineBanner);
+  const button = renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.icon === "sync-outline")!;
+  expect(button.props.title).toBe("Sync now");
+  expect(button.props.disabled).toBeFalsy();
+});
+
 it("reads the record before discarding a sent tap, so a finished feed can't reappear as running", async () => {
   const b = setup([action({ sent: true })]);
   await discard();

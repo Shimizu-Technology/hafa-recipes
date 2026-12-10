@@ -63,7 +63,7 @@ vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: vi.fn() }
 vi.mock("../modules/hafa-baby-care/src", () => ({ nativeCareAvailable: false, pendingCareTaps: () => [] }));
 
 import { BabyProvider, unknownOwner, useBaby } from "./context";
-import { OfflineAccount, createSignedInRecord, offlineWaitMs, createReconnectPace, openableOffline, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
+import { OfflineAccount, createSignedInRecord, offlineWaitMs, beforeReload, createReconnectPace, openableOffline, useSaveBeforeReload, signInReachable, useSignInState, type SavedAccount, type SignInState } from "./offline-account";
 import { createVault } from "./vault";
 
 const instance = "development:pk_test_instance";
@@ -269,7 +269,27 @@ describe("offline mode", () => {
   let account: ReturnType<typeof useBaby>;
   let offline: SavedAccount | null = null;
   const end = vi.fn(async () => { offline = null; });
-  const settles = vi.fn(() => () => {});
+  // As app/_layout.tsx keeps them: what to save and settle before Clerk is reloaded.
+  const flushers = new Set<() => Promise<unknown>>(), settlers = new Set<() => Promise<unknown>>();
+  const settles = vi.fn((pending: () => Promise<unknown>) => { settlers.add(pending); return () => { settlers.delete(pending); }; });
+  const flushes = (save: () => Promise<unknown>) => { flushers.add(save); return () => { flushers.delete(save); }; };
+  let editing = false, typeInEditor: (text: string) => void = () => {};
+  // An editor like app/edit.tsx: words saved 400 ms after the last change, and once more as it closes.
+  function Editor() {
+    const b = useBaby(), [text, setText] = React.useState(""), latest = React.useRef(text);
+    latest.current = text;
+    typeInEditor = setText;
+    const draft = (body: string) => ({ id: "note", kind: "journal" as const, title: "", body, child_id: null,
+      occurred_at: new Date(0).toISOString(), data: {}, files: [] });
+    React.useEffect(() => {
+      if (!text) return;
+      const timer = setTimeout(() => void b.saveDraft("journal", draft(text)).catch(() => undefined), 400);
+      return () => clearTimeout(timer);
+    }, [text]);
+    React.useEffect(() => () => { void b.saveDraft("journal", draft(latest.current)).catch(() => undefined); }, []);
+    useSaveBeforeReload(() => b.saveDraft("journal", draft(latest.current)));
+    return null;
+  }
   function Probe() {
     account = useBaby();
     return null;
@@ -277,8 +297,8 @@ describe("offline mode", () => {
   // As app/_layout.tsx draws it: the saved account until Clerk loads, then Clerk's.
   const tree = () => {
     const user = offline ? offline.userId : mobile.user;
-    return <OfflineAccount.Provider value={offline ? { account: offline, end, settles } : null}>
-      {user && (offline || mobile.loaded) ? <BabyProvider key={user}><Probe /></BabyProvider> : <>Sign in</>}
+    return <OfflineAccount.Provider value={offline ? { account: offline, end, settles, flushes } : null}>
+      {user && (offline || mobile.loaded) ? <BabyProvider key={user}><Probe />{editing && <Editor />}</BabyProvider> : <>Sign in</>}
     </OfflineAccount.Provider>;
   };
   async function render() {
@@ -429,5 +449,18 @@ describe("offline mode", () => {
     expect(account.signInUnreachable).toBe(true);
     expect(account.unreachable).toBe(true);
     expect(settles).toHaveBeenCalled();
+  });
+  it("keeps words typed inside an editor's autosave pause through a reload of Clerk", async () => {
+    await signedInBefore();
+    await openOffline();
+    editing = true;
+    await render();
+    await act(async () => typeInEditor("Typed just now"));
+    // The reload, as app/_layout.tsx makes it: save and settle, then a new provider reopens the account.
+    await act(async () => beforeReload(flushers, settlers));
+    await act(async () => view!.unmount());
+    view = undefined;
+    editing = false;
+    expect(await dataVault("first").read()).toMatchObject({ drafts: { journal: { body: "Typed just now" } } });
   });
 });

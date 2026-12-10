@@ -125,9 +125,23 @@ it("leaves the top inset to offline mode's banner while it's up", async () => {
   await open();
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toContain("top");
   await act(async () => renderer!.unmount());
-  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {} };
+  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {}, flushes: () => () => {} };
   await act(async () => { renderer = TestRenderer.create(<OfflineAccount.Provider value={session}><Edit /></OfflineAccount.Provider>); });
   expect(renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges).toEqual(["left", "right"]);
+});
+it("saves what she just typed at once, inside the autosave's pause, when Clerk is about to reload under it offline", async () => {
+  const account = setup();
+  const saves: (() => Promise<unknown>)[] = [];
+  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
+    flushes: (save: () => Promise<unknown>) => { saves.push(save); return () => {}; } };
+  await act(async () => { renderer = TestRenderer.create(<OfflineAccount.Provider value={session}><Edit /></OfflineAccount.Provider>); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  await type("Your entry", "Words inside the pause");
+  account.saveDraft.mockClear();
+  // Before the 400 ms autosave: the reload's save.
+  expect(saves).toHaveLength(1);
+  await act(async () => { await saves[0](); });
+  expect(account.saveDraft).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body: "Words inside the pause" }));
 });
 it("starts the page the same gap under its Back bar as every other screen (UI-08)", async () => {
   setup();

@@ -585,7 +585,7 @@ it("keeps an independent modal title and safe area inside a native tab", async (
 });
 
 it("leaves the top inset to offline mode's banner, except in a modal, which still covers it", async () => {
-  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {} };
+  const session = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {}, flushes: () => () => {} };
   const edges = () => renderer!.root.findByType("SafeAreaView" as React.ElementType).props.edges;
   await mount(<OfflineAccount.Provider value={session}><Screen title="Today"><Copy>Rows</Copy></Screen></OfflineAccount.Provider>);
   expect(edges()).toEqual(["left", "right"]);

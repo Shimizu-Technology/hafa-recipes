@@ -28,7 +28,7 @@ import { OfflineAccount, type OfflineSession } from "./offline-account";
 
 const offline: OfflineSession = {
   account: { instance: "production:pk_live", userId: "first", sessionId: "session-first" },
-  end: async () => {}, settles: () => () => {},
+  end: async () => {}, settles: () => () => {}, flushes: () => () => {},
 };
 let view: ReactTestRenderer | undefined;
 const tree = (open: OfflineSession | null) =>

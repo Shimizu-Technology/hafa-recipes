@@ -151,7 +151,27 @@ export interface OfflineSession {
   end: () => Promise<void>;
   /** Clerk is reloaded with a new provider, which reopens the account: what's being saved finishes first. */
   settles: (pending: () => Promise<unknown>) => () => void;
+  /** An open editor's words not saved yet, saved at once before that reload (`useSaveBeforeReload`). */
+  flushes: (save: () => Promise<unknown>) => () => void;
 }
 /** Set only while the app is open offline for the saved account. */
 export const OfflineAccount = createContext<OfflineSession | null>(null);
+
+/**
+ * Before Clerk is reloaded under the open account: each open editor saves what it holds now (not after its autosave's
+ * pause, when it will have closed), then the saves under way finish. An editor's failure doesn't stop the others'.
+ */
+export async function beforeReload(flushes: Iterable<() => Promise<unknown>>, settles: Iterable<() => Promise<unknown>>) {
+  await Promise.all([...flushes].map((save) => save().catch(() => undefined)));
+  await Promise.all([...settles].map((settle) => settle()));
+}
+/**
+ * For an editor whose words wait a moment before they're saved: while the app is open offline, `save` runs at once if
+ * Clerk is about to be reloaded under it, and reloads the app would start by itself wait until it's closed.
+ */
+export function useSaveBeforeReload(save: () => Promise<unknown>) {
+  const session = useContext(OfflineAccount), latest = useRef(save);
+  latest.current = save;
+  useEffect(() => session?.flushes(() => latest.current()), [session]);
+}
 export const useOfflineAccount = () => useContext(OfflineAccount);

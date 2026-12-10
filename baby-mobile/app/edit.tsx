@@ -1,4 +1,5 @@
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
+import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -270,6 +271,10 @@ export default function Edit() {
     }, 400);
     return () => clearTimeout(timer);
   }, [draft]);
+  // Clerk reloading under an offline account closes this page: what's inside the pause above is saved first.
+  useSaveBeforeReload(async () => {
+    if (!retired.current && latest.current) await b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null);
+  });
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)

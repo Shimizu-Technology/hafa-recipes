@@ -1,5 +1,5 @@
 import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme, useSegments } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,7 @@ import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { clerkTokenCache } from "@/lib/clerk-token-cache";
 import { BabyProvider } from "@/lib/context";
 import { secret } from "@/lib/device-secret";
-import { OfflineAccount, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
+import { OfflineAccount, beforeReload, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
 import { OfflineFrame } from "@/components/offline-banner";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountGate } from "@/components/account-gate";
@@ -37,11 +37,17 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
     { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`, resume ? 0 : offlineWaitMs),
     c = useColors();
   const offline = signIn.kind === "offline" ? signIn.account : null,
-    settlers = useRef(new Set<() => Promise<unknown>>()).current,
+    settlers = useRef(new Set<() => Promise<unknown>>()).current, flushers = useRef(new Set<() => Promise<unknown>>()).current,
     session = useMemo<OfflineSession | null>(() => offline && {
       account: offline, end,
       settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
+      flushes: (save) => { flushers.add(save); return () => { flushers.delete(save); }; },
     }, [offline]);
+  // A reload reopens the app at Today: one it starts by itself waits until she's on a tab's own page (not Ask's chat),
+  // with no editor open, so nothing she's in the middle of (a log, a timer, words) is closed under her.
+  const segments = useSegments() as string[],
+    resting = segments[0] === "(tabs)" && segments.length <= 2 && segments[1] !== "ask",
+    deferred = useRef(false);
   // Open offline: when she comes back to the app, the phone's network comes back (both paced), or she taps the banner,
   // and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive. Nor once
   // this has closed, Clerk has loaded, or offline has ended meanwhile: there's nothing left to reload.
@@ -50,11 +56,16 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
   reconnect.current = async (tapped) => {
+    if (!tapped && (!resting || flushers.size)) {
+      deferred.current = true;
+      return;
+    }
     if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
+    deferred.current = false;
     reconnecting.current = true;
     try {
       if (!(await signInReachable(configuration.clerkKey))) return;
-      await Promise.all([...settlers].map((settle) => settle()));
+      await beforeReload(flushers, settlers);
       if (!live.current) return;
       pace.reloaded();
       retry(true);
@@ -62,6 +73,9 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
       reconnecting.current = false;
     }
   };
+  useEffect(() => {
+    if (offline && resting && deferred.current) void reconnect.current(false);
+  }, [resting, segments.join("/")]);
   useEffect(() => {
     if (!offline) return;
     const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(false); });

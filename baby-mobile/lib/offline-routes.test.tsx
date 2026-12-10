@@ -10,6 +10,7 @@ const f = vi.hoisted(() => ({
   loads: 0, status: "error", instance: null as object | null,
   appState: (_status: string) => {}, network: (_state: { isConnected: boolean }) => {},
   reachable: false, insets: [] as number[], fades: [] as number[],
+  segments: ["(tabs)", "(today)"], editing: false, saved: [] as string[], save: async () => {},
 }));
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
@@ -26,7 +27,7 @@ vi.mock("expo-router", () => {
   const Stack = ({ children }: { children: React.ReactNode }) => React.createElement("Stack", null, children);
   Stack.Screen = "StackScreen";
   Stack.Protected = ({ guard, children }: { guard: boolean; children: React.ReactNode }) => (guard ? children : null);
-  return { Stack, ThemeProvider: ({ children }: { children: React.ReactNode }) => children, DarkTheme: { colors: {} }, DefaultTheme: { colors: {} } };
+  return { Stack, useSegments: () => f.segments, ThemeProvider: ({ children }: { children: React.ReactNode }) => children, DarkTheme: { colors: {} }, DefaultTheme: { colors: {} } };
 });
 vi.mock("react-native-safe-area-context", async () => {
   const insets = { top: 47, bottom: 34, left: 12, right: 14 };
@@ -73,8 +74,10 @@ vi.mock("@/components/signup-gate", () => ({ SignupGate: ({ children }: { childr
 vi.mock("@/components/account-gate", () => ({ AccountGate: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/space-boundary", async () => {
   const { useSafeAreaInsets } = await import("react-native-safe-area-context");
+  const { useSaveBeforeReload } = await import("./offline-account");
   function InsetProbe() { f.insets.push(useSafeAreaInsets().top); return null; }
-  return { SpaceBoundary: ({ children }: { children: React.ReactNode }) => <><InsetProbe />{children}</> };
+  function Editor() { useSaveBeforeReload(() => f.save()); return null; }
+  return { SpaceBoundary: ({ children }: { children: React.ReactNode }) => <><InsetProbe />{f.editing && <Editor />}{children}</> };
 });
 vi.mock("@/components/offline-banner", () => import("../components/offline-banner"));
 vi.mock("@/components/notification-response-handler", () => ({ NotificationResponseHandler: () => null }));
@@ -133,6 +136,10 @@ beforeEach(() => {
   f.reachable = false;
   f.insets = [];
   f.fades = [];
+  f.segments = ["(tabs)", "(today)"];
+  f.editing = false;
+  f.saved = [];
+  f.save = async () => { f.saved.push(`saved before load ${f.loads + 1}`); };
   vi.stubGlobal("fetch", vi.fn(async () => {
     if (!f.reachable) throw TypeError("Network request failed");
     return Response.json({ object: "environment" });
@@ -289,4 +296,35 @@ it("never fades a banner that wasn't there", async () => {
   f.user = "first";
   await open();
   expect(f.fades).toEqual([]);
+});
+
+it("waits to reload by itself until she's back on a tab's own page", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.segments = ["log", "[tracker]"];
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  // Ask's chat counts as being in the middle of something too.
+  f.segments = ["(tabs)", "ask"];
+  await act(async () => { view!.update(<Root />); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  f.segments = ["(tabs)", "tracker"];
+  await act(async () => { view!.update(<Root />); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(2);
+});
+
+it("waits to reload by itself while an editor is open, and saves the editor first when she taps", async () => {
+  await signedInHereBefore();
+  f.reachable = true;
+  f.editing = true;
+  await open();
+  await wait(offlineWaitMs);
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(f.saved).toEqual([]);
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.saved).toEqual(["saved before load 2"]);
+  expect(f.loads).toBe(2);
 });
