@@ -202,7 +202,8 @@ async def test_a_clerk_session_or_any_other_credential_is_refused_where_a_care_t
 
 
 async def test_a_care_token_authenticates_only_care_token_routes(widget, privacy_api):
-    """Every route on the app (Baby, share, care, account) refuses it, apart from the care_token(scope) probes."""
+    """Every route on the app (Baby, share, care, account) refuses it, apart from the care_token(scope) probes and the
+    token's own revoke, which goes last since it ends the token."""
     api = widget.api
     app = api.client._transport.app
     app.include_router(native.router)
@@ -219,20 +220,22 @@ async def test_a_care_token_authenticates_only_care_token_routes(widget, privacy
     swept, accepted = set(), set()
     # The live OpenAPI inventory, as in the privacy matrix: included routers aren't flat in app.routes.
     app.openapi_schema = None
-    inventory = sorted((method.upper(), template) for template, methods in app.openapi()["paths"].items()
-                       for method in methods if method in {"get", "post", "patch", "put", "delete"})
+    revoke = ("DELETE", CARE + "/credentials/self")
+    inventory = sorted(((method.upper(), template) for template, methods in app.openapi()["paths"].items()
+                        for method in methods if method in {"get", "post", "patch", "put", "delete"}),
+                       key=lambda route: (route == revoke, route))
     try:
         for method, template in inventory:
             result = await api.client.request(method, re.sub(r"\{[^}]+\}", str(uuid4()), template), headers=capability)
-            if template.startswith(CARE + "/probe"):
-                assert result.status_code == 200, (method, template, result.text)
+            if template.startswith(CARE + "/probe") or (method, template) == revoke:
+                assert result.status_code == (204 if (method, template) == revoke else 200), (method, template, result.text)
                 accepted.add((method, template))
             else:
                 assert result.status_code == 401, (method, template, result.status_code, result.text[:200])
                 swept.add((method, template))
     finally:
         app.dependency_overrides[get_current_user] = override
-    assert accepted == {("GET", CARE + "/probe/glance"), ("POST", CARE + "/probe/log")}
+    assert accepted == {("GET", CARE + "/probe/glance"), ("POST", CARE + "/probe/log"), revoke}
     assert {("POST", CARE + "/credentials"), ("DELETE", CARE + "/credentials/{installation_id}"),
             ("POST", API + "/share/captures"), ("DELETE", "/api/users/me")} <= swept
     assert not any(path == CARE + "/session" for _, path in swept)
@@ -267,8 +270,10 @@ OTHER_REFUSALS = {
 REQUEST_BODIES = {
     ("POST", "/api/auth/clerk-transition/onboard"): {"installation_id": "cmi_" + "a" * 40, "intent": "create_account"},
 }
-# Production routes built on care_token(scope): the widget's care routes (A2), and only those.
+# Production routes that read a care token: the widget's care routes (A2), built on care_token(scope), and the token's
+# own revoke (#936).
 CARE_TOKEN_ROUTES = {
+    ("DELETE", CARE + "/credentials/self"),
     ("GET", CARE + "/snapshot"),
     ("POST", CARE + "/records"),
     ("POST", CARE + "/records/{identifier}/feed-action"),
@@ -357,13 +362,14 @@ async def test_the_production_app_refuses_a_care_token_on_every_route(widget, mo
     assert not unrefused, "\n".join(map(repr, unrefused))
     assert not validated, validated
     assert len(inventory) > 300, len(inventory)
-    # And each care-token route reads the token: the live one gets past it, a forged one is refused there.
+    # And each care-token route reads the token: the live one gets past it, a forged one is refused there. The revoke
+    # goes last, since it ends the live one.
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=production), base_url="http://test") as client:
-        for method, template in sorted(CARE_TOKEN_ROUTES):
+        for method, template in sorted(CARE_TOKEN_ROUTES, key=lambda route: (route[0] == "DELETE", route)):
             path = re.sub(r"\{[^}]+\}", str(uuid4()), template)
             live, invalid = [await client.request(method, path, headers={"Authorization": "Bearer " + bearer})
                              for bearer in (token, forged)]
-            assert invalid.status_code == 401 and live.status_code in {200, 404, 422}, (method, template, live.text)
+            assert invalid.status_code == 401 and live.status_code in {200, 204, 404, 422}, (method, template, live.text)
     assert len(validated) == 2 * len(CARE_TOKEN_ROUTES)
 
 
@@ -381,10 +387,49 @@ async def test_sign_out_revokes_from_the_app_with_clerk(widget):
     assert (await widget.api.client.delete(f"{CARE}/credentials/{installation}",
                                            headers=records.headers(widget.family))).status_code == 204
     assert (await widget.use(theirs["token"])).status_code == 200
-    # The extension can't revoke with the token itself: there's no such route.
+    # No other path revokes with the token: only /credentials/self.
     assert (await widget.api.client.delete(CARE + "/session",
                                            headers={"Authorization": "Bearer " + theirs["token"]})).status_code == 404
     assert (await widget.use(theirs["token"])).status_code == 200
+
+
+async def test_sign_out_revokes_its_own_credential_so_a_late_one_spares_the_next_sign_in(widget):
+    """#936: a sign-out's revoke still in flight when the same person signs back in on that phone. By installation it
+    would revoke the new token; by the token itself it revokes only the secret it was sent with."""
+    installation = uuid4()
+    signed_out = (await widget.issue(installation=installation)).json()
+    signed_in = (await widget.issue(installation=installation)).json()
+    assert signed_in["credential_id"] == signed_out["credential_id"] and signed_in["token"] != signed_out["token"]
+    late = await widget.api.client.delete(CARE + "/credentials/self", headers={"Authorization": "Bearer " + signed_out["token"]})
+    assert late.status_code == 401
+    assert (await widget.use(signed_in["token"])).status_code == 200
+    assert (await stored(widget.api, signed_in["credential_id"])).revoked_at is None
+    # On time, it revokes that token and nothing else of hers.
+    other_phone = (await widget.issue()).json()
+    revoked = await widget.api.client.delete(CARE + "/credentials/self", headers={"Authorization": "Bearer " + signed_in["token"]})
+    assert revoked.status_code == 204, revoked.text
+    assert (await widget.use(signed_in["token"])).status_code == 401
+    assert (await stored(widget.api, signed_in["credential_id"])).revoked_at is not None
+    assert (await widget.use(other_phone["token"])).status_code == 200
+    # Sent again, it's refused like any token that's done.
+    again = await widget.api.client.delete(CARE + "/credentials/self", headers={"Authorization": "Bearer " + signed_in["token"]})
+    assert again.status_code == 401
+
+
+async def test_the_token_revokes_itself_for_an_account_no_longer_signed_in(widget):
+    """#936: after signing in as someone else, the phone still holds the previous account's token. It's revoked with
+    that token, whoever is signed in now, and a Clerk session alone revokes nothing there."""
+    evicted = (await widget.issue(owner="other")).json()
+    path = CARE + "/credentials/self"
+    assert (await widget.api.client.delete(path, headers=records.headers(widget.family))).status_code == 401
+    prefix, identifier, secret = evicted["token"].split(".", 2)
+    for bearer in (f"{prefix}.{identifier}.{'A' * len(secret)}", "not-a-credential"):
+        assert (await widget.api.client.delete(path, headers={"Authorization": "Bearer " + bearer})).status_code == 401
+    assert (await widget.use(evicted["token"])).status_code == 200
+    revoked = await widget.api.client.delete(path, headers={**records.headers(widget.family), "Authorization": "Bearer " + evicted["token"]})
+    assert revoked.status_code == 204, revoked.text
+    assert (await widget.use(evicted["token"])).status_code == 401
+    assert (await stored(widget.api, evicted["credential_id"])).revoked_at is not None
 
 
 @pytest.mark.parametrize("action", ["leave", "remove", "account"])
@@ -502,6 +547,18 @@ async def test_expired_tokens_and_a_disabled_family_gate_are_refused(widget):
         row.issued_at, row.expires_at = now() - timedelta(days=31), now() - timedelta(seconds=1)
         await db.commit()
     assert (await widget.use(token["token"])).status_code == 401
+
+
+async def test_an_expired_token_cant_revoke_itself(widget):
+    """It's refused like any token that's done, and nothing about the row changes."""
+    token = (await widget.issue()).json()
+    async with widget.api.sessions() as db:
+        row = await db.get(BabyCareCredential, UUID(token["credential_id"]))
+        row.issued_at, row.expires_at = now() - timedelta(days=31), now() - timedelta(seconds=1)
+        await db.commit()
+    refused = await widget.api.client.delete(CARE + "/credentials/self", headers={"Authorization": "Bearer " + token["token"]})
+    assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer", refused.text
+    assert (await stored(widget.api, token["credential_id"])).revoked_at is None
 
 
 async def test_export_carries_no_care_credential(widget):

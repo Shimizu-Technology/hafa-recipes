@@ -369,3 +369,61 @@ async def test_a_stale_phone_changes_only_the_hospital_fields_it_sent(baby_api):
         await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": revision, "details": {"hospital": {field: None}}})
     last = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 7, "details": {"hospital": {"blood_type": None}}})
     assert "hospital" not in last.json()["details"]
+
+
+DOCTOR = {"name": "Dr. Cruz", "phone": "671-555-0100", "after_hours_phone": "671-555-0199"}
+
+
+async def test_the_babys_doctor_keeps_an_after_hours_number(baby_api):
+    """#893: the fever call dials it first. Saved with the office number, checked the same way, and cleared by null."""
+    c, h = baby_api.client, shared.GEN
+    identifier = await born_with_details(baby_api, h, {"doctor": DOCTOR})
+    assert (await c.get(CHILDREN, headers=h)).json()["items"][0]["details"]["doctor"] == DOCTOR
+    refused = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"doctor": {**DOCTOR, "after_hours_phone": "call me"}}})
+    assert refused.status_code == 422 and refused.json()["detail"].startswith("Check the doctor's name and number")
+    cleared = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"doctor": {**DOCTOR, "after_hours_phone": None}}})
+    assert cleared.json()["details"]["doctor"] == {"name": "Dr. Cruz", "phone": "671-555-0100"}
+    gone = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"doctor": None}})
+    assert "doctor" not in gone.json()["details"]
+
+
+async def test_an_older_builds_doctor_save_keeps_the_after_hours_number(baby_api):
+    """Builds 61-72 send the name and office number only. Their edit changes those and leaves the number they can't show."""
+    c, h = baby_api.client, shared.GEN
+    identifier = await born_with_details(baby_api, h, {"doctor": DOCTOR})
+    older = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 1, "details": {"doctor": {"name": "Dr. Reyes", "phone": "671-555-0111"}}})
+    assert older.status_code == 200, older.text
+    assert older.json()["details"]["doctor"] == {"name": "Dr. Reyes", "phone": "671-555-0111", "after_hours_phone": "671-555-0199"}
+    # Clearing the office number leaves the after-hours one.
+    blanked = await c.patch(f"{CHILDREN}/{identifier}", headers=h, json={"revision": 2, "details": {"doctor": {"name": None, "phone": None}}})
+    assert blanked.json()["details"]["doctor"] == {"after_hours_phone": "671-555-0199"}
+
+
+async def test_a_caregiver_never_reads_the_doctors_after_hours_number(baby_api, family, monkeypatch):
+    """Caregivers see nothing new: the office number, as before, and never the after-hours one, in any answer."""
+    baby_api.client._transport.app.include_router(import_module("app.domains.baby.changes").router, prefix="/api/v1/baby")
+    monkeypatch.setattr("app.domains.baby.changes.family_enabled", lambda: True, raising=False)
+    c = baby_api.client
+    identifier = await born_with_details(baby_api, records.headers(family), {**FULL, "doctor": DOCTOR})
+    other = await born_with_details(baby_api, records.headers(family), {"doctor": {"after_hours_phone": "671-555-0199"}})
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "caregiver"
+        personal = (await db.get(BabyMembership, "other")).personal_space_id
+        await db.commit()
+    parent, carer = records.headers(family), records.headers(family, "other")
+
+    async def seen(headers, child):
+        listed = next(row for row in (await c.get(CHILDREN, headers=headers)).json()["items"] if row["id"] == child)["details"]
+        booted = next(row for row in (await c.post("/api/v1/baby/bootstrap", headers=headers)).json()["children"] if row["id"] == child)["details"]
+        page = (await c.get("/api/v1/baby/changes", headers=headers)).json()
+        changed = next(item for space in page["spaces"] for item in space["items"] if item["id"] == child)["details"]
+        return listed, booted, changed
+
+    assert all(details == {**FULL, "doctor": DOCTOR} for details in await seen(parent, identifier))
+    office = {**FULL, "doctor": {"name": "Dr. Cruz", "phone": "671-555-0100"}}
+    assert all(details == office for details in await seen(carer, identifier))
+    assert all(details == {} for details in await seen(carer, other))
+    # Nor in a moved answer, which carries the row.
+    mine = records.headers(personal, "other", generation=1)
+    moved = await c.post("/api/v1/baby/records", headers=mine, json=shared.payload("diaper", title="Diaper", body="", child_id=identifier, data={"type": "wet"}))
+    assert moved.status_code == 409 and moved.json()["record"]["details"] == office, moved.text

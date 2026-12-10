@@ -3,6 +3,11 @@
 Until it's applied, issuing a care token answers 503 and nothing else changes. Rollback is a code rollback; the
 table can stay, since older code never reads it. To remove it as well, after that code rollback:
 DROP TABLE baby_care_credentials; DELETE FROM schema_migrations WHERE version=68. No other table refers to it.
+
+Before a code rollback past #892, revoke every live care token (#895). Code from before it can't revoke them, and its
+erase removes Baby data without revoking them, so a widget or Live Activity would keep its access. Stop issuance, then:
+UPDATE baby_care_credentials SET revoked_at = now() WHERE revoked_at IS NULL;
+Every phone then has to re-issue. docs/PRODUCTION-MIGRATION-RUNBOOK.md, "Rollback", has the whole order.
 """
 import asyncio
 
