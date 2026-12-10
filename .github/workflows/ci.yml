@@ -14,6 +14,9 @@ on:
       - infra/**
       - scripts/setup-dev.sh
       - baby-mobile/lib/fixtures/care-glance.json
+      # Baby app files API tests read (test_baby_ci_paths.py checks the list), such as familyNotice (#1001).
+      - baby-mobile/lib/family.ts
+      - baby-mobile/lib/trackers.ts
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt
@@ -28,6 +31,9 @@ on:
       - infra/**
       - scripts/setup-dev.sh
       - baby-mobile/lib/fixtures/care-glance.json
+      # Baby app files API tests read (test_baby_ci_paths.py checks the list), such as familyNotice (#1001).
+      - baby-mobile/lib/family.ts
+      - baby-mobile/lib/trackers.ts
       - .github/workflows/import-health.yml
       - .github/workflows/ci.yml
       - .github/requirements-ci.txt

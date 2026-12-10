@@ -56,3 +56,45 @@ async def test_it_and_the_sharing_default_leave_each_other_alone(baby_api):
     async with baby_api.sessions() as db:
         profile = (await db.get(BabyMembership, "owner")).profile
         assert profile["today_photos"] == CHOSEN and profile["new_entries_shared"] is True
+
+
+async def test_two_phones_saving_for_different_babies_keep_each_others_choices(baby_api):
+    """#1021: each phone sends only the baby it changed, and the API merges it into what's stored."""
+    c = baby_api.client
+    leo = [{"id": "leo-1", "child": "leo"}]
+    assert (await c.patch(PROFILE, headers=shared.GEN, json={"today_photos": CHOSEN + leo})).status_code == 200
+    # One phone, which read all of that, changes Leo's.
+    first = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"leo": ["leo-2", "leo-1"]}})
+    assert first.status_code == 200, first.text
+    assert first.json()["today_photos"] == [*CHOSEN, {"id": "leo-2", "child": "leo"}, {"id": "leo-1", "child": "leo"}]
+    # The other read it before that, and changes Mia's: Leo's new choice stays.
+    second = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"mia": ["photo-2", "photo-3", "photo-2"]}})
+    assert second.status_code == 200, second.text
+    expected = [{"id": "leo-2", "child": "leo"}, {"id": "leo-1", "child": "leo"},
+                {"id": "photo-2", "child": "mia"}, {"id": "photo-3", "child": "mia"}]
+    assert second.json()["today_photos"] == expected
+    assert "today_photos_by_child" not in second.json()
+    async with baby_api.sessions() as db:
+        profile = (await db.get(BabyMembership, "owner")).profile
+        assert profile["today_photos"] == expected and "today_photos_by_child" not in profile
+    # An empty list takes one baby's off, and nothing past the limit is kept.
+    cleared = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"leo": []}})
+    assert cleared.json()["today_photos"] == expected[2:]
+    full = await c.patch(PROFILE, headers=shared.GEN, json={"today_photos_by_child": {"leo": [f"p{n}" for n in range(12)]}})
+    assert full.status_code == 200 and len(full.json()["today_photos"]) == 12
+    assert full.json()["today_photos"][:2] == expected[2:]
+
+
+@pytest.mark.parametrize("value", [
+    {"today_photos_by_child": {"mia": "photo-1"}},
+    {"today_photos_by_child": {"../x": ["photo-1"]}},
+    {"today_photos_by_child": {"mia": ["../x"]}},
+    {"today_photos_by_child": {"mia": [f"p{n}" for n in range(13)]}},
+    {"today_photos_by_child": {f"c{n}": [] for n in range(13)}},
+    {"today_photos_by_child": {"mia": ["photo-1"]}, "today_photos": CHOSEN},
+])
+async def test_by_baby_takes_only_short_lists_of_ids_and_not_with_the_whole_list(baby_api, value):
+    response = await baby_api.client.patch(PROFILE, headers=shared.GEN, json=value)
+    assert response.status_code == 422
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyMembership, "owner")).profile.get("today_photos", []) == []

@@ -4,7 +4,9 @@ A token (hfbc_v1.<credential id>.<secret>) is bound to one person, one installat
 space's generation. The API keeps only a namespaced sha256 of the secret. Every use checks it again: a revoked or
 expired token answers 401, and so does an ended membership, a changed generation or a removed child, which also
 revoke it, and so do removing or moving the child. The token authenticates only routes that ask for it with
-care_token(scope), and a Clerk session never stands in for it there. Sign-out revokes it from the app, with Clerk.
+care_token(scope), and a Clerk session never stands in for it there. Sign-out revokes it from the app: the exact
+credential, with the token itself (DELETE /credentials/self), so a late one can't revoke a secret issued since; and by
+installation, with Clerk, which builds before #936 use.
 """
 
 import hashlib
@@ -255,9 +257,20 @@ async def issue(body: IssueRequest, request: Request, user: User, db: Database, 
     }
 
 
+@router.delete("/credentials/self", status_code=204)
+async def revoke_self(db: Database, bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(security)]):
+    """Revoke the token presented, and only it (#936): its credential ID and this secret, so a renewal since then keeps
+    its new secret. The token is the proof, not a Clerk session, so the app can revoke one it holds for an account
+    that's no longer signed in on the phone. Declared before /credentials/{installation_id}, which "self" isn't."""
+    row, presented = await _presented(db, bearer)
+    await revoke_care_credentials(db, BabyCareCredential.id == row.id, BabyCareCredential.token_hash == presented)
+    await db.commit()
+    return Response(status_code=204)
+
+
 @router.delete("/credentials/{installation_id}", status_code=204)
 async def revoke_installation(installation_id: UUID, user: User, db: Database):
-    """Sign-out from the app. Idempotent, and it works whatever the person's family access is now."""
+    """Sign-out from a build before #936, and erase. Idempotent, and it works whatever the person's family access is now."""
     await require_schema(db)
     await db.scalar(select(AppUser.id).where(AppUser.id == user.id).with_for_update())
     await revoke_care_credentials(db, BabyCareCredential.app_user_id == user.id,

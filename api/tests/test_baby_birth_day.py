@@ -30,6 +30,17 @@ async def test_a_birth_step_is_one_of_its_own_and_never_a_moment(baby_api, famil
         assert refused.status_code == 422 and said in refused.text, refused.text
 
 
+async def test_a_doctor_question_is_never_a_birth_step(baby_api, family):
+    """#1023: questions share the journal's fields, so the API says which of them a question can't take."""
+    c, mine = baby_api.client, records.headers(family)
+    refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("question", title="Ask about labor", data={"birth_step": "labor"}))
+    assert refused.status_code == 422 and "A doctor question can't be a birth-day step" in refused.text, refused.text
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("question", title="Ask about labor"))
+    assert saved.status_code == 200, saved.text
+    edited = await c.patch(f"{API}/records/{saved.json()['id']}", headers=mine, json={"revision": 1, "data": {"birth_step": "other"}})
+    assert edited.status_code == 422, edited.text
+
+
 def test_an_older_entry_hashes_as_before():
     from app.domains.baby.schemas import JournalData
 

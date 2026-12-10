@@ -33,8 +33,12 @@ vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
 import { rememberAttachmentType } from "./concerns";
 import { changeTodayPhotos } from "./use-today-photos";
+import { listWith } from "./today-photos";
 import Photo from "../app/photo";
 import { peekRoom } from "../components/detail-chrome";
+/** The API's answer to a save: her list with each baby that was sent replaced, merged as it does (#1021). */
+const answered = (profile: any, { today_photos_by_child: babies = {}, ...change }: any) => ({ ...profile, ...change,
+  today_photos: Object.entries(babies).reduce((list: any[], [child, ids]) => listWith(list, child, ids as string[]), profile.today_photos ?? []) });
 
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData): BabyRecord => ({ id, kind, title: id, body: "", child_id: "mia",
@@ -179,13 +183,13 @@ describe("Photos you can find", () => {
     setup("parent");
     const account = mock.baby;
     account.commit = vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); });
-    account.api.profile = vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change }));
+    account.api.profile = vi.fn(async (change: any) => answered(account.state.bootstrap.profile, change));
     mock.params = { id: "moment-file", record: "moment", kind: "journal", source: "moment", child: "mia" };
     await act(async () => { renderer = create(<Photo />); });
     const toggle = () => all("Row").find((n) => /Today/.test(n.props.title))!;
     expect(toggle().props.title).toBe("Show on Today");
     await act(async () => { toggle().props.onPress(); });
-    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file"] } }, 1);
     await act(async () => { renderer!.update(<Photo />); });
     // The same row, in the same place, with its words changed.
     expect(all("Row").map((n) => n.props.title)).toEqual(["Remove from Today", "Go to the entry"]);
@@ -219,7 +223,7 @@ describe("The album (Leon, Dec 9)", () => {
       fileHeaders: () => ({}), commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); account.records = pendingFor(account.state, items); }) });
     account.state = { ...account.state, records: items };
     account.api = { ...account.api, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
-      profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })),
+      profile: vi.fn(async (change: any) => answered(account.state.bootstrap.profile, change)),
       attachment: vi.fn(async () => new Promise(() => undefined)), record: vi.fn(async (id: string) => items.find((row) => row.id === id)) };
     return records;
   }
@@ -255,7 +259,7 @@ describe("The album (Leon, Dec 9)", () => {
     await mount();
     await act(async () => { tile("moment-file").props.onPress(); });
     await act(async () => { viewerButton("Show on Today")!.props.onPress(); });
-    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file"] } }, 1);
     await act(async () => { renderer!.update(<Photos />); });
     expect(viewerButton("Remove from Today")).toBeDefined();
     mock.baby.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
@@ -286,7 +290,7 @@ describe("The album (Leon, Dec 9)", () => {
     mock.baby.state.bootstrap.profile.today_photos = [];
     await act(async () => { renderer!.update(<Photos />); });
     await act(async () => { await showOnToday().props.onPress(); });
-    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }, { id: "milestone-file", child: "mia" }] }, 1);
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file", "milestone-file"] } }, 1);
     expect(mock.toast).toHaveBeenLastCalledWith("2 photos on Today.");
     expect(header().props.title).toBe("Select");
   });
@@ -439,7 +443,7 @@ describe("The album (Leon, Dec 9)", () => {
     await mount();
     await hold("moment-file");
     await choose("Show on Today");
-    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file"] } }, 1);
     expect(mock.toast).toHaveBeenLastCalledWith("On Today.");
     await act(async () => { renderer!.update(<Photos />); });
     await hold("moment-file");
@@ -582,7 +586,7 @@ describe("The album (Leon, Dec 9)", () => {
     expect(actions("moment-file")).toEqual(["Show on Today", "Share", "Remove photo"]);
     expect(actions("visit-file")).toEqual(["Open"]);
     await act(async () => { tile("moment-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Show on Today" } }); });
-    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "moment-file", child: "mia" }] }, 1);
+    expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file"] } }, 1);
     await act(async () => { tile("journal-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove photo" } }); });
     expect(mock.alert.mock.calls[0][0]).toBe("Remove this photo?");
     // A caregiver's tile on a parent's photo has no Remove.

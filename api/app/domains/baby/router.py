@@ -111,7 +111,9 @@ from app.domains.baby.schemas import (
     SetEndRequest,
     SourceRelevance,
     Stage,
+    caregiver_child_details,
     contact_fields,
+    today_photos_with,
 )
 from app.domains.baby.security import BabyRoute, new_kinds_enabled, push_enabled
 from app.domains.baby.sessions import SESSION_KINDS, known_end
@@ -141,9 +143,11 @@ def child_response(row, access=None):
         "details": row.details or {},
         "revision": row.revision,
     }
-    if "hospital" in result["details"] and parent_only_hidden(row, access):
-        # What's copied from the hospital papers stays the parents', as the papers do. A caregiver never edits a profile.
-        result["details"] = {key: value for key, value in result["details"].items() if key != "hospital"}
+    shown = caregiver_child_details(result["details"])
+    if shown != result["details"] and parent_only_hidden(row, access):
+        # What's copied from the hospital papers stays the parents', as the papers do, and so does the doctor's
+        # after-hours number. A caregiver never edits a profile, so nothing they save can drop them.
+        result["details"] = shown
     if getattr(access, "enabled", False) and access.client == "3":
         # Who added it, which for a pregnancy is the person expecting: news of her labor is never offered back to her.
         # Kept when the baby moves into a family. Members already see each other's names, so this adds nothing new.
@@ -185,6 +189,9 @@ def child_details(stored, sent):
     result = dict(stored)
     for key, value in given.items():
         if key == "doctor":
+            if value is not None and "after_hours_phone" not in value and isinstance(result.get("doctor"), dict):
+                # Builds before #893 send the name and office number only, so an after-hours number they can't show stays.
+                value = {**value, "after_hours_phone": result["doctor"].get("after_hours_phone")}
             value = contact_fields(value)
         if value is None:
             result.pop(key, None)
@@ -681,6 +688,9 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         **current_profile.model_dump(),
         **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version"}),
     }
+    if body.today_photos_by_child is not None:
+        # Merged into the stored list, which this write's lock on her account keeps from changing meanwhile.
+        values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
     try:
         profile = Profile.model_validate(values)
     except ValidationError:
@@ -998,18 +1008,21 @@ async def record_list(
     for condition in conditions:
         query = query.where(condition)
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
-    rows = await db.scalars(
+    rows = list(await db.scalars(
         query.order_by(*(order or ()), BabyRecord.occurred_at.desc(), BabyRecord.id)
-        .limit(limit)
+        .limit(limit + 1)
         .offset(offset)
-    )
-    rows = list(rows)
+    ))
+    # Whether there's more is read with the page, not from the count before it: under Read Committed a row saved
+    # between the two would end a phone's read early, and it would drop what it didn't see (#991).
+    has_more = len(rows) > limit
+    rows = rows[:limit]
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     return {
         "items": [record_response(row, owner, readable, links) for row in rows],
-        "total": total,
-        "has_more": offset + limit < total,
+        "total": max(total, offset + len(rows) + has_more),
+        "has_more": has_more,
         **(extra or {}),
     }
 

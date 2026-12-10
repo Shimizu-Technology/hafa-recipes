@@ -98,3 +98,22 @@ async def test_kinds_can_name_every_kind_and_no_more(baby_api, route, params):
     assert found.status_code == 200
     extra = await baby_api.client.get(f"{API}{route}", params={**params, "kinds": [*kinds, "journal"]})
     assert extra.status_code == 422
+
+
+async def test_has_more_comes_from_the_page_not_a_count_read_before_it(baby_api, monkeypatch):
+    """#991: under Read Committed a row saved between the count and the page made `has_more` false on a full page, and a
+    phone that trusted it pruned an entry it hadn't been shown. The count here misses one, as it would have."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await seed(baby_api, DAY, NEXT_DAY, "2026-11-04T00:00:00+10:00")
+    real = AsyncSession.scalar
+
+    async def counted_before_a_save(self, statement, *args, **kwargs):
+        result = await real(self, statement, *args, **kwargs)
+        return result - 1 if "count(*)" in str(statement) else result
+
+    monkeypatch.setattr(AsyncSession, "scalar", counted_before_a_save)
+    first = await listed(baby_api, "/records", {}, limit=2)
+    assert len(first["items"]) == 2 and first["has_more"] is True and first["total"] == 3
+    last = await listed(baby_api, "/records", {}, limit=2, offset=2)
+    assert len(last["items"]) == 1 and last["has_more"] is False and last["total"] == 3
