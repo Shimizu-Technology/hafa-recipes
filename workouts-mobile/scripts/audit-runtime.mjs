@@ -7,6 +7,9 @@ import { createHash } from "node:crypto";
 const reviewedLock = "529ffa46dbef4f0688f91314d6e9d53c3a9ea44cb2d35e23289bced5c4a2895b";
 // Expo CLI/config/fingerprint and Metro file matching; absent from native bundles.
 const reviewed = new Set([
+  "css-what:1252497",
+  "css-what:1252498",
+  "css-what:1252499",
   "decode-uri-component:1147955",
   "decode-uri-component:1243857",
   "glob:1244013",
