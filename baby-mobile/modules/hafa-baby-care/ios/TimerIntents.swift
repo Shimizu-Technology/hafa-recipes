@@ -182,9 +182,11 @@ enum BabyTimerTaps {
   }
 
   /// Takes the tap back while it's still held: an undone Start ends its activity at once, an undone Switch or Stop puts
-  /// the feed back as it was. Too late (it has gone to the API), the activity says to fix it in the app.
-  static func undo(_ tapId: String, now: Date = Date()) async {
+  /// the feed back as the taps left make it. Too late (it has gone to the API), the activity says to fix it in the app.
+  static func undo(_ tapId: String, now: BabyCareInstant = .now()) async {
     let store = BabyCareStore.shared
+    // The queue as the card was drawn from, before the Undo takes this tap out of it.
+    let queued = (try? store.pending()) ?? []
     guard let taken = (try? store.undoFeedTap(id: tapId, now: now)) ?? nil, let tap = taken.first else {
       if let record = BabyTimerActivities.recordOffering(tapId), var current = BabyTimerActivities.state(for: record) {
         current.undo = nil
@@ -195,8 +197,11 @@ enum BabyTimerTaps {
     }
     if let start = tap.feedStart {
       await BabyTimerActivities.end(start.recordId, immediately: true)
-    } else if let action = tap.feedAction, let current = BabyTimerActivities.state(for: action.recordId), current.undo?.tapId == tapId {
-      await BabyTimerActivities.update(action.recordId, current.restored())
+    } else if let action = tap.feedAction, let current = BabyTimerActivities.state(for: action.recordId) {
+      // Worked out again from the taps left, so an older tap's Undo (from the widget) doesn't leave its change on the
+      // card for the next Undo to bring back (#954).
+      let applied = queued.filter { $0.identity == tap.identity && $0.feedAction?.recordId == action.recordId }
+      await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied))
     }
     reload()
   }
@@ -253,7 +258,7 @@ enum BabyTimerTaps {
     let now = Date()
     // A newer tap's Undo is still open: its own afterHold settles it.
     if current.undoOpen(at: now) { return }
-    let read = try? store.feedTaps(), taps = read ?? []
+    let read = try? store.feedTaps()
     if current.endedAt != nil {
       // Still queued (offline): the card stays stopped, saying so, and the app's reconcile ends it once the Stop goes.
       // Refused by the API while the fresh snapshot still shows the feed running: the card runs again. A queue that

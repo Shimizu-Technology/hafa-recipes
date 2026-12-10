@@ -392,7 +392,7 @@ struct BabyCareSharedTests {
       let client = BabyCareSyncClient(store: store, transport: fakeServer(root))
       await client.setHooks(afterClaim: { _ in
         let other = BabyCareStore(directory: root, tokens: FileTokens(root))
-        try? other.clearSession()
+        _ = try? other.clearSession()
         try? other.configure(token: "hfbc_v1.bee.secret", apiBaseURL: "https://api.example.test", snapshot: snapshotJSON(), owner: "bee", installation: installation)
       }, afterSend: nil)
       _ = await client.flushPending()

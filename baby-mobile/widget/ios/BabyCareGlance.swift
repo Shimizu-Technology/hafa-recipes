@@ -101,7 +101,7 @@ enum BabyCareTimeline {
     default: return .openApp
     }
     let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
-    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent)
+    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true)
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
     var undo = logs.last { log in
       !log.undone && log.refusedAt == nil
@@ -182,12 +182,13 @@ enum BabyCareTimeline {
   /// The running feed as this phone knows it now: the snapshot's, one started here and not yet sent, or one the API took
   /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
   /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
-  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = []) -> (recordId: String, side: String?)? {
+  static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = [],
+                          fetched: Bool = false) -> (recordId: String, side: String?)? {
     let actions = pending.compactMap(\.feedAction)
     let stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
     let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
     let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
-    let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot).last { !stopped.contains($0) }.map { ($0, String?.none) }
+    let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot, fetched: fetched).last { !stopped.contains($0) }.map { ($0, String?.none) }
     guard let (record, side) = known ?? started ?? accepted else { return nil }
     return (record, actions.last { $0.recordId == record && $0.action == "switch" }?.side ?? side)
   }
@@ -253,6 +254,16 @@ enum BabyCareTimeline {
     }
     let last = now.addingTimeInterval(2 * BabyCareShared.accessLapse)
     return dates.filter { $0 >= now && $0 <= last }.sorted()
+  }
+
+  /// When WidgetKit asks for the next timeline: after `reloadAfter`, or a second after the first of this session's feed
+  /// taps held for Undo is let go, so that tap goes then even if iOS suspended the app before it could send it (#954).
+  static func reloadDate(from now: Date, state: BabyCareState?, pending: [BabyCarePendingTap]) -> Date {
+    let later = now.addingTimeInterval(reloadAfter)
+    guard let state, let session = state.session, !state.requiresReconnect else { return later }
+    let holds = pending.filter { $0.identity == session.identity && $0.binding == session.binding && $0.heldForUndo(at: now) }
+      .compactMap { $0.holdUntil.flatMap(instant) }
+    return holds.min().map { min(later, $0.addingTimeInterval(1)) } ?? later
   }
 
   /// Only this session's taps for its baby count, and only while its token hasn't been refused: a refused or foreign tap

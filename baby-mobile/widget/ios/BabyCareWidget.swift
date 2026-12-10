@@ -52,7 +52,7 @@ struct BabyCareProvider: TimelineProvider {
       let entries = BabyCareTimeline.entryDates(from: now, state: state, pending: pending).map {
         BabyCareEntry(date: $0, content: BabyCareTimeline.content(at: $0, state: state, pending: pending))
       }
-      completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(BabyCareTimeline.reloadAfter))))
+      completion(Timeline(entries: entries, policy: .after(BabyCareTimeline.reloadDate(from: now, state: state, pending: pending))))
     }
   }
 }

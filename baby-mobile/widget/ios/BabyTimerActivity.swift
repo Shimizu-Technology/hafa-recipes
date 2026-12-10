@@ -22,9 +22,14 @@ struct BabyTimerActivity: Widget {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
+            // Clear of the Island's rounded corner (#954).
+            .padding(.leading, 6)
+            .padding(.top, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
           TimerText(state: context.state, ink: ink).font(.title2.weight(.semibold))
+            .padding(.trailing, 6)
+            .padding(.top, 4)
         }
         DynamicIslandExpandedRegion(.bottom) {
           // Overdue: Switch and Stop are gone, as on the Lock Screen, so say where to finish it.
