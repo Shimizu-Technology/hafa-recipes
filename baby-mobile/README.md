@@ -52,6 +52,12 @@ Reassess after dependency/navigation/signing changes. Web is a preview/export
 surface with memory-only state, not the supported release target.
 
 
+## css-what:1252497, 1252498, 1252499 (2026-12-10)
+
+Three moderate css-what advisories published 2026-12-10: [raw structural delimiters re-emitted in selectors](https://github.com/advisories/GHSA-4x64-245j-54h4), [deeply nested selectors overflow the parser stack](https://github.com/advisories/GHSA-2xp8-p559-r942) and [serializing deeply nested selector ASTs exhausts the stack](https://github.com/advisories/GHSA-9j36-46c5-8qff). They affect css-what below 8.1.0. Our only copy is 6.2.2, which react-native-svg 15.15.4 reaches through css-select 5.2.2. The fix, css-what 8.1.0, is ESM-only and needs css-select 7, which react-native-svg 15 doesn't allow, so an override would break it.
+
+css-select is used only by react-native-svg's separate `react-native-svg/css` entry (`SvgCss`, `SvgCssUri`). The main `react-native-svg` entry doesn't import it, and no app code imports the CSS entry or `SvgXml`/`SvgUri`, so css-what never parses anything at runtime and isn't in the native bundle. Accepted under the existing 2027-01-15 deadline with no lock change; the reviewed lock SHA-256 is unchanged. Remove when react-native-svg moves to css-select 7.
+
 ## Dependency review renewal — 2026-11-06
 
 Re-checked each advisory from `origin/main` at `ff862204` with a fresh audit and the registry. Fixes first, then a renewal to
