@@ -503,6 +503,36 @@ it("puts a saved entry's Delete last in its details, and closes them as it asks 
   expect(scope.deleting.ask).toHaveBeenCalledOnce();
   expect(control("Close details")).toBeUndefined();
 });
+describe("the details sheet's wait (#1056 review)", () => {
+  const deleteIn = () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Delete entry")[0];
+  const openSaved = async () => {
+    setup([entry()]);
+    scope.deleting = { title: "Delete entry", ask: vi.fn(), sheet: null };
+    scope.params = { kind: "journal", id: "old" };
+    await open();
+    await act(async () => control("Details").props.onPress());
+  };
+  it("asks nothing from an editor she has left before the sheet's wait was over", async () => {
+    await openSaved();
+    await act(async () => deleteIn().props.onPress());
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(scope.deleting!.ask).not.toHaveBeenCalled();
+  });
+  it("doesn't let the last close's wait run the next close's choice early", async () => {
+    await openSaved();
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Done")[0].props.onPress());
+    await act(async () => { vi.advanceTimersByTime(200); });
+    await act(async () => control("Details").props.onPress());
+    await act(async () => deleteIn().props.onPress());
+    // 400 ms after the first close, but only 200 after this one: still closing.
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(scope.deleting!.ask).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(scope.deleting!.ask).toHaveBeenCalledOnce();
+  });
+});
 it.each(["parent", "other"])("offers original-word removal on a shared moment only to its contributor (%s)", async (creator) => {
   const row = entry({ space_id: "fam", generation: 7, created_by: creator, data: { paste_origin: { text: "Original words", start: 0, end: 14, original: false } } });
   const b = setup([row]);b.state.bootstrap.personal_space_id = "me";

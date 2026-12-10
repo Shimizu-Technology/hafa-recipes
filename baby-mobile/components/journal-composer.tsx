@@ -130,7 +130,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     [titleUntouched, setTitleUntouched] = useState(titleHidden), [measuring, setMeasuring] = useState<string | null>(null),
     [keyboard, setKeyboard] = useState(false), [sheet, setSheet] = useState(false), [picking, setPicking] = useState<Date | null>(null),
     // The details sheet stays drawn while it fades out, so it can say when it's gone; what was chosen in it waits till then.
-    [sheetDrawn, setSheetDrawn] = useState(false), sheetOpen = useRef(false), afterSheet = useRef<(() => void) | null>(null);
+    [sheetDrawn, setSheetDrawn] = useState(false), sheetOpen = useRef(false), afterSheet = useRef<(() => void) | null>(null),
+    sheetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboard(true));
     const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboard(false));
@@ -161,7 +162,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     // In the middle there's no asking where the caret is, so a hidden copy of the words before it says how far down that is.
     measureLater.current = setTimeout(() => setMeasuring(page.current.text.slice(0, page.current.caret)), 30);
   }
-  useEffect(() => () => clearTimeout(measureLater.current), []);
+  // Nothing waits on a page that's gone: no alert from an editor she's left.
+  useEffect(() => () => { clearTimeout(measureLater.current); clearTimeout(sheetTimer.current); afterSheet.current = null; }, []);
   /** Sets the keyboard aside for something on top of the page, and remembers where to put it back. */
   function stepAside() {
     lastFocused.current = body.current?.isFocused() ? body.current : title.current?.isFocused() ? title.current : null;
@@ -169,12 +171,16 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   }
   function openSheet() {
     stepAside();
+    // Opened again before the last close was over: that close's wait is over, and what it would have run with it.
+    clearTimeout(sheetTimer.current);
+    afterSheet.current = null;
     sheetOpen.current = true;
     setSheetDrawn(true);
     setSheet(true);
   }
   /** The sheet has gone: what she chose in it runs now, once. */
   function sheetGone() {
+    clearTimeout(sheetTimer.current);
     const then = afterSheet.current;
     afterSheet.current = null;
     if (!sheetOpen.current) setSheetDrawn(false);
@@ -190,7 +196,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     setSheet(false);
     // The Modal's native window keeps focus until its fade ends, so a focus() here would be lost.
     if (!then) setTimeout(() => lastFocused.current?.focus(), 350);
-    setTimeout(sheetGone, Platform.OS === "ios" ? 400 : 0);
+    clearTimeout(sheetTimer.current);
+    sheetTimer.current = setTimeout(sheetGone, Platform.OS === "ios" ? 400 : 0);
   }
   function attach() {
     // A Photo takes photos only, so there's no file to choose.

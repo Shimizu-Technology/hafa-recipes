@@ -321,7 +321,8 @@ export default function Edit() {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    setError("");
+    // With no draft open, the error is why it couldn't open, and its page (with Delete) stays until she leaves.
+    if (latest.current) setError("");
     try {
       await fn();
     } catch (e) {
@@ -537,12 +538,13 @@ export default function Edit() {
     }
   }
   async function save(process = false) {
-    if (!draft) return;
+    // Nothing to save once it's gone: deleted, discarded or saved, with the page on its way out.
+    if (!draft || !latest.current) return;
     await run(() => persist(process));
   }
   /** Consent and the save share one busy guard, so another tap can't save first and drop the processing. */
   async function saveWithAi() {
-    if (!draft) return;
+    if (!draft || !latest.current) return;
     await run(async () => {
       if (!(await ensureAiConsent(b))) return;
       await persist(true, true);

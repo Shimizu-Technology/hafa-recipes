@@ -202,6 +202,30 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     await confirmDelete();
     expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: "diaper" }) })]);
   });
+  it("keeps the partial copy's page, with why it couldn't open and Delete, when the delete fails (#1056 review)", async () => {
+    const b = setup([{ ...diaper(), cache_partial: true }]);
+    b.api.record = vi.fn(async () => { throw Error("No connection. Try again when you're online."); });
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    b.commit = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });
+    await press("Button", "Delete entry");
+    await confirmDelete();
+    expect(mock.toast).toHaveBeenCalledWith("This phone is full. Free up some space and try again.");
+    expect(found("Notice", (p) => p.error).props.children).toBe("No connection. Try again when you're online.");
+    expect(found("Button", (p) => p.title === "Delete entry")).toBeDefined();
+  });
+  it("saves nothing, and says nothing went wrong, when Save is tapped after the delete went through (#1056 review)", async () => {
+    const j = optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} }), b = setup([j]);
+    mock.params = { id: "j", kind: "journal" };
+    await mount(Edit);
+    await act(async () => { found("JournalComposer", () => true).props.deleting.onPress(); });
+    await confirmDelete();
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete" })]);
+    // Still on screen for a moment as it leaves, with Save back on.
+    await act(async () => { await found("JournalComposer", () => true).props.onSave(); });
+    expect(b.state.outbox).toHaveLength(1);
+    expect(found("JournalComposer", () => true).props.error).toBe("");
+  });
   it("lets the draft go before it leaves, so nothing reopens what was deleted (#1056)", async () => {
     const b = setup([event({ recurrence: null })]);
     let stored!: () => void;
