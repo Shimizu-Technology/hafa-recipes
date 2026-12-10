@@ -2,7 +2,9 @@
 
 import asyncio
 import hashlib
+import logging
 import re
+import weakref
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +30,7 @@ from app.media_lifecycle import acquire_recipe_media_lock, recipe_media_lock_key
 from app.models.deletion import DeletionCleanupJob
 from app.services.storage import storage_service
 
+logger = logging.getLogger(__name__)
 MAX_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_BYTES = 250 * 1024 * 1024
 ALLOWED = {
@@ -565,6 +568,14 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
 # A photo's small picture for album tiles and Today's cards: about three times a tile's width.
 THUMB_SIDE = 512
 THUMB_MAX_BYTES = 512 * 1024
+# Made a few at a time: an album's first open asks for a screenful at once, and each one decodes a whole photo.
+THUMB_MAKERS = 2
+_thumbnail_slots = weakref.WeakKeyDictionary()
+
+
+def thumbnail_slots():
+    """The running loop's own limit, so a semaphore is never shared across event loops."""
+    return _thumbnail_slots.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(THUMB_MAKERS))
 
 
 def thumbnail_key(row):
@@ -572,8 +583,17 @@ def thumbnail_key(row):
     return stored_prefix(row) + f"thumb-{THUMB_SIDE}"
 
 
+def _shrink(original, mime):
+    valid = validate_image_bytes(original, max_bytes=MAX_BYTES, declared_content_type=mime, allow_heif=True)
+    return normalize_thumbnail_image(valid, max_dimension=THUMB_SIDE).data
+
+
 async def thumbnail_bytes(row):
-    """The small picture, made once from the photo and kept with it. None when it can't be made."""
+    """The small picture and its type, made once from the photo and kept with it; the photo itself when it can't be made.
+
+    Called under the asset's media lock, which a cancelled request keeps until the write has finished (`_shielded_write`),
+    so a cleanup that removes the prefix can't have the picture written back behind it.
+    """
     key = thumbnail_key(row)
 
     def cached():
@@ -584,22 +604,26 @@ async def thumbnail_bytes(row):
         return payload if 0 < len(payload) <= THUMB_MAX_BYTES else None
 
     if payload := await asyncio.to_thread(cached):
-        return payload
+        return payload, "image/webp"
     original = await read_bytes(row)
     try:
-        valid = await asyncio.to_thread(
-            validate_image_bytes, original, max_bytes=MAX_BYTES,
-            declared_content_type=row.mime_type, allow_heif=True,
-        )
-        small = (await asyncio.to_thread(normalize_thumbnail_image, valid, max_dimension=THUMB_SIDE)).data
-    except ImageValidationError:
-        return None
+        async with thumbnail_slots():
+            small = await asyncio.to_thread(_shrink, original, row.mime_type)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        if not isinstance(error, ImageValidationError):
+            # The type only: never the file's name, its bytes or who it belongs to.
+            logger.warning("baby_thumbnail_fallback error=%s", type(error).__name__)
+        return original, row.mime_type
     if len(small) <= THUMB_MAX_BYTES:
         try:
-            await asyncio.to_thread(storage.put, key, small, "image/webp", service=storage_service)
+            await _shielded_write(Key=key, Body=small, ContentType="image/webp")
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass  # Served anyway; made again next time.
-    return small
+    return small, "image/webp"
 
 
 @router.get("/attachments/{identifier}")
@@ -612,15 +636,17 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
     await acquire_recipe_media_lock(db, identifier)
-    # Read again under the lock: one deleted meanwhile is gone, and nothing is made for it.
-    row = await db.get(BabyAttachment, identifier, populate_existing=True)
-    if row is None or row.state != "ready":
+    # Checked again under the lock, against who may see it now: one deleted, moved to Just me or taken back from her
+    # while this waited is unavailable, and nothing is made for it.
+    if access.enabled:
+        access = await access_for(db, access.actor, client=access.client,
+                                  space_id=access.target.id if access.target is not None else None)
+    row = await attachment_for(db, access, identifier)
+    if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
-    payload = media_type = None
     if size == "thumb" and row.mime_type.startswith("image/"):
-        payload = await thumbnail_bytes(row)
-        media_type = "image/webp"
-    if payload is None:
+        payload, media_type = await thumbnail_bytes(row)
+    else:
         payload, media_type = await read_bytes(row), row.mime_type
     from urllib.parse import quote
 

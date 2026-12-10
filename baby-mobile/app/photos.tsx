@@ -54,7 +54,7 @@ function Album({ childId }: { childId?: string }) {
     source = chosen === "all" || sources.includes(chosen) ? chosen : "all";
   // Sorted once per choice, and again only when a tile turns out to be a file, not as each one loads.
   const showing = useMemo(() => filterItems(items, type, source), [items, type, source, known]);
-  const saved = new Set(childId ? chosenFor(bootstrap, childId) : []), onToday = new Set(saved);
+  const onToday = new Set(childId ? chosenFor(bootstrap, childId) : []);
   for (const [id, one] of Object.entries(flips)) if (one.on) onToday.add(id); else onToday.delete(id);
   const own = ownUploads(b.state, rows), byId = new Map(items.map((item) => [item.id, item])),
     // Papers open on their own page; the viewer swipes through the photos.
@@ -91,11 +91,13 @@ function Album({ childId }: { childId?: string }) {
    * is pushed off and none is quietly dropped. If that turn finds no room, or the write fails, they go back and she's told.
    */
   function showOnToday(list: readonly GalleryItem[]) {
-    const ids = [...new Set(list.map((item) => item.id))].filter((id) => !onToday.has(id)),
-      coming = Object.entries(flips).filter(([id, one]) => one.on && !saved.has(id)).length;
+    const ids = [...new Set(list.map((item) => item.id))].filter((id) => !onToday.has(id)), latest = b.latest(),
+      // What her changes still on their way will do to the list this phone holds now: one coming takes room, one going frees it.
+      kept = new Set(chosenFor(latest.bootstrap, child!.id)),
+      pending = Object.entries(flips).reduce((n, [id, one]) => n + (one.on === kept.has(id) ? 0 : one.on ? 1 : -1), 0);
     if (!ids.length) { setPicking(null); return say("Already on Today."); }
     // Full, she keeps her choice, to change it.
-    if (ids.length > roomOnToday(b.latest()) - coming) return say(todayFull);
+    if (ids.length > roomOnToday(latest) - pending) return say(todayFull);
     setPicking(null);
     const settle = flip(ids, true);
     if (!open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");

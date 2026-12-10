@@ -69,3 +69,18 @@ it("clears every picture, type and token on sign-out or a switch, so nothing rea
   await attachmentInfo(b, "x");
   expect(b.api.attachment).toHaveBeenCalledTimes(2);
 });
+
+it("lets a type or a token that lands after a sign-out or a switch go, so the next person's caches learn nothing from it (Neon, #1050)", async () => {
+  const b = account();
+  let typed!: () => void, signed!: () => void;
+  b.api.attachment.mockImplementationOnce((id: string) => new Promise((done) => { typed = () => done({ id, name: "a", mime_type: "image/webp", size: 1 }); }));
+  b.getToken.mockImplementationOnce(() => new Promise((done) => { signed = () => done(jwt(60)); }));
+  const info = attachmentInfo(b, "late"), token = fileToken(b);
+  clearPhotoCaches();
+  typed();
+  signed();
+  await info;
+  expect(knownPhoto("late")).toBe(false);
+  expect(await token).toBeNull();
+  expect(peekFileToken(b)).toBeNull();
+});

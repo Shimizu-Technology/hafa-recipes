@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BabySpace, Bootstrap, Mutation } from "./models";
-import type { SecretStorage } from "./vault";
+import { storageKey, type SecretStorage } from "./vault";
 
 const mobile = vi.hoisted(() => ({
   user: "first" as string | null,
@@ -330,6 +330,35 @@ it("forgets every photo, file type and token it kept in memory when the account 
   expect(mobile.clearFiles).toHaveBeenCalled();
   // Once as it cleans up, and once as the account closes.
   expect(mobile.clearPhotos).toHaveBeenCalledTimes(3);
+});
+
+it("forgets them before any cleanup step that can fail, and when an unfinished sign-out is picked up again (Neon, #1050)", async () => {
+  mobile.online = true;
+  await render();
+  mobile.clearFiles.mockRejectedValueOnce(Error("disk busy"));
+  await act(async () => { await account.signOut().catch(() => undefined); });
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(1);
+  await act(async () => view?.unmount());
+  view = undefined;
+  // The app closed mid sign-out: the next launch finishes it, and forgets first even if a later step fails again.
+  mobile.clearPhotos.mockClear();
+  mobile.secrets.set(storageKey("development:pk_test_instance:first") + ".cleanup", "app-first");
+  mobile.clearFiles.mockRejectedValueOnce(Error("disk busy"));
+  await render();
+  expect(mobile.clearFiles).toHaveBeenCalledWith("app-first");
+  expect(mobile.clearPhotos).toHaveBeenCalled();
+});
+
+it("forgets them as soon as Delete Baby data has erased her data, before the phone's own cleanup (Neon, #1050)", async () => {
+  mobile.online = true;
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, request: RequestInit) =>
+    new URL(url).pathname === "/api/v1/baby/data" && request.method === "DELETE" ? new Response(null, { status: 204 }) : answer(url, request));
+  await render();
+  expect(account.ready).toBe(true);
+  mobile.clearReminders.mockRejectedValueOnce(Error("notifications busy"));
+  await act(async () => { await account.erase().catch(() => undefined); });
+  expect(mobile.clearPhotos).toHaveBeenCalledTimes(1);
 });
 
 it("stops an old provider's request if Clerk switches accounts during token lookup", async () => {

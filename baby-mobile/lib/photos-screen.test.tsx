@@ -420,6 +420,22 @@ describe("The album (Leon, Dec 9)", () => {
     expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([]);
     expect(sunny("milestone-file")).toBe(false);
   });
+  it("counts one on its way off Today as room: on a full Today, Remove one and Show another goes through (Neon, #1050)", async () => {
+    parent();
+    mock.baby.state.bootstrap.profile.today_photos = [{ id: "milestone-file", child: "mia" }, ...Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "leo" }))];
+    await mount();
+    const profile = mock.baby.api.profile, writes: (() => void)[] = [];
+    mock.baby.api.profile = vi.fn((change: any) => new Promise((done) => { writes.push(() => done(profile(change))); }));
+    await act(async () => { tile("milestone-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+    await act(async () => { tile("moment-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Show on Today" } }); });
+    expect(mock.toast).toHaveBeenLastCalledWith("On Today.");
+    expect(tile("moment-file").props.accessibilityLabel).toMatch(/, on Today$/);
+    // The writes still go one after another, and the second finds the room the first made.
+    await act(async () => { writes[0](); });
+    await act(async () => { writes[1](); });
+    expect(mock.baby.state.bootstrap.profile.today_photos.map((one: { id: string }) => one.id)).toContain("moment-file");
+    expect(mock.baby.state.bootstrap.profile.today_photos.map((one: { id: string }) => one.id)).not.toContain("milestone-file");
+  });
   it("takes removed photos off the grid at once, and brings them back and says so if they can't be removed (Leon, Dec 10)", async () => {
     parent();
     await mount();

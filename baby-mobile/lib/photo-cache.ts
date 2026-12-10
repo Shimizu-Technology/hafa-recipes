@@ -23,12 +23,18 @@ function scopeOf(api: Api) {
   return scope;
 }
 
-/** A file's metadata, asked for once per id and account; one still on its way is shared, and a failure is asked again. */
+/** Still the account's caches it was asked in: not cleared by sign-out or a switch since. */
+const current = (api: Api, scope: Scope) => scopes.get(api) === scope;
+
+/**
+ * A file's metadata, asked for once per id and account; one still on its way is shared, and a failure is asked again.
+ * One that lands after a sign-out or a switch tells the next person's caches nothing.
+ */
 export function attachmentInfo(b: Pick<Account, "api">, id: string) {
-  const { info } = scopeOf(b.api);
+  const scope = scopeOf(b.api), { info } = scope;
   let found = info.get(id);
   if (!found) {
-    found = b.api.attachment(id).then((one) => { rememberAttachmentType(id, one.mime_type); return one; });
+    found = b.api.attachment(id).then((one) => { if (current(b.api, scope)) rememberAttachmentType(id, one.mime_type); return one; });
     found.catch(() => { if (info.get(id) === found) info.delete(id); });
     info.set(id, found);
   }
@@ -51,12 +57,13 @@ export function peekFileToken(b: Pick<Account, "api">) {
   const token = scopeOf(b.api).token;
   return token && token.until - tokenMargin > Date.now() ? token.value : null;
 }
-/** A good token for files, asked for at most once at a time per account. */
+/** A good token for files, asked for at most once at a time per account; none if the caches were cleared meanwhile. */
 export function fileToken(b: Account): Promise<string | null> {
   const scope = scopeOf(b.api), ready = peekFileToken(b);
   if (ready) return Promise.resolve(ready);
   scope.asking ??= b.getToken().then((value) => {
-    if (scopes.get(b.api) === scope && value) scope.token = { value, until: tokenUntil(value, Date.now()) };
+    if (!current(b.api, scope)) return null;
+    if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
     return value;
   }).finally(() => { scope.asking = undefined; });
   return scope.asking;

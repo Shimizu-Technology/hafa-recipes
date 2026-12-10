@@ -1112,6 +1112,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (cleaning) {
           closing.current = true;
           setReady(false);
+          // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
+          clearPhotoCaches();
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
@@ -1249,7 +1251,6 @@ export function BabyProvider({ children }: PropsWithChildren) {
     await care.current.clear();
     await clearReminders(ownerRef.current);
     await clearFiles(ownerRef.current);
-    clearPhotoCaches();
     await vault.current?.clear();
     await identityVault.clear();
     ref.current = emptyState();
@@ -1258,6 +1259,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
   async function signOut() {
     closing.current = true;
     setReady(false);
+    // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
+    clearPhotoCaches();
     const key = storageKey(binding) + ".cleanup";
     try {
       await secret.setItemAsync(key, ownerRef.current);
@@ -1374,6 +1377,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await revokeShareSession();
             await api.erase(g);
             removed = true;
+            // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does.
+            clearPhotoCaches();
             clearPendingShares();
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();
