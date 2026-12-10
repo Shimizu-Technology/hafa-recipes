@@ -121,7 +121,7 @@ describe("where a family save lives", () => {
   });
 });
 describe("opening the vault after a reinstall (F4)", () => {
-  async function phone(info: (name: string) => Promise<{ exists: boolean }>) {
+  async function phone(info: (name: string) => Promise<{ exists?: boolean }>) {
     vi.resetModules();
     const held = new Map<string, string>(), disk = new Map<string, string>();
     vi.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
@@ -159,6 +159,14 @@ describe("opening the vault after a reinstall (F4)", () => {
     p.disk.clear();
     gone = true;
     expect(await p.openDeviceVault(p.make())).toBeNull();
+  });
+  it("isn't a fresh start when the file check gives no answer (review)", async () => {
+    let gone = false;
+    const p = await phone(async () => (gone ? {} : { exists: true }));
+    await p.make().write({ records: [], outbox: [{ id: "unsent" }] });
+    p.disk.clear();
+    gone = true;
+    await expect(p.openDeviceVault(p.make())).rejects.toThrow(p.vaultProblem);
   });
   it("says what happened in plain words, never the native error or a file path, and keeps what's saved", async () => {
     const p = await phone(async () => { throw Error("Call to function 'FileSystem.getInfoAsync' has been rejected."); });

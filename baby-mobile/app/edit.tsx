@@ -1,4 +1,4 @@
-import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
+import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -6,7 +6,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
@@ -16,7 +16,7 @@ import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -568,6 +568,9 @@ export default function Edit() {
       if (!["https:", "http:"].includes(url.protocol)) throw Error("Use a website link beginning with https://.");
     }
   }
+  /** The pregnancy's due date for a visit's snapshot, when the visit has the weeks: its baby's, or the expecting parent's own. */
+  const dueFor = (visit: EditorDraft, pregnancy: Child | undefined, records: readonly BabyRecord[]) =>
+    visitHasWeeks(visit, visitMember({ child_id: visit.child_id, data: visit.data, created_by: records.find((row) => row.id === visit.id)?.created_by }, b.owner), pregnancy) ? pregnancy?.due_date : undefined;
   async function save(process = false) {
     // Nothing to save once it's gone: deleted, discarded or saved, with the page on its way out.
     if (!draft || !latest.current) return;
@@ -610,7 +613,8 @@ export default function Edit() {
         const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, savedShape(boot, item), records.find((row) => row.id === item.id)) });
         const scope = choiceFor(boot, given)?.space_id ?? given.space_id,
           pregnancy = pregnancyForVisit(given, boot.children, scope),
-          fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
+          // The due date goes only on a visit that has the weeks: the other parent's own visit never carries it (P3).
+          fitted = snapshotVisit(fit(given), dueFor(fit(given), pregnancy, records), pregnancy?.birth_date),
           // Read before the cross-space link is cleared: a draft reopened after switching to Just me still holds the family's.
           visitLink = fitted.kind === "journal" ? fitted.data.event_id ?? fitted.data.own_event_id : undefined,
           // Fenced by the held draft, then placed afresh only if Save changes its kind (a Photo marked as a first).
@@ -695,7 +699,7 @@ export default function Edit() {
           const records = pendingRecords(s);
           const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, item, records.find((row) => row.id === item.id)) });
           const splitChild = pregnancyForVisit(d, boot.children, prepared.space_id);
-          const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
+          const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? dueFor(fit(d), splitChild, records), splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
           const targetMutation: Mutation = split ? { id: splitId, generation: prepared.generation, ...(prepared.space_id ? { space_id: prepared.space_id } : {}), type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared;
           // A timed contraction's new end goes by its own held action, and the save only if she changed more (`withNewEnd`).

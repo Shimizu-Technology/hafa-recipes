@@ -8,14 +8,16 @@ export interface SecretStorage {
 }
 /** What she reads when what's saved on this phone can't be opened: plain words, never a native error or a file path. */
 export const vaultProblem = "Håfa Baby couldn’t open what’s saved on this phone. Nothing was removed. Try again, and if it keeps happening, update Håfa Baby.";
-/** Her saved state, or null for a fresh start. Any failure reads as `vaultProblem`, with what went wrong kept as its cause. */
-export async function openDeviceVault<T>(vault: { read<V>(): Promise<V | null> }) {
+/** Keychain or vault work as the app opens. Any failure reads as `vaultProblem`, with what went wrong kept as its cause. */
+export async function inVault<T>(work: () => Promise<T>) {
   try {
-    return await vault.read<T>();
+    return await work();
   } catch (cause) {
     throw Object.assign(Error(vaultProblem), { cause });
   }
 }
+/** Her saved state, or null for a fresh start. */
+export const openDeviceVault = <T>(vault: { read<V>(): Promise<V | null> }) => inVault(() => vault.read<T>());
 export function storageKey(binding: string) {
   let a = 2166136261,
     b = 5381;

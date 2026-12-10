@@ -96,7 +96,8 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
   const kept = useRef({ results: !!data.results?.trim() || (!!data.result_status && data.result_status !== "unknown"), follow_up: !!data.follow_up?.trim(), note: !!draft.body.trim() }).current,
     results = kept.results || !!data.results?.trim(), followUp = kept.follow_up || !!data.follow_up?.trim(), noted = !appointment || kept.note || !!draft.body.trim();
   // The pregnancy's weeks go on the expecting parent's own visit, or the baby's, not the other parent's (P3).
-  const weeks = visitHasWeeks(draft, whose ?? b.owner, pregnancy);
+  // A visit whose maker has left (null) has nobody to tell apart, as on its page.
+  const weeks = visitHasWeeks(draft, whose === undefined ? b.owner : whose, pregnancy);
   const medical = !medicalVisit(data) || familySpaces(bootstrap).find((item) => item.id === (space ?? draft.space_id))?.role !== "caregiver";
   const [defaults, setDefaults] = useState<{ doctor: string | null; location: string | null } | null>(null);
   const defaultSpace = space ?? draft.space_id ?? bootstrap.personal_space_id;
@@ -132,7 +133,8 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       <Choice label="Offer this clinic and doctor on future visits for this family" selected={!!data.provider_default} onPress={() => set({ provider_default: !data.provider_default, provider_default_at: Date.now() })} />
       <FilterChips label="Previous clinic and doctor" value="" options={pendingRecords(b.state).filter((row) => row.kind === "event" && row.data.category === "appointment" && row.space_id === (space ?? draft.space_id) && (row.data.doctor || row.data.location)).slice(0, 5).map((row) => ({ label: [row.data.doctor, row.data.location].filter(Boolean).join(" · "), value: row.id }))} onChange={(id) => { const previous = b.records.find((row) => row.id === id); if (previous) set({ doctor: previous.data.doctor ?? null, location: previous.data.location ?? null }); }} />
       {weeks && !!estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(key, data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
-      {weeks && pregnancyVisit(key, pregnancy?.birth_date) && <Field label="Clinic’s stated week (optional)" value={data.clinician_age ?? ""} maxLength={120} onChange={(clinician_age) => set({ clinician_age })} placeholder="Their words, for example 12w6d" />}
+      {/* Asked only where a pregnancy applies; words kept from before stay. */}
+      {weeks && (!!pregnancy || !!data.clinician_age) && pregnancyVisit(key, pregnancy?.birth_date) && <Field label="Clinic’s stated week (optional)" value={data.clinician_age ?? ""} maxLength={120} onChange={(clinician_age) => set({ clinician_age })} placeholder="Their words, for example 12w6d" />}
       <Field label="Doctor (optional)" value={data.doctor ?? ""} maxLength={240} onChange={(doctor) => set({ doctor })} />
       {results && <Field label="Results (optional)" multiline value={data.results ?? ""} maxLength={10000} onChange={(results) => set({ results })} placeholder="Keep the words you were given" />}
       {results && <FilterChips label="Result status" value={data.result_status ?? "unknown"} options={[{ label: "Unknown", value: "unknown" }, { label: "Pending", value: "pending" }, { label: "Received", value: "received" }]} onChange={(result_status) => set({ result_status: result_status as "unknown" | "pending" | "received" })} />}

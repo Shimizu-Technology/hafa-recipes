@@ -17,6 +17,8 @@ const mock = vi.hoisted(() => ({
   revoke: vi.fn(async () => undefined),
   cleanupOwner: null as string | null,
   readCleanup: vi.fn(),
+  identityWrite: vi.fn(async (_: unknown) => undefined),
+  identityRead: vi.fn(async (): Promise<unknown> => null),
   failWrites: false,
   alert: vi.fn(),
   scheduled: [] as unknown[],
@@ -58,9 +60,9 @@ vi.mock("@react-native-community/netinfo", () => ({ default: { addEventListener:
 vi.mock("./config", () => ({ configuration: { clerkEnvironment: "test", clerkKey: "test", apiBase: "test" } }));
 vi.mock("./api", async (original) => ({ ...(await original<object>()), createBabyApi: () => mock.api }));
 vi.mock("./vault", async (original) => ({
-  openDeviceVault: (await original<typeof import("./vault")>()).openDeviceVault,
+  ...(await original<typeof import("./vault")>()),
   storageKey: () => "key",
-  createVault: () => ({ write: async () => {}, read: async () => null, clear: async () => {}, retire() {} }),
+  createVault: () => ({ write: async (value: unknown) => { await mock.identityWrite(value); }, read: async () => mock.identityRead(), clear: async () => {}, retire() {} }),
 }));
 vi.mock("./device-vault", () => ({
   createDeviceVault: () => ({
@@ -92,6 +94,7 @@ vi.mock("./share-session-state", () => ({ revokeShareSession: mock.revoke }));
 vi.mock("./push-native", () => ({ nativePushDevice: () => ({ ensure: mock.pushEnsure, end: mock.pushEnd, installation: async () => "install-1", forget: mock.pushForget }) }));
 import { BabyProvider, useBaby } from "./context";
 import { ApiError, MovedError } from "./api";
+import { vaultProblem } from "./vault";
 import { notSentMessage, withoutFamily } from "./outbox";
 import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
@@ -122,6 +125,38 @@ it("retries initial records loading quietly before starting routine sync", async
   await act(async () => { await vi.advanceTimersByTimeAsync(300); await settle(); });
   expect(baby.error).toBe(""); expect(baby.state.bootstrap).toEqual(bootstrap);
   expect(mock.api.records.mock.calls.filter(([filters]: any[]) => !filters.kind)).toHaveLength(2);
+});
+describe("opening with the Keychain failing (F4 review)", () => {
+  const raw = () => Error("Call to function 'ExpoSecureStore.getValueWithKeyAsync' has been rejected.\n→ Caused by: User interaction is not allowed.");
+  it("says the plain words when the unfinished sign-out mark can't be read", async () => {
+    mock.readCleanup.mockImplementation(async () => { throw raw(); });
+    await mount();
+    expect(baby.error).toBe(vaultProblem);
+    expect(baby.owner).toBe("");
+  });
+  it("says the plain words when a fresh identity can't be kept, and never opens an older one kept before", async () => {
+    mock.identityWrite.mockImplementation(async () => { throw raw(); });
+    mock.identityRead.mockImplementation(async () => ({ id: "someone-before" }));
+    await mount();
+    expect(baby.error).toBe(vaultProblem);
+    expect(mock.identityRead).not.toHaveBeenCalled();
+    expect(baby.owner).toBe("");
+  });
+  it("opens offline with the identity kept before, and says the plain words when that can't be read", async () => {
+    mock.api.identity = vi.fn(async () => { throw new ApiError("Could not connect. You’re offline.", 0); });
+    mock.identityRead.mockImplementation(async () => ({ id: "owner" }));
+    mock.saved = { ...emptyState(), bootstrap } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); await settle(); });
+    expect(baby.owner).toBe("owner");
+    expect(mock.identityWrite).not.toHaveBeenCalled();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    mock.identityRead.mockImplementation(async () => { throw raw(); });
+    await mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); await settle(); });
+    expect(baby.error).toBe(vaultProblem);
+  });
 });
 it("opening with no connection reads as offline, not as a sync problem", async () => {
   const offline = () => new ApiError("Could not connect. You’re offline.", 0);
@@ -643,6 +678,8 @@ beforeEach(() => {
   mock.revoke.mockClear();
   mock.cleanupOwner = null;
   mock.readCleanup.mockReset().mockImplementation(async () => mock.cleanupOwner);
+  mock.identityWrite.mockReset().mockImplementation(async () => undefined);
+  mock.identityRead.mockReset().mockImplementation(async () => null);
   mock.api = {
     identity: vi.fn(async () => ({ id: "owner" })),
     bootstrap: vi.fn(async () => bootstrap),

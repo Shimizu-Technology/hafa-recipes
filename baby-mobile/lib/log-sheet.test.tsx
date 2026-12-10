@@ -718,6 +718,14 @@ describe("a caregiver on the pregnancy (F5)", () => {
     await act(async () => all("Segmented")[0].props.onChange("day"));
     for (const label of hers) expect(tile(label), label).toBeUndefined();
   });
+  it("another day on Tracker, which lists every form not switched off, has none of hers either (review)", async () => {
+    Page = Tracker;
+    caregiver();
+    await show(false);
+    await act(async () => all("Segmented")[0].props.onChange("day"));
+    await act(async () => all("WeekStrip")[0].props.onPick("2026-12-04"));
+    for (const label of hers) expect(tile(label), label).toBeUndefined();
+  });
   it("a link straight to one opens nothing to log, and says nothing changed", async () => {
     const b = caregiver();
     scope.params = { tracker: "my_weight", child: "due" };

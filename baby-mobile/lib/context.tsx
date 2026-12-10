@@ -18,7 +18,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { configuration } from "./config";
 import { ApiError, MovedError, createBabyApi, type BabyApi } from "./api";
 import { undoableDelete } from "./quick-care";
-import { createVault, openDeviceVault, storageKey, type SecretStorage } from "./vault";
+import { createVault, inVault, openDeviceVault, storageKey, type SecretStorage } from "./vault";
 import { createDeviceVault } from "./device-vault";
 import {
   emptyState,
@@ -1114,7 +1114,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       initializing.current = true;
       try {
         const cleanupKey = storageKey(binding) + ".cleanup";
-        const cleaning = await secret.getItemAsync(cleanupKey);
+        const cleaning = await inVault(() => secret.getItemAsync(cleanupKey));
         if (cancelled || !current()) return;
         if (cleaning) {
           closing.current = true;
@@ -1137,11 +1137,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
         let identity: { id: string } | null = null;
         try {
           identity = await openingAccount(() => api.identity(), () => !cancelled && current());
-          await identityVault.write(identity);
         } catch (e) {
           if (e instanceof ApiError && !shouldRetry(e.status)) throw e;
-          identity = await identityVault.read<{ id: string }>();
         }
+        // Kept for opening offline. A fresh answer that can't be kept is never swapped for an older one kept before.
+        if (identity) await inVault(() => identityVault.write(identity!));
+        else identity = await inVault(() => identityVault.read<{ id: string }>());
         if (cancelled || !current()) return;
         if (!identity) throw Error("Connect once to open your private Baby account.");
         ownerRef.current = identity.id;
