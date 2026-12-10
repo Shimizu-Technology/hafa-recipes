@@ -85,7 +85,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -114,6 +114,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   status?: string;
   details: React.ReactNode;
   canDiscard: boolean;
+  /** A saved entry's Delete, last in the details sheet, under Discard (#1054). */
+  deleting?: { title: string; onPress: () => void };
   onAttach: (kind: AttachKind) => void;
   onRemoveFile: (id: string) => void;
   onRemoveSaved: (id: string) => void;
@@ -274,6 +276,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
             {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => { setSheet(false); onDiscard(); }} />}
+            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => { setSheet(false); deleting.onPress(); }} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
             <Button secondary title="Done" onPress={closeSheet} />

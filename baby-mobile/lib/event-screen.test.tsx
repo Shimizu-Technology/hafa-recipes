@@ -3,12 +3,12 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismissTo: vi.fn(), toast: vi.fn(), alerts: [] as any[], ids: 0 }));
-vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
+const mock = vi.hoisted(() => ({ phone: { available: true, added: [] as unknown[], result: "saved" }, title: "" as string | undefined, upcoming: { items: [] as any[] }, baby: null as any, params: {} as Record<string, string>, floating: undefined as unknown, push: vi.fn(), back: vi.fn(), dismiss: vi.fn(), dismissTo: vi.fn(), nav: undefined as unknown, toast: vi.fn(), alerts: [] as any[], ids: 0 }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: (...args: unknown[]) => mock.alerts.push(args) }, AppState: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { isScreenReaderEnabled: async () => false }, Platform: { OS: "ios" }, Modal: "Modal", ScrollView: "ScrollView" }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
-vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismissTo: mock.dismissTo } }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-image-picker", () => ({}));
@@ -67,10 +67,14 @@ const pick = async (title: string) => {
   await act(async () => { await sheetItem(title).props.onPress(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 420)); });
 };
-/** Opens the ⋯ menu at the top right and chooses from it. */
-const menu = async (title: string) => { await act(async () => { await sheetItem("Edit").props.onPress(); }); await pick(title); };
+/** Opens More actions at the top right and chooses from it. */
+const menu = async (title: string) => { await act(async () => { await sheetItem("More actions").props.onPress(); }); await pick(title); };
+/** Edit at the top right. */
+const tapEdit = () => act(async () => { await sheetItem("Edit").props.onPress(); });
+/** Opens the event in the editor and taps Delete event at the bottom (#1054). */
+const editorDelete = async (params: Record<string, string>) => { mock.params = { kind: "event", ...params }; await mount(Edit); await press("Button", "Delete event"); };
 // Event fixtures are in November 2026; relative labels must not depend on the run date.
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("asks which dates an edit to a repeating event reaches, in plain words, before opening the editor", async () => {
@@ -78,7 +82,7 @@ it("asks which dates an edit to a repeating event reaches, in plain words, befor
   mock.params = { id: "class", at: "2026-11-16T00:00:00.000Z" };
   await mount(EventDetail);
   expect(mock.push).not.toHaveBeenCalled();
-  await menu("Edit event");
+  await tapEdit();
   expect(mock.push).not.toHaveBeenCalled();
   const one = sheetItem("Just this one"), future = sheetItem("All future");
   expect(one.props.accessibilityLabel).toMatch(/^Just this one\. Changes .*Nov 16 only\. The other dates stay as they are\.$/);
@@ -90,7 +94,7 @@ it("writes today in lower case mid-sentence", async () => {
   setup([{ ...event(), occurred_at: "2026-11-01T00:00:00.000Z" }]);
   mock.params = { id: "class", at: "2026-11-08T00:00:00.000Z" };
   await mount(EventDetail);
-  await menu("Edit event");
+  await tapEdit();
   expect(sheetItem("Just this one").props.accessibilityLabel).toBe("Just this one. Changes today only. The other dates stay as they are.");
   expect(sheetItem("All future").props.accessibilityLabel).toBe("All future. Changes today and every date after it. Earlier dates stay as they are.");
 });
@@ -98,14 +102,61 @@ it("goes straight to the editor for an event that doesn't repeat", async () => {
   setup([event({ recurrence: null })]);
   mock.params = { id: "class" };
   await mount(EventDetail);
-  await menu("Edit event");
+  await tapEdit();
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/edit", params: { kind: "event", id: "class" } });
+});
+describe("Delete, at the bottom of the editor (#1054)", () => {
+  // The page's own buttons, without Save in the footer under them.
+  const buttons = () => renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title).filter((title) => title !== "Save changes");
+  it("is last on an event's editor, asks first, and leaves the event's page with the editor", async () => {
+    const b = setup([event({ recurrence: null })]);
+    mock.nav = { index: 2, routes: [{ name: "(tabs)" }, { name: "event/[id]", params: { id: "class" } }, { name: "edit" }] };
+    await editorDelete({ id: "class" });
+    expect(buttons().at(-1)).toBe("Delete event");
+    expect(b.state.outbox).toEqual([]);
+    const [title, , choices] = mock.alerts[0];
+    expect(title).toBe("Delete this event?");
+    await act(async () => { await choices.find((one: { text: string }) => one.text === "Delete event").onPress(); });
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: "class" }) })]);
+    expect(mock.toast).toHaveBeenCalledWith("Event removed.");
+    expect(mock.dismiss).toHaveBeenCalledWith(2);
+    expect(mock.back).not.toHaveBeenCalled();
+    // The draft goes with it, so nothing reopens the deleted event.
+    expect(b.state.drafts).toEqual({});
+  });
+  it("isn't on a new event", async () => {
+    setup([]);
+    mock.params = { kind: "event", day: "2026-12-20" };
+    await mount(Edit);
+    expect(buttons()).not.toContain("Delete event");
+  });
+  it("is last on a log's editor, and a log goes with Undo once she says Delete", async () => {
+    const diaper = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: "baby", occurred_at: "2026-11-02T00:00:00.000Z", data: { type: "wet" } }), revision: 4 };
+    const b = setup([diaper]);
+    mock.params = { id: "diaper", kind: "diaper" };
+    await mount(Edit);
+    expect(buttons().slice(-2)).toEqual(["Discard this draft", "Delete entry"]);
+    await press("Button", "Delete entry");
+    expect(mock.alerts[0][0]).toBe("Delete this entry?");
+    await act(async () => { await mock.alerts[0][2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
+    expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", hold_until: expect.any(String) })]);
+    expect(mock.toast).toHaveBeenCalledWith("Diaper deleted.", expect.objectContaining({ label: "Undo" }));
+    expect(mock.back).toHaveBeenCalledOnce();
+  });
+  it("is in a saved journal entry's details, and not in a new one's", async () => {
+    setup([optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} })]);
+    mock.params = { id: "j", kind: "journal" };
+    await mount(Edit);
+    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete entry", onPress: expect.any(Function) });
+    await act(async () => renderer!.unmount());
+    mock.params = { kind: "journal" };
+    await mount(Edit);
+    expect(found("JournalComposer", () => true).props.deleting).toBeUndefined();
+  });
 });
 it("takes one date off, keeping everything else the event holds, through the outbox", async () => {
   const b = setup([event()]);
-  mock.params = { id: "class", at: "2026-11-09T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" });
   await pick("Just this one");
   const [change] = b.state.outbox;
   expect(change).toMatchObject({ type: "save", record: { id: "class", revision: 4, data: { reminder_minutes: [60], exceptions: [{ original_start: "2026-11-09T00:00:00.000Z", cancelled: true, overrides: null }] } } });
@@ -120,9 +171,7 @@ it("caps the event's title like a section heading, so it never breaks mid-word a
 it("says a failed delete in a toast and stays, with nothing new above the event (UI-07, #1009)", async () => {
   const b = setup([event()]);
   b.queue = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });
-  mock.params = { id: "class", at: "2026-11-09T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" });
   await pick("Just this one");
   expect(mock.toast).toHaveBeenCalledWith("This phone is full. Free up some space and try again.");
   expect(mock.back).not.toHaveBeenCalled();
@@ -132,9 +181,7 @@ it("takes one date off a visit without dropping a paper still on its way (#987)"
   const b = setup([event()]);
   const paper = { id: "paper", uri: "file:///paper.jpg", name: "paper.jpg", mime_type: "image/jpeg" };
   b.state = { ...b.state, outbox: [{ id: "m1", generation: 1, type: "save", record: event(), files: [paper] } as Mutation] };
-  mock.params = { id: "class", at: "2026-11-09T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" });
   await pick("Just this one");
   expect(b.state.outbox[1]).toMatchObject({ type: "save", files: [paper] });
 });
@@ -143,18 +190,18 @@ it("shows the birth record's papers from the calendar, and says they go if it's 
   mock.params = { id: "class" };
   await mount(EventDetail);
   expect(found("VisitPapers", (p) => p.on === "birth").props.event.id).toBe("class");
-  await menu("Delete event");
+  await act(async () => { renderer!.unmount(); });
+  await editorDelete({ id: "class" });
   expect(mock.alerts[0][1]).toBe("This removes the birth record and its hospital papers. What’s written on your baby’s profile stays.");
   await act(async () => { renderer!.unmount(); });
   setup([event({ recurrence: null })]);
+  mock.params = { id: "class" };
   await mount(EventDetail);
   expect(found("VisitPapers", () => true)).toBeUndefined();
 });
 it("warns that the papers go on every delete of a birth record, even one an older build made repeat (#986 review)", async () => {
   setup([event({ birth_record: true, attachment_ids: ["paper"] })]);
-  mock.params = { id: "class", at: "2026-11-02T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", at: "2026-11-02T00:00:00.000Z" });
   expect(mock.alerts[0][1]).toBe("This removes the birth record and its hospital papers. What’s written on your baby’s profile stays.");
   // Nothing goes until she confirms.
   expect(mock.baby.state.outbox).toHaveLength(0);
@@ -181,16 +228,12 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
   const b = setup([event()]);
-  mock.params = { id: "class", at: "2026-11-02T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", scope: "future", at: "2026-11-02T00:00:00.000Z" });
   await pick("All future");
   expect(b.state.outbox[0].type).toBe("delete");
   await act(async () => renderer!.unmount());
   const again = setup([event()]);
-  mock.params = { id: "class", at: "2026-11-16T00:00:00.000Z" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class", scope: "future", at: "2026-11-16T00:00:00.000Z" });
   await pick("All future");
   expect(again.state.outbox[0]).toMatchObject({ type: "save", record: { data: { recurrence: { until: "2026-11-15" }, reminder_minutes: [60] } } });
 });
@@ -337,9 +380,7 @@ it("says a visit for no baby is a parent's own, not the whole family's", async (
 });
 it("tells her what stays when she deletes an appointment", async () => {
   setup([visit()]);
-  mock.params = { id: "class" };
-  await mount(EventDetail);
-  await menu("Delete event");
+  await editorDelete({ id: "class" });
   expect(mock.alerts[0][1]).toContain("Its questions and notes stay in your Journal.");
 });
 it("shows the next visit she's already booked", async () => {
@@ -829,7 +870,8 @@ describe("any event works", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "VisitLinks")[0].props.visit.id).toBe("was");
     expect(renderer!.root.findAll((n) => n.props.title === "Book next")).toHaveLength(0);
     expect(renderer!.root.findAll((n) => String(n.type) === "VisitSections")).toHaveLength(0);
-    await menu("Delete event");
+    await act(async () => renderer!.unmount());
+    await editorDelete({ id: "was" });
     expect(mock.alerts[0][1]).toContain("Its questions and notes stay in your Journal");
   });
   it("with the family flag off, asks nothing and adds nothing", async () => {
@@ -1080,11 +1122,13 @@ it.each([false, true])("hides postpartum weeks on an unattached shared visit and
 describe("the event's ⋯ menu and Ask", () => {
   const labels = () => renderer!.root.findAll((n) => String(n.type) === "Modal")[0]!.findAll((n) => String(n.type) === "PressTarget")
     .map((n) => String(n.props.accessibilityLabel).split(". ")[0]).filter((label) => label !== "Close menu" && label !== "Cancel");
-  it("holds edit, the phone's calendar and delete, and keeps Book next and a follow-up on the page under Next steps", async () => {
+  it("holds the phone's calendar behind More actions beside Edit, and keeps Book next and a follow-up on the page under Next steps", async () => {
     setup([visit({ follow_up: "Bring the report" })]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    expect(labels()).toEqual(["Edit event", "Add to my phone’s calendar", "Delete event"]);
+    expect(sheetItem("Edit")).toBeDefined();
+    expect(sheetItem("More actions")).toBeDefined();
+    expect(labels()).toEqual(["Add to my phone’s calendar"]);
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Book next", "Add a follow-up"].includes(n.props.title))).toHaveLength(2);
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Edit event", "Delete event", "Add to my phone’s calendar"].includes(n.props.title))).toHaveLength(0);
   });

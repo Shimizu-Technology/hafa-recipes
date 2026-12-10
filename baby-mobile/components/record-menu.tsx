@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Platform, Share, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, Platform, Share, View, useWindowDimensions } from "react-native";
 import { Stack, router } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { askingAgain, changedElsewhereMessage, heldUntil, replaceRecord } from "@/lib/outbox";
 import { friendlyTime } from "../lib/care-format";
-import { deleteAnyway, holdLonger, keepChanged, removeCares, takeable, undoDelete, undoableDelete } from "../lib/quick-care";
+import { deleteAnyway, holdLonger, keepChanged, removeCares, takeable, undoDelete } from "../lib/quick-care";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
 import { Button, Card, Copy, useToast } from "@/components/ui";
 import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "@/components/tab-stack";
-import { ActionSheet, type MenuAction } from "./detail-chrome";
+import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 
 /** A saved post's own link, when it's one that can be shared. */
@@ -24,22 +24,24 @@ export function shareableLink(record: BabyRecord) {
   } catch { return null; }
 }
 
-/** The Edit menu's heading: a saved post by its own title, so she knows which post she's acting on. */
+/** The More actions heading: a saved post by its own title, so she knows which post she's acting on. */
 export function recordMenuTitle(record: BabyRecord, label: string) {
   if (record.kind !== "source") return label;
   const title = sourceTitle(record).trim();
   return title && title !== "Saved source" ? title : "Saved post";
 }
 
-/** What an entry's Edit menu offers, in order. Organizing comes first on a saved post, since that's what Saved is for. */
-export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category" | "edit" | "share" | "delete")[] {
+/**
+ * What an entry offers at the top right, in order. Edit opens the editor, where Delete is (#1054); the rest are behind
+ * More actions. Organizing comes first on a saved post, since that's what Saved is for.
+ */
+export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category" | "edit" | "share")[] {
   // A moment a parent shows a caregiver is theirs to see, not to change (#988).
   if (readOnly) return [];
   return [
     ...(record.kind === "source" && !record.cache_partial ? ["category" as const] : []),
     "edit" as const,
     ...(shareableLink(record) ? ["share" as const] : []),
-    "delete" as const,
   ];
 }
 
@@ -127,7 +129,7 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
 
 /**
  * Edit, the word in a pill at the top right, instead of a "⋯" that's easy to miss half asleep or the first time (#909).
- * It opens the page's choices, Edit and Delete among them. At large text it folds to a pencil, as Help folds to its circle.
+ * It opens the editor, as on iPhone (#1054). At large text it folds to a pencil, as Help folds to its circle.
  */
 export function EditButton({ onPress }: { onPress: () => void }) {
   const { fontScale } = useWindowDimensions();
@@ -135,33 +137,11 @@ export function EditButton({ onPress }: { onPress: () => void }) {
 }
 
 /**
- * An entry's actions, behind Edit at the top right instead of a pile at the bottom of the page:
- * organize, edit, share and delete. A log is deleted at once with Undo; anything else still asks first.
+ * Edit at the top right, which opens the editor, where Delete is. A saved post's organizing and sharing are behind
+ * More actions beside it. A caregiver who can't change the entry sees neither.
  */
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
   const b = useBaby(), toast = useToast(), [open, setOpen] = useState(false), [organizing, setOrganizing] = useState(false);
-  async function removeLog() {
-    try { await deleteWithUndo(b, toast, [record], title, () => router.back()); } catch (e) { onError(messageFor(e)); }
-  }
-  function remove() {
-    if (undoableDelete(record)) return void removeLog();
-    Alert.alert(
-      "Delete this entry?",
-      "This removes the saved entry from your Baby history. This action cannot be undone after syncing.",
-      [
-        { text: "Keep entry", style: "cancel" },
-        {
-          text: "Delete entry",
-          style: "destructive",
-          onPress: () => {
-            void b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record })
-              .then(() => { toast("Entry removed."); router.back(); })
-              .catch((e) => onError(messageFor(e)));
-          },
-        },
-      ]
-    );
-  }
   async function categorized(category: BabyRecord, added: string[]) {
     setOrganizing(false);
     try {
@@ -171,17 +151,19 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
   }
   const link = shareableLink(record),
     keys = recordMenuKeys(record, familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id && space.role === "caregiver") && !caregiverCanWrite(record.kind));
-  const all: Record<ReturnType<typeof recordMenuKeys>[number], MenuAction> = {
+  const more: Record<Exclude<ReturnType<typeof recordMenuKeys>[number], "edit">, MenuAction> = {
     category: { title: "Add to a category", icon: "folder-outline", onPress: () => setOrganizing(true) },
-    edit: { title: "Edit", icon: "pencil-outline", onPress: () => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } }) },
     share: { title: "Share link", icon: "share-outline", onPress: () => {
       void Share.share(Platform.OS === "ios" ? { url: link! } : { message: link! }).catch(() => onError("Could not open sharing. Try again."));
     } },
-    delete: { title: "Delete", icon: "trash-outline", destructive: true, onPress: remove },
   };
+  const actions = keys.flatMap((key) => (key === "edit" ? [] : [more[key]]));
   return <>
-    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <EditButton onPress={() => setOpen(true)} /> : undefined} />)} />
-    <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={keys.map((key) => all[key])} onClose={() => setOpen(false)} />
+    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <>
+      {actions.length > 0 && <MenuButton label="More actions" onPress={() => setOpen(true)} />}
+      <EditButton onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })} />
+    </> : undefined} />)} />
+    <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={actions} onClose={() => setOpen(false)} />
     {organizing && <CategoryPicker sourceIds={[record.id]} onClose={() => setOrganizing(false)} onSaved={(category, added) => void categorized(category, added)} />}
   </>;
 }

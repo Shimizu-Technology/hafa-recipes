@@ -47,6 +47,7 @@ import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, ch
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
+import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
@@ -135,6 +136,20 @@ export default function Edit() {
     });
     return stop;
   }, []);
+  /** Once it's deleted, the draft goes with it, and so does the editor, and the entry's own page if it's under it. */
+  function leaveDeleted() {
+    retired.current = true;
+    latest.current = null;
+    void b.saveDraft(slotRef.current, null).catch(() => undefined);
+    const count = screensToLeave(navigation.getState?.(), params.id!);
+    if (count > 1 && router.canDismiss()) router.dismiss(count);
+    else router.back();
+  }
+  const deleteEntry = useDeleteEntry(draft?.existing ? params.id : undefined, params.at, leaveDeleted),
+    deleteButton = deleteEntry && <>
+      <Button variant="destructive" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
+      {deleteEntry.sheet}
+    </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
   const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
@@ -834,6 +849,7 @@ export default function Edit() {
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
       {(draft.existing || !!params.from || !!draft.title.trim()) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+      {deleteButton}
     </Screen>
   );
   const whoFor = <Chips
@@ -901,7 +917,7 @@ export default function Edit() {
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
-      onSave={() => void save()} onDiscard={discard}
+      onSave={() => void save()} onDiscard={discard} deleting={deleteEntry ? { title: deleteEntry.title, onPress: deleteEntry.ask } : undefined}
       details={<>
         {/* A Photo and a Note say these on the page. */}
         {!mode && babies.length > 0 && <View style={{ gap: 8 }}><Copy kind="small">Who is this for?</Copy>{whoFor}</View>}
@@ -1290,6 +1306,7 @@ export default function Edit() {
         </>
       )}
       <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+      {deleteButton}
     </Screen>
   );
 }

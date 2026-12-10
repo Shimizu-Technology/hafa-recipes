@@ -52,6 +52,8 @@ vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field",
   Loading: "Loading", Notice: "Notice", Screen: ({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) => React.createElement("Screen", null, children, footer), Section: "Section", useToast: () => scope.toast,
 }));
+// Delete in the editor has its own tests (record-menu, event-screen).
+vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 import { ShareCapture, sharedSourceTitle } from "../components/share-capture";
 import { onClaimSettled } from "./share-session-state";

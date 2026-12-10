@@ -323,15 +323,17 @@ describe("an entry's ⋯ menu", () => {
   const sheet = () => renderer!.root.findAllByType("Modal" as React.ElementType)[0]!;
   const choices = () => sheet().findAllByType("AnimatedPressable" as React.ElementType).map((n) => n.props.accessibilityLabel).filter((l) => l !== "Close menu" && l !== "Cancel");
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+  const more = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter((n) => n.props.accessibilityLabel === "More actions");
   it("holds a saved post's actions at the top right, organizing first, and nothing waits at the bottom", async () => {
     const post = mock.baby.records.find((r: any) => r.id === "Saved source");
     post.data = { url: "https://www.tiktok.com/@nurse/video/1" };
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
     expect(sheet().props.visible).toBe(false);
-    await press("Edit");
+    await press("More actions");
     expect(sheet().props.visible).toBe(true);
-    expect(choices()).toEqual(["Add to a category", "Edit", "Share link", "Delete"]);
+    // Edit and Delete aren't here: Edit is its own button, and Delete is in the editor (#1054).
+    expect(choices()).toEqual(["Add to a category", "Share link"]);
     const below = renderer!.root.findAll((n) => typeof n.props.title === "string").map((n) => n.props.title);
     expect(below).not.toContain("Edit this entry");
     expect(below).not.toContain("Delete this entry");
@@ -339,19 +341,18 @@ describe("an entry's ⋯ menu", () => {
   it("names a saved post by its own title, and says Saved post when it has none", async () => {
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("Edit");
+    await press("More actions");
     const heading = sheet().findAllByType("Text" as React.ElementType).find((n) => n.props.accessibilityRole === "header")!;
     expect(heading.props.children).toBe("Observation Saved source");
     const bare = optimisticRecord({ id: "bare", kind: "source", title: "Saved source", body: "", child_id: null, data: {}, occurred_at: "2026-10-30T00:00:00Z" });
     expect(recordMenuTitle(bare, "Saved post")).toBe("Saved post");
     expect(recordMenuTitle(row("Journal observation", "journal"), "Journal entry")).toBe("Journal entry");
   });
-  it("offers only edit and delete on a journal entry or a care log", async () => {
+  it("offers only Edit, with nothing more, on a journal entry or a care log", async () => {
     for (const id of ["Journal observation", "Bottle observation"]) {
       mock.params = { id };
       await mount(<RecordDetail />);
-      await press("Edit");
-      expect(choices()).toEqual(["Edit", "Delete"]);
+      expect(more()).toEqual([]);
       await act(async () => renderer!.unmount()); renderer = undefined;
     }
   });
@@ -360,35 +361,15 @@ describe("an entry's ⋯ menu", () => {
     post.data = { url: "javascript:alert(1)" }; post.cache_partial = true; mock.baby.api.record = vi.fn(async () => post);
     mock.params = { id: "Saved source" };
     await mount(<RecordDetail />);
-    await press("Edit");
-    expect(choices()).toEqual(["Edit", "Delete"]);
+    expect(more()).toEqual([]);
   });
-  it("opens the editor once the sheet has gone", async () => {
+  it("opens the editor straight from Edit, with no menu between (#1054)", async () => {
     mock.params = { id: "Journal observation" };
     mock.stack = [{ pathname: "/record/[id]", params: mock.params }];
     await mount(<RecordDetail />);
     await press("Edit");
-    await act(async () => sheet().findAllByType("AnimatedPressable" as React.ElementType).find((n) => n.props.accessibilityLabel === "Edit")!.props.onPress());
     expect(sheet().props.visible).toBe(false);
-    await settle();
     expect(mock.stack.at(-1)).toEqual({ pathname: "/edit", params: { id: "Journal observation", kind: "journal" } });
-  });
-  it("asks before deleting, and deletes only on the destructive choice", async () => {
-    const { Alert } = await import("react-native");
-    const queue = vi.fn(async () => undefined);
-    mock.baby.queue = queue;
-    mock.params = { id: "Journal observation" };
-    mock.stack = [{ pathname: "/journal" }, { pathname: "/record/[id]", params: mock.params }];
-    await mount(<RecordDetail />);
-    await press("Edit");
-    await press("Delete");
-    await settle();
-    const [title, , buttons] = vi.mocked(Alert.alert).mock.calls.at(-1)! as [string, string, { text: string; onPress?: () => void }[]];
-    expect(title).toBe("Delete this entry?");
-    expect(queue).not.toHaveBeenCalled();
-    await act(async () => buttons.find((b) => b.text === "Delete entry")!.onPress!());
-    expect(queue).toHaveBeenCalledWith(expect.objectContaining({ type: "delete" }));
-    expect(mock.stack.at(-1)).toEqual({ pathname: "/journal" });
   });
   it("floats Ask at the bottom right for a parent, and leaves room under the page for it", async () => {
     mock.params = { id: "Journal observation" };

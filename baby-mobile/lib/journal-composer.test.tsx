@@ -7,7 +7,7 @@ import { pendingRecords, privateBabyMessage } from "./outbox";
 import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({
   account: null as any, params: { kind: "journal" } as Record<string, string>, fontScale: 1, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(),
-  arrive: null as null | (() => void), holdArrival: false,
+  arrive: null as null | (() => void), holdArrival: false, deleting: null as null | { title: string; ask: () => void; sheet: null },
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
 vi.mock("react-native", () => ({
@@ -56,6 +56,8 @@ const ui = vi.hoisted(() => ({
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
+// Delete in the editor has its own tests (record-menu, event-screen).
+vi.mock("../components/delete-entry", () => ({ useDeleteEntry: (id?: string) => (id ? scope.deleting : null), screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
@@ -99,7 +101,7 @@ async function save(account: any) {
   return account.state.outbox.at(-1)?.record;
 }
 beforeEach(() => {
-  vi.clearAllMocks(); files.fileDigest.mockImplementation(async () => null); vi.useFakeTimers(); scope.holdArrival = false; scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = [];
+  vi.clearAllMocks(); files.fileDigest.mockImplementation(async () => null); vi.useFakeTimers(); scope.holdArrival = false; scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = []; scope.deleting = null;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
@@ -474,6 +476,19 @@ it("says who can see a saved entry too, even one only just fetched, and where a 
   expect(renderer!.root.findAll((node) => String(node.type) === "Copy").map((node) => node.props.children)).toContain("Goes in your Journal. Only you can see it.");
 });
 
+it("puts a saved entry's Delete last in its details, and closes them as it asks (#1054)", async () => {
+  setup([entry()]);
+  scope.deleting = { title: "Delete entry", ask: vi.fn(), sheet: null };
+  scope.params = { kind: "journal", id: "old" };
+  await open();
+  await act(async () => control("Details").props.onPress());
+  const sheet = renderer!.root.findAll((node) => String(node.type) === "ScrollView").at(-1)!,
+    titles = sheet.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
+  expect(titles.at(-1)).toBe("Delete entry");
+  await act(async () => sheet.findAll((node) => String(node.type) === "Button" && node.props.title === "Delete entry")[0].props.onPress());
+  expect(scope.deleting.ask).toHaveBeenCalledOnce();
+  expect(control("Close details")).toBeUndefined();
+});
 it.each(["parent", "other"])("offers original-word removal on a shared moment only to its contributor (%s)", async (creator) => {
   const row = entry({ space_id: "fam", generation: 7, created_by: creator, data: { paste_origin: { text: "Original words", start: 0, end: 14, original: false } } });
   const b = setup([row]);b.state.bootstrap.personal_space_id = "me";

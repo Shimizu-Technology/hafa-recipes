@@ -15,7 +15,7 @@ import { MedicalSource } from "@/components/medical-source";
 const howTo = [
   { title: "Log a feed, diaper or sleep", steps: "On Today, tap its button. A diaper is one more tap: Pee, Poo, Both or Dry. A feed or a sleep keeps time until you tap to end it. Add, in the middle of the bar at the bottom, has everything else." },
   { title: "Take back what you just saved", steps: "Tap Undo in the message at the bottom of the screen, while it shows." },
-  { title: "Change or delete something", steps: "Open it, then tap Edit at the top right." },
+  { title: "Change or delete something", steps: "Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry." },
   { title: "Time contractions", steps: "Tap Add, then Contraction timer. Tap Start when one begins and Stop when it ends. Your first person to call is right under it. From 37 weeks it’s on Today too." },
   { title: "Call someone", steps: "Tap Help at the top of any screen. 911 and your people to call are first. Edit beside People to call changes who’s there." },
   { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },

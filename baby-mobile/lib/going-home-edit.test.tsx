@@ -36,6 +36,8 @@ const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => u
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
+// Delete in the editor has its own tests (record-menu, event-screen).
+vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 
 const child = { id: "baby", name: "Noa", revision: 1, birth_date: "2026-12-08", details: { sex: "girl", weight_at_birth_g: 3402, hospital: { discharge_weight_g: 3100, discharge_date: "2026-12-08" } } };
