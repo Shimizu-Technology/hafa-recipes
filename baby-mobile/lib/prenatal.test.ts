@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatedAge, snapshotVisit } from "./prenatal";
+import { estimatedAge, pregnancyForVisit, snapshotVisit, visitHasWeeks } from "./prenatal";
 import { pasteVisits, validDay, withPasteYear } from "./paste-visits";
 import type { EditorDraft } from "./models";
 describe("pregnancy history without interpretation", () => {
@@ -94,4 +94,29 @@ it("finds the birth behind a babyless snapshot in its own space, preserving pren
   expect(estimatedAge("2026-12-09", visit.data.due_date_snapshot, source?.birth_date)).not.toBeNull();
   expect(pregnancyForVisit(visit, [born], "personal")?.birth_date).toBe("2026-12-10");
   expect(pregnancyForVisit(visit, [{ ...born, due_date: "2026-12-11" }], "family")?.birth_date).toBe("2026-12-10");
+});
+
+describe("whose visit gets the pregnancy's weeks (P3)", () => {
+  const bump = { details: { expecting_member: "kami", expecting_confirmed: true } };
+  it("is the baby's visit, or the expecting parent's own", () => {
+    expect(visitHasWeeks({ child_id: "bump" }, undefined, bump)).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, "kami", bump)).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, "leon", bump)).toBe(false);
+  });
+  it("stays as it was with nobody named as expecting, or no parent to tell apart", () => {
+    expect(visitHasWeeks({ child_id: null }, "leon", { details: {} })).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, undefined, bump)).toBe(true);
+  });
+  it("keeps them on every visit while who's expecting is only the API's guess, so a wrong one takes nothing from her (review)", () => {
+    expect(visitHasWeeks({ child_id: null }, "leon", { details: { expecting_member: "leon", expecting_confirmed: false } })).toBe(true);
+    expect(visitHasWeeks({ child_id: null }, "kami", { details: { expecting_member: "leon" } })).toBe(true);
+  });
+});
+describe("the pregnancy behind a babyless visit (P3 review)", () => {
+  it("is the one still on the way when a baby born since kept its due date", () => {
+    const born = { id: "mia", name: "Mia", revision: 1, space_id: "fam", due_date: "2025-01-02", birth_date: "2024-12-30" },
+      bump = { id: "bump", name: "Bump", revision: 1, space_id: "fam", due_date: "2027-01-20" };
+    expect(pregnancyForVisit({ child_id: null, data: {} }, [born, bump], "fam")?.id).toBe("bump");
+    expect(pregnancyForVisit({ child_id: null, data: {} }, [born, { ...bump, id: "twin" }, bump], "fam")).toBeUndefined();
+  });
 });

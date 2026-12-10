@@ -25,13 +25,13 @@ import { CareGlance, useMinuteClock } from "@/components/care-glance";
 import { WhileYouSlept } from "@/components/while-you-slept";
 import { MedicineToday } from "@/components/medicine-today";
 import { BabySetupCard } from "@/components/stage-options";
-import { canAddBaby, canChangeBaby, familySpaces } from "../../../lib/spaces";
+import { canAddBaby, canChangeBaby, familySpaces, offeredTrackers } from "../../../lib/spaces";
 import { lastChangeLine, loggedWord } from "../../../lib/logged-by";
 import { LegacyTimer } from "@/components/feed-timer";
 import { QuickLog } from "@/components/quick-log";
 import { MoreLogs } from "@/components/more-logs";
 import { TrackerSuggestion } from "@/components/tracker-suggestion";
-import { trackerOn, trackersFor } from "../../../lib/trackers";
+import { trackerOn } from "../../../lib/trackers";
 import { BabyAgeCard, PregnancyHero, TipSection, WeekDetails } from "@/components/tips";
 import { NextEvent } from "@/components/event-row";
 import { useVisitDrafts } from "@/components/visit-sections";
@@ -85,7 +85,7 @@ export default function Today() {
     routine = routines[0],
     trackerAge = child ? trackerStage(child, today) : "born",
     // A sleep already running keeps its button until it's ended, switched off or not.
-    tiles = child ? trackersFor(trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
+    tiles = child ? offeredTrackers(b.state.bootstrap, child, trackerAge).filter((tracker) => trackerOn(tracker, trackerAge, child.details) || (tracker.id === "sleep" && !!glance.openSleep)) : [],
     showing = (...ids: string[]) => tiles.some((tracker) => ids.includes(tracker.id)),
     parentHere = child ? canChangeBaby(b.state.bootstrap, child) : canAddBaby(b.state.bootstrap),
     whatShows = child && parentHere && <Row title="Buttons & cards" detail="Everything’s off. Choose what gets a button." icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />,

@@ -120,3 +120,63 @@ describe("where a family save lives", () => {
     vi.doUnmock("react-native"); vi.doUnmock("expo-file-system/legacy"); vi.doUnmock("expo-crypto");
   });
 });
+describe("opening the vault after a reinstall (F4)", () => {
+  async function phone(info: (name: string) => Promise<{ exists?: boolean }>) {
+    vi.resetModules();
+    const held = new Map<string, string>(), disk = new Map<string, string>();
+    vi.doMock("react-native", () => ({ Platform: { OS: "ios" } }));
+    vi.doMock("expo-file-system/legacy", () => ({
+      documentDirectory: "file:///var/mobile/Containers/Data/Application/ABC/Documents/",
+      makeDirectoryAsync: async () => undefined,
+      writeAsStringAsync: async (name: string, value: string) => { disk.set(name, value); },
+      readAsStringAsync: async (name: string) => {
+        if (!disk.has(name)) throw Error(`Call to function 'FileSystem.readAsStringAsync' has been rejected.\n→ Caused by: FileNotExistsException: File '${name}' does not exist`);
+        return disk.get(name)!;
+      },
+      getInfoAsync: info,
+      deleteAsync: async (name: string) => { for (const key of [...disk.keys()]) if (key.startsWith(name)) disk.delete(key); },
+    }));
+    vi.doMock("expo-crypto", () => {
+      const key = { encoded: async () => "k" };
+      return {
+        AESEncryptionKey: { generate: async () => key, import: async () => key },
+        AESSealedData: { fromCombined: (value: string) => value },
+        aesEncryptAsync: async (bytes: Uint8Array) => ({ combined: () => new TextDecoder().decode(bytes) }),
+        aesDecryptAsync: async (value: string) => new TextEncoder().encode(value),
+      };
+    });
+    const { createDeviceVault } = await import("./device-vault"), { openDeviceVault, vaultProblem } = await import("./vault");
+    const secret = { getItemAsync: async (k: string) => held.get(k) ?? null, setItemAsync: async (k: string, v: string) => { held.set(k, v); }, deleteItemAsync: async (k: string) => { held.delete(k); } };
+    let id = 0;
+    const make = () => createDeviceVault(secret, "data:me:b", () => String(++id));
+    return { disk, make, openDeviceVault, vaultProblem };
+  }
+  it("is a quiet fresh start when the Keychain kept the session but Documents is empty", async () => {
+    let gone = false;
+    const p = await phone(async () => ({ exists: !gone }));
+    await p.make().write({ records: [], outbox: [] });
+    // Reinstalled: iOS keeps the Keychain, and the app's Documents start empty.
+    p.disk.clear();
+    gone = true;
+    expect(await p.openDeviceVault(p.make())).toBeNull();
+  });
+  it("isn't a fresh start when the file check gives no answer (review)", async () => {
+    let gone = false;
+    const p = await phone(async () => (gone ? {} : { exists: true }));
+    await p.make().write({ records: [], outbox: [{ id: "unsent" }] });
+    p.disk.clear();
+    gone = true;
+    await expect(p.openDeviceVault(p.make())).rejects.toThrow(p.vaultProblem);
+  });
+  it("says what happened in plain words, never the native error or a file path, and keeps what's saved", async () => {
+    const p = await phone(async () => { throw Error("Call to function 'FileSystem.getInfoAsync' has been rejected."); });
+    await p.make().write({ records: [], outbox: [{ id: "unsent" }] });
+    const kept = new Map(p.disk);
+    p.disk.clear();
+    const failure = await p.openDeviceVault(p.make()).catch((error: Error) => error);
+    expect((failure as Error).message).toBe(p.vaultProblem);
+    expect((failure as Error).message).not.toMatch(/file:|Exception|Documents/);
+    for (const [name, value] of kept) p.disk.set(name, value);
+    expect(await p.openDeviceVault(p.make())).toEqual({ records: [], outbox: [{ id: "unsent" }] });
+  });
+});

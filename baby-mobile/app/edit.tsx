@@ -1,4 +1,4 @@
-import { snapshotVisit, pregnancyForVisit } from "../lib/prenatal";
+import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -6,17 +6,17 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
-import { uploadDigest } from "../lib/upload-digests";
+import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -377,21 +377,27 @@ export default function Edit() {
         // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
         // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
         // A saved one counts when this phone uploaded it (#1054): its hash is in memory, never read back from the API.
+        // So does the library's name for it, which still matches when the picker hands the same photo back as other bytes.
         let seen: Set<string> | undefined;
+        const access = () => b.latest ? b.latest() : b.state, named = (asset?: string | null) => asset ? "asset:" + asset : null;
         const onDraft = async () => seen ??= new Set([...await Promise.all(latest.current!.files.map((file) =>
           file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null))),
-          ...(latest.current!.data.attachment_ids ?? []).map((id) => uploadDigest(b, b.latest ? b.latest() : b.state, id))].filter((hash): hash is string => !!hash));
+          ...latest.current!.files.map((file) => named(uploadAsset(b, access(), file.id))),
+          ...(latest.current!.data.attachment_ids ?? []).flatMap((id) => [uploadDigest(b, access(), id), named(uploadAsset(b, access(), id))])].filter((hash): hash is string => !!hash));
         // Never more than there's room for, whatever the picker hands back.
         for (const asset of result.assets.slice(0, room)) {
-          const sha256 = type === "photo" && asset.type !== "video" ? await fileDigest(asset.uri) : null;
-          if (sha256 && (await onDraft()).has(sha256)) { twice++; continue; }
-          if (sha256) seen!.add(sha256);
+          const library = type === "photo" && asset.type !== "video",
+            sha256 = library ? await fileDigest(asset.uri) : null, name = library ? named(asset.assetId) : null;
+          const keys = [sha256, name].filter((key): key is string => !!key), known = keys.length ? await onDraft() : undefined;
+          if (known && keys.some((key) => known.has(key))) { twice++; continue; }
+          for (const key of keys) known!.add(key);
           const kept = await preserveFile(b.owner, {
             uri: asset.uri,
             name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
             mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
             size: asset.fileSize,
           });
+          if (name) rememberPickedAsset(b, access(), kept.id, asset.assetId!);
           files.push(sha256 ? { ...kept, sha256 } : kept);
         }
       }
@@ -562,6 +568,9 @@ export default function Edit() {
       if (!["https:", "http:"].includes(url.protocol)) throw Error("Use a website link beginning with https://.");
     }
   }
+  /** The pregnancy's due date for a visit's snapshot, when the visit has the weeks: its baby's, or the expecting parent's own. */
+  const dueFor = (visit: EditorDraft, pregnancy: Child | undefined, records: readonly BabyRecord[]) =>
+    visitHasWeeks(visit, visitMember({ child_id: visit.child_id, data: visit.data, created_by: records.find((row) => row.id === visit.id)?.created_by }, b.owner), pregnancy) ? pregnancy?.due_date : undefined;
   async function save(process = false) {
     // Nothing to save once it's gone: deleted, discarded or saved, with the page on its way out.
     if (!draft || !latest.current) return;
@@ -604,7 +613,8 @@ export default function Edit() {
         const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, savedShape(boot, item), records.find((row) => row.id === item.id)) });
         const scope = choiceFor(boot, given)?.space_id ?? given.space_id,
           pregnancy = pregnancyForVisit(given, boot.children, scope),
-          fitted = snapshotVisit(fit(given), pregnancy?.due_date, pregnancy?.birth_date),
+          // The due date goes only on a visit that has the weeks: the other parent's own visit never carries it (P3).
+          fitted = snapshotVisit(fit(given), dueFor(fit(given), pregnancy, records), pregnancy?.birth_date),
           // Read before the cross-space link is cleared: a draft reopened after switching to Just me still holds the family's.
           visitLink = fitted.kind === "journal" ? fitted.data.event_id ?? fitted.data.own_event_id : undefined,
           // Fenced by the held draft, then placed afresh only if Save changes its kind (a Photo marked as a first).
@@ -689,7 +699,7 @@ export default function Edit() {
           const records = pendingRecords(s);
           const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, item, records.find((row) => row.id === item.id)) });
           const splitChild = pregnancyForVisit(d, boot.children, prepared.space_id);
-          const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? splitChild?.due_date, splitChild?.birth_date), splitId) : undefined;
+          const split = d.kind === "event" ? splitEvent(snapshotVisit(fit(d), prepared.record.data.due_date_snapshot ?? dueFor(fit(d), splitChild, records), splitChild?.birth_date), splitId) : undefined;
           // One change holding both parts: this series can't end unless the next one starts.
           const targetMutation: Mutation = split ? { id: splitId, generation: prepared.generation, ...(prepared.space_id ? { space_id: prepared.space_id } : {}), type: "event_split", series: prepared.record, event: split, from_start: d.event_edit!.original_start, files: [], ...(prepared.base ? { base: prepared.base } : {}) } : prepared;
           // A timed contraction's new end goes by its own held action, and the save only if she changed more (`withNewEnd`).

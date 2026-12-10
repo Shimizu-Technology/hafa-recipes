@@ -1403,6 +1403,50 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
     forgetUploadDigests();
   });
+  it("Photo: a saved photo this phone uploaded is caught by the library's name for it when the picker hands back other bytes (F1)", async () => {
+    forgetUploadDigests();
+    const account = family([mia]);
+    Object.assign(account.api, { attachment: vi.fn(() => new Promise(() => undefined)), attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}) });
+    account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z",
+      data: { moment: true, attachment_ids: ["saved-a"] }, files: [], on_today: true };
+    rememberUploadDigest(account, account.state, "saved-a", "sha-a", "LIB-A/L0/001");
+    // Picked again, the same photo comes back as other bytes: only its library name still matches.
+    files.fileDigest.mockImplementation(async (uri: string) => `sha-${uri}`);
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///again.jpg", assetId: "LIB-A/L0/001", fileName: "a.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockReset();
+    await act(async () => { await control("Add photos").props.onPress(); });
+    await settle();
+    expect(files.preserveFile).not.toHaveBeenCalled();
+    expect(account.state.drafts["new:photo-mode"].files).toEqual([]);
+    expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+    forgetUploadDigests();
+  });
+  it("Photo: one picked onto the draft is caught by its library name when picked again as other bytes, every time (F1)", async () => {
+    forgetUploadDigests();
+    const account = family([mia]);
+    photoMode();
+    let read = 0;
+    files.fileDigest.mockImplementation(async () => `sha-${++read}`);
+    const pick = () => scope.pickPhotos.mockResolvedValueOnce({ canceled: false, assets: [{ uri: `file:///pick-${read}.jpg`, assetId: "LIB-A/L0/001", fileName: "a.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    pick();
+    files.preserveFile.mockResolvedValueOnce({ id: "a", uri: "file:///kept/a.jpg", name: "a.jpg", mime_type: "image/jpeg", size: 1024 });
+    await open();
+    await settle();
+    expect(account.state.drafts["new:photo-mode"].files.map((file: { id: string }) => file.id)).toEqual(["a"]);
+    // A second and a third pick of the same photo: neither is added, and each says so.
+    for (const _ of [2, 3]) {
+      pick();
+      scope.toast.mockClear();
+      await act(async () => { await control("Add photos").props.onPress(); });
+      await settle();
+      expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
+      expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+    }
+    forgetUploadDigests();
+  });
   it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);
     photoMode();

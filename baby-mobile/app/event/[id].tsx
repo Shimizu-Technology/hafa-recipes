@@ -1,5 +1,5 @@
 import { holdsSpace } from "../../lib/family-access";
-import { estimatedAge, pregnancyVisit, medicalVisit, pregnancyForVisit } from "../../lib/prenatal";
+import { estimatedAge, pregnancyVisit, medicalVisit, pregnancyForVisit, visitHasWeeks } from "../../lib/prenatal";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -48,7 +48,9 @@ export default function EventDetail() {
   const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
-    whose = visitMember(row, b.owner);
+    whose = visitMember(row, b.owner),
+    // The pregnancy's weeks are for the expecting parent's own visit, or the baby's, not the other parent's (P3).
+    weeks = visitHasWeeks(row, whose, pregnancy);
   const edit = (scope?: "one" | "future") => router.push({ pathname: "/edit", params: { kind: "event", id: row.id, ...(scope ? { scope, at: original } : {}) } });
   async function addToPhone() {
     const result = await addToPhoneCalendar(phoneEvent(row!, shown));
@@ -108,8 +110,8 @@ export default function EventDetail() {
       {!!shown.location && <Copy>{shown.location}</Copy>}
       {shown.attendees.length > 0 && <Copy>With {shown.attendees.join(", ")}</Copy>}
       <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (whose === b.owner ? "For you" : `For ${b.state.bootstrap!.people?.[whose ?? ""]?.trim() || "a parent"}`) : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
-      {medical && appointment && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
-      {medical && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
+      {medical && appointment && weeks && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
+      {medical && weeks && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
       {medical && !!row.data.doctor && <Copy>Doctor: {row.data.doctor}</Copy>}
       {/* A visit's old Results, Follow up and Note have their own places on the page below (D3b). */}
       {medical && !appointment && (!!row.data.results || !!row.data.result_status) && <Copy>Results ({row.data.result_status ?? "unknown"}){row.data.results ? `: ${row.data.results}` : ""}</Copy>}

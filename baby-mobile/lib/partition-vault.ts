@@ -6,6 +6,8 @@ export interface EncryptedFiles {
   clear(): Promise<void>;
   seal(value: string, section: string): Promise<string>;
   open(value: string, section: string): Promise<string>;
+  /** True only when the file is confirmed not there. A check that fails says nothing, so it's not missing. */
+  missing?(name: string): Promise<boolean>;
 }
 interface Manifest {
   version: 1 | 2;
@@ -56,6 +58,36 @@ export function createPartitionVault(
       throw Error("Private device data needs recovery. It has not been overwritten.");
     return parsed;
   }
+  async function allGone(marker: Manifest | null, saved: Manifest | null) {
+    const named = [...Object.values(marker?.parts ?? {}).map((id) => [files, id] as const), ...Object.values(saved?.parts ?? {}).map((id) => [family, id] as const)];
+    if (!named.length) return false;
+    const gone = await Promise.all(named.map(([store, id]) => store.missing?.(id).catch(() => false) ?? false));
+    return gone.every(Boolean);
+  }
+  async function readSaved<T>(marker: Manifest | null, saved: Manifest | null) {
+    const sections = async (parts: Record<string, string>, store: EncryptedFiles) => {
+      const output: Record<string, unknown> = {};
+      for (const [section, id] of Object.entries(parts)) {
+        const plaintext = await store.open(await store.read(id), section);
+        guard();
+        output[section] = JSON.parse(plaintext);
+      }
+      return output;
+    };
+    if (!saved || marker?.retired_family) {
+      if (!marker || (marker.version === 2 && !Object.keys(marker.parts).length)) return null;
+      references = await sections(marker.parts, files);
+      return references as T;
+    }
+    const output = await sections(saved.parts, family);
+    if (marker?.version === 2) {
+      references = output;
+      return output as T;
+    }
+    // No marker: an older build signed out. The next save writes everything and fences it again.
+    references = {};
+    return recovered(output, marker ? await sections(marker.parts, files) : null) as T;
+  }
   return {
     retire() {
       retired = true;
@@ -64,28 +96,19 @@ export function createPartitionVault(
       ordered(async () => {
         guard();
         const marker = await manifest(), saved = await manifest(familyKey);
-        const sections = async (parts: Record<string, string>, store: EncryptedFiles) => {
-          const output: Record<string, unknown> = {};
-          for (const [section, id] of Object.entries(parts)) {
-            const plaintext = await store.open(await store.read(id), section);
-            guard();
-            output[section] = JSON.parse(plaintext);
+        try {
+          return await readSaved<T>(marker, saved);
+        } catch (error) {
+          // A reinstall: iOS keeps the Keychain, so these manifests, but not the files they name. Only when every one of
+          // them is confirmed gone is there nothing to keep, and it's a fresh start, read again from her account. A read
+          // that failed any other way, or with even one file there, overwrites nothing.
+          guard();
+          if (await allGone(marker, saved)) {
+            references = {};
+            return null;
           }
-          return output;
-        };
-        if (!saved || marker?.retired_family) {
-          if (!marker || (marker.version === 2 && !Object.keys(marker.parts).length)) return null;
-          references = await sections(marker.parts, files);
-          return references as T;
+          throw error;
         }
-        const output = await sections(saved.parts, family);
-        if (marker?.version === 2) {
-          references = output;
-          return output as T;
-        }
-        // No marker: an older build signed out. The next save writes everything and fences it again.
-        references = {};
-        return recovered(output, marker ? await sections(marker.parts, files) : null) as T;
       }),
     write: (value: unknown) =>
       ordered(async () => {

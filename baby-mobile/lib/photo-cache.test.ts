@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const image = vi.hoisted(() => ({ clearMemoryCache: vi.fn(async () => true), configureCache: vi.fn() }));
 vi.mock("expo-image", () => ({ Image: image }));
 import { attachmentInfo, clearPhotoCaches, fileToken, peekFileToken, savedPhotoSource } from "./photo-cache";
-import { rememberUploadDigest, uploadDigest } from "./upload-digests";
+import { rememberPickedAsset, rememberUploadDigest, uploadAsset, uploadDigest } from "./upload-digests";
 import { knownPhoto, rememberAttachmentType } from "./concerns";
 
 /** A token good until `seconds` from now, as Clerk signs one. */
@@ -118,4 +118,30 @@ it("keeps the hash of each photo this phone uploaded per account, and lets them 
   // Nothing is noted while she signs out or erases.
   rememberUploadDigest({ ...b, keeps: () => false }, state, "y", "sha-y");
   expect(uploadDigest(b, state, "y")).toBeUndefined();
+});
+it("keeps a hash noted before the first sync since sign-in through that sync, and still lets it go on a real access change (F1)", () => {
+  const b = account(), bootstrap = { spaces: [{ id: "me", role: "parent", generation: 1, access_version: 1 }, { id: "fam", role: "parent", generation: 1, access_version: 3 }] };
+  // Uploaded straight after signing in: no sync has noted any space yet.
+  rememberUploadDigest(b, { bootstrap } as any, "x", "sha-x", "LIB/1");
+  // The first sync notes each space at the version it started from: nothing she may see moved.
+  const synced = { bootstrap, changes: { cursor: {}, access: { me: 1, fam: 3 } } } as any;
+  expect([uploadDigest(b, synced, "x"), uploadAsset(b, synced, "x")]).toEqual(["sha-x", "LIB/1"]);
+  // A later pass sees the family's access move: every one goes.
+  expect(uploadDigest(b, { bootstrap, changes: { cursor: {}, access: { me: 1, fam: 4 } } } as any, "x")).toBeUndefined();
+});
+it("keeps the library's name for a picked or uploaded photo on the same terms as its hash, in memory only (F1)", () => {
+  const b = account(), other = account(), state = { bootstrap: { spaces: [{ id: "fam", role: "parent", generation: 1, access_version: 1 }] }, changes: { cursor: {}, access: { fam: 1 } } } as any;
+  rememberPickedAsset(b, state, "local-1", "LIB/1");
+  rememberUploadDigest(b, state, "x", undefined, "LIB/2");
+  expect([uploadAsset(b, state, "local-1"), uploadAsset(b, state, "x"), uploadDigest(b, state, "x")]).toEqual(["LIB/1", "LIB/2", undefined]);
+  expect(uploadAsset(other, state, "x")).toBeUndefined();
+  // What she may see moved: every name goes, as every hash does.
+  expect(uploadAsset(b, { ...state, changes: { cursor: {}, access: { fam: 2 } } }, "x")).toBeUndefined();
+  expect(uploadAsset(b, state, "x")).toBeUndefined();
+  rememberPickedAsset(b, state, "local-1", "LIB/1");
+  clearPhotoCaches();
+  expect(uploadAsset(b, state, "local-1")).toBeUndefined();
+  rememberPickedAsset({ ...b, keeps: () => false }, state, "local-2", "LIB/3");
+  rememberUploadDigest({ ...b, keeps: () => false }, state, "y", undefined, "LIB/4");
+  expect([uploadAsset(b, state, "local-2"), uploadAsset(b, state, "y")]).toEqual([undefined, undefined]);
 });

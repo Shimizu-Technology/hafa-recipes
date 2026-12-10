@@ -223,6 +223,26 @@ describe("Add", () => {
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
       "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Buttons & cards"]);
   });
+  it("F5: a caregiver on the pregnancy gets its care, never the pregnant parent's own weight, blood pressure or vitamins", async () => {
+    const b = setup([{ ...expected, space_id: "fam" }]);
+    b.state.bootstrap = { ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] } as DeviceState["bootstrap"];
+    await mount();
+    expect(shown().slice(0, shown().indexOf("Save"))).toEqual(["Track", "Kick counter", "Contraction timer"]);
+    for (const label of ["How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine"]) expect(shown()).not.toContain(label);
+  });
+  it("F5: a parent of the family still has her own trackers, and so does a caregiver for a pregnancy of her own", async () => {
+    const b = setup([{ ...expected, space_id: "fam" }]);
+    const spaces = (role: string, space: string) => {
+      b.state.bootstrap = { ...b.state.bootstrap!, children: [{ ...expected, space_id: space }], personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] } as DeviceState["bootstrap"];
+    };
+    spaces("parent", "fam");
+    await mount();
+    expect(shown()).toContain("My weight");
+    act(() => renderer!.unmount());
+    spaces("caregiver", "me");
+    await mount();
+    expect(shown()).toContain("My weight");
+  });
   it("brings in a tracker from another stage only when it's on, and Buttons & cards still has it", async () => {
     setup([{ ...expected, details: { tracking: { expecting_diaper: true } } }]);
     await mount();

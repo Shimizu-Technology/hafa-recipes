@@ -1591,3 +1591,97 @@ describe("Me visits (D3b)", () => {
     expect(vi.mocked(openEvent)).toHaveBeenLastCalledWith(expect.objectContaining({ event_id: "sooner", original_start: expect.any(String) }));
   });
 });
+
+describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
+  // Leon ("o") is on this phone; Kami is the one expecting.
+  const visit = (forMember: string, child: string | null = null) => ({ ...event({ category: "appointment", recurrence: null, for_member: child ? undefined : forMember, clinician_age: "28w" }, `visit-${forMember}-${child}`), child_id: child, space_id: "fam", created_by: "o" });
+  const family = (row: BabyRecord, confirmed = true, older = false) => {
+    const b = setup([row]);
+    b.state.bootstrap.personal_space_id = "me";
+    b.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }];
+    b.state.bootstrap.children = [...(older ? [{ id: "mia", name: "Mia", space_id: "fam", due_date: "2025-01-02", birth_date: "2024-12-30", revision: 1 }] : []),
+      { id: "bump", name: "Bump", space_id: "fam", due_date: "2027-01-20", revision: 1, details: { expecting_member: "kami", expecting_confirmed: confirmed } }];
+    b.state.bootstrap.people = { kami: "Kami" };
+    return b;
+  };
+  const weeks = () => {
+    const page = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join("\n");
+    return { estimate: page.includes("Estimated from due date"), stated: page.includes("Clinic’s stated week"), field: renderer!.root.findAll((n) => String(n.type) === "Field" && n.props.label === "Clinic’s stated week (optional)").length > 0 };
+  };
+  it("leaves them off the other parent's Me visit, on its page and in its editor", async () => {
+    const row = visit("o");
+    family(row);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(weeks()).toMatchObject({ estimate: false, stated: false });
+    await act(async () => renderer!.unmount());
+    mock.params = { kind: "event", id: row.id };
+    await mount(Edit);
+    expect(weeks()).toEqual({ estimate: false, stated: false, field: false });
+  });
+  const editor = async (row: BabyRecord, params: Record<string, string> = {}) => {
+    await act(async () => renderer?.unmount());
+    mock.params = { kind: "event", id: row.id, ...params };
+    await mount(Edit);
+  };
+  it("saves no due date onto the other parent's own visit, and the expecting parent's own still gets it (review)", async () => {
+    for (const [who, due] of [["o", undefined], ["kami", "2027-01-20"]] as const) {
+      const row = visit(who), b = family(row);
+      await editor(row);
+      await press("Button", "Save changes");
+      expect(b.state.outbox.at(-1).record.data.due_date_snapshot, who).toBe(due);
+    }
+  });
+  it("splits a repeating Me visit without stamping the due date on either part (review)", async () => {
+    const row = { ...visit("o"), data: { ...visit("o").data, recurrence: { frequency: "weekly" as const } } }, b = family(row);
+    await editor(row, { scope: "future", at: "2026-11-16T00:00:00.000Z" });
+    await press("Button", "Save changes");
+    const [split] = b.state.outbox as any[];
+    expect(split.type).toBe("event_split");
+    expect([split.series.data.due_date_snapshot, split.event.data.due_date_snapshot]).toEqual([undefined, undefined]);
+  });
+  it("keeps them on every visit while who's expecting is unconfirmed, and finds the pregnancy beside an older baby (review)", async () => {
+    family(visit("o"), false);
+    await editor(visit("o"));
+    expect(weeks()).toMatchObject({ estimate: true, field: true });
+    family(visit("o"), true, true);
+    await editor(visit("o"));
+    expect(weeks()).toEqual({ estimate: false, stated: false, field: false });
+    family(visit("kami"), true, true);
+    await editor(visit("kami"));
+    expect(weeks()).toMatchObject({ estimate: true, field: true });
+  });
+  it("doesn't ask for the clinic's week on a visit no pregnancy applies to, unless it already has one (review)", async () => {
+    const mine = { ...visit("o"), space_id: "me", data: { ...visit("o").data, clinician_age: undefined, for_member: undefined } };
+    family(mine);
+    await editor(mine);
+    expect(weeks().field).toBe(false);
+    const kept = { ...mine, data: { ...mine.data, clinician_age: "12w" } };
+    family(kept);
+    await editor(kept);
+    expect(weeks().field).toBe(true);
+  });
+  it("treats a visit whose maker has left as its page does, with nobody to tell apart (review)", async () => {
+    const left = { ...visit("o"), data: { ...visit("o").data, for_member: undefined }, created_by: null } as unknown as BabyRecord;
+    family(left);
+    mock.params = { id: left.id };
+    await mount(EventDetail);
+    const page = weeks().estimate;
+    await editor(left);
+    expect([page, weeks().estimate]).toEqual([true, true]);
+  });
+  it("keeps them on the expecting parent's visit and on the baby's", async () => {
+    for (const row of [visit("kami"), visit("", "bump")]) {
+      family(row);
+      mock.params = { id: row.id };
+      await mount(EventDetail);
+      expect(weeks(), row.id).toMatchObject({ estimate: true, stated: true });
+      await act(async () => renderer!.unmount());
+      mock.params = { kind: "event", id: row.id };
+      await mount(Edit);
+      expect(weeks(), row.id).toMatchObject({ estimate: true, field: true });
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+    }
+  });
+});

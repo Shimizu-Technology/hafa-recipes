@@ -1,5 +1,6 @@
 import { recordDay } from "./tracker";
 import type { Child, EditorDraft } from "./models";
+import { statedExpecting } from "./expecting";
 /** Calendar-day arithmetic, independent of DST and device timezone. */
 export const pregnancyVisit = (day: string, birth?: string | null) => !birth || day < birth;
 export function estimatedAge(day: string, due: string | null | undefined, birth?: string | null) {
@@ -19,6 +20,16 @@ export function medicalVisit(data: EditorDraft["data"]) {
   return data.category === "appointment" || data.medical_visit === true || data.birth_record === true || [data.results, data.result_status, data.follow_up, data.from_visit, data.clinician_age, data.due_date_snapshot, data.provider_default_at].some((value) => value != null);
 }
 
+/**
+ * Whether a visit gets the pregnancy's weeks ("Estimated from due date", "Clinic’s stated week"). A baby's visit does. A
+ * parent's own visit does only when that parent is the one expecting, once the family has confirmed who that is, so the
+ * other parent's "Me" visit never says 37 weeks. Until it's confirmed, or with no parent to tell apart, every visit has
+ * them, so a wrong guess never takes them from her.
+ */
+export function visitHasWeeks(visit: Pick<EditorDraft, "child_id">, parent: string | null | undefined, pregnancy: Pick<Child, "details"> | undefined) {
+  const expecting = statedExpecting(pregnancy);
+  return !!visit.child_id || !parent || !expecting || expecting === parent;
+}
 /** Recover the pregnancy behind a babyless visit's due-date snapshot, including after birth. */
 export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data">, children: Child[], space?: string): Child | undefined {
   const linked = children.find((child) => child.id === visit.child_id);
@@ -32,6 +43,7 @@ export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data">,
     const matched = children.filter((child) => child.due_date === visit.data.due_date_snapshot);
     if (matched.length) return samePregnancy(matched);
   }
-  const pregnancies = scoped.filter((child) => child.due_date);
-  return pregnancies.length === 1 ? pregnancies[0] : undefined;
+  // A baby born since keeps the due date it had, so the one still on the way is the pregnancy when there's only one.
+  const pregnancies = scoped.filter((child) => child.due_date), expecting = pregnancies.filter((child) => !child.birth_date);
+  return pregnancies.length === 1 ? pregnancies[0] : expecting.length === 1 ? expecting[0] : undefined;
 }

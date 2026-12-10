@@ -57,6 +57,8 @@ export function createDeviceVault(secret: SecretStorage, namespace: string, uuid
         await FileSystem.writeAsStringAsync(base + name, value);
       },
       remove: (name) => FileSystem.deleteAsync(base + name, { idempotent: true }),
+      // Asked only after a read failed. Only an answer that it isn't there counts: its own failure, or no answer, isn't missing.
+      missing: async (name) => (await FileSystem.getInfoAsync(base + name)).exists === false,
       clear: async () => {
         cached = null;
         await secret.deleteItemAsync(keyName);

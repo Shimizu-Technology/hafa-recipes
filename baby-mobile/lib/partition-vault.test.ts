@@ -247,3 +247,42 @@ it("omits any undefined optional section, including projected values and previou
   expect(await make().read()).toEqual({ outbox: ["queued"] });
   expect([...f.disk.values()]).not.toContain("heldDrafts:undefined");
 });
+describe("a reinstall: the Keychain kept, the files gone", () => {
+  const withCheck = (f: ReturnType<typeof fixture>, check: (name: string) => Promise<boolean> = async (name) => !f.disk.has(name)) => ({ ...f.files, missing: check });
+  it("starts fresh when every file the manifest names is confirmed gone, and saves again from there", async () => {
+    const f = fixture(), v = createPartitionVault(f.secret, "owner", f.uuid, withCheck(f));
+    await v.write({ records: [1], drafts: { note: "old" } });
+    f.disk.clear();
+    expect(await v.read()).toBeNull();
+    await v.write({ records: [2] });
+    expect(await createPartitionVault(f.secret, "owner", f.uuid, withCheck(f)).read()).toEqual({ records: [2] });
+  });
+  it("starts fresh for a fenced family save whose files are all gone too", async () => {
+    const f = fixture(), family = fixture(), store = { ...family.files, missing: async (name: string) => !family.disk.has(name) },
+      make = () => createPartitionVault(f.secret, "owner", f.uuid, withCheck(f), (_, value) => value, (state) => (state.family ? 2 : 1), store);
+    await make().write({ family: true, outbox: ["tap"] });
+    family.disk.clear();
+    expect(await make().read()).toBeNull();
+  });
+  it("overwrites nothing when only some files are gone", async () => {
+    const f = fixture(), v = createPartitionVault(f.secret, "owner", f.uuid, withCheck(f));
+    await v.write({ records: [1], outbox: ["unsent"] });
+    const [first] = [...f.disk.keys()], value = f.disk.get(first)!;
+    f.disk.delete(first);
+    await expect(v.read()).rejects.toThrow("Missing encrypted section");
+    // Back where it was, everything reads as it was saved: nothing was cleared.
+    f.disk.set(first, value);
+    expect(await v.read()).toEqual({ records: [1], outbox: ["unsent"] });
+  });
+  it("overwrites nothing when the check itself fails, or the files are there but can't be read", async () => {
+    const f = fixture();
+    await createPartitionVault(f.secret, "owner", f.uuid, f.files).write({ outbox: ["unsent"] });
+    const kept = new Map(f.disk);
+    f.disk.clear();
+    await expect(createPartitionVault(f.secret, "owner", f.uuid, withCheck(f, async () => { throw Error("busy"); })).read()).rejects.toThrow("Missing encrypted section");
+    for (const [name, value] of kept) f.disk.set(name, value);
+    const unreadable = { ...withCheck(f), open: async () => { throw Error("decrypt failed"); } };
+    await expect(createPartitionVault(f.secret, "owner", f.uuid, unreadable).read()).rejects.toThrow("decrypt failed");
+    expect(await createPartitionVault(f.secret, "owner", f.uuid, f.files).read()).toEqual({ outbox: ["unsent"] });
+  });
+});
