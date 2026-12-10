@@ -64,15 +64,18 @@ public final class HafaBabyCareModule: Module {
       Task { await BabyTimerActivities.endWhere { $0.spaceId == spaceId && $0.generation != keepGeneration } }
       return dropped
     }
-    // Another account's session, queue or taps go; true if anything did.
-    Function("evictForeign") { (owner: String) -> Bool in
-      let evicted = try BabyCareStore.shared.evictForeign(owner: owner)
+    // Another account's session, queue or taps go; `evicted` if anything did, and the token taken off the phone, which the
+    // app revokes with itself (#936): the API won't let the account signed in now revoke another's.
+    Function("evictForeign") { (owner: String) -> [String: Any] in
+      let (evicted, token) = try BabyCareStore.shared.evict(owner: owner)
       if evicted {
         WidgetCenter.shared.reloadAllTimelines()
         // Another account's feed timers go from the Lock Screen at once too.
         Task { await BabyTimerActivities.endAll() }
       }
-      return evicted
+      var result: [String: Any] = ["evicted": evicted]
+      if let token { result["token"] = token }
+      return result
     }
     // The feeds this phone started that are running, from the app's rows after every change: activities start, update
     // or end to match. A feed with a tap from here the app's rows don't have yet (held for Undo, unsent, or sent moments
@@ -99,12 +102,14 @@ public final class HafaBabyCareModule: Module {
       if dropped > 0 { WidgetCenter.shared.reloadAllTimelines() }
       return dropped
     }
-    Function("clearSession") {
+    // The token it took off the phone, which the app revokes with itself (#936), or nil when there was none.
+    Function("clearSession") { () -> String? in
       // Sign-out and erase end every feed timer at once (design section 3). The store is cleared first, so a reconcile
       // resuming meanwhile finds no session and starts nothing; the cards end after, whether or not the clear succeeded.
       defer { Task { await BabyTimerActivities.endAll() } }
-      try BabyCareStore.shared.clearSession()
+      let token = try BabyCareStore.shared.clearSession()
       WidgetCenter.shared.reloadAllTimelines()
+      return token
     }
   }
 }

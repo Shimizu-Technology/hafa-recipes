@@ -632,16 +632,18 @@ final class BabyCareStore: @unchecked Sendable {
   /// Sign-in as someone else without a sign-out (`signInAgain`): any session, queue or tap that isn't `owner`'s goes, so
   /// the new account can never send, see or keep using them. `owner`'s own state is untouched. True if anything went.
   @discardableResult
-  func evictForeign(owner: String) throws -> Bool {
+  func evictForeign(owner: String) throws -> Bool { try evict(owner: owner).evicted }
+
+  /// `evictForeign`, with the token it took off the phone, so the app can revoke that exact token with itself (#936).
+  func evict(owner: String) throws -> (evicted: Bool, token: String?) {
     try withFileLock {
-      var evicted = false
+      var evicted = false, token: String?
       let state = try readState()
-      if let held = (state.session?.identity ?? state.queueIdentity)?.owner, held != owner {
-        try tokens.delete()
-        try remove(BabyCareShared.stateFile)
-        evicted = true
-      } else if state.session == nil && state.queueIdentity == nil && (state.snapshot != nil || tokens.read() != nil) {
+      let foreign = (state.session?.identity ?? state.queueIdentity).map { $0.owner != owner }
         // A snapshot or token that says nothing about whose it is can't be this account's.
+        ?? (state.snapshot != nil || tokens.read() != nil)
+      if foreign {
+        token = tokens.read()
         try tokens.delete()
         try remove(BabyCareShared.stateFile)
         evicted = true
@@ -651,7 +653,7 @@ final class BabyCareStore: @unchecked Sendable {
         try writePending(mine)
         evicted = true
       }
-      return evicted
+      return (evicted, token)
     }
   }
 
@@ -1230,13 +1232,17 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   /// Sign-out: the token, the snapshot and every queued tap, in one critical section, after the app's unsent-entries decision.
-  func clearSession() throws {
+  /// Returns the token it took, so the app revokes that exact one with itself (#936), or nil when there was none.
+  @discardableResult
+  func clearSession() throws -> String? {
     try withFileLock {
+      let token = tokens.read()
       var firstError: Error?
       for step in [{ try self.tokens.delete() }, { try self.remove(BabyCareShared.stateFile) }, { try self.remove(BabyCareShared.pendingFile) }] {
         do { try step() } catch { if firstError == nil { firstError = error } }
       }
       if let firstError { throw firstError }
+      return token
     }
   }
 }
