@@ -67,6 +67,13 @@ def caregiver_visit(row, access):
 PARENTS_VISIT = "Only parents can change their own visits"
 
 
+def an_appointment(data):
+    """A doctor's appointment, or a series with a date that one date's change made one (a cancelled date isn't one)."""
+    return data.get("category") == "appointment" or any(
+        isinstance(item, dict) and not item.get("cancelled") and (item.get("overrides") or {}).get("category") == "appointment"
+        for item in data.get("exceptions") or [])
+
+
 def parents_visit(row, access, data=None, child_id=None):
     """A parent's own doctor visit as a caregiver reads it: there on the calendar, and never theirs to change (Dec 10).
 
@@ -74,7 +81,7 @@ def parents_visit(row, access, data=None, child_id=None):
     One a caregiver booked for nobody stays theirs. Pass `data` and `child_id` to ask it of an edit's result instead.
     """
     data, child_id = (row.data, row.child_id) if data is None else (data, child_id)
-    if getattr(row, "kind", None) != "event" or not isinstance(data, dict) or data.get("category") != "appointment" or child_id is not None:
+    if getattr(row, "kind", None) != "event" or not isinstance(data, dict) or not an_appointment(data) or child_id is not None:
         return False
     return (data.get("for_member") or row.app_user_id) != access.actor and caregiving(row, access)
 
@@ -108,6 +115,10 @@ def visit_response(row, result, access):
         # knows to keep them rather than take them for parents' photos it was left holding (#988).
         result = {**result, "own_attachment_ids": [value for value in result["data"].get("attachment_ids") or []
                                                    if str(value) in access.own_assets]}
+    if getattr(row, "kind", None) == "event" and isinstance(result.get("data"), dict) and caregiving(row, access):
+        # Whether it's a parent's own visit, worked out from who it's for, which a caregiver doesn't read: so her phone
+        # shows no Edit on one, without being told whose it is (Dec 10).
+        result = {**result, "parents_visit": parents_visit(row, access)}
     return result
 
 

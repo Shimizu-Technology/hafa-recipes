@@ -132,3 +132,83 @@ async def test_bootstrap_lists_each_familys_parents(baby_api, family):
     boot = await c.post(f"{API}/bootstrap", headers={"X-Test-Owner": "owner", "X-Baby-Client": "3"})
     assert next(space for space in boot.json()["spaces"] if space["id"] == str(family))["parents"] == ["other", "owner"]
 
+
+
+async def test_one_date_made_an_appointment_is_a_parents_visit_too(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
+    dinner = await event(c, parent, category="other", recurrence=DAILY)
+    second, third = "2026-10-21T12:00:00+10:00", "2026-10-22T12:00:00+10:00"
+    await set_member(baby_api, family, "other", role="caregiver")
+    # A caregiver can't make one date of it a visit through an edit of the series, as through the date itself.
+    one_date = {**dinner["data"], "exceptions": [{"original_start": second, "overrides": {"category": "appointment"}}]}
+    refused(await c.patch(f"{API}/records/{dinner['id']}", headers=carer, json={"revision": 1, "data": one_date}))
+    # One a parent made a visit is the parents' series to change, every route.
+    made = await c.patch(f"{API}/records/{dinner['id']}", headers=parent, json={"revision": 1, "data": one_date})
+    assert made.status_code == 200, made.text
+    path = f"{API}/events/{dinner['id']}"
+    refused(await c.patch(f"{API}/records/{dinner['id']}", headers=carer, json={"revision": 2, "title": "Supper"}))
+    refused(await c.delete(f"{API}/records/{dinner['id']}?revision=2", headers=carer))
+    refused(await c.put(path + "/occurrences", headers=carer, json={"original_start": third, "cancelled": True, "revision": 2}))
+    refused(await c.delete(path + "/occurrences", headers=carer, params={"original_start": second, "revision": 2}))
+    refused(await c.post(path + "/end-series", headers=carer, json={"from_date": "2026-10-23", "revision": 2}))
+    later = {**dinner, "id": str(uuid4()), "occurred_at": third}
+    refused(await c.post(path + "/split", headers=carer, json={"revision": 2, "from_start": third, "event": later}))
+    assert (await as_stored(baby_api, dinner["id"]))[3] == 2
+
+
+async def test_a_caregiver_is_told_which_visits_are_a_parents_without_whose(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
+    child = await baby(c, family)
+    visit, checkup = await event(c, parent), await event(c, parent, child_id=child)
+    await set_member(baby_api, family, "other", role="caregiver")
+    own = await event(c, carer)
+
+    async def read(identifier, headers=carer):
+        return (await c.get(f"{API}/records/{identifier}", headers=headers)).json()
+
+    assert [(await read(row["id"]))["parents_visit"] for row in (visit, checkup, own)] == [True, False, False]
+    assert "parents_visit" not in await read(visit["id"], parent)
+    # Kami takes the visit Auntie booked as hers: Auntie's phone is told, though it never reads for whom.
+    claimed = await c.patch(f"{API}/records/{own['id']}", headers=parent, json={"revision": 1, "data": {**own["data"], "for_member": "owner"}})
+    assert claimed.status_code == 200, claimed.text
+    seen = await read(own["id"])
+    assert seen["parents_visit"] is True and "for_member" not in seen["data"]
+    refused(await c.patch(f"{API}/records/{own['id']}", headers=carer, json={"revision": 2, "title": "Dentist"}))
+
+
+async def test_a_caregivers_event_a_parent_makes_their_visit_is_that_parents(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
+    await set_member(baby_api, family, "other", role="caregiver")
+    lunch, dentist, checkup = await event(c, carer, category="other"), await event(c, carer), await event(c, carer)
+
+    async def kamis_edit(row, **data):
+        result = await c.patch(f"{API}/records/{row['id']}", headers=parent, json={"revision": 1, "data": {**row["data"], **data}})
+        assert result.status_code == 200, result.text
+        return (await as_stored(baby_api, row["id"]))[2].get("for_member")
+
+    # Made a visit, or given her doctor: hers. Only renamed: still Auntie's own.
+    assert await kamis_edit(lunch, category="appointment") == "owner"
+    assert await kamis_edit(checkup, doctor="Dr Cruz") == "owner"
+    assert (await c.patch(f"{API}/records/{dentist['id']}", headers=parent, json={"revision": 1, "title": "Auntie's dentist"})).status_code == 200
+    assert (await as_stored(baby_api, dentist["id"]))[2].get("for_member") is None
+    refused(await c.patch(f"{API}/records/{lunch['id']}", headers=carer, json={"revision": 2, "title": "Lunch"}))
+    refused(await c.delete(f"{API}/records/{checkup['id']}?revision=2", headers=carer))
+    assert (await c.patch(f"{API}/records/{dentist['id']}", headers=carer, json={"revision": 2, "title": "Dentist"})).status_code == 200
+
+
+async def test_a_caregiver_cant_take_a_log_off_a_parents_visit(baby_api, family):
+    baby_api.settings.baby_new_kinds_enabled = True
+    c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
+    child = await baby(c, family)
+    visit = await event(c, parent)
+    weight = {"weight": 4.1, "weight_unit": "kg"}
+    measured = shared.payload("growth", child_id=child, data={**weight, "event_id": visit["id"]})
+    assert (await c.post(f"{API}/records", headers=parent, json=measured)).status_code == 200
+    await set_member(baby_api, family, "other", role="caregiver")
+    edited = await c.patch(f"{API}/records/{measured['id']}", headers=carer, json={"revision": 1, "data": {"weight": 4.2, "weight_unit": "kg", "event_id": None}})
+    assert edited.status_code == 200, edited.text
+    stored = (await as_stored(baby_api, measured["id"]))[2]
+    assert stored["weight"] == 4.2 and stored["event_id"] == visit["id"]

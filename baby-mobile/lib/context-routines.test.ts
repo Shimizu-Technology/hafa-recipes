@@ -103,7 +103,8 @@ import { switchFeed } from "./running-feed";
 import { AppState } from "react-native";
 import { careWrite, deleteAnyway, logCare, queueSleepEnds, keepChanged, removeCare, takeBack, undoDelete, withNewEnd } from "./quick-care";
 import { withTimerEnd } from "./contractions";
-import { addMutation, changedEndNotice, refusedEndNotice } from "./outbox";
+import { addMutation, changedEndNotice, noticeTitle, refusedEndNotice } from "./outbox";
+import { parentsVisitLine } from "./visits";
 import { withoutWaitingPaper } from "./visit-papers";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
@@ -441,7 +442,37 @@ describe("from the review of #543: when the queue meets a failure", () => {
       expect(baby.state.feedNotices).toEqual(["Only parents can change their own visits."]);
       expect(baby.state.records.find((row) => row.id === "visit")).toMatchObject({ title: "Kami's checkup", revision: 2 });
       expect(mock.api.save).toHaveBeenCalledWith(expect.objectContaining({ id: "dose" }), expect.anything());
-      expect(mock.api.remove).toHaveBeenCalledOnce();
+      // The later edit and the delete were built on the refused one, so they went with it, unsent.
+      expect(mock.api.save.mock.calls.filter(([value]: any) => value.id === "visit")).toHaveLength(1);
+      expect(mock.api.remove).not.toHaveBeenCalled();
+    });
+    it("says so under one title, with the parents' names or without", () => {
+      const named = parentsVisitLine({ spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1, access_version: 1, parents: ["kami", "leon"] }], people: { kami: "Kami", leon: "Leon" } }, "fam");
+      expect(named).toBe("Only Kami and Leon can change their own visits.");
+      expect([named, parentsVisitLine(undefined)].map(noticeTitle)).toEqual(["Visit not changed", "Visit not changed"]);
+    });
+    it("drops a refused split with the edit made to its new dates, and the queue goes on", async () => {
+      const split = { id: "m-split", generation: 1, type: "event_split" as const, files: [], from_start: "2026-11-06T00:00:00.000Z",
+        series: { ...visit, data: { ...visit.data, recurrence: { frequency: "daily", until: "2026-11-05" } } },
+        event: { ...visit, id: "later", occurred_at: "2026-11-06T00:00:00.000Z", revision: undefined } };
+      const onLater = { id: "m-later", generation: 1, type: "save" as const, files: [], record: { ...split.event, title: "Moved" } };
+      mock.api = { ...base(), splitEvent: vi.fn(async () => { throw refusal(); }),
+        save: vi.fn(async (value: any) => ({ ...optimisticRecord(value), revision: 1 })) };
+      mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [split, onLater, log] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toEqual([]);
+      expect(mock.api.save.mock.calls.map(([value]: any) => value.id)).toEqual(["dose"]);
+      expect(baby.state.feedNotices).toEqual(["Only parents can change their own visits."]);
+    });
+    it("lets go of the uploads only the refused change held, and keeps one a draft still holds", async () => {
+      const paper = (id: string) => ({ id: `file-${id}`, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", uploaded_id: `up-${id}` });
+      const withPapers = { ...edit, files: [paper("a"), paper("b")] };
+      const draft = { id: "note", kind: "journal", title: "", body: "words", child_id: null, occurred_at: "2026-11-04T02:00:00.000Z", data: {}, files: [paper("b")] };
+      mock.api = { ...base(), record: vi.fn(async () => visit), save: vi.fn(async () => { throw refusal(); }), releaseAttachment: vi.fn(async () => undefined) };
+      mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [withPapers], drafts: { "new:journal": draft } } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toEqual([]);
+      expect(mock.api.releaseAttachment.mock.calls.map(([id]: any) => id)).toEqual(["up-a"]);
     });
   });
 

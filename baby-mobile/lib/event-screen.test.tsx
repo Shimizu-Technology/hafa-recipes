@@ -529,6 +529,40 @@ describe("a parent's own visit is the parents' to change (Dec 10)", () => {
       await act(async () => renderer!.unmount());
     }
   });
+  it("treats a date of Kami's series she made a visit as hers, with no Edit or visit buttons on any of its dates", async () => {
+    const date = "2026-11-09T00:00:00.000Z";
+    asCaregiver([kamis({ data: { ...event().data, category: "other", exceptions: [{ original_start: date, overrides: { category: "appointment" } }] } })], ["kami", "leon"]);
+    for (const at of [date, "2026-11-02T00:00:00.000Z"]) {
+      mock.params = { id: "class", at };
+      await mount(EventDetail);
+      expect(sheetItem("Edit")).toBeUndefined();
+      expect(found("VisitSections", () => true)).toBeUndefined();
+      expect(copy()).toContain(line);
+      await act(async () => renderer!.unmount());
+    }
+  });
+  it("takes the API's word for a visit Kami took as hers, though the caregiver booked it and can't read for whom", async () => {
+    asCaregiver([kamis({ created_by: "o", parents_visit: true })], ["kami", "leon"]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(sheetItem("Edit")).toBeUndefined();
+    expect(copy()).toContain(line);
+    await act(async () => renderer!.unmount());
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    expect(found("Button", (p) => ["Save changes", "Delete event"].includes(p.title))).toBeUndefined();
+  });
+  it("keeps a baby's visit it had to fetch editable when the caregiver picks Me, and says why at Save", async () => {
+    const b = asCaregiver([], ["kami", "leon"]);
+    b.api.record = vi.fn(async () => kamis({ child_id: "baby" }));
+    mock.params = { kind: "event", id: "class" };
+    await mount(Edit);
+    await act(async () => { found("FilterChips", (p) => p.label === "Who is it for?").props.onChange(""); });
+    expect(copy()).not.toContain(line);
+    await press("Button", "Save changes");
+    expect(mock.toast).toHaveBeenCalledWith(line);
+    expect(b.state.outbox).toEqual([]);
+  });
   it("won't save a caregiver's edit that takes the baby off a baby's visit, which would make it a parent's own", async () => {
     asCaregiver([kamis({ child_id: "baby" })], ["kami", "leon"]);
     mock.params = { kind: "event", id: "class" };
@@ -1585,16 +1619,21 @@ describe("Me visits (D3b)", () => {
     }
   });
   it("never says whose a visit is for a caregiver, whom the API refuses it", async () => {
-    // One the caregiver booked: Kami's own is hers and Leon's to change (Dec 10).
-    const b = setup([{ ...visit(), space_id: "fam", created_by: "o" }]);
-    family(b);
-    b.state.bootstrap.spaces[1].role = "caregiver";
-    mock.params = { kind: "event", id: "class" };
-    await mount(Edit);
-    expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
-    await act(async () => forWho().props.onChange(""));
-    await press("Button", "Save changes");
-    expect(b.state.outbox[0].record.data).not.toHaveProperty("for_member");
+    // One the caregiver booked, and a baby's Kami booked: Kami's own is hers and Leon's to change (Dec 10). The phone still
+    // holds the family's parents from when it was a parent's, so only the caregiver's role keeps their chips off.
+    for (const row of [{ ...visit(), space_id: "fam", created_by: "o" }, { ...visit(), space_id: "fam", child_id: "baby", created_by: "kami" }]) {
+      const b = setup([row]);
+      family(b);
+      b.state.bootstrap.spaces[1].role = "caregiver";
+      b.state.familyParents = { "fam:1": [{ id: "kami", name: "Kami" }, { id: "leon", name: "Leon" }] };
+      mock.params = { kind: "event", id: "class" };
+      await mount(Edit);
+      expect(forWho().props.options.map((o: { label: string }) => o.label)).toEqual(["Me", "Noa"]);
+      if (!row.child_id) await act(async () => forWho().props.onChange(""));
+      await press("Button", "Save changes");
+      expect(b.state.outbox[0].record.data).not.toHaveProperty("for_member");
+      await act(async () => renderer!.unmount());
+    }
   });
   it("no longer asks for Results, Follow up or a Note on a visit", async () => {
     setup([]);

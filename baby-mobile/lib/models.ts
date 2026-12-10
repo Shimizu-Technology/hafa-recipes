@@ -436,6 +436,8 @@ export interface BabyRecord {
   created_by?: string | null;
   /** For a caregiver, which of its photos are her own uploads, so a phone that didn't upload them keeps them (#988). */
   own_attachment_ids?: string[];
+  /** For a caregiver, from an API that says: whether it's a parent's own visit, which they see and never change (Dec 10). */
+  parents_visit?: boolean;
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;

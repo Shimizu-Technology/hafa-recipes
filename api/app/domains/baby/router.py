@@ -17,7 +17,9 @@ from app.domains.baby.access import (
     HIDDEN_PHOTO_KINDS,
     PARENTS_VISIT,
     VISIT_LINKS,
+    VISIT_PRIVATE_FIELDS,
     access_for,
+    an_appointment,
     family_enabled,
     family_open_to,
     parents_visit,
@@ -257,16 +259,43 @@ async def check_for_member(db, access, data, stored=None):
 
 
 async def no_log_on_parents_visit(db, access, data, stored=None):
-    """A caregiver's log never goes on a parent's own visit, which is theirs to see and not to change (Dec 10). Checked
-    only when the link is new, as check_for_member is, so a log a parent put there stays the caregiver's to edit."""
+    """A caregiver's log never goes on a parent's own visit, or off one, which is theirs to see and not to change (Dec 10).
+    Checked only when the link changes, as check_for_member is, so a log a parent put there stays the caregiver's to edit,
+    and stays on the visit: a link a caregiver can't read is one they can't take off, so the stored one is kept."""
     link = data.get("event_id")
-    if not link or str(link) == str(stored) or not access.enabled or access.target.role != "caregiver":
-        return
-    event = await db.get(BabyRecord, UUID(str(link)))
-    if event is not None and event.space_id == access.target.id and parents_visit(event, access):
+    if str(link) == str(stored) or not access.enabled or access.target.role != "caregiver":
+        return data
+
+    async def theirs(identifier):
+        event = await db.get(BabyRecord, UUID(str(identifier)))
+        return event is not None and event.space_id == access.target.id and parents_visit(event, access)
+
+    if stored and await theirs(stored):
+        return {**data, "event_id": stored}
+    if link and await theirs(link):
         raise HTTPException(403, PARENTS_VISIT)
+    return data
 
 
+async def claimed_by_parent(db, access, row, data, child_id):
+    """A caregiver's event a parent makes a visit for no baby, or puts a parent's words or papers on, is that parent's
+    (Dec 10). Otherwise it would stay the caregiver's by who booked it, with the parent's words in it."""
+    if (not access.enabled or row.kind != "event" or access.target.space.kind != "family" or access.target.role != "parent"
+            or child_id is not None or not an_appointment(data) or data.get("for_member")):
+        return data
+    booked = await db.scalar(select(BabySpaceMember.role).where(
+        BabySpaceMember.space_id == access.target.id, BabySpaceMember.app_user_id == row.app_user_id,
+        BabySpaceMember.status == "active")) if row.app_user_id else None
+    if booked == "parent":
+        return data
+    added = any(data.get(key) is not None and data.get(key) != row.data.get(key) for key in PARENT_WORDS) or bool(
+        set(map(str, data.get("attachment_ids") or [])) - set(map(str, row.data.get("attachment_ids") or [])))
+    became = row.child_id is not None or not an_appointment(row.data)
+    return {**data, "for_member": access.actor} if became or added else data
+
+
+# What only a parent writes on a visit: its private fields less whose it is, what it follows up, and the server's stamp.
+PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at"}
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
@@ -1396,7 +1425,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
     await check_for_member(db, access, body.data)
-    await no_log_on_parents_visit(db, access, body.data)
+    body.data = await no_log_on_parents_visit(db, access, body.data)
     body.data = await own_visit(db, access, body.data, kind=body.kind)
     if body.kind == "event":
         await check_series_cap(db, access, generation, body.data, record_id=body.id)
@@ -1477,7 +1506,6 @@ async def patch_record(
             "actions": retimed(values["data"]["actions"], body.occurred_at.isoformat()),
         }
     from app.domains.baby.access import (
-        VISIT_PRIVATE_FIELDS,
         caregiver_hidden_photos,
         caregiver_visit,
         caregiving,
@@ -1538,7 +1566,8 @@ async def patch_record(
     # Nor does a caregiver's edit make an event a parent's own visit, by its category or by taking its baby off.
     if parents_visit(row, access, valid.data, valid.child_id):
         raise HTTPException(403, PARENTS_VISIT)
-    await no_log_on_parents_visit(db, access, valid.data, row.data.get("event_id"))
+    valid.data = await no_log_on_parents_visit(db, access, valid.data, row.data.get("event_id"))
+    valid.data = await claimed_by_parent(db, access, row, valid.data, valid.child_id)
     # Before relations, so a link that no longer holds, kept by PATCH_ADDITIONS, is cleared rather than refused.
     valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind,
                                  child_id=valid.child_id, edited=True)

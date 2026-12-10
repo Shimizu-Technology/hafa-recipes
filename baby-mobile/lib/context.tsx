@@ -946,10 +946,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;
-          // A caregiver's change to a parent's own visit, refused for good (Dec 10): it goes, with who can change it, so
-          // nothing waits behind it. What the page shows goes back to the visit as it is.
+          // A caregiver's change to a parent's own visit, refused for good (Dec 10): it goes, with who can change it. So do
+          // the changes built on it, such as an edit to a refused split's new dates, and the uploads nothing else holds.
+          // What the page shows goes back to the visit as it is.
           if (status === 403 && e instanceof ApiError && e.reason === "parents_visit" && (next.type === "save" || next.type === "delete" || next.type === "event_split")) {
-            await commit((s) => withNotice(withoutQueued(s, [next.id]), parentsVisitLine(s.bootstrap, next.space_id ?? (next.type === "event_split" ? next.series.space_id : next.record.space_id))));
+            await commit((s) => withNotice(withoutChain(s, next), parentsVisitLine(s.bootstrap, next.space_id ?? (next.type === "event_split" ? next.series.space_id : next.record.space_id))));
             continue;
           }
           // The Birth record's own write of a shot or going-home weight that another phone made differently, or she deleted: it stays as it is, with

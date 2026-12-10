@@ -44,7 +44,10 @@ export default function EventDetail() {
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
   const pregnancy = pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
-  const medical = !medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver";
+  // A parent's own visit, which a caregiver sees with nothing to change, its visit buttons too: even a date of a series
+  // that only that date's change made a visit (Dec 10).
+  const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
+    medical = !theirs && (!medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver");
   const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
@@ -64,7 +67,7 @@ export default function EventDetail() {
   ];
   // The birth record never repeats, and is the parents' to change: a caregiver sees it on the calendar but has no Edit (#986).
   // A parent's own visit is the same: there for a caregiver to see, with a line saying who changes it (Dec 10).
-  const birthRecord = row.data.birth_record === true, theirs = parentsVisit(b.state.bootstrap, row, b.owner),
+  const birthRecord = row.data.birth_record === true,
     parentsOnly = theirs || birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
   async function followUp(row: BabyRecord) {
     const id = Crypto.randomUUID(), slot = `follow-up:${id}`;
