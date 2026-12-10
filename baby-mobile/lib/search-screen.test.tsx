@@ -109,6 +109,25 @@ describe("Search everything (D6)", () => {
     expect(shown()).toEqual(["note"]);
   });
 
+  it("shows what's on the phone after a few seconds when the server hangs, and the server's answer when it comes (QA build 73 P4)", async () => {
+    m.baby.records = [row("note", "journal", "Fever note")];
+    let answer: (p: RecordPage) => void = () => undefined;
+    m.baby.api.search = vi.fn(() => new Promise<RecordPage>((done) => { answer = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("fever");
+    expect(all("Loading")).toHaveLength(1);
+    // Well short of the request's own 45 seconds.
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(all("Loading")).toHaveLength(0);
+    expect(line()).toBe("Håfa is slow. Showing what’s on this phone for now.");
+    expect(shown()).toEqual(["note"]);
+    // Still listening: the server's rows replace the phone's once they arrive.
+    await act(async () => { answer(page([row("visit", "event", "Fever visit")])); });
+    expect(line()).toBe("Notes, questions, visits, logs, firsts and shots.");
+    expect(shown()).toEqual(["visit"]);
+    expect(m.baby.api.search).toHaveBeenCalledTimes(1);
+  });
+
   it("drops a result a partner moved to Just me without waiting for new words (#1039)", async () => {
     m.baby.api.search = vi.fn(async () => page([row("v", "event", "Checkup"), row("n", "journal", "Checkup note")]));
     await act(async () => { renderer = create(<Search />); });

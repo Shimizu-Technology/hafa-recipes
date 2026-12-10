@@ -18,7 +18,7 @@ import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { RuleBanner, RuleParked } from "../components/labor-rule";
 import { useLaborAlert } from "../lib/labor-alert";
-import { activeRule, ruleLine } from "../lib/labor-rule";
+import { activeRule, matchPast, ruleLine } from "../lib/labor-rule";
 import { doctorNoteLabel } from "../lib/voice-words";
 import { careTeamLine } from "../lib/voice-words";
 import { callSheetLines, pinnedCall, type CallLine } from "../lib/contacts";
@@ -135,7 +135,8 @@ export default function Contractions() {
       {/* Call has one place, straight under the timer, in every state: an alert raised or parked below it can't move it, and it's on the first screen at any text size. */}
       {!!pinned && <PinnedCall line={pinned} />}
       {/* Under the button and Call, never over them: when her rule is met this says so. Shown until she dismisses it. */}
-      {!!laborAlert.alert && <RuleBanner rule={laborAlert.alert.rule} voice={family.voice} at={laborAlert.alert.at} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
+      {!!laborAlert.alert && <RuleBanner rule={laborAlert.alert.rule} voice={family.voice} at={laborAlert.alert.at}
+        past={matchPast(laborAlert.alert.rule, rows[0]?.occurred_at, !!running || others.length > 0, now)} note={doctorNote(b.records, childId)?.body} noteLabel={doctorNoteLabel(family.voice)}
         timeZone={timeZone} now={minute} onDismiss={() => void dismissAlert()} />}
       {/* While its session goes on, a dismissal can always be taken back, even after a Started or Stopped toast has replaced its Undo. */}
       {!!laborAlert.parked && <RuleParked rule={laborAlert.parked.rule} at={laborAlert.parked.at} timeZone={timeZone} now={minute} onShow={() => void laborAlert.undo().catch((e) => toast(messageFor(e)))} />}

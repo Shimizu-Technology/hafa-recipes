@@ -59,11 +59,15 @@ export const photoCount = (row: Pick<BabyRecord, "kind" | "data">, waiting: read
   return photos + files + attachments;
 };
 const counted = (count: number, one: string) => (count ? `${count} ${one}${count === 1 ? "" : "s"}` : "");
-/** A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 file", "2 photos · 1 file", or nothing. Other rows stay as they were. */
+/**
+ * A diaper, concern, moment or milestone row's quiet mark: "1 photo", "1 paper", "2 photos · 1 paper", or nothing. Other rows
+ * stay as they were. It counts the way the album sorts (`isPaper`): a file this phone has read isn't an image is a paper, and
+ * every other one is a photo, so Journal, Tracker and the birth record say the same of one entry whichever opened it first.
+ */
 export function photoWords(row: Pick<BabyRecord, "kind" | "data">, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   if (!holdsPhotos(row)) return "";
   const { photos, files, attachments } = attachmentTally(row, waiting);
-  return [counted(photos, "photo"), counted(files, "file"), counted(attachments, "attachment")].filter(Boolean).join(" · ");
+  return [counted(photos + attachments, "photo"), counted(files, "paper")].filter(Boolean).join(" · ");
 }
 /**
  * What the doctor summary says in place of what's attached. No image ever goes on the page. "Photos" only when every one

@@ -86,19 +86,27 @@ export function Option({ label, detail, spoken, hint, strong, height = 76, wraps
   </PressTarget>;
 }
 
+/**
+ * In the large-text dock a tile's word stops at twice its size, beside its icon, so the four tiles stay two short rows
+ * and a small phone keeps most of its screen for the page above them.
+ */
+export const dockTextLimit = 2;
 /** The dock's four tiles, in the thumb's reach just above the tab bar. */
-function Tile({ icon, label, hint, primary, open, many, twoColumns, onPress }: { icon: IconName; label: string; hint?: string; primary?: boolean; open?: boolean;
+function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPress }: { icon: IconName; label: string; hint?: string; primary?: boolean; open?: boolean;
   /** More than a row's worth, so they wrap rather than squeeze. */
-  many?: boolean; twoColumns?: boolean; onPress: () => void }) {
+  many?: boolean; twoColumns?: boolean;
+  /** In the dock at large text: icon beside the word, a quick target tall, words up to `dockTextLimit`. */
+  docked?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   return <PressTarget accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint} accessibilityState={{ expanded: !!open }} onPress={onPress}
-    style={{ flexGrow: 1, flexBasis: twoColumns || (fontScale >= 1.3 && fontScale < 2) ? "45%" : fontScale >= 2 ? "100%" : many ? "22%" : 0, minWidth: 0, minHeight: 76, paddingVertical: 10, paddingHorizontal: 4, borderRadius: radii.tile,
-      alignItems: "center", justifyContent: "center", gap: 5, backgroundColor: primary ? c.action : c.surface,
+    style={{ flexGrow: 1, flexBasis: twoColumns || (fontScale >= 1.3 && fontScale < 2) ? "45%" : fontScale >= 2 ? "100%" : many ? "22%" : 0, minWidth: 0, minHeight: docked ? quickTarget : 76,
+      paddingVertical: docked ? 6 : 10, paddingHorizontal: docked ? 8 : 4, borderRadius: radii.tile, flexDirection: docked ? "row" : "column",
+      alignItems: "center", justifyContent: "center", gap: docked ? 8 : 5, backgroundColor: primary ? c.action : c.surface,
       borderWidth: 2, borderColor: open ? c.accent : "transparent" }}>
     <Icon name={icon} size={24} color={primary ? c.onAction : c.accentText} />
     {/* One word stays whole, a little smaller if four tiles share the row. */}
-    <Text key={fontScale} maxFontSizeMultiplier={0} numberOfLines={label.includes(" ") ? undefined : 1} adjustsFontSizeToFit={!label.includes(" ")} minimumFontScale={0.8}
-      style={{ fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: primary ? c.onAction : c.text }}>{label}</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={docked ? dockTextLimit : 0} numberOfLines={label.includes(" ") ? undefined : 1} adjustsFontSizeToFit={!label.includes(" ")} minimumFontScale={0.8}
+      style={{ flexShrink: docked ? 1 : undefined, fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: "center", color: primary ? c.onAction : c.text }}>{label}</Text>
   </PressTarget>;
 }
 
@@ -813,7 +821,7 @@ export function QuickLog({ tiles = quickTiles, renderDock, docked, ...props }: Q
     if (!items.length) return null;
     return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {items.map((tracker, at) => tracker.opens === "quick-log"
-        ? <Tile key={tracker.id} primary={at === 0} many={items.length > 4} twoColumns={twoColumns} {...quickFace(quick, tracker)} open={quick.flow.panel === tracker.id} onPress={() => quick.toggle(tracker.id as QuickPanelName)} />
+        ? <Tile key={tracker.id} primary={at === 0} many={items.length > 4} twoColumns={twoColumns} docked={twoColumns} {...quickFace(quick, tracker)} open={quick.flow.panel === tracker.id} onPress={() => quick.toggle(tracker.id as QuickPanelName)} />
         : <Tile key={tracker.id} many={items.length > 4} icon={tracker.icon} label={tracker.label} hint={tracker.detail} onPress={() => { const to = trackerRoute(tracker, { child: quick.child.id, day: quick.pastDay?.key }); if (tracker.opens === "panel") open(to); else { tap(); router.push(to); } }} />)}
     </View>;
   }

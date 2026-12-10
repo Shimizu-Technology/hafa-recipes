@@ -47,6 +47,22 @@ export function matchHeadline(rule: LaborRule, voice: Voice = "mine") {
     : voice === "neutral" ? `The contractions match the ${name} plan for the last ${last}.`
     : `${voice.name}’s contractions match her ${name} plan for the last ${last}.`;
 }
+/** The banner's headline once contractions have stopped (`matchPast`): the same match, said as past, with no "last hour" that reads as now. */
+export function matchedHeadline(rule: LaborRule, voice: Voice = "mine") {
+  const name = ruleName(rule);
+  return voice === "mine" ? `Your contractions matched your ${name} plan.`
+    : voice === "neutral" ? `The contractions matched the ${name} plan.`
+    : `${voice.name}’s contractions matched her ${name} plan.`;
+}
+/**
+ * Whether the banner speaks of the match as past: nothing is timing, and no contraction has started for as long as would
+ * break the rule's run (`gapFactor` times its spacing). Words only; whether the alert shows is `decideAlert`'s.
+ */
+export function matchPast(rule: LaborRule, newestStart: string | undefined, timing: boolean, now = new Date()) {
+  if (timing) return false;
+  const since = newestStart ? now.getTime() - new Date(newestStart).getTime() : NaN;
+  return !Number.isFinite(since) || since > gapFactor * rule.apart_min * 60_000;
+}
 export const matchAction = (voice: Voice = "mine") => voice === "mine" ? "Call your provider or head in, as planned."
   : voice === "neutral" ? "Call the provider or head in, as planned." : "Call her provider or head in, as planned.";
 export const matchWords = (rule: LaborRule, voice: Voice = "mine") => `${matchHeadline(rule, voice)} ${matchAction(voice)}`;
