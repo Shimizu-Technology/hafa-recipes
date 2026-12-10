@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
 import { readAccessKey } from "../lib/changes";
-import { settledRecords } from "../lib/use-gallery";
+import { settledRecords, stillThere } from "../lib/use-gallery";
 import { useDeleted } from "../lib/use-care-summary";
 import { byDay, readMatches, searchKinds, searchPage, searchRows } from "../lib/search";
 import { dayKey, keyDate } from "../lib/tracker";
@@ -15,7 +15,15 @@ import { RecordRow } from "@/components/record-row";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { dayTitle } from "@/components/tracker-day";
 
-type Found = { key: string; rows: BabyRecord[]; offset: number; more: boolean };
+/** The rows read so far, and what /changes had said was removed when the first read started (`stillThere`). */
+type Found = { key: string; rows: BabyRecord[]; offset: number; more: boolean; seen: ReadonlySet<string> };
+
+const statusLines = {
+  offline: "Offline. Searching what’s on this phone.",
+  failed: "Couldn’t reach Håfa. Searching what’s on this phone.",
+  online: "Notes, questions, visits, logs, firsts and shots.",
+};
+const longestStatus = Object.values(statusLines).reduce((a, b) => (b.length > a.length ? b : a));
 
 /**
  * One search across her notes, questions, visits, logs, firsts and shots (D6), opened from Tracker's header. The API
@@ -29,39 +37,39 @@ export default function Search() {
     [failed, setFailed] = useState(false),
     query = q.trim(),
     offline = b.online === false || b.unreachable,
-    // What a read depended on: who's asking, what they may see now, and the words.
-    key = JSON.stringify([b.owner, bootstrap?.generation, readAccessKey(bootstrap), query]),
-    latestKey = useRef(key),
+    // What a read depended on: who's asking, what they may see now (as /changes last applied it too), and the words.
+    key = JSON.stringify([b.owner, bootstrap?.generation, readAccessKey(bootstrap), Object.entries(b.state.changes?.access ?? {}).sort(), query]),
+    // Every read takes the next ticket and only the newest lands, even when the words come back to an earlier key.
+    ticket = useRef(0),
     timezone = bootstrap?.profile.timezone,
     today = dayKey(profileToday(new Date(), timezone));
-  latestKey.current = key;
-  const read = (offset: number) => {
-    const lease = b.api.lease();
-    return readMatches((at) => b.api.search(query, undefined, undefined, { kinds: searchKinds, limit: searchPage, offset: at }), query, offset)
-      .then((page) => { b.api.assertLease(lease); return page; });
+  const read = (offset: number, isActive: () => boolean) => {
+    const lease = b.api.lease(), seen = new Set((b.latest ? b.latest() : b.state).removed ?? []);
+    return readMatches((at) => b.api.search(query, undefined, undefined, { kinds: searchKinds, limit: searchPage, offset: at }), query, offset, undefined, isActive)
+      .then((page) => { b.api.assertLease(lease); return { ...page, seen }; });
   };
   useEffect(() => {
     setFailed(false);
-    if (!query || offline) { setLoading(false); return; }
-    let active = true;
+    if (!query || offline) { ticket.current++; setLoading(false); return; }
+    const mine = ++ticket.current, active = () => ticket.current === mine;
     setLoading(true);
-    const timer = setTimeout(() => void read(0)
-      .then((page) => { if (active && b.current()) setFound({ key, ...page }); })
-      .catch(() => { if (active) setFailed(true); })
-      .finally(() => { if (active) setLoading(false); }), 350);
-    return () => { active = false; clearTimeout(timer); };
+    const timer = setTimeout(() => void read(0, active)
+      .then((page) => { if (active() && b.current()) setFound({ key, ...page }); })
+      .catch(() => { if (active()) setFailed(true); })
+      .finally(() => { if (active()) setLoading(false); }), 350);
+    return () => { ticket.current++; clearTimeout(timer); };
   }, [key, offline]);
   async function loadMore() {
     if (!found || found.key !== key || loading) return;
-    const captured = key;
+    const mine = ++ticket.current, active = () => ticket.current === mine;
     setLoading(true);
     try {
-      const page = await read(found.offset);
-      if (latestKey.current === captured && b.current()) setFound({ key: captured, rows: [...found.rows, ...page.rows], offset: page.offset, more: page.more });
+      const page = await read(found.offset, active);
+      if (active() && b.current()) setFound({ ...found, rows: [...found.rows, ...page.rows], offset: page.offset, more: page.more });
     } catch {
-      if (latestKey.current === captured) setFailed(true);
+      if (active()) setFailed(true);
     } finally {
-      if (latestKey.current === captured) setLoading(false);
+      if (active()) setLoading(false);
     }
   }
   // Online, the API's rows with what's waiting to sync over them. Offline or unreachable, everything on the phone.
@@ -69,20 +77,27 @@ export default function Search() {
     pending = new Set(b.state.outbox.flatMap((m) => (m.type === "save" ? [m.record.id] : []))),
     settled = settledRecords({ ...b.state, records: b.records }),
     local = onPhone ? settled : settled.filter((row) => pending.has(row.id)),
-    fromApi = !onPhone && found?.key === key ? found.rows : [],
+    // Less any the API has since said left their space, so one a partner moved to Just me doesn't open to a 404 (#1039).
+    fromApi = !onPhone && found?.key === key ? stillThere(found.rows, found.seen, { ...b.state, records: b.records }) : [],
     rows = query ? searchRows(fromApi, local, deleted, query) : [],
     days = byDay(rows, timezone),
     waiting = !!query && !onPhone && found?.key !== key,
+    more = !onPhone && found?.key === key && found.more,
     label = (day: string) => day.slice(0, 4) === today.slice(0, 4) ? dayTitle(day, today)
       : keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
     <Screen title="Search" back>
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search everything" autoFocus />
-      {/* Always one line, so going offline swaps its words and moves nothing below. */}
-      <Copy kind="small" tone="muted">{offline ? "Offline. Searching what’s on this phone."
-        : failed ? "Couldn’t reach Håfa. Searching what’s on this phone."
-        : "Notes, questions, visits, logs, firsts and shots."}</Copy>
+      {/* As tall as its longest words at any text size, so going offline swaps them and moves nothing below. */}
+      <View>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
+          <Copy kind="small">{longestStatus}</Copy>
+        </View>
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+          <Copy kind="small" tone="muted">{statusLines[offline ? "offline" : failed ? "failed" : "online"]}</Copy>
+        </View>
+      </View>
       {!query ? <Empty icon="search" title="Search everything" body="Find a note, a doctor question, a visit, a log, a first or a shot." />
         : waiting && !rows.length ? <Loading label="Searching…" />
         : rows.length ? days.map(({ day, rows: dayRows }) => (
@@ -93,9 +108,11 @@ export default function Search() {
             </Grouped>
           </View>
         ))
+        // A batch that read only entries matched by a flag isn't the end while the API has more.
+        : more ? <Empty icon="search" title="No matches yet" body="None in the entries read so far. Load more to look further back." />
         : <Empty icon="search" title="No matches" body={onPhone ? "Nothing on this phone matches. Try again once you’re online." : "Try a different word."}
             action={<Button secondary title="Clear search" onPress={() => setQ("")} />} />}
-      {!onPhone && found?.key === key && found.more && <Button secondary title="Load more matches" busy={loading} onPress={() => void loadMore()} />}
+      {more && <Button secondary title="Load more matches" busy={loading} onPress={() => void loadMore()} />}
       <View style={{ height: 55 }} />
     </Screen>
   );
