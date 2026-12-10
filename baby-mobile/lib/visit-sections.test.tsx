@@ -524,10 +524,10 @@ describe("family visit capture", () => {
   it("uses series wording for both capture choices and the private confirmation", async () => {
     const b = family(), repeating = { ...visit, data: { recurrence: { frequency: "weekly" as const } } }; b.state.records = [repeating];
     await mount(<Page visit={repeating} />);
-    expect(all("Choice").filter((n) => n.props.label === "Share with the family in this series")).toHaveLength(2);
+    expect(all("Choice").filter((n) => n.props.label === "Share with the family on this repeating visit")).toHaveLength(2);
     await act(async () => all("Choice").filter((n) => n.props.label === "Keep to myself")[0].props.onPress());
     await add("Add a question for the doctor", "Add question", "Private series question");
-    expect(mock.toast).toHaveBeenCalledWith("Saved on this phone in Journal. Not attached to the shared series.");
+    expect(mock.toast).toHaveBeenCalledWith("Saved on this phone in Journal. Not attached to the shared repeating visit.");
   });
   it("narrows an in-progress shared note after a caregiver downgrade without widening it on return", async () => {
     const b = family(); await mount(<Page visit={visit} />);
@@ -632,15 +632,15 @@ it("labels repeating questions as series-wide and returns to the originating occ
   const event = { ...record("series", "event", { recurrence: { frequency: "weekly" } }), occurred_at: "2026-11-01T00:00:00Z" }, q = record("series-q", "question", { event_id: "series" });
   setup([event, q]); mock.params = { at: "2026-11-15T00:00:00Z" };
   await mount(<Page visit={event} />);
-  expect(JSON.stringify(renderer!.toJSON())).toContain("Questions for this appointment series");
-  expect(JSON.stringify(renderer!.toJSON())).toContain("every date in this series");
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Questions for this repeating visit");
+  expect(JSON.stringify(renderer!.toJSON())).toContain("every date of this repeating visit");
   await act(async () => row("series-q").props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "series-q", fromVisit: "series", visitAt: mock.params.at } });
   await act(async () => renderer!.unmount());
   mock.params = { fromVisit: "series", visitAt: "2026-11-15T00:00:00Z" };
   await mount(<RecordVisit record={q} />);
-  expect(row("For series · Series").props.detail).toContain("appointment series");
-  await act(async () => row("For series · Series").props.onPress());
+  expect(row("For series · Repeats").props.detail).toContain("repeating visit");
+  await act(async () => row("For series · Repeats").props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "series", at: "2026-11-15T00:00:00Z" } });
 });
 
@@ -648,7 +648,7 @@ it("carries a moved repeating date from Today by its original anchor and labels 
   const start = new Date(Date.now() + 86400000).toISOString(), moved = new Date(Date.now() + 2 * 86400000).toISOString(), event = { ...record("repeat", "event", { recurrence: { frequency: "weekly" } }), occurred_at: start }, q = record("today-q", "question", { event_id: event.id });
   setup([event, q]); const shown = { ...appointment(event.id, start), occurrence_start: moved, repeats: true };
   await mount(<NextVisitQuestions items={[shown]} />);
-  expect(row("today-q").props.detail).toContain("Appointment series");
+  expect(row("today-q").props.detail).toContain("Repeating visit");
   await act(async () => row("today-q").props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: q.id, fromVisit: event.id, visitAt: start } });
 });
@@ -658,15 +658,15 @@ it("fetches an uncached linked event and gives its real title and series action"
   await mount(<RecordVisit record={q} />);
   await act(async () => renderer!.update(<RecordVisit record={q} />));
   expect(b.api.record).toHaveBeenCalledWith("uncached");
-  expect(row("For uncached · Series")).toBeDefined(); expect(row("Take off this series")).toBeDefined();
-  await act(async () => row("For uncached · Series").props.onPress());
+  expect(row("For uncached · Repeats")).toBeDefined(); expect(row("Take off this repeating visit")).toBeDefined();
+  await act(async () => row("For uncached · Repeats").props.onPress());
   expect(mock.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "uncached" } });
 });
 it("uses series wording when adding saved questions, then taking them off", async () => {
   const event = record("repeat", "event", { recurrence: { frequency: "weekly" } }), q = record("loose", "question");
   setup([event, q]); await mount(<Page visit={event} />);
   await act(async () => row("loose").props.onPress());
-  expect(mock.toast).toHaveBeenCalledWith("Added to this series.");
+  expect(mock.toast).toHaveBeenCalledWith("Added to this repeating visit.");
 });
 
 describe("the visit page (D3a)", () => {

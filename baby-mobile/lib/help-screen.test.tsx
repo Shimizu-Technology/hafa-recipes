@@ -212,3 +212,15 @@ it("ships R5 choking, passing-out and infant breathing routes after urgent numbe
   expect(text.indexOf("Go to the ER now for these baby signs")).toBeLessThan(text.indexOf("Any trouble breathing in a baby under 1 year."));
   expect(text.indexOf("Any trouble breathing in a baby under 1 year.")).toBeLessThan(text.indexOf("HealthNote"));
 });
+
+it("has a short How to after every number and warning sign, each folded until she opens it (#909)", async () => {
+  const tree = JSON.stringify(renderer!.toJSON());
+  expect(tree.indexOf("Urgent maternal warning signs")).toBeLessThan(tree.indexOf("How to use Håfa Baby"));
+  expect(tree.indexOf("How to use Håfa Baby")).toBeLessThan(tree.indexOf("HealthNote"));
+  const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
+  expect(["Log a feed, diaper or sleep", "Take back what you just saved", "Change or delete something", "Time contractions", "Call someone",
+    "Get ready for a checkup", "Share with your family", "Make the words bigger"].every((title) => !!topic(title))).toBe(true);
+  expect(copy()).not.toContain("Open it, then tap Edit at the top right.");
+  await act(async () => topic("Change or delete something").props.onPress());
+  expect(copy()).toContain("Open it, then tap Edit at the top right.");
+});

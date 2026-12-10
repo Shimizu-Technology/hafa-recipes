@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState } from "./models";
 
 const w = vi.hoisted(() => ({ baby: null as any, consent: true, pages: [] as any[] }));
@@ -108,4 +108,33 @@ it("carries a run on from the app root when an import finishes", async () => {
   await act(async () => { renderer = create(<OrganizeRunner />); });
   expect(w.baby.state.organizeRun).toMatchObject({ organized: 1 });
   expect(w.baby.sync).toHaveBeenCalled();
+});
+describe("resting while Saved is in Select (#1009)", () => {
+  const rest = (disabled: boolean) => act(async () => { renderer!.update(<OrganizeWaiting disabled={disabled} />); });
+  it("keeps the waiting card where it is, its button resting, without reading again", async () => {
+    await mount();
+    const reads = w.baby.api.records.mock.calls.length;
+    await rest(true);
+    expect(text()).toContain("2 saved posts are waiting to be organized");
+    expect(button("Organize all 2").props.disabled).toBe(true);
+    await rest(false);
+    expect(button("Organize all 2").props.disabled).toBe(false);
+    // The same card all along: a new one would have looked for waiting posts again.
+    expect(w.baby.api.records.mock.calls.length).toBe(reads);
+  });
+  it("rests Stop on a running card, and Done on a finished one", async () => {
+    await mount();
+    await act(async () => { await button("Organize all 2").props.onPress(); });
+    await rest(true);
+    expect(text()).toContain("Organizing 2 saved posts");
+    expect(button("Stop after these").props.disabled).toBe(true);
+    await rest(false);
+    expect(button("Stop after these").props.disabled).toBe(false);
+    await w.baby.commit((s: DeviceState) => ({ ...s, organizeRun: { ...s.organizeRun!, finished_at: new Date().toISOString() } }));
+    await rest(true);
+    expect(button("Done").props.disabled).toBe(true);
+    expect(button("Stop after these")).toBeUndefined();
+    await rest(false);
+    expect(button("Done").props.disabled).toBe(false);
+  });
 });

@@ -550,7 +550,9 @@ describe("the screen", () => {
     await mount();
     await act(async () => { all("TimeField")[0].props.onChange("23:40"); });
     await save();
-    expect(all("Notice")[0].props.children).toContain("That time hasn’t come yet today");
+    // Said in a toast, so nothing on the form moves under her thumb (UI-07, #1009).
+    expect(m.toast.mock.calls.at(-1)![0]).toContain("That time hasn’t come yet today");
+    expect(all("Notice")).toEqual([]);
     expect(m.baby.state.outbox).toHaveLength(0);
     vi.useRealTimers();
   });
@@ -697,7 +699,8 @@ describe("the screen", () => {
     await mount();
     m.baby.commit = vi.fn(async () => { throw Error("Restore your private device data before saving."); });
     await save();
-    expect(all("Notice")[0].props.children).toBe("Restore your private device data before saving.");
+    expect(m.toast).toHaveBeenLastCalledWith("Restore your private device data before saving.");
+    expect(all("Notice")).toEqual([]);
     expect(m.back).not.toHaveBeenCalled();
   });
   it("keeps the hospital papers folded away last, and sends them only when she fills them in", async () => {

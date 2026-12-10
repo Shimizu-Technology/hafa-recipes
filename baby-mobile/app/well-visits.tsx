@@ -1,6 +1,6 @@
 import { HealthNote } from "../components/health-note";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -15,11 +15,12 @@ import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { Button, Card, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
+import { Sheet, SheetProblem } from "@/components/sheet";
 import { useMinuteClock } from "@/components/care-glance";
 
 const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
@@ -38,17 +39,23 @@ export default function WellVisits() {
     care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
     shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
-    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""),
+    [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false),
+    /** Set while a shot is on its way, so a double tap can't log it twice. */
+    saving = useRef(false),
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
     [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
     firstWeek = picked && picked.child === childId ? picked.day : null;
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
-    if (!childId) return;
-    if (!name.trim()) return toast("Add the shot’s name.");
-    if (overBy(note, bodyLimit)) return toast(tooLongWords("note", overBy(note, bodyLimit)));
-    if (!acceptableDay(day, child?.birth_date, todayKey)) return toast(`Choose a date from ${dayName(child?.birth_date ?? todayKey)} to today.`);
+    if (!childId || saving.current) return;
+    // Said in the sheet, under its buttons, which stays open to fix it.
+    if (!name.trim()) return setProblem("Add the shot’s name.");
+    if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
+    if (!acceptableDay(day, child?.birth_date, todayKey)) return setProblem(`Choose a date from ${dayName(child?.birth_date ?? todayKey)} to today.`);
+    setProblem("");
     const record = { ...careWrite("custom", childId, { label: shotLabel }, milestoneInstant(day, timeZone)), title: name.trim(), body: note.trim() };
+    saving.current = true;
+    setBusy(true);
     try {
       const undo = await logCare(b, record);
       tap("success");
@@ -56,7 +63,8 @@ export default function WellVisits() {
       toast("Shot saved.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { setProblem(messageFor(e)); }
+    finally { saving.current = false; setBusy(false); }
   }
   async function addVisit(visit: WellVisit, visitDay: string) {
     if (!childId) return;
@@ -107,18 +115,21 @@ export default function WellVisits() {
       </Section>
       <Section title="Shots">
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-        {adding ? <Card style={{ gap: 12 }}>
+        {/* The form opens over the page, so the shots under the button never move for it (UI-07). */}
+        <Button secondary title="Record a shot" onPress={() => { setProblem(""); setAdding(true); }} />
+        <Sheet visible={adding} title="Record a shot" busy={busy} onClose={() => setAdding(false)}>
           <Field label="Which shot" value={name} onChange={setName} maxLength={120} />
           <DateField dateOnly label="Date" value={day} onChange={setDay} />
           <Field label="Note (optional)" value={note} onChange={setNote} multiline />
-          <Button title="Save shot" onPress={() => void saveShot()} />
-          <Button secondary title="Cancel" onPress={() => setAdding(false)} />
-        </Card> : <Button secondary title="Record a shot" onPress={() => setAdding(true)} />}
+          <Button title="Save shot" busy={busy} onPress={() => void saveShot()} />
+          <SheetProblem>{problem}</SheetProblem>
+          <Button secondary title="Cancel" disabled={busy} onPress={() => setAdding(false)} />
+        </Sheet>
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
             detail={[dayName(dayOfRecord(row, timeZone)), row.data.event_id ? visitTitle(row.data.event_id as string) : undefined].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
-        </Grouped> : !adding && <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
+        </Grouped> : <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>
       <Section title="Vaccine schedules">
         {wellVisits.approved && <Copy kind="small">AAP and CDC publish vaccine schedules. Recommendations can change or differ. Ask your baby’s doctor what’s due.</Copy>}

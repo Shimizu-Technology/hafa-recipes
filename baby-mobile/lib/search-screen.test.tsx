@@ -8,7 +8,12 @@ const m = vi.hoisted(() => ({ baby: null as any, gone: new Set<string>() }));
 vi.mock("react-native", () => ({ View: "View" }));
 vi.mock("expo-router", () => ({ Stack: { Screen: () => null } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
-vi.mock("../lib/use-gallery", () => ({ settledRecords: (state: { records: BabyRecord[] }) => state.records }));
+vi.mock("../lib/use-gallery", () => ({
+  settledRecords: (state: { records: BabyRecord[] }) => state.records,
+  // Its rule (lib/use-gallery.ts): a row /changes said left its space since the read started is gone.
+  stillThere: (rows: BabyRecord[], seen: ReadonlySet<string>, state: { removed?: string[] }) =>
+    rows.filter((one) => !state.removed?.includes(`${one.space_id}:${one.id}`) || seen.has(`${one.space_id}:${one.id}`)),
+}));
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => m.gone }));
 vi.mock("../lib/changes", () => ({ readAccessKey: () => "" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading", Screen: "Screen" }));
@@ -25,7 +30,9 @@ const page = (items: BabyRecord[], has_more = false): RecordPage => ({ items, to
 let renderer: ReactTestRenderer | undefined;
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
 const shown = () => all("RecordRow").map((n) => n.props.record.id);
-const line = () => all("Copy")[0].props.children;
+// The first Copy holds the status line's room, hidden; the one over it says what's true now.
+const line = () => all("Copy")[1].props.children;
+const rerender = async () => { await act(async () => renderer!.update(<Search />)); };
 async function type(words: string) {
   await act(async () => all("HeaderSearch")[0].props.onChange(words));
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
@@ -100,5 +107,68 @@ describe("Search everything (D6)", () => {
     await type("fever");
     expect(line()).toBe("Couldn’t reach Håfa. Searching what’s on this phone.");
     expect(shown()).toEqual(["note"]);
+  });
+
+  it("drops a result a partner moved to Just me without waiting for new words (#1039)", async () => {
+    m.baby.api.search = vi.fn(async () => page([row("v", "event", "Checkup"), row("n", "journal", "Checkup note")]));
+    await act(async () => { renderer = create(<Search />); });
+    await type("checkup");
+    expect(shown()).toEqual(["n", "v"]);
+    // A /changes pass says it left the family's space, with no new access version.
+    m.baby.state = { ...m.baby.state, removed: ["fam:v"] };
+    await rerender();
+    expect(shown()).toEqual(["n"]);
+    // An access version a /changes pass has seen asks again.
+    m.baby.state = { ...m.baby.state, changes: { access: { fam: 2 } } };
+    await rerender();
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(m.baby.api.search).toHaveBeenCalledTimes(2);
+  });
+
+  it("never lands an older Load more over a newer read of the same words (#1039)", async () => {
+    const hits = Array.from({ length: 20 }, (_, n) => row(`h${n}`, "journal", "A moment", {}, `2026-12-08T${String(n).padStart(2, "0")}:00:00Z`));
+    let release: (p: RecordPage) => void = () => undefined;
+    m.baby.api.search = vi.fn(async (_q: string, _k: unknown, _c: unknown, { offset }: { offset: number }) =>
+      offset === 0 ? page(hits, true) : new Promise<RecordPage>((done) => { release = done; }));
+    await act(async () => { renderer = create(<Search />); });
+    await type("moment");
+    await act(async () => { all("Button").find((n) => n.props.title === "Load more matches")!.props.onPress(); });
+    // She changes the words and comes back to them while that page is still on its way.
+    await type("momen");
+    await type("moment");
+    expect(shown()).toHaveLength(20);
+    await act(async () => { release(page([row("stale", "journal", "A moment, older", {}, "2026-12-01T00:00:00Z")], false)); });
+    expect(shown()).not.toContain("stale");
+  });
+
+  it("lists one taken out and put back before Load more read it again, and keeps out one taken out since (#1039)", async () => {
+    const hits = Array.from({ length: 20 }, (_, n) => row(`h${n}`, "journal", "A moment", {}, `2026-12-08T${String(n).padStart(2, "0")}:00:00Z`));
+    m.baby.api.search = vi.fn(async (_q: string, _k: unknown, _c: unknown, { offset }: { offset: number }) =>
+      offset === 0 ? page(hits, true) : page([row("back", "journal", "A moment again", {}, "2026-12-01T00:00:00Z")], false));
+    m.baby.latest = () => m.baby.state;
+    await act(async () => { renderer = create(<Search />); });
+    await type("moment");
+    // A partner moved "back" to Just me and back (its removal stays on the list), and took h0 back since the first read.
+    m.baby.state = { ...m.baby.state, removed: ["fam:back", "fam:h0"] };
+    await act(async () => { await all("Button").find((n) => n.props.title === "Load more matches")!.props.onPress(); });
+    expect(shown()).toContain("back");
+    expect(shown()).not.toContain("h0");
+    expect(shown()).toHaveLength(20);
+  });
+
+  it("says a batch of only flag hits isn't the end while there's more to read (#1039)", async () => {
+    m.baby.api.search = vi.fn(async () => page([row("f", "journal", "Photo", { moment: true })], true));
+    await act(async () => { renderer = create(<Search />); });
+    await type("moment");
+    expect(all("Empty")[0].props.title).toBe("No matches yet");
+    expect(all("Button").map((n) => n.props.title)).toEqual(["Load more matches"]);
+  });
+
+  it("keeps room for the longest status line at any text size, whatever it says (#1039)", async () => {
+    await act(async () => { renderer = create(<Search />); });
+    const room = all("Copy")[0];
+    expect(room.props.children).toBe("Couldn’t reach Håfa. Searching what’s on this phone.");
+    expect(room.parent!.props).toMatchObject({ accessibilityElementsHidden: true, style: { opacity: 0 } });
+    expect(all("Copy")[1].parent!.props.style).toMatchObject({ position: "absolute", top: 0 });
   });
 });

@@ -10,7 +10,7 @@ import { messageFor, type BabyRecord } from "@/lib/models";
 import { inheritedFiles, mutationRecordIds, replaceRecord } from "@/lib/outbox";
 import { dayKey, recordDay, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
-import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, useToast } from "@/components/ui";
+import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, sectionHeadingLimit, useToast } from "@/components/ui";
 import { CategoryTile, openEvent } from "@/components/event-row";
 import { EventNotes, VisitLinks, VisitSections } from "@/components/visit-sections";
 import { VisitPapers } from "@/components/visit-papers";
@@ -20,6 +20,7 @@ import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
 import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
+import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
 
 /** One event, on the date she opened. A repeating event says which dates a change reaches before making it. */
@@ -53,9 +54,9 @@ export default function EventDetail() {
     // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
     await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) });
   }
+  // A failed action is said in a toast, so nothing above the event moves (UI-07).
   async function remove(change: () => Promise<void>, message: string) {
-    setError("");
-    try { await change(); toast(message); router.back(); } catch (e) { setError(messageFor(e)); }
+    try { await change(); toast(message); router.back(); } catch (e) { toast(messageFor(e)); }
   }
   async function addToPhone() {
     const result = await addToPhoneCalendar(phoneEvent(row!, shown));
@@ -96,29 +97,31 @@ export default function EventDetail() {
     if (!b.latest().drafts[slot]) return;
     router.push({ pathname: "/edit", params: { draft: slot, kind: "event" } });
   }
-  // Everything that used to wait at the bottom of the page, in the ⋯ menu at the top right. Book next stays on the page.
+  // Everything that used to wait at the bottom of the page, behind Edit at the top right. Book next stays on the page.
   const actions: MenuAction[] = [
     // A caregiver sees the birth record on the calendar, but it's the parents' to change.
     ...(parentsOnly ? [] : [{ title: "Edit event", icon: "pencil-outline" as const, onPress: () => repeating && !birthRecord ? setAsking("edit") : edit() }]),
     ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
     // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
-    ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => setError(messageFor(e))) }] : []),
+    ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
     ...(parentsOnly ? [] : [{ title: "Delete event", icon: "trash-outline" as const, destructive: true, onPress: removeEvent }]),
   ];
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   return <Screen title={eventKindName(shown) || "Event"} back
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
-    <Stack.Screen options={headerActions(<MenuButton label="More actions" onPress={() => setMenu(true)} />)} />
+    {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, so theirs stays "More actions", and nothing to do shows no button. */}
+    <Stack.Screen options={actions.length ? headerActions(parentsOnly ? <MenuButton label="More actions" onPress={() => setMenu(true)} /> : <EditButton onPress={() => setMenu(true)} />)
+      : { unstable_headerRightItems: () => [], headerRight: () => null }} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={!!asking} title={asking === "edit" ? "This event repeats. What should change?" : "This event repeats. What should go?"}
       actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(null)} />
-    {!!error && <Notice error>{error}</Notice>}
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}
     <Card tone="hero" style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <CategoryTile category={shown.category} size={44} />
-        <View style={{ flex: 1 }}><Copy kind="heading">{shown.title}</Copy></View>
+        {/* Capped like a section heading, so a title never breaks mid-word beside its tile at the largest text. */}
+        <View style={{ flex: 1 }}><Copy kind="heading" limit={sectionHeadingLimit}>{shown.title}</Copy></View>
       </View>
       <Copy numeric>{when}</Copy>
       {!!shown.location && <Copy>{shown.location}</Copy>}

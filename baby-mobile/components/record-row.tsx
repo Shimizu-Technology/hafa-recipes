@@ -91,7 +91,7 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       : quick ? label
       : tracker ? (summaryHoldsTitle(record.kind, record.title, summary) || record.title === title ? "" : record.title)
       : named ? (title === named ? "" : named)
-      : record.data.provenance === "clinician_instruction" ? "Clinician instruction" : preview ? "" : kindWord(record.kind),
+      : record.data.provenance === "clinician_instruction" ? "From your doctor" : preview ? "" : kindWord(record.kind),
     // Before the words she wrote, so a long entry can't push who wrote it, or how many photos it has, past the two lines.
     familyLine(record, baby.records ?? [], bootstrap, baby.owner),
     photoWords(record, waiting),

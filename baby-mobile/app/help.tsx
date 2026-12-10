@@ -11,6 +11,18 @@ import { canChangeBaby } from "../lib/spaces";
 import { Disclosure } from "@/components/disclosure";
 import { MedicalSource } from "@/components/medical-source";
 
+/** The everyday things, in a line or two each, for a tired parent or a grandparent's first time (#909). Folded, so 911 and the signs come first. */
+const howTo = [
+  { title: "Log a feed, diaper or sleep", steps: "On Today, tap its button. A diaper is one more tap: Pee, Poo, Both or Dry. A feed or a sleep keeps time until you tap to end it. Add, in the middle of the bar at the bottom, has everything else." },
+  { title: "Take back what you just saved", steps: "Tap Undo in the message at the bottom of the screen, while it shows." },
+  { title: "Change or delete something", steps: "Open it, then tap Edit at the top right." },
+  { title: "Time contractions", steps: "Tap Add, then Contraction timer. Tap Start when one begins and Stop when it ends. Your first person to call is right under it. From 37 weeks it’s on Today too." },
+  { title: "Call someone", steps: "Tap Help at the top of any screen. 911 and your people to call are first. Edit beside People to call changes who’s there." },
+  { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },
+  { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
+  { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },
+];
+
 /** Fixed help works offline. The people to call come straight after 911, with Edit there, then the other urgent numbers. */
 export default function Help() {
   const toast = useToast(),
@@ -70,6 +82,11 @@ export default function Help() {
       <Copy>{cdcUrgentClosing}</Copy>
       <MedicalSource source={cdcWarningSignsSource} url={cdcWarningSignsUrl} />
       <Copy kind="small" tone="muted">{cdcReuseNote}</Copy>
+    </Section>
+    <Section title="How to use Håfa Baby">
+      <View style={{ gap: 4 }}>
+        {howTo.map((one) => <Disclosure key={one.title} title={one.title}><Copy>{one.steps}</Copy></Disclosure>)}
+      </View>
     </Section>
 
     <HealthNote />

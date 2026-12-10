@@ -69,7 +69,7 @@ function PhoneGate({ readiness, failed, busy, joining, onCheck, onConfirm }: { r
   </Card>;
 }
 /** Whether this account's phones are ready, for the two ways into a family: both are checked, and answered, the same way. */
-function usePhones(setError: (message: string) => void) {
+function usePhones(fail: (message: string) => void) {
   const b = useBaby(), [readiness, setReadiness] = useState<FamilyReadiness | null>(null), [failed, setFailed] = useState(false), [checking, setChecking] = useState(false);
   async function check() {
     setChecking(true);
@@ -88,7 +88,7 @@ function usePhones(setError: (message: string) => void) {
       { text: "Not yet", style: "cancel" },
       { text: "Yes, it’s updated or gone", onPress: () => void (async () => {
         try { await b.api.confirmPhones(nativeSharingAvailable ? await installationId() : undefined); await check(); }
-        catch (failure) { setError(failure instanceof ApiError && failure.status === 404 ? codeProblem(failure) : messageFor(failure)); }
+        catch (failure) { fail(failure instanceof ApiError && failure.status === 404 ? codeProblem(failure) : messageFor(failure)); }
       })() },
     ]);
   }
@@ -108,8 +108,8 @@ function ShownCode({ invite, onDone }: { invite: FamilyInvite; onDone: () => voi
 }
 function Invite({ onBack }: { onBack: () => void }) {
   const b = useBaby(), bootstrap = b.state.bootstrap!, [rows, setRows] = useState<BabyRecord[] | null>(null), [unread, setUnread] = useState(false), [justMe, setJustMe] = useState<string[]>([]),
-    [busy, setBusy] = useState(false), [error, setError] = useState(""), [invite, setInvite] = useState<FamilyInvite | null>(null), [role, setRole] = useState<Role | null>(null);
-  const { readiness, setReadiness, failed, checking, check, confirmPhones } = usePhones(setError);
+    [busy, setBusy] = useState(false), [invite, setInvite] = useState<FamilyInvite | null>(null), [role, setRole] = useState<Role | null>(null), toast = useToast();
+  const { readiness, setReadiness, failed, checking, check, confirmPhones } = usePhones(toast);
   /** What becomes shared is what she's agreeing to, so a list that didn't load stops her, rather than reading as nothing. */
   function readRows() {
     setUnread(false);
@@ -122,7 +122,7 @@ function Invite({ onBack }: { onBack: () => void }) {
   }, []);
   async function create() {
     if (!role) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       for (const row of rows ?? []) if (justMe.includes(row.id)) await b.api.save({ ...row, data: { ...row.data, just_me: true } }, bootstrap.generation);
       const made = await b.api.createInvite(role, true, bootstrap.generation);
@@ -132,7 +132,7 @@ function Invite({ onBack }: { onBack: () => void }) {
       void b.sync();
     } catch (failure) {
       if (failure instanceof PhonesNotReady) setReadiness(failure.readiness);
-      else setError(inviteProblem(failure));
+      else toast(inviteProblem(failure));
     } finally { setBusy(false); }
   }
   if (invite) return <ShownCode invite={invite} onDone={() => { forgetInvite(); onBack(); }} />;
@@ -140,7 +140,6 @@ function Invite({ onBack }: { onBack: () => void }) {
   const movable = (rows ?? []).filter((row) => (row.kind === "source" || row.kind === "collection" || isMoment(row)) && !row.data.just_me),
     going = (rows ?? []).filter((row) => !justMe.includes(row.id));
   return <>
-    {!!error && <Notice error>{error}</Notice>}
     <RoleChoice role={role} onChange={setRole} disabled={busy} />
     {unread ? <Card>
       <Notice error>We couldn’t read what would be shared, so nothing has changed.</Notice>
@@ -171,27 +170,27 @@ function Invite({ onBack }: { onBack: () => void }) {
   </>;
 }
 function Join({ link, onBack }: { link: string | null; onBack: () => void }) {
-  const b = useBaby(), [code, setCode] = useState(link ?? ""), [preview, setPreview] = useState<InvitePreview | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""),
-    { readiness, setReadiness, failed, checking, check, confirmPhones } = usePhones(setError);
+  const b = useBaby(), toast = useToast(), [code, setCode] = useState(link ?? ""), [preview, setPreview] = useState<InvitePreview | null>(null), [busy, setBusy] = useState(false),
+    { readiness, setReadiness, failed, checking, check, confirmPhones } = usePhones(toast);
   async function look(text = code) {
-    setError(""); setPreview(null);
+    setPreview(null);
     // The API answers anything unknown the same way, so "expired" would send them asking for a new code they don't need.
-    if (!looksLikeCode(text)) return setError(notACode);
+    if (!looksLikeCode(text)) return void toast(notACode);
     setBusy(true);
     try {
       setPreview(await b.api.previewInvite(codeFrom(text)));
       await check();
     }
-    catch (failure) { setError(codeProblem(failure)); }
+    catch (failure) { toast(codeProblem(failure)); }
     finally { setBusy(false); }
   }
   // A tapped link is the same as pasting: it's checked straight away, and joining still takes a tap.
   useEffect(() => {
-    if (link === "") setError(notALink);
+    if (link === "") toast(notALink);
     else if (link) void look(link);
   }, []);
   async function join() {
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       await b.api.acceptInvite(codeFrom(code), preview!.disclosure_version, b.state.bootstrap!.generation);
       await b.refresh();
@@ -201,12 +200,11 @@ function Join({ link, onBack }: { link: string | null; onBack: () => void }) {
       if (preview?.role === "parent" && b.state.bootstrap?.reminders?.family_news && !b.state.newsAskSeen) void askNewsOnJoin(b);
     } catch (failure) {
       if (failure instanceof PhonesNotReady) setReadiness(failure.readiness);
-      else setError(codeProblem(failure));
+      else toast(codeProblem(failure));
       setBusy(false);
     }
   }
   return <>
-    {!!error && <Notice error>{error}</Notice>}
     {preview ? <Section title={preview.role === "parent" ? "Join as a parent" : "Join as a caregiver"}>
       {!!preview.invitation && <Copy>{preview.invitation}</Copy>}
       <Copy>{preview.disclosure}</Copy>
@@ -230,19 +228,20 @@ async function askNewsOnJoin(b: ReturnType<typeof useBaby>) {
 }
 /** "Logged by" reads this, so it asks once, here, where it matters. Nothing else needs it. */
 function YourName() {
-  const b = useBaby(), profile = b.state.bootstrap!.profile, [name, setName] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
+  const b = useBaby(), profile = b.state.bootstrap!.profile, [name, setName] = useState(""), [busy, setBusy] = useState(false), [saved, setSaved] = useState(false), toast = useToast();
   if (profile.display_name?.trim() || saved) return null;
   return <Section title="What should they call you?">
     <Copy kind="small" tone="muted">Your family sees this on what you log.</Copy>
-    {!!error && <Notice error>{error}</Notice>}
     <Field label="Your name" capitalize="words" maxLength={120} value={name} onChange={setName} />
     <Button secondary title="Save name" disabled={!name.trim()} busy={busy} onPress={() => { setBusy(true); void b.api.profile({ display_name: name.trim() }, b.state.bootstrap!.generation)
-      .then(() => { setSaved(true); return b.refresh(); }).catch((failure: unknown) => setError(messageFor(failure))).finally(() => setBusy(false)); }} />
+      .then(() => { setSaved(true); return b.refresh(); }).catch((failure: unknown) => toast(messageFor(failure))).finally(() => setBusy(false)); }} />
   </Section>;
 }
 function InFamily() {
   const b = useBaby(), toast = useToast(), bootstrap = b.state.bootstrap!, family = familySpaces(bootstrap)[0], fence = rowFence({ space_id: family.id, generation: family.generation }, bootstrap.generation),
-    [members, setMembers] = useState<FamilyMember[] | null>(null), [invites, setInvites] = useState<FamilyInvite[]>([]), [invite, setInvite] = useState<FamilyInvite | null>(heldInvite(b.owner, family.id)), [busy, setBusy] = useState(false), [error, setError] = useState(""), [unread, setUnread] = useState(false), [role, setRole] = useState<Role | null>(null),
+    [members, setMembers] = useState<FamilyMember[] | null>(null), [invites, setInvites] = useState<FamilyInvite[]>([]), [invite, setInvite] = useState<FamilyInvite | null>(heldInvite(b.owner, family.id)), [busy, setBusy] = useState(false), [role, setRole] = useState<Role | null>(null),
+    // Why the family couldn't be read, said where it would have been.
+    [unread, setUnread] = useState(""),
     parent = family.role === "parent", alive = useRef(true), newest = useRef(0), reading = useRef(false);
   async function load(quiet = false) {
     if (!parent) return setMembers([]);
@@ -254,8 +253,8 @@ function InFamily() {
       if (!alive.current || mine !== newest.current) return;
       setMembers(people.items.filter((member) => member.status === "active"));
       setInvites(codes.items.filter((row) => !row.used_at && !row.revoked_at && new Date(row.expires_at) > new Date()));
-      setUnread(false);
-    } catch (failure) { if (alive.current && !quiet && mine === newest.current) { setError(messageFor(failure)); setUnread(true); } }
+      setUnread("");
+    } catch (failure) { if (alive.current && !quiet && mine === newest.current) setUnread(messageFor(failure)); }
     finally { if (mine === newest.current) reading.current = false; }
   }
   // Someone can join or leave while this is open, and it decides whether she's offered Leave or Delete.
@@ -266,10 +265,10 @@ function InFamily() {
     return () => { alive.current = false; clearInterval(again); };
   }, [family.id]);
   async function run(action: () => Promise<unknown>, problem = codeProblem) {
-    setBusy(true); setError("");
+    setBusy(true);
     try { await action(); await load(); }
     catch (failure) {
-      setError(problem(failure));
+      toast(problem(failure));
       if (problem === familyActionProblem && changedUnderneath(failure)) {
         await b.refresh().catch(() => undefined);
         await load(true);
@@ -283,13 +282,12 @@ function InFamily() {
   if (invite) return <ShownCode invite={invite} onDone={() => { forgetInvite(); setInvite(null); void load(); }} />;
   const ownBabies = bootstrap.children.filter((child) => child.space_id === bootstrap.personal_space_id && !b.state.personalBabiesKept?.includes(child.id));
   return <>
-    {!!error && <Notice error>{error}</Notice>}
     {ownBabies.map((child) => <Section key={child.id} title="Your own profile">
       <Copy>{`${babyLabel(child, bootstrap)} is your own profile. It stays private, and what you log for it isn’t in the family. Logs start on the family’s baby now.`}</Copy>
       <Button secondary title="Keep it separate" onPress={() => void b.commit((s) => ({ ...s, personalBabiesKept: [...(s.personalBabiesKept ?? []), child.id] }))} />
       <Button variant="ghost" title="Open its profile" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} />
     </Section>)}
-    {unread ? <Button secondary title="Try again" disabled={busy} onPress={() => void load()} /> : members === null ? <Loading label="Opening your family…" /> : !!members.length && <Section title="Who’s here">
+    {unread ? <Card><Notice error>{unread}</Notice><Button secondary title="Try again" disabled={busy} onPress={() => void load()} /></Card> : members === null ? <Loading label="Opening your family…" /> : !!members.length && <Section title="Who’s here">
       <Grouped>{members.map((member) => <Row key={member.app_user_id} title={member.display_name || "Family member"} detail={member.role === "parent" ? "Parent" : "Caregiver"} icon="person-outline" onPress={() => undefined} />)}</Grouped>
       {parent && members.filter((member) => member.app_user_id !== b.owner).map((member) => <Button key={member.app_user_id} variant="ghost" title={`Remove ${member.display_name || "this person"}`} disabled={busy}
         onPress={() => Alert.alert(`Remove ${member.display_name || "this person"}?`, member.role === "parent"

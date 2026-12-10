@@ -40,13 +40,13 @@ import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
 import { LogFields } from "../components/log-fields";
 import { isGoingHome } from "../lib/birth-sync";
 import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit } from "../components/journal-composer";
-import { doorFor, firstHeld, firstProblem, firstsWhere, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
+import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
-import { birthPhotoInstant } from "../lib/birth";
+import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
@@ -207,7 +207,9 @@ export default function Edit() {
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
         const baby = params.born && made ? b.state.bootstrap!.children.find((one) => one.id === d!.child_id) : undefined;
-        if (baby?.birth_date) d = { ...d, occurred_at: birthPhotoInstant(baby, timezone).toISOString() };
+        if (baby?.birth_date) d = { ...d, occurred_at: birthPhotoInstant(baby, timezone).toISOString(), born_on: baby.birth_date };
+        // One left unfinished before the birth date was corrected goes to the new date, unless she chose another day (#1017).
+        if (!made) d = onCorrectedBirth(d, b.state.bootstrap!.children, timezone);
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -225,7 +227,7 @@ export default function Edit() {
           });
         }
       } catch (e) {
-        if (active) setError(messageFor(e));
+        if (active) fail(messageFor(e));
       }
     })();
     return () => {
@@ -241,13 +243,10 @@ export default function Edit() {
       void b
         .saveDraft(slotRef.current, keeps(draft) ? draft : null)
         .then(() => setSaved(keeps(draft)))
-        .catch((e) => setError(messageFor(e)));
+        .catch((e) => fail(messageFor(e)));
     }, 400);
     return () => clearTimeout(timer);
   }, [draft]);
-  // An error above a long form can be off the top of the screen when she taps Save, and one put there would push the
-  // fields down under her thumb (UI-07): it's a toast. The journal composer shows its own, beside its Save.
-  useEffect(() => { if (error && draft && draft.kind !== "journal") toast(error); }, [error]);
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
@@ -273,6 +272,15 @@ export default function Edit() {
     latest.current = settled;
     setDraft(settled);
   }, [draft, b.state.bootstrap]);
+  /**
+   * An error above a long form can be off the top of the screen when she taps Save, and one put there would push the
+   * fields down under her thumb (UI-07): it's a toast, said each time, even the same words twice (#1009). The journal
+   * composer shows its own, beside its Save.
+   */
+  function fail(message: string) {
+    setError(message);
+    if (latest.current && latest.current.kind !== "journal") toast(message);
+  }
   function change(value: Partial<EditorDraft>) {
     changed.current = true;
     // What she was told was about what's on the page, and she's just changed it.
@@ -295,7 +303,7 @@ export default function Edit() {
     try {
       await fn();
     } catch (e) {
-      setError(messageFor(e));
+      fail(messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -395,10 +403,22 @@ export default function Edit() {
       }
       // An untouched moment follows the new baby's default, as a concern does: a family baby's starts Shared. One she
       // chose herself, or kept in a draft she left, stays as it was, even when it matches the baby she's leaving (#1001).
-      const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared;
-      // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save.
-      return change({ child_id: id, ...placed, ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
-        ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) });
+      const shown = choiceFor(boot, d)?.shared, defaultBefore = choiceFor(boot, { ...d, space_id: undefined, shared: undefined })?.shared,
+        // Resolved here, not left undefined: an autosaved draft's earlier choice would otherwise win back on save. The birth
+        // date it was put on was the other baby's, so a correction to that one no longer moves it (#1017).
+        next: Partial<EditorDraft> = { child_id: id, ...placed, ...(d.born_on ? { born_on: undefined } : {}), ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
+          ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) },
+        // Photos from the birth are kept per baby: they go to the new baby's draft, so either baby's link opens them there.
+        to = id && from.startsWith("new:photo-mode:born") ? modeSlot("photo", true, id) : from;
+      if (to === from) return change(next);
+      const held = state.drafts[to];
+      if (held && held.id !== d.id && keepDraft(held, true))
+        return void toast(`${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`);
+      slotRef.current = to;
+      change(next);
+      // The autosave keeps it in its new place; the old place is let go now, so that baby's link starts fresh.
+      void b.commit((current) => { const { [from]: _, ...drafts } = current.drafts; return { ...current, drafts }; }).catch((e) => fail(messageFor(e)));
+      return;
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
     // draft she left: one for a baby who's only hers starts Just me. What the page then shows is what Save sends.
@@ -430,7 +450,7 @@ export default function Edit() {
       delete drafts[from];
       // A blank draft isn't kept, here or anywhere: the next save stores it once there's something in it.
       return { ...current, drafts: keepDraft(placed, changed.current) ? { ...drafts, [to]: placed } : drafts };
-    }).catch((e) => setError(messageFor(e)));
+    }).catch((e) => fail(messageFor(e)));
   }
   /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */
   function removeFile(id: string) {
@@ -526,8 +546,10 @@ export default function Edit() {
       const id = Crypto.randomUUID();
       const splitId = Crypto.randomUUID();
       // Everything saved from this draft, including the second half of a split, goes with the baby it shows.
-      const build = (given: EditorDraft, state: DeviceState): Extract<Mutation, { type: "save" }> | null => {
-        const boot = state.bootstrap ?? b.state.bootstrap!;
+      const build = (kept: EditorDraft, state: DeviceState): Extract<Mutation, { type: "save" }> | null => {
+        const boot = state.bootstrap ?? b.state.bootstrap!,
+          // A correction that arrived while the page was open counts too.
+          given = onCorrectedBirth(kept, boot.children, timezone);
         const records = state === b.state ? b.records : pendingRecords(state);
         // A first is fitted as the milestone it becomes, so a baby who's only hers stays its baby.
         const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, savedShape(boot, item), records.find((row) => row.id === item.id)) });
@@ -544,7 +566,7 @@ export default function Edit() {
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
         if (!from) return null;
-        const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, ...record } = from,
+        const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
           chosen = choice?.just_me ? { ...from.data, just_me: true } : from.data,
           // Only an entry going to the family can be shown to caregivers. Just me, or a baby who's only hers, sends none (#988).
@@ -579,7 +601,7 @@ export default function Edit() {
         });
         latest.current = null;
         setDraft(null);
-        setError("You’re no longer in this family, so this draft was removed.");
+        fail("You’re no longer in this family, so this draft was removed.");
         return;
       }
       const importMutation: Mutation | undefined = shouldProcess ? {
@@ -645,7 +667,7 @@ export default function Edit() {
       if (dropped) {
         latest.current = null;
         setDraft(null);
-        setError("You’re no longer in this family, so this draft was removed.");
+        fail("You’re no longer in this family, so this draft was removed.");
         return;
       }
       latest.current = null;

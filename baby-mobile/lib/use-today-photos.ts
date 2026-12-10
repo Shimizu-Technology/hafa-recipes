@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
+import { ApiError, type ProfileChange } from "./api";
 import type { DeviceState, TodayPhoto } from "./models";
 import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 
@@ -13,7 +14,31 @@ function serial<T>(b: Baby, run: () => Promise<T>) {
   queues.set(b.api, next);
   return next;
 }
-const same = (a: readonly TodayPhoto[], b: readonly TodayPhoto[]) => JSON.stringify(a) === JSON.stringify(b);
+/** Each baby whose choices differ between `from` and `to`, with its ids in `to`'s order: none left is an empty list. */
+export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPhoto[]) {
+  const ids = (list: readonly TodayPhoto[], child: string) => list.filter((one) => one.child === child).map((one) => one.id);
+  const changed: Record<string, string[]> = {};
+  for (const child of new Set([...from, ...to].map((one) => one.child))) {
+    if (JSON.stringify(ids(from, child)) !== JSON.stringify(ids(to, child))) changed[child] = ids(to, child);
+  }
+  return changed;
+}
+/**
+ * Saves only the babies she changed (#1021), which the API merges into her list, so another phone's save for a different
+ * baby, made since this one last read it, isn't sent back over. Null when nothing changed, and nothing is sent. If that
+ * other phone's choices leave too little room, the API keeps none of these (422), and she's told Today is full: a
+ * failed save, so whatever was waiting to go on Today still waits.
+ */
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], generation: number) {
+  const changed = changedBabies(from, to);
+  if (!Object.keys(changed).length) return null;
+  const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
+  try {
+    return await b.api.profile(change, generation);
+  } catch (e) {
+    throw e instanceof ApiError && e.status === 422 ? new ApiError(todayFull, 422) : e;
+  }
+}
 
 /**
  * Changes her list, kept in her own profile so each person chooses their own. `change` gets the list this phone holds the
@@ -23,11 +48,11 @@ const same = (a: readonly TodayPhoto[], b: readonly TodayPhoto[]) => JSON.string
 export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean) {
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
-    const state = b.latest(), next = change(chosenPhotos(state.bootstrap), state);
+    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(now, state);
     if (!next) return false;
-    const result = await b.api.profile({ today_photos: next }, state.bootstrap!.generation);
+    const result = await saveChanged(b, now, next, state.bootstrap!.generation);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
-    await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result },
+    await b.commit((s) => ({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}),
       ...(decided ? { todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : {}) }));
     return true;
   });
@@ -72,11 +97,9 @@ function settle(b: Baby) {
       if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop") ready.push({ child: one.child, ids: now.landed }); }
     }
     if (!done.length) return;
-    const now = chosenPhotos(state.bootstrap), next = withLanded(now, ready);
-    if (!same(next, now)) {
-      const result = await b.api.profile({ today_photos: next }, state.bootstrap!.generation);
-      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result }, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
-    } else await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+    const now = chosenPhotos(state.bootstrap), result = await saveChanged(b, now, withLanded(now, ready), state.bootstrap!.generation);
+    await b.commit((s) => ({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}),
+      todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {
     mine.running = false;

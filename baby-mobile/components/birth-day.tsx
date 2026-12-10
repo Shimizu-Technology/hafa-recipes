@@ -1,17 +1,17 @@
-import { useRef } from "react";
-import { View } from "react-native";
+import { useRef, useState } from "react";
+import { Modal, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child } from "../lib/models";
-import { amendCare, removeCare, undoSaved } from "../lib/quick-care";
-import { undoShown } from "../lib/running-feed";
+import { amendCare, undoSaved } from "../lib/quick-care";
 import { friendlyTime } from "../lib/care-format";
 import { clockIn, keyDate, recordDay } from "../lib/tracker";
-import { birthDayLines, birthSteps, bornAt, bornMeasures, fixedSteps, laborSuggestion, stepWrite, type BirthStep } from "../lib/birth-day";
+import { birthDayLines, birthSteps, bornAt, bornMeasures, byInstant, fixedSteps, laborSuggestion, stepWrite, type BirthStep } from "../lib/birth-day";
 import { DateField } from "./date-field";
 import { useMinuteClock } from "./care-glance";
-import { Button, Card, Copy, Grouped, Row, tap, useToast } from "./ui";
+import { deleteWithUndo } from "./record-menu";
+import { Button, Card, Copy, Grouped, Row, tap, useColors, useToast } from "./ui";
 
 /** One tap logs a step at this minute, with Undo. Kept on this phone first, so it saves with no signal in the delivery room. */
 export function useBirthDayLog(child: Child | null) {
@@ -59,24 +59,43 @@ export function BirthDaySteps({ child, onEdit }: { child: Child; onEdit: (row: B
   </View>;
 }
 
-/** A logged step's time, to fix with the minute buttons or the picker, or to delete with Undo. */
+/** Room under the buttons for what went wrong, kept from the start so a problem never moves them (UI-07). */
+const roomForProblem = "That time couldn’t be saved. Check your connection and try again.";
+
+/**
+ * A logged step's time, to fix with the minute buttons or the picker, or to delete with Undo. It's a sheet over the page,
+ * so opening it, or switching to another step, moves no row she's reaching for (UI-07, #1023). A toast would show behind
+ * the sheet, so what went wrong is said in it, under the buttons.
+ */
 export function StepEditor({ row, onDone }: { row: BabyRecord; onDone: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone;
+  const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState("");
+  // Undo stays as long as its toast does, which is longer with VoiceOver on (`deleteWithUndo`).
   async function remove() {
-    const undo = await removeCare(b, row, undoShown(false), row.title);
-    if (!undo) return toast("That couldn’t be deleted. Try again.");
-    onDone();
-    toast("Deleted.", { label: "Undo", onPress: () => void undo().catch((e) => toast(messageFor(e))) });
+    setProblem("");
+    try {
+      if (!(await deleteWithUndo(b, toast, [row], row.title, onDone))) setProblem("That couldn’t be deleted. Try again.");
+    } catch (e) { setProblem(messageFor(e)); }
   }
-  return <Card>
-    <Copy kind="label">{row.title}</Copy>
-    <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })}
-      onChange={(iso) => void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => toast(messageFor(e)))} />
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Button title="Done" onPress={onDone} />
-      <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
+  const move = (iso: string) => {
+    setProblem("");
+    void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => setProblem(messageFor(e)));
+  };
+  return <Modal transparent animationType="slide" onRequestClose={onDone}>
+    <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
+      <Card>
+        <Copy kind="label">{row.title}</Copy>
+        <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })} onChange={move} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button title="Done" onPress={onDone} />
+          <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
+        </View>
+        <View>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}><Copy kind="small" lines={2}>{roomForProblem}</Copy></View>
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}><Copy kind="small" tone="error" lines={2}>{problem}</Copy></View>
+        </View>
+      </Card>
     </View>
-  </Card>;
+  </Modal>;
 }
 
 const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -90,7 +109,7 @@ export function BirthTimeline({ child }: { child: Child }) {
     birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: [`${name} was born`, measures].filter(Boolean).join(" · ") }] : [],
     // A birth with no time known goes last: everything else that day was before it.
     entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: row.title })), ...birth]
-      .sort((one, two) => (one.at ?? "￿").localeCompare(two.at ?? "￿"));
+      .sort((one, two) => (one.at && two.at ? byInstant(one.at, two.at) : Number(!one.at) - Number(!two.at)));
   if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
   return <View style={{ gap: 6 }}>
     {entries.map((entry) => <Copy key={entry.id} numeric>{`${entry.at ? whenWords(entry.at, timeZone) : dayWords(child.birth_date!)} · ${entry.title}`}</Copy>)}

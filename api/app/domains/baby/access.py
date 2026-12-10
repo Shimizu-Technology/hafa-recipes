@@ -15,6 +15,7 @@ from app.domains.baby.models import (
     BabySpace,
     BabySpaceMember,
 )
+from app.domains.baby.schemas import caregiver_child_details
 from app.domains.baby.security import get_settings
 from app.domains.baby.share_models import BabyShareCapture
 from app.models.identity import AppUser
@@ -201,14 +202,16 @@ class BabyAccess:
             details["record"] = jsonable_encoder({key: getattr(row, key) for key in (
                 "id", "kind", "title", "body", "child_id", "occurred_at", "data", "revision",
                 "created_at", "updated_at", "space_id", "generation", "name", "birth_date", "due_date", "details") if hasattr(row, key)})
-            if isinstance(details["record"].get("details"), dict) and "hospital" in details["record"]["details"]:
-                # A baby's hospital papers stay the parents', in this answer as in every other (#986).
+            stored = details["record"].get("details")
+            if isinstance(stored, dict) and (shown := caregiver_child_details(stored)) != stored:
+                # A baby's hospital papers and doctor's after-hours number stay the parents', in this answer as in every
+                # other (#986, #893).
                 try:
                     caregiving = self.grant(row, kinds=False).role == "caregiver"
                 except HTTPException:
                     caregiving = True
                 if caregiving:
-                    details["record"]["details"] = {key: value for key, value in details["record"]["details"].items() if key != "hospital"}
+                    details["record"]["details"] = shown
             if hasattr(row, "kind"):
                 # The same reader's view as any other answer: a caregiver's visit without its private fields or a
                 # number's visit link, and a caregiver's diaper or unshown milestone without its photos.

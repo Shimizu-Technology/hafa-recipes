@@ -43,6 +43,8 @@ export default function RecordDetail() {
     toast = useToast(),
     openJournal = useOpenJournal(),
     [error, setError] = useState(""),
+    /** A failed action says so in a toast over the page, so nothing above what she tapped moves (UI-07). */
+    fail = (message: string) => { if (message) toast(message); },
     [missing, setMissing] = useState(false),
     [, setContractionTick] = useState(0),
     stopping = useRef(false),
@@ -83,7 +85,6 @@ export default function RecordDetail() {
   }, [id, !!record]);
   async function update(data: BabyRecord["data"]) {
     if (!record) return;
-    setError("");
     try {
       await b.queue({
         id: Crypto.randomUUID(),
@@ -95,14 +96,13 @@ export default function RecordDetail() {
       });
       toast("Saved.");
     } catch (e) {
-      setError(messageFor(e));
+      fail(messageFor(e));
     }
   }
   /** The same held End as Today's, so Undo takes it back here and a change on the other phone is settled the same way. */
   async function finishSleep() {
     if (!record || ending.current) return;
     ending.current = true;
-    setError("");
     const at = new Date(), before = b.state.bootstrap?.spaces;
     try {
       const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false)),
@@ -118,7 +118,7 @@ export default function RecordDetail() {
         } catch (e) { toast(messageFor(e)); }
       } });
     } catch (e) {
-      setError(messageFor(e));
+      fail(messageFor(e));
     } finally {
       ending.current = false;
     }
@@ -131,7 +131,6 @@ export default function RecordDetail() {
       return;
     }
     stopping.current = true;
-    setError("");
     try {
       const actionId = await queueSessionAction(b, record.id, { action: "finish", at: finishedAt.toISOString() });
       toast("Stopped", {
@@ -146,7 +145,7 @@ export default function RecordDetail() {
         },
       });
     } catch (e) {
-      setError(messageFor(e));
+      fail(messageFor(e));
     } finally {
       stopping.current = false;
     }
@@ -184,7 +183,7 @@ export default function RecordDetail() {
     heading = data.label ?? (isConcern(record) ? concernLabel : isMoment(record) ? momentLabel : kindName[record.kind]);
   return (
     <Screen
-      // A saved post's own title is its heading, so the bar just says back and ⋯.
+      // A saved post’s own title is its heading, so the bar just says back and Edit.
       title={source ? "" : heading}
       back
       numericSubtitle
@@ -194,23 +193,22 @@ export default function RecordDetail() {
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
-      {/* Edit, organize, share and delete live in the ⋯ menu at the top right; Ask floats at the bottom right. */}
-      <RecordMenu record={record} title={heading} onError={setError} />
+      {/* Edit, organize, share and delete live behind Edit at the top right; Ask floats at the bottom right. */}
+      <RecordMenu record={record} title={heading} onError={fail} />
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
         : !!title && !summaryHoldsTitle(record.kind, title, summary) && title !== (data.label ?? kindName[record.kind]) && <Copy kind="heading">{title}</Copy>}
-      {!!error && <Notice error>{error}</Notice>}
       <DeleteQuestions recordId={record.id} />
       {record.data.provenance === "clinician_instruction" && (
-        <Notice>Clinician instruction · labeled by you. Keep the original context and date with this note.</Notice>
+        <Notice>From your doctor · marked by you. Keep the original context and date with this note.</Notice>
       )}
       {record.cache_partial && (
         <Notice>This device has a partial offline copy. Reconnect to load the complete source before editing.</Notice>
       )}
       {pending && <Notice>Saved on this device. Your latest changes will sync when a connection is available.</Notice>}
       {/* Missing content is named under the title, with what to do about it; a readable post keeps reading again shut at the bottom. */}
-      {source && data.status !== "ready" && <SourceRecovery record={record} onError={setError} />}
-      {source && <SourceContent record={record} onError={setError} />}
+      {source && data.status !== "ready" && <SourceRecovery record={record} onError={fail} />}
+      {source && <SourceContent record={record} onError={fail} />}
       {record.kind === "feeding" && (
         <Card tone="hero">
           <Copy kind="heading">{careSummary("feeding", data, record.occurred_at)}</Copy>
@@ -322,7 +320,7 @@ export default function RecordDetail() {
             ) : (
               <Row
                 key={id}
-                title="Open saved source"
+                title="Saved post"
                 icon="bookmark-outline"
                 onPress={() => router.push({ pathname: "/record/[id]", params: { id } })}
               />
@@ -331,7 +329,7 @@ export default function RecordDetail() {
         </Section>
       )}
       {((data.attachment_ids ?? []).length > 0 || localFiles.length > 0) && (
-        <Section title="Private attachments">
+        <Section title="Photos & files">
           {localFiles.map((file) => (
             <Card key={file.id}>
               {file.mime_type.startsWith("image/") && (
@@ -347,7 +345,7 @@ export default function RecordDetail() {
               {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}
               {stuck[file.id] ? <>
                 <Notice error>{`Couldn’t save this photo. ${stuck[file.id]}`}</Notice>
-                <Button variant="ghost" title="Remove this photo" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => setError(messageFor(e)))} />
+                <Button variant="ghost" title="Remove this photo" onPress={() => void b.commit((state) => withoutWaitingPaper(state, record.id, file.id)).then(() => b.sync()).catch((e) => fail(messageFor(e)))} />
               </> : <Copy kind="small" tone="muted">
                 Saved on this device. The original will upload when syncing resumes.
               </Copy>}
@@ -366,7 +364,7 @@ export default function RecordDetail() {
       {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Your journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
       {record.kind === "growth" && !!record.child_id && <Grouped><Row title="Growth chart" detail="Your measurements on CDC’s WHO charts" icon="trending-up-outline"
         onPress={() => router.push({ pathname: "/growth", params: { child: record.child_id! } })} /></Grouped>}
-      {source ? <SourceMore record={record} onError={setError} onTiming={(relevance) => void update({ ...data, relevance })} /> : <ShareToggle record={record} />}
+      {source ? <SourceMore record={record} onError={fail} onTiming={(relevance) => void update({ ...data, relevance })} /> : <ShareToggle record={record} />}
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
       {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}
       <View style={{ height: 20 }} />

@@ -1,4 +1,4 @@
-import type { BabyRecord, BirthDetails, Child, HospitalDelta, HospitalDetails, RecordData } from "./models";
+import type { BabyRecord, BirthDetails, Child, EditorDraft, HospitalDelta, HospitalDetails, RecordData } from "./models";
 import { isCustomFirst, isMoment } from "./moments";
 import { recordDay, zonedInstant } from "./tracker";
 
@@ -236,3 +236,12 @@ export const birthMoments = (records: readonly BabyRecord[], child: Pick<Child, 
 /** Where photos of the baby picked after the birth go: on the birth day, so they stay with it. On the day itself, now. */
 export const birthPhotoInstant = (child: Pick<Child, "birth_date" | "details">, timeZone: string | null | undefined, now = new Date()) =>
   child.birth_date && child.birth_date < recordDay(now.toISOString(), timeZone) ? birthInstant(child.birth_date, child.details?.birth_time ?? null, timeZone, now) : now;
+/**
+ * An unfinished photo from the birth, still on the birth date it was put on after that date was corrected, goes to the new
+ * one (#1017). One she moved to another day, a saved entry, or one with no birth date behind it stays as it is.
+ */
+export function onCorrectedBirth<T extends Pick<EditorDraft, "born_on" | "existing" | "child_id" | "occurred_at">>(draft: T, children: readonly Pick<Child, "id" | "birth_date" | "details">[], timeZone: string | null | undefined): T {
+  const baby = draft.born_on && !draft.existing ? children.find((one) => one.id === draft.child_id) : undefined;
+  return baby?.birth_date && baby.birth_date !== draft.born_on && recordDay(draft.occurred_at, timeZone) === draft.born_on
+    ? { ...draft, occurred_at: birthPhotoInstant(baby, timeZone).toISOString(), born_on: baby.birth_date } : draft;
+}

@@ -578,6 +578,8 @@ export interface EditorDraft {
   first?: boolean;
   /** A new Photo's "Show on Today", on unless she turns it off. Never sent. */
   on_today?: boolean;
+  /** The birth date a new photo of the baby was put on (#1017), so a corrected date moves it along while it's unfinished. Never sent. */
+  born_on?: string;
 }
 export type Mutation = {
   /** Recovery content from an editor, without Save intent. Never eligible for delivery. */

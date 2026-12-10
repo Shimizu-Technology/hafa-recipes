@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new" }));
 import type { BabyRecord, Child } from "./models";
-import { aboutWords, birthDayDetail, birthDayDue, birthDayLines, birthSteps, bornAt, bornMeasures, laborSuggestion, stepWrite } from "./birth-day";
+import { aboutWords, birthDayDetail, birthDayDue, birthDayLines, birthSteps, bornAt, bornMeasures, laborSuggestion, repeatedSteps, stepWrite } from "./birth-day";
 
 const row = (id: string, at: string, data: BabyRecord["data"], kind: BabyRecord["kind"] = "journal", title = "Step", child = "c"): BabyRecord =>
   ({ id, kind, title, body: "", child_id: child, occurred_at: at, data, revision: 1, created_at: at, updated_at: at });
@@ -14,6 +14,16 @@ describe("the birth day's steps", () => {
       row("note", "2026-11-01T23:00:00Z", {}), row("other-baby", "2026-11-01T21:00:00Z", { birth_step: "left_home" }, "journal", "Step", "d"),
       row("a2", "2026-11-01T22:00:00Z", { birth_step: "left_home" })];
     expect(birthSteps(rows, "c").map((one) => one.id)).toEqual(["a", "a2", "b"]);
+  });
+  it("go by the instant, whatever offset each phone wrote (#1023)", () => {
+    // 11 PM in New York is 4 AM the next day in UTC: after 1 AM UTC, though its text sorts first.
+    const rows = [row("utc", "2026-11-02T01:00:00Z", { birth_step: "left_home" }), row("ny", "2026-11-01T23:00:00-04:00", { birth_step: "checked_in" })];
+    expect(birthSteps(rows, "c").map((one) => one.id)).toEqual(["utc", "ny"]);
+  });
+  it("list a fixed step logged again by the other parent, and never the first or her own (#1023)", () => {
+    const steps = birthSteps([row("in", "2026-11-01T13:30:00Z", { birth_step: "checked_in" }), row("in2", "2026-11-01T13:31:00Z", { birth_step: "checked_in" }),
+      row("w", "2026-11-01T13:00:00Z", { birth_step: "other" }), row("w2", "2026-11-01T13:40:00Z", { birth_step: "other" })], "c");
+    expect(repeatedSteps(steps).map((one) => one.id)).toEqual(["in2"]);
   });
   it("go in the baby's space, so the other parent sees them, as a journal entry titled with the step", () => {
     expect(stepWrite(child(null), "left_home", new Date("2026-12-09T12:30:00Z"), " Left for the hospital ")).toEqual({ id: "new", kind: "journal", title: "Left for the hospital",
@@ -33,6 +43,10 @@ describe("the birth day's steps", () => {
 describe("how long it took", () => {
   it("says a length the way she would", () => {
     expect([45, 60, 89, 150, 14 * 60 + 10].map((minutes) => aboutWords(minutes * 60_000))).toEqual(["about 45 minutes", "about 1 hour", "about 1½ hours", "about 2½ hours", "about 14 hours"]);
+  });
+  it("never says about 0 minutes (#1023)", () => {
+    expect([0, 20_000, 29_000].map(aboutWords)).toEqual(["less than a minute", "less than a minute", "less than a minute"]);
+    expect(aboutWords(31_000)).toBe("about 1 minute");
   });
   it("counts across midnight on her profile's clock", () => {
     // Left 10:40 PM Nov 1, labor from 3:15 AM, born 12:45 PM Nov 2, all Guam time.
@@ -75,5 +89,9 @@ describe("what the hospital measured", () => {
   });
   it("or the baby's details when there's no entry", () => {
     expect(bornMeasures([], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toBe("7 lb 8 oz · 20 in");
+  });
+  it("in metric when that's what her bottles use (#1023)", () => {
+    const bottle = row("b", "2026-11-03T02:00:00Z", { method: "bottle", amount: 60, unit: "ml" }, "feeding");
+    expect(bornMeasures([bottle], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toBe("3.4 kg · 50.8 cm");
   });
 });

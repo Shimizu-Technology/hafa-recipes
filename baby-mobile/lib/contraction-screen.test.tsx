@@ -31,7 +31,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
@@ -45,6 +45,9 @@ vi.mock("@/components/feed-timer", async () => {
 vi.mock("@/components/doctor-note", () => import("../components/doctor-note"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
+/** The sheet over the page, drawn only while it's open, as a Modal is. */
+vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
+  SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
 vi.mock("@/components/birth-day", () => ({ BirthDaySteps: "BirthDaySteps" }));
 const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_owner: string, _child: string) => undefined), reconcile: vi.fn(async (_owner: string, _expecting: readonly string[]) => undefined) }));
 vi.mock("../lib/labor-alert-effects", () => ({ alertEffects: effects }));
@@ -270,6 +273,9 @@ it("keeps a second phone's timer to one line above this session's numbers, its S
   expect(renderer!.root.findAll((n) => String(n.type) === "Card" && n.findAll((m) => m === stopOne).length > 0)).toEqual([]);
   const tree = json();
   expect(tree.indexOf("Also timing")).toBeLessThan(tree.indexOf("Spacing is measured"));
+  // A sync alert showing up comes after its Stop, so it can't move that button under her finger (UI-07, #1009).
+  expect(tree.indexOf("Stop this one")).toBeLessThan(tree.indexOf("SyncStatus"));
+  expect(tree.indexOf("SyncStatus")).toBeLessThan(tree.indexOf("Spacing is measured"));
 });
 
 it("uses the small title on an iPhone SE, so this session's first row is on the first screen", async () => {
@@ -719,6 +725,13 @@ describe("when her rule is met (#979)", () => {
   const dismiss = async () => { await act(async () => { await button("Dismiss this alert")[0].props.onPress(); }); await settle(); };
   const headline = "Your contractions match your 5-1-1 plan for the last hour.", action = "Call your provider or head in, as planned.";
   const titled = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === title);
+  /** What the open sheet says went wrong, straight under its Save and above Cancel (#1051 review). */
+  const sheetProblem = () => {
+    const sheet = renderer!.root.findAll((n) => String(n.type) === "Sheet")[0];
+    const order = sheet.children.map((n) => typeof n === "string" ? n : String(n.type) === "Button" ? n.props.title : typeof n.type === "function" ? "SheetProblem" : String(n.type));
+    expect(order.slice(order.indexOf("Save"), order.indexOf("Save") + 3)).toEqual(["Save", "SheetProblem", "Cancel"]);
+    return sheet.findAll((n) => String(n.type) === "SheetProblem")[0]?.props.children;
+  };
 
   it("shows the rule the timer is checking, on the first screen, from a known 37 weeks", async () => {
     term();
@@ -1847,6 +1860,19 @@ describe("when her rule is met (#979)", () => {
       for (let n = 0; n < 20; n++) await press("Fewer minutes each lasts");
       expect(words()).toContain("Saves as 2-1-4");
     });
+    it("opens over the page, so nothing on the timer's screen grows or moves for it (UI-07, #1009)", async () => {
+      const b = term();
+      api(b);
+      await mount();
+      const page = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : Array.isArray(value) ? value.filter((one) => one?.type !== "Sheet") : value);
+      const before = page();
+      await press("When to go: 5-1-1 (change to what your doctor said). Change it");
+      expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(1);
+      expect(words()).toContain("Saves as 5-1-1");
+      expect(page()).toBe(before);
+      await act(async () => titled("Cancel")[0].props.onPress());
+      expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
+    });
     it("saves once on a double tap", async () => {
       const b = term();
       api(b);
@@ -1863,7 +1889,8 @@ describe("when her rule is met (#979)", () => {
       await press("When to go: 5-1-1 (change to what your doctor said). Change it");
       await press("Fewer minutes apart");
       await act(async () => titled("Save")[0].props.onPress());
-      expect(scope.toast.mock.lastCall![0]).toContain("couldn’t be saved yet");
+      // Said in the sheet, which stays open, under its buttons.
+      expect(sheetProblem()).toContain("couldn’t be saved yet");
       expect(b.state.bootstrap!.children[0].details?.labor_rule).toBeUndefined();
     });
     it("with no answer it says it couldn't confirm the save, never 'nothing was saved' or 'kept on this phone'", async () => {
@@ -1875,7 +1902,7 @@ describe("when her rule is met (#979)", () => {
       await press("When to go: 5-1-1 (change to what your doctor said). Change it");
       await press("Fewer minutes apart");
       await act(async () => titled("Save")[0].props.onPress());
-      expect(scope.toast.mock.lastCall![0]).toBe("Couldn’t confirm the save. Check the rule shown before changing it again.");
+      expect(sheetProblem()).toBe("Couldn’t confirm the save. Check the rule shown before changing it again.");
     });
     it("is read, not changed, by a caregiver, who is never told to set it", async () => {
       const b = term({ space_id: "family" });

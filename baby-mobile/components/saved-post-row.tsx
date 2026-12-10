@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { sourceTitle } from "@/lib/source-title";
 import { Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
@@ -66,9 +66,15 @@ export function Cover({ title, size }: { title: string; size: number }) {
       style={{ fontFamily: fonts.displayItalic, fontSize, lineHeight, color: c.placeholderInk }}>{title}</Text>
   </View>;
 }
+/**
+ * Saved's Select: while it's given, every saved row is a checkbox at its own size, ticked on its cover, so the list keeps
+ * its shape when she starts choosing (UI-07).
+ */
+export const SavedSelection = createContext<{ selected: string[]; toggle: (id: string) => void } | null>(null);
 /** `meta` replaces the timing and creator line, for example with a topic on Today. */
 export function SavedPostRow({ record, pending, meta }: { record: BabyRecord; pending: boolean; meta?: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), title = sourceTitle(record),
+  const c = useColors(), { fontScale } = useWindowDimensions(), title = sourceTitle(record), choosing = useContext(SavedSelection),
+    ticked = !!choosing?.selected.includes(record.id),
     // At accessibility sizes the thumbnail sits above the text so long words keep the full width.
     stacked = fontScale >= 2, wraps = fontScale >= 1.3,
     status = pending ? "Saved on this device" : labels[record.data.status ?? ""] ?? "Saved",
@@ -77,24 +83,32 @@ export function SavedPostRow({ record, pending, meta }: { record: BabyRecord; pe
   const identity = platformName(record);
   const thumbnail = safeThumbnail(record);
   const [failed, setBroken] = useState<string>(), broken = !!thumbnail && failed === thumbnail;
-  return <PressTarget accessibilityRole="button" accessibilityLabel={[title, gist.replace(/[.!?]$/, ""), update || meta || timing, record.data.creator || identity, !update && status].filter(Boolean).join(". ")}
-    onPress={() => router.push({ pathname: "/record/[id]", params: { id: record.id } })}
+  const by = [record.data.creator, identity].filter(Boolean).join(" · ");
+  return <PressTarget accessibilityRole={choosing ? "checkbox" : "button"} accessibilityState={choosing ? { checked: ticked } : undefined}
+    accessibilityLabel={[title, gist.replace(/[.!?]$/, ""), update || meta || timing, record.data.creator || identity, !update && status].filter(Boolean).join(". ")}
+    onPress={() => choosing ? choosing.toggle(record.id) : router.push({ pathname: "/record/[id]", params: { id: record.id } })}
     style={({ pressed }) => ({ minHeight: 88, flexDirection: stacked ? "column" : "row", gap: 14, alignItems: "flex-start",
       paddingVertical: 14, paddingHorizontal: 16, backgroundColor: c.surface })}>
     <View style={{ width: 64, height: 64, borderRadius: radii.thumb, overflow: "hidden" }}>
       <Cover title={title} size={64} />
       {thumbnail && !broken && <Image source={{ uri: thumbnail }} style={{ position: "absolute", width: 64, height: 64 }}
         cachePolicy="memory" contentFit="cover" transition={150} onError={() => setBroken(thumbnail)} />}
+      {/* Over the cover's corner, so choosing never moves the title. */}
+      {!!choosing && <View style={{ position: "absolute", top: 4, left: 4, borderRadius: 999, backgroundColor: c.surface }}>
+        <Icon name={ticked ? "checkmark-circle" : "ellipse-outline"} size={24} color={ticked ? c.action : c.muted} />
+      </View>}
     </View>
     <View style={{ flex: stacked ? undefined : 1, minWidth: 0, alignSelf: stacked ? "stretch" : undefined, gap: 4 }}>
       {/* Stacking gives a long title the full width; the cap keeps a word like "contractions" whole at the largest size. */}
       <Copy kind="label" limit={2.4} lines={wraps ? undefined : 2}>{title}</Copy>
       {!!gist && <Copy kind="small" tone="muted" limit={2.2} lines={wraps ? undefined : 2}>{gist}</Copy>}
-      {update || meta || !timing ? <Copy kind="small" limit={2.2} tone={!pending && record.data.status === "failed" ? "error" : "muted"} lines={wraps ? undefined : 1}>
-        {update || meta || [record.data.creator, identity].filter(Boolean).join(" · ") || "Saved post"}
+      {meta || !timing ? <Copy kind="small" limit={2.2} tone={!pending && record.data.status === "failed" ? "error" : "muted"} lines={wraps ? undefined : 1}>
+        {update || meta || by || "Saved post"}
       </Copy> : <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingTop: 2 }}>
+        {/* The pill stays while a save or a read is under way, and that goes beside it, so the row keeps its height. */}
         <Pill icon="calendar-outline" label={timing} />
-        {!!(record.data.creator || identity) && <Copy kind="small" tone="muted" limit={2.2} lines={wraps ? undefined : 1}>{record.data.creator || identity}</Copy>}
+        {!!(update || record.data.creator || identity) && <Copy kind="small" tone={!pending && record.data.status === "failed" ? "error" : "muted"} limit={2.2} lines={wraps ? undefined : 1}>
+          {update || record.data.creator || identity}</Copy>}
       </View>}
     </View>
   </PressTarget>;
