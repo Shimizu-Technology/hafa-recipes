@@ -419,6 +419,31 @@ describe("from the review of #543: when the queue meets a failure", () => {
         expect(bare).toBe(refusal.reason ? 0 : 1);
       });
   });
+  describe("a caregiver's change to a parent's own visit, which the API refuses for good (Dec 10)", () => {
+    const visit = { ...optimisticRecord({ id: "visit", kind: "event", title: "Kami's checkup", body: "", child_id: null, occurred_at: "2026-11-04T00:00:00.000Z",
+      data: { timezone: "UTC", category: "appointment" } }), revision: 2 };
+    const edit = { id: "m-edit", generation: 1, type: "save" as const, files: [], record: { ...visit, title: "Changed" } },
+      again = { ...edit, id: "m-again", record: { ...visit, title: "Changed again" } },
+      remove = { id: "m-delete", generation: 1, type: "delete" as const, record: visit },
+      log = { id: "m-log", generation: 1, type: "save" as const, files: [], record: { id: "dose", kind: "medicine" as const, title: "Tylenol", body: "", child_id: "baby", occurred_at: "2026-11-04T02:00:00.000Z", data: {} } };
+    const refusal = () => new ApiError("Only parents can change their own visits.", 403, false, "parents_visit");
+    it("drops each refused change with who can change it, shows the visit as it is, and the queue goes on", async () => {
+      // Any other refusal still waits for her, as before.
+      const other = { ...edit, id: "m-other", record: { ...visit, id: "other", title: "Dinner" } };
+      mock.api = { ...base(), save: vi.fn(async (value: any) => {
+        if (value.id === "visit") throw refusal();
+        if (value.id === "other") throw new ApiError("This action is unavailable. Check your account and AI permission.", 403);
+        return { ...optimisticRecord(value), revision: 1 };
+      }), remove: vi.fn(async () => { throw refusal(); }) };
+      mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [edit, again, remove, log, other] } as unknown as DeviceState;
+      await mount(); await flush();
+      expect(baby.state.outbox).toMatchObject([{ id: "m-other", error: "This action is unavailable. Check your account and AI permission." }]);
+      expect(baby.state.feedNotices).toEqual(["Only parents can change their own visits."]);
+      expect(baby.state.records.find((row) => row.id === "visit")).toMatchObject({ title: "Kami's checkup", revision: 2 });
+      expect(mock.api.save).toHaveBeenCalledWith(expect.objectContaining({ id: "dose" }), expect.anything());
+      expect(mock.api.remove).toHaveBeenCalledOnce();
+    });
+  });
 
   it.each(["matching save", "different note", "newer revision"] as const)("checks a diaper retry conflict against the %s", async (scenario) => {
     const diaper = { ...optimisticRecord({

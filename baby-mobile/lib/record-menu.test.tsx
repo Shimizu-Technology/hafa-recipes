@@ -349,7 +349,7 @@ it("#988: gives a caregiver no Edit, More or Delete on a moment a parent showed 
   expect(renderer!.root.findAllByType("HeaderPill" as React.ElementType)).toEqual([]);
   expect(renderer!.root.findAllByType("MenuButton" as React.ElementType)).toEqual([]);
   expect(renderer!.root.findAllByType("Delete" as React.ElementType)).toEqual([]);
-  expect(deletable(b.state.bootstrap, moment)).toBe(false);
+  expect(deletable(b.state.bootstrap, moment, "owner")).toBe(false);
   await act(async () => renderer!.unmount());
   for (const record of [{ ...row("journal", "mine"), space_id: "p" }, { ...row("milestone", "first"), space_id: "f" }] as BabyRecord[]) {
     b.state = { ...b.state, records: [record] };

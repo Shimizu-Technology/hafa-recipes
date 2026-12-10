@@ -728,6 +728,15 @@ it.each(["Related items must be in the same Baby space", "Unrelated validation",
   expect(error.message).not.toContain("provider text");
 });
 
+it("says plainly only a parent's own visit refused to a caregiver (Dec 10), and any other refusal as before", async () => {
+  for (const detail of ["Only parents can change their own visits", "Only a parent can change this"]) {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail }, { status: 403 })), api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    const error = await api.save(row, 1).catch((error) => error), theirs = detail === "Only parents can change their own visits";
+    expect(error).toMatchObject({ status: 403, reason: theirs ? "parents_visit" : undefined,
+      message: theirs ? "Only parents can change their own visits." : "This action is unavailable. Check your account and AI permission." });
+  }
+});
+
 it("defers attributed import writes across an API rollback and retries identical words when support returns", async () => {
   let available = true;
   const imported = { ...row, revision: undefined, data: { paste_origin: { text: "Private", start: 0, end: 7, original: true } } };

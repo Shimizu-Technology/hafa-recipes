@@ -97,7 +97,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly local = false,
-    readonly reason?: "related_space"
+    readonly reason?: "related_space" | "parents_visit"
   ) {
     super(message);
   }
@@ -238,7 +238,7 @@ export function createBabyApi(
         if (response.status === 401) onSignInRequired(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
-        let dailyLimit = false, relatedSpace = false,
+        let dailyLimit = false, relatedSpace = false, parentsVisit = false,
           known = "", refusal = "";
         if (response.status === 422) {
           try {
@@ -248,6 +248,17 @@ export function createBabyApi(
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             known = knownDetails.has(error?.detail) ? error.detail : "";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
+          } catch (failure) {
+            if (failure instanceof ApiError) throw failure;
+          }
+        }
+        if (response.status === 403) {
+          try {
+            const error = await response.json();
+            check();
+            assertLease(captured);
+            // A parent's own visit, which a caregiver sees and never changes: a refusal for good, said plainly.
+            parentsVisit = error?.detail === "Only parents can change their own visits";
           } catch (failure) {
             if (failure instanceof ApiError) throw failure;
           }
@@ -290,7 +301,7 @@ export function createBabyApi(
               : response.status === 401
                 ? "Couldn’t verify your sign-in. Sign in again or wait for sync to retry."
                 : response.status === 403
-                  ? "This action is unavailable. Check your account and AI permission."
+                  ? parentsVisit ? "Only parents can change their own visits." : "This action is unavailable. Check your account and AI permission."
                   : response.status === 413
                     ? "This file is too large. Choose a smaller file."
                     : response.status === 422
@@ -306,7 +317,7 @@ export function createBabyApi(
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
                               : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : undefined);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined);
       }
       if (response.status === 204) {
         onSignInRequired(false);

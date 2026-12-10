@@ -148,6 +148,8 @@ export interface BabySpace {
   role: "parent" | "caregiver";
   generation: number;
   access_version: number;
+  /** A family's active parents, from an API that sends them: who changes a parent's own visit (Dec 10). */
+  parents?: string[];
 }
 export interface Bootstrap {
   profile: Profile;

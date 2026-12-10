@@ -15,7 +15,7 @@ import { CategoryTile, openEvent } from "@/components/event-row";
 import { EventNotes, VisitLinks, VisitSections } from "@/components/visit-sections";
 import { VisitPapers } from "@/components/visit-papers";
 import { useUpcomingEvents } from "@/lib/use-events";
-import { visitAfter, visitFollowUps, visitMember } from "@/lib/visits";
+import { parentsVisit, parentsVisitLine, visitAfter, visitFollowUps, visitMember } from "@/lib/visits";
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
@@ -63,7 +63,9 @@ export default function EventDetail() {
     { title: "All future", icon: "calendar-outline", detail: `Changes ${inSentence} and every date after it. Earlier dates stay as they are.`, onPress: () => edit("future") },
   ];
   // The birth record never repeats, and is the parents' to change: a caregiver sees it on the calendar but has no Edit (#986).
-  const birthRecord = row.data.birth_record === true, parentsOnly = birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
+  // A parent's own visit is the same: there for a caregiver to see, with a line saying who changes it (Dec 10).
+  const birthRecord = row.data.birth_record === true, theirs = parentsVisit(b.state.bootstrap, row, b.owner),
+    parentsOnly = theirs || birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
   async function followUp(row: BabyRecord) {
     const id = Crypto.randomUUID(), slot = `follow-up:${id}`;
     const visitTitle = shown.title.trim();
@@ -120,6 +122,7 @@ export default function EventDetail() {
       {(!medicalVisit(row.data) || medical) && !appointment && !!row.body && <Copy>{row.body}</Copy>}
       {!!b.state.bootstrap!.reminders?.push && !!row.data.reminder_minutes?.length && <Copy kind="small" tone="muted">{`Reminder: ${row.data.reminder_minutes.map((minutes) => reminderName(minutes, shown.all_day)).join(", ")}`}</Copy>}
     </Card>
+    {theirs && <Copy kind="small" tone="muted">{parentsVisitLine(b.state.bootstrap, row.space_id)}</Copy>}
     {/* A visit's note from before the form stopped asking for one: read here, and changed from Edit while it has words. */}
     {medical && appointment && !!row.body.trim() && <View style={{ gap: 4 }}><Copy kind="label">Note</Copy><Copy>{row.body}</Copy></View>}
     {/* The birth record's papers, from the calendar too. A caregiver never sees them (VisitPapers). */}

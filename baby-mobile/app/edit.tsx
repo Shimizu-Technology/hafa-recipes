@@ -16,7 +16,7 @@ import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, parentsVisit, parentsVisitLine, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -591,6 +591,9 @@ export default function Edit() {
         about = { ...d, child_id: fittingChild(b.state.bootstrap!, savedShape(b.state.bootstrap, d), b.records.find((row) => row.id === d.id)) ?? null },
         problem = firstProblem(b.state.bootstrap, about);
       if (problem) throw Error(problem);
+      // A caregiver's edit never makes an event a parent's own visit, by its category or by taking its baby off (Dec 10).
+      if (d.existing && parentsVisit(b.state.bootstrap, { ...d, created_by: b.records.find((row) => row.id === d.id)?.created_by }, b.owner))
+        throw Error(parentsVisitLine(b.state.bootstrap, d.space_id));
       validate(settleKind(about, timezone));
       const generation = b.state.bootstrap!.generation;
       if (process && !consented && !b.state.bootstrap!.profile.ai_consent)
@@ -887,6 +890,11 @@ export default function Edit() {
         {deleteButton}
       </Screen>
     );
+  // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
+  const stored = draft.existing ? b.records.find((row) => row.id === draft.id) : undefined;
+  if (draft.kind === "event" && draft.existing && parentsVisit(b.state.bootstrap, stored ?? draft, b.owner)) return (
+    <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored?.space_id ?? draft.space_id)}</Notice></Screen>
+  );
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
