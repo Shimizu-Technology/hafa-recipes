@@ -14,13 +14,14 @@ import { canShow, captionFor, chosenFor, detailFor, listWith, roomOnToday, today
 import { changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
-import { canRemove, removePhotos, undoRemoval } from "../lib/album";
+import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
 import { holdLonger } from "../lib/quick-care";
 import { openAttachment } from "../lib/files";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { AlbumTile } from "../components/album-tile";
 import { PhotoViewer, ViewerButton } from "../components/photo-viewer";
 import { ActionSheet, type MenuAction } from "../components/detail-chrome";
+import { deleteWithUndo } from "../components/record-menu";
 import { SavedThumb } from "@/components/saved-thumb";
 import { Button, Copy, FilterChips, Grouped, HeaderAction, Loading, Notice, Row, Screen, tap, useToast } from "@/components/ui";
 import TodayPhotos from "./today-photos";
@@ -123,29 +124,52 @@ function Album({ childId }: { childId?: string }) {
     return changeTodayPhotos(b, (now) => listWith(now, child!.id, now.filter((one) => one.child === child!.id && one.id !== item.id).map((one) => one.id)))
       .then(settle, (e) => { settle(); say(unchanged(e)); });
   }
-  /** Asked first; then they're off their entries at once, held on this phone while Undo shows. */
+  /**
+   * Asked first; then they're off their entries at once, held on this phone while Undo shows. A parent can choose to
+   * delete their whole moments instead (Kami, Dec 11), which goes the way any delete with Undo does. When nothing else
+   * would be left on them, that's the highlighted choice.
+   */
   function remove(list: readonly GalleryItem[]) {
     // Her place in each family as it is when she taps: if it changes while she's asked, nothing is removed.
-    const many = list.length > 1, before = b.state.bootstrap?.spaces;
-    Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", `${many ? "They come" : "It comes"} off ${many ? "their entries" : "its entry"}. The ${many ? "entries stay" : "entry stays"}, with ${many ? "their" : "its"} words.`, [
+    const many = list.length > 1, before = b.state.bootstrap?.spaces, whole = momentDeletion(list, bootstrap);
+    const photosOnly = () => void run(async () => {
+      // Off the grid at once; back, and she's told, if they can't be removed. The viewer closes once it's done.
+      const gone = list.map((item) => item.id);
+      setLeaving((now) => [...now, ...gone]);
+      if (!open.current) setPicking(null);
+      const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
+        ids = await removePhotos(b, list, undoWindow(reader), before).finally(() => setLeaving((now) => now.filter((id) => !gone.includes(id))));
+      if (!ids) return say(many ? "Those photos couldn’t be removed here. Open their entries to change them." : "This photo couldn’t be removed here. Open its entry to change it.");
+      const until = Date.now() + undoShown(reader);
+      await holdLonger(b, ids, until + undoGrace);
+      setViewing(null);
+      setPicking(null);
+      toast(many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
+        onPress: async () => {
+          try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
+        } });
+    });
+    if (!whole) return Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", `${many ? "They come" : "It comes"} off ${many ? "their entries" : "its entry"}. The ${many ? "entries stay" : "entry stays"}, with ${many ? "their" : "its"} words.`, [
       { text: "Keep", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => void run(async () => {
-        // Off the grid at once; back, and she's told, if they can't be removed. The viewer closes once it's done.
-        const gone = list.map((item) => item.id);
-        setLeaving((now) => [...now, ...gone]);
-        if (!open.current) setPicking(null);
-        const reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
-          ids = await removePhotos(b, list, undoWindow(reader), before).finally(() => setLeaving((now) => now.filter((id) => !gone.includes(id))));
-        if (!ids) return say(many ? "Those photos couldn’t be removed here. Open their entries to change them." : "This photo couldn’t be removed here. Open its entry to change it.");
-        const until = Date.now() + undoShown(reader);
-        await holdLonger(b, ids, until + undoGrace);
-        setViewing(null);
-        setPicking(null);
-        toast(many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
-          onPress: async () => {
-            try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
-          } });
-      }) },
+      { text: "Remove", style: "destructive", onPress: photosOnly },
+    ]);
+    const moments = whole.records.length, several = moments > 1;
+    /** The whole moments go, with their other photos, held here while Undo shows; as she was told, or not at all. */
+    const momentsToo = () => void run(async () => {
+      const gone = list.map((item) => item.id), rows = entriesToDelete(b.latest(), whole.records);
+      setLeaving((now) => [...now, ...gone]);
+      const done = !!rows && await deleteWithUndo(b, toast, rows, several ? `${moments} moments` : "Moment", () => { setViewing(null); setPicking(null); })
+        .finally(() => setLeaving((now) => now.filter((id) => !gone.includes(id))));
+      if (!done) say(several ? "Those moments couldn’t be deleted here. Open them to change them." : "This moment couldn’t be deleted here. Open it to change it.");
+    });
+    Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", [
+      `${many ? "Remove photos only" : "Remove photo only"}: the ${several ? "moments stay, with their" : "moment stays, with its"} words.`,
+      `${several ? `Delete ${moments} moments too: each whole moment is deleted.` : "Delete moment too: the whole moment is deleted."}${
+        whole.others ? ` ${several ? "Their" : "Its"} other photos go too.` : whole.empty ? ` Nothing else is on ${several ? "them" : "it"}.` : ""}`,
+    ].join("\n\n"), [
+      { text: "Keep", style: "cancel" },
+      { text: many ? "Remove photos only" : "Remove photo only", onPress: photosOnly },
+      { text: several ? `Delete ${moments} moments too` : "Delete moment too", style: "destructive", isPreferred: whole.empty, onPress: momentsToo },
     ]);
   }
   /** A file's type is read: one that's not a photo moves to Papers, and one that is can now be removed. */

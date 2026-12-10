@@ -3,7 +3,7 @@ import { emptyState, type BabyRecord, type DeviceState, type RecordData } from "
 
 const ids = vi.hoisted(() => ({ n: 0 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++ids.n}` }));
-import { canRemove, releaseRemoval, removePhotos, undoRemoval } from "./album";
+import { canDeleteEntry, canRemove, entriesToDelete, momentDeletion, releaseRemoval, removePhotos, undoRemoval } from "./album";
 import { rememberAttachmentType } from "./concerns";
 import { pendingRecords } from "./outbox";
 
@@ -99,5 +99,43 @@ describe("Undo of Remove photo tells the truth (Neon, #1038)", () => {
     const saved = (await removePhotos(b, [item("a")], 8000, before()))!;
     b.state = { ...b.state, outbox: b.state.outbox.map((m: any) => ({ ...m, sent: true })) };
     expect(await undoRemoval(b, saved)).toBe(false);
+  });
+});
+
+describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () => {
+  const typed = (...list: string[]) => list.forEach((id) => rememberAttachmentType(id, id.startsWith("pdf") ? "application/pdf" : "image/jpeg"));
+  const bootstrap = (role: "parent" | "caregiver") => ({ spaces: [spaces[0], { ...spaces[1], role }] }) as any;
+  it("only for a parent, on a whole entry holding nothing but photos this phone has read", () => {
+    typed("d1", "d2", "pdf-d");
+    const whole = row("whole", { moment: true, attachment_ids: ["d1", "d2"] });
+    expect(canDeleteEntry(whole, bootstrap("parent"))).toBe(true);
+    // A caregiver keeps what #1038 gave them, even on a milestone of their own.
+    expect(canDeleteEntry({ ...whole, kind: "milestone" }, bootstrap("caregiver"))).toBe(false);
+    // A paper would go with it, or a file not yet read might be one.
+    expect(canDeleteEntry(row("paper", { attachment_ids: ["d1", "pdf-d"] }), bootstrap("parent"))).toBe(false);
+    expect(canDeleteEntry(row("unread", { attachment_ids: ["d1", "never-read"] }), bootstrap("parent"))).toBe(false);
+    expect(canDeleteEntry({ ...whole, cache_partial: true }, bootstrap("parent"))).toBe(false);
+    expect(canDeleteEntry({ ...whole, kind: "event" }, bootstrap("parent"))).toBe(false);
+  });
+  it("counts the moments, notices photos she didn't pick, and knows when nothing would be left", () => {
+    typed("e1", "e2", "f1", "g1");
+    const empty = row("empty", { moment: true, attachment_ids: ["e1", "e2"] }, { title: "Journal entry", body: " " }),
+      worded = row("worded", { moment: true, attachment_ids: ["f1"] }), first = row("first", { attachment_ids: ["g1"] }, { kind: "milestone", title: "", body: "" });
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const });
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty)], bootstrap("parent"))).toEqual({ records: [empty], others: false, empty: true });
+    // Another photo on it that she didn't pick goes too, so it isn't empty.
+    expect(momentDeletion([pick("e1", empty)], bootstrap("parent"))).toMatchObject({ others: true, empty: false });
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty), pick("f1", worded)], bootstrap("parent"))).toMatchObject({ records: [empty, worded], empty: false });
+    // A milestone is still a milestone without its photos.
+    expect(momentDeletion([pick("g1", first)], bootstrap("parent"))).toMatchObject({ empty: false });
+    expect(momentDeletion([pick("e1", empty)], bootstrap("caregiver"))).toBeNull();
+  });
+  it("deletes only what she was told about: never an entry that gained a photo, or one gone, since she was asked", () => {
+    typed("h1", "h2");
+    const entry = row("entry", { moment: true, attachment_ids: ["h1"] }), b = phone([entry]);
+    expect(entriesToDelete(b.state, [entry])).toEqual([entry]);
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, data: { ...entry.data, attachment_ids: ["h1", "h2"] } }] }, [entry])).toBeNull();
+    expect(entriesToDelete({ ...b.state, records: [] }, [entry])).toBeNull();
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, cache_partial: true }] }, [entry])).toBeNull();
   });
 });

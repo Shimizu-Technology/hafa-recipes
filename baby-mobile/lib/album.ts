@@ -2,7 +2,8 @@ import * as Crypto from "expo-crypto";
 import type { useBaby } from "@/lib/context";
 import type { BabyRecord, BabySpace, Bootstrap, DeviceState, Mutation } from "./models";
 import { isPaper, sourceOf, type GalleryItem } from "./gallery";
-import { knownPhoto } from "./concerns";
+import { isConcern, knownPhoto } from "./concerns";
+import { noTitle } from "./journal-title";
 import { familySpaces } from "./spaces";
 import { ownUploads } from "./family-access";
 import { mutationRecordIds } from "./mutation-chain";
@@ -22,6 +23,47 @@ export function canRemove(item: Pick<GalleryItem, "id" | "source"> & { record: P
   if (isPaper(item) || !knownPhoto(item.id) || item.record.cache_partial) return false;
   const space = familySpaces(bootstrap).find((one) => one.id === item.record.space_id);
   return space?.role !== "caregiver" || (item.record.kind === "milestone" && own.has(item.id));
+}
+
+/**
+ * Whether "Delete moment too" may be offered for an entry: a parent's choice, never a caregiver's (they keep only what
+ * #1038 gave them). The entry must be whole on this phone, and everything on it a file this phone has read as an image,
+ * so a paper, or a file whose type isn't known yet, never goes with it.
+ */
+export function canDeleteEntry(record: Pick<BabyRecord, "kind" | "space_id" | "cache_partial" | "data">, bootstrap: Pick<Bootstrap, "spaces"> | undefined) {
+  const ids = record.data.attachment_ids ?? [];
+  if (record.cache_partial || record.kind === "event" || !ids.length || !ids.every((id) => knownPhoto(id))) return false;
+  return familySpaces(bootstrap).find((one) => one.id === record.space_id)?.role !== "caregiver";
+}
+
+/** A title she gave it, or anything she wrote. An untitled journal entry stores `noTitle`, which isn't hers. */
+const hasWords = (record: Pick<BabyRecord, "kind" | "title" | "body">) => {
+  const title = record.title?.trim();
+  return !!record.body?.trim() || (!!title && !(record.kind === "journal" && title === noTitle));
+};
+
+/**
+ * What "Delete moment too" would delete for these photos: their entries, as she sees them now, whether any holds photos
+ * she didn't pick (they'd go too), and whether every entry would be left with nothing once they're off: no words, no
+ * other photos, and nothing else it logs, as a milestone, a diaper or a health concern does. Null when any entry can't
+ * be deleted here (`canDeleteEntry`), and then only the photos can go.
+ */
+export function momentDeletion(items: readonly GalleryItem[], bootstrap: Pick<Bootstrap, "spaces"> | undefined) {
+  const picked = new Set(items.map((item) => item.id)), records = [...new Map(items.map((item) => [item.record.id, item.record])).values()];
+  if (!records.length || !records.every((record) => canDeleteEntry(record, bootstrap))) return null;
+  const others = (record: BabyRecord) => (record.data.attachment_ids ?? []).filter((id) => !picked.has(id)).length;
+  return { records, others: records.some((record) => others(record) > 0),
+    empty: records.every((record) => !others(record) && !hasWords(record) && record.kind === "journal" && !isConcern(record)) };
+}
+
+/**
+ * The entries to delete as this phone holds them now, if each is still one she may delete and still holds exactly the
+ * files she was told about; otherwise null, and nothing is deleted.
+ */
+export function entriesToDelete(state: DeviceState, shown: readonly BabyRecord[]) {
+  const rows = pendingRecords(state), same = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((id) => b.includes(id)),
+    now = shown.map((one) => rows.find((row) => row.id === one.id));
+  return now.every((row, at) => !!row && canDeleteEntry(row, state.bootstrap) && same(row.data.attachment_ids, shown[at].data.attachment_ids)) ? now as BabyRecord[] : null;
 }
 
 /** A held removal of photos, waiting on this phone while its Undo shows. */
