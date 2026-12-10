@@ -267,6 +267,31 @@ describe("deleting several logs in one tap", () => {
     expect(action.until).toBe(start.getTime() + 1000 + 8000);
     expect(b.state.outbox.map((m) => (m as Extract<Mutation, { type: "delete" }>).hold_until)).toEqual([new Date(action.until + 500).toISOString(), new Date(action.until + 500).toISOString()]);
   });
+  it("starts Undo's time once the longer hold is written too, so a slow write doesn't cut Undo short (#1054)", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!;
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async (change) => { vi.setSystemTime(Date.now() + 300); await commit(change); });
+    await act(async () => { await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone"); });
+    const action = scope.toast.mock.calls[0][1];
+    expect(action.until).toBe(start.getTime() + 300 + 8000);
+    // The write ate into the grace, and Undo still ends before the hold does.
+    const held = new Date((b.state.outbox[0] as Extract<Mutation, { type: "delete" }>).hold_until!).getTime();
+    expect(held).toBe(start.getTime() + 8500);
+    expect(action.until).toBeLessThan(held);
+  });
+  it("still offers Undo, and says nothing failed, when the deletes are written but the longer hold isn't (#1054)", async () => {
+    const b = family(), commit = b.commit.getMockImplementation()!, left = vi.fn();
+    b.commit.mockImplementationOnce(commit).mockImplementationOnce(async () => { throw Error("This phone is full."); });
+    let deleted: boolean | undefined;
+    await act(async () => { deleted = await deleteWithUndo(b as never, scope.toast, [mine, ours], "Milestone", left); });
+    expect(deleted).toBe(true);
+    expect(left).toHaveBeenCalledOnce();
+    // For the time Undo shows, which the hold they were queued with covers.
+    const [message, action] = scope.toast.mock.calls[0];
+    expect(message).toBe("Milestone deleted.");
+    expect(action).toMatchObject({ label: "Undo", until: start.getTime() + 8000 });
+    await act(async () => { await action.onPress(); });
+    expect(b.state.outbox).toEqual([]);
+  });
   it("takes the toast away once any delete from the tap can't be taken back", async () => {
     const b = family();
     await act(async () => { renderer = create(<HeldDeletes />); });

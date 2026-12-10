@@ -1739,6 +1739,41 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(account.state.drafts["new:photo-mode:born:ana"]).toMatchObject({ child_id: "ana", files: [{ id: "a" }] });
       expect(account.state.drafts["new:photo-mode:born:ana"].born_on).toBeUndefined();
     });
+    it("moves a photo from the birth to the other twin's draft in one write, before any autosave (#1054)", async () => {
+      const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      account.saveDraft.mockClear();
+      await act(async () => about().props.onChange("ana"));
+      // No timer has run: the move alone wrote it.
+      await act(async () => { await account.drain(); });
+      expect(account.saveDraft).not.toHaveBeenCalled();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toBeUndefined();
+      expect(account.state.drafts["new:photo-mode:born:ana"]).toMatchObject({ child_id: "ana", files: [{ id: "a" }] });
+    });
+    it("takes a photo from the birth out of the baby's draft when About is Me, so the baby's link doesn't take it back (#1054)", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      await act(async () => about().props.onChange(""));
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toBeUndefined();
+      expect(account.state.drafts["new:photo-mode"]).toMatchObject({ child_id: null, files: [{ id: "a" }] });
+      expect(account.state.drafts["new:photo-mode"].born_on).toBeUndefined();
+      // Mia's link starts a new draft, and the photo she moved to Me stays hers.
+      const moved = account.state.drafts["new:photo-mode"].id;
+      await act(async () => renderer!.unmount());
+      picks("b");
+      await open();
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ child_id: "mia" });
+      expect(account.state.drafts["new:photo-mode:born:mia"].id).not.toBe(moved);
+      expect(account.state.drafts["new:photo-mode"]).toMatchObject({ id: moved, child_id: null, files: [{ id: "a" }] });
+    });
     it("never puts a photo from the birth over the other twin's unfinished one", async () => {
       const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
       account.state.drafts["new:photo-mode:born:ana"] = { id: "theirs", kind: "journal", title: "Ana's first nap", body: "", child_id: "ana", occurred_at: "2026-12-01T02:00:00.000Z",

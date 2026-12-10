@@ -96,14 +96,15 @@ export default function HospitalBag() {
       </PressTarget> : <Choice key={item.id} label={item.label} selected={item.done} onPress={() => void save(bag, toggled(bag, item.id))} />)}
       {!section.items.length && <Copy kind="small" tone="muted">{editing ? "Nothing here yet. Use Add something below." : "Nothing here. Tap Edit to add something."}</Copy>}
     </Section>)}
-    {!!bag && <Sheet visible={editing && !!into} title="Add something" busy={busy} onClose={() => setAdding(null)}>
-      {addable.length > 1 && <Chips label="Where" value={adding ?? ""} onChange={(id) => setAdding(id as BagSection)}
+    {/* Closed only once nothing is on its way, read from the ref, so Cancel tapped with Add in the same moment can't close it. */}
+    {!!bag && <Sheet visible={editing && !!into} title="Add something" busy={busy} onClose={() => { if (!sending.current) setAdding(null); }}>
+      {addable.length > 1 && <Chips label="Where" disabled={busy} value={adding ?? ""} onChange={(id) => setAdding(id as BagSection)}
         options={addable.map((section) => ({ label: bagSectionTitle(section.id, section.title, voice), value: section.id }))} />}
-      {!!into && "add" in into && <Field label={bagAddLabel(into.id, into.add, voice)} maxLength={500} value={draft} onChange={setDraft} returnKeyType="done"
+      {!!into && "add" in into && <Field label={bagAddLabel(into.id, into.add, voice)} disabled={busy} maxLength={500} value={draft} onChange={setDraft} returnKeyType="done"
         onSubmit={() => void add(bag, into.id as BagSection)} />}
       <Button title="Add" busy={busy} disabled={!draft.trim()} onPress={() => into && void add(bag, into.id as BagSection)} />
       <SheetProblem>{problem}</SheetProblem>
-      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setAdding(null)} />
+      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => { if (!sending.current) setAdding(null); }} />
     </Sheet>}
     {/* A list she made herself, or a second phone's bag: shown as it is, never hidden behind the newest. */}
     {also.map((other) => <Section key={other.id} title={other.title || "Another list"}>

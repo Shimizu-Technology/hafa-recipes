@@ -832,6 +832,7 @@ export function Chips({
   onChange,
   label,
   scroll = false,
+  disabled = false,
 }: {
   options: { label: string; value: string; dot?: ColorValue }[];
   value: string;
@@ -840,6 +841,8 @@ export function Chips({
   label?: string;
   /** Single-row filters scroll; form choices keep their wrapping layout. */
   scroll?: boolean;
+  /** Greyed while a save is on its way, so what's sent is what's shown. */
+  disabled?: boolean;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   const choices = (
@@ -851,12 +854,14 @@ export function Chips({
             key={o.value}
             accessibilityRole="radio"
             accessibilityLabel={o.label}
-            accessibilityState={{ selected: on, checked: on }}
+            accessibilityState={{ selected: on, checked: on, ...(disabled ? { disabled } : {}) }}
+            disabled={disabled}
             onPress={() => {
               if (!on) tap();
               onChange(o.value);
             }}
             style={({ pressed: down }) => ({
+              opacity: disabled ? 0.5 : 1,
               minHeight: 44,
               flexShrink: scroll ? 0 : 1,
               maxWidth: scroll ? undefined : "100%",

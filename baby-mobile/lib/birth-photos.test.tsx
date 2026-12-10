@@ -200,12 +200,12 @@ describe("the birth record's photos", () => {
     expect(order).toEqual(["HospitalFields", "RecordRow"]);
     expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("From the birth day");
   });
-  it("says when the birth day's photos couldn't load, with Try again, and nothing when there are none", async () => {
+  it("says when the birth day's entries couldn't load, without promising photos, with Try again, and nothing when there are none", async () => {
     await mount();
     expect(JSON.stringify(all("Copy").map((one) => one.props.children))).not.toContain("From the birth day");
     m.readError = "Offline";
     await act(async () => renderer!.update(<BirthRecord />));
-    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("The birth day’s photos couldn’t load.");
+    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("Couldn’t load the birth day’s entries. They’re still in Journal and Photos & papers.");
     await act(async () => all("Button").find((one) => one.props.title === "Try again")!.props.onPress());
     expect(m.refresh).toHaveBeenCalled();
     // What's on the phone still lists, failed read or not.

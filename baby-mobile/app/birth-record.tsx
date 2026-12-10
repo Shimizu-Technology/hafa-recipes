@@ -150,7 +150,7 @@ function BirthDayMoments({ child }: { child: Child }) {
     <Copy kind="heading">From the birth day</Copy>
     {moments.length ? <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>
       : <>
-        <Copy kind="small" tone="muted">The birth day’s photos couldn’t load. They’re still in Journal and Photos & papers.</Copy>
+        <Copy kind="small" tone="muted">Couldn’t load the birth day’s entries. They’re still in Journal and Photos & papers.</Copy>
         <Button secondary title="Try again" busy={care.loading} onPress={() => void care.refresh()} />
       </>}
   </View>;

@@ -66,9 +66,13 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
     reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
     shown = undoShown(reader), ids = records.map(() => Crypto.randomUUID());
   if (!(await removeCares(b, records, undoWindow(reader), label, ids, before))) return false;
-  // Undo's time starts once the deletes are written, however long that took, and they wait that long too.
-  const until = Date.now() + shown;
-  await holdLonger(b, ids, until + undoGrace);
+  // Undo's time starts once the deletes are written and held for it, however long that took. They're held a grace past
+  // Undo, so a slow write eats into the grace, not into Undo, and Undo never outlasts the hold. If the longer hold can't
+  // be written, they're still deleted, with the hold they were queued with, so it's still Undo, for as long as that lasts.
+  await holdLonger(b, ids, Date.now() + shown + undoGrace).catch(() => undefined);
+  const outbox = (b.latest ? b.latest() : b.state).outbox,
+    held = Math.min(...ids.map((id) => { const queued = outbox.find((m) => m.id === id); return queued ? heldUntil(queued) : 0; })),
+    until = held ? Math.min(Date.now() + shown, held) : Date.now() + shown;
   deleted?.();
   undoToast(b, toast, label, ids, until);
   return true;

@@ -117,13 +117,14 @@ export default function WellVisits() {
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
         {/* The form opens over the page, so the shots under the button never move for it (UI-07). */}
         <Button secondary title="Record a shot" onPress={() => { setProblem(""); setAdding(true); }} />
-        <Sheet visible={adding} title="Record a shot" busy={busy} onClose={() => setAdding(false)}>
-          <Field label="Which shot" value={name} onChange={setName} maxLength={120} />
-          <DateField dateOnly label="Date" value={day} onChange={setDay} />
-          <Field label="Note (optional)" value={note} onChange={setNote} multiline />
+        {/* Closed only once nothing is on its way, read from the ref, so Cancel tapped with Save in the same moment can't close it. */}
+        <Sheet visible={adding} title="Record a shot" busy={busy} onClose={() => { if (!saving.current) setAdding(false); }}>
+          <Field label="Which shot" disabled={busy} value={name} onChange={setName} maxLength={120} />
+          <DateField dateOnly label="Date" disabled={busy} value={day} onChange={setDay} />
+          <Field label="Note (optional)" disabled={busy} value={note} onChange={setNote} multiline />
           <Button title="Save shot" busy={busy} onPress={() => void saveShot()} />
           <SheetProblem>{problem}</SheetProblem>
-          <Button secondary title="Cancel" disabled={busy} onPress={() => setAdding(false)} />
+          <Button secondary title="Cancel" disabled={busy} onPress={() => { if (!saving.current) setAdding(false); }} />
         </Sheet>
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"

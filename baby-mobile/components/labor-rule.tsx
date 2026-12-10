@@ -70,14 +70,15 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
     </View>
     {/* Always here, and the editor opens over the page, so nothing on the timer's screen grows or moves for it (UI-07). */}
     {mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => { setProblem(""); setDraft(rule); }} />}
-    <Sheet visible={!!draft && mayChange} title="When to go" busy={busy} onClose={() => setDraft(null)}>{!!draft && <>
+    {/* Closed only once nothing is on its way, read from the ref, so Cancel tapped with Save in the same moment can't close it. */}
+    <Sheet visible={!!draft && mayChange} title="When to go" busy={busy} onClose={() => { if (!inFlight.current) setDraft(null); }}>{!!draft && <>
       <RuleStepper label="Minutes apart" unit="minutes apart" detail="from the start of one to the start of the next" value={draft.apart_min} range={ruleLimits.apart_min} busy={busy} onChange={(apart_min) => setDraft({ ...draft, apart_min })} />
       <RuleStepper label="Minutes each lasts" unit="minutes each lasts" value={draft.long_min} range={ruleLimits.long_min} busy={busy} onChange={(long_min) => setDraft({ ...draft, long_min })} />
       <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} busy={busy} onChange={(hours) => setDraft({ ...draft, hours })} />
       <Copy kind="small" numeric>{`Saves as ${ruleName(draft)}`}</Copy>
       <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && saved} onPress={() => void save(draft)} />
       <SheetProblem>{problem}</SheetProblem>
-      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setDraft(null)} />
+      <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => { if (!inFlight.current) setDraft(null); }} />
       {saved && <Button variant="ghost" title={applies ? `Use ${ruleName(defaultRule)} again` : "Clear saved rule"} disabled={busy} onPress={() => void save(null)} />}
     </>}</Sheet>
   </View>;

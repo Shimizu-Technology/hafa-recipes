@@ -1896,6 +1896,22 @@ describe("when her rule is met (#979)", () => {
       await act(async () => { const save = titled("Save")[0].props.onPress; void save(); void save(); });
       expect((b.api as any).child).toHaveBeenCalledTimes(1);
     });
+    it("stays open when Cancel or a tap above lands in the same moment as Save (#1054)", async () => {
+      const b = term();
+      api(b);
+      let answer!: () => void;
+      const reply = (b.api as any).child;
+      (b.api as any).child = vi.fn((value: any) => new Promise((done) => { answer = () => done(reply(value)); }));
+      await mount();
+      await press("When to go: 5-1-1 (change to what your doctor said). Change it");
+      await press("Fewer minutes apart");
+      // All from the same frame: Cancel and the sheet still have the props they had before Save was tapped.
+      const sheet = renderer!.root.findAll((n) => String(n.type) === "Sheet")[0], cancel = titled("Cancel")[0];
+      await act(async () => { void titled("Save")[0].props.onPress(); cancel.props.onPress(); sheet.props.onClose(); });
+      expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(1);
+      await act(async () => { answer(); });
+      expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
+    });
     it("says so when the API didn't keep it, and changes nothing", async () => {
       const b = term();
       api(b, false);

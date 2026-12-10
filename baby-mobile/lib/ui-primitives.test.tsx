@@ -260,6 +260,11 @@ it("keeps normal sync quiet but expands rejected changes for action", async () =
   expect(renderer!.root.findByType("Text" as React.ElementType).props.numberOfLines).toBe(1);
 });
 
+it("greys chips while a save is on its way, and says so to VoiceOver (#1054)", async () => {
+  await mount(<Chips label="Where" disabled value="a" options={[{ label: "For you", value: "a" }, { label: "For baby", value: "b" }]} onChange={() => {}} />);
+  const chips = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  expect(chips.map((chip) => [chip.props.disabled, chip.props.accessibilityState.disabled, Object.assign({}, ...chip.props.style).opacity])).toEqual([[true, true, expect.objectContaining({ value: 0.5 })], [true, true, expect.objectContaining({ value: 0.5 })]]);
+});
 it.each(["light", "dark"])("uses a clearly selected cocoa chip with readable contrast and radio state in %s", async scheme => {
   mock.scheme = scheme;
   await mount(<Chips label="Show" value="question" options={[{ label: "Doctor questions", value: "question" }]} onChange={() => {}} />);

@@ -409,15 +409,22 @@ export default function Edit() {
         next: Partial<EditorDraft> = { child_id: id, ...placed, ...(d.born_on ? { born_on: undefined } : {}), ...(isMoment(d) && !sharingChosen.current && !restored.current && shown === defaultBefore
           ? { shared: choiceFor(boot, { ...d, ...placed, child_id: id, shared: undefined })?.shared } : {}) },
         // Photos from the birth are kept per baby: they go to the new baby's draft, so either baby's link opens them there.
-        to = id && from.startsWith("new:photo-mode:born") ? modeSlot("photo", true, id) : from;
+        // About Me takes them out of the birth, to a Photo's own draft, so the baby's link doesn't take them back (#1054).
+        to = from.startsWith("new:photo-mode:born") ? modeSlot("photo", !!id, id) : from;
       if (to === from) return change(next);
       const held = state.drafts[to];
       if (held && held.id !== d.id && keepDraft(held, true))
-        return void toast(`${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`);
+        return void toast(id ? `${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`
+          : "You already have unfinished photos. Save or discard these first, then open those from Journal.");
       slotRef.current = to;
       change(next);
-      // The autosave keeps it in its new place; the old place is let go now, so that baby's link starts fresh.
-      void b.commit((current) => { const { [from]: _, ...drafts } = current.drafts; return { ...current, drafts }; }).catch((e) => fail(messageFor(e)));
+      // Moved in one write, as a concern is: in its new place and gone from the old, so that baby's link starts fresh and
+      // nothing is lost if the app closes before the autosave.
+      const moved = { ...d, ...next };
+      void b.commit((current) => {
+        const { [from]: _, ...drafts } = current.drafts;
+        return { ...current, drafts: keeps(moved) ? { ...drafts, [to]: moved } : drafts };
+      }).catch((e) => fail(messageFor(e)));
       return;
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a

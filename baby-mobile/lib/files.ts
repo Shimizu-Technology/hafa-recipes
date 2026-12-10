@@ -76,7 +76,7 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
       name: { value: file.name },
       type: { value: file.mime_type },
     });
-    if (original.size > 25 * 1024 * 1024) throw Error("Choose a file smaller than 25 MB.");
+    if (original.size > maxFileBytes) throw Error("Choose a file smaller than 25 MB.");
     // Expo 57's fetch requires a Blob or File; the old React Native URI part is unsupported.
     body.append("file", original);
   }

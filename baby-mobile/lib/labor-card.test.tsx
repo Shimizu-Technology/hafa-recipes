@@ -98,8 +98,24 @@ it("rests the sheet while the news is kept, and says why in it when it can't be,
   expect(all("Sheet")).toHaveLength(1);
   expect(all("Choice")[0].props.selected).toBe(true);
   expect(all("SheetProblem")[0].props.children).toBe("That couldn’t be kept on this phone. Try again.");
+  // Straight under Tell, above Cancel.
+  const order = all("Sheet")[0].children.map((node) => typeof node === "string" ? node : String(node.type) === "Button" ? node.props.title : typeof node.type === "function" ? "SheetProblem" : String(node.type));
+  expect(order.slice(-3)).toEqual(["Tell Grandma", "SheetProblem", "Cancel"]);
   expect(m.toast).not.toHaveBeenCalled();
   expect(button("Cancel")!.props.disabled).toBe(false);
+});
+it("stays open when Cancel or a tap above lands in the same moment as Tell, and keeps who she ticked as it was (#1054)", async () => {
+  await mount();
+  let done!: () => void;
+  m.baby.commit = vi.fn(() => new Promise<void>((resolve) => { done = resolve; }));
+  await act(async () => { button("Tell someone else too")!.props.onPress(); });
+  await act(async () => { all("Choice")[0].props.onPress(); });
+  // All from the same frame: Cancel and the sheet still have the props they had before Tell was tapped.
+  const sheet = all("Sheet")[0], cancel = button("Cancel")!;
+  await act(async () => { void button("Tell Grandma")!.props.onPress(); cancel.props.onPress(); sheet.props.onClose(); });
+  expect(all("Sheet")).toHaveLength(1);
+  expect(all("Choice").map((node) => node.props.disabled)).toEqual([true]);
+  await act(async () => { done(); });
 });
 it("names 5-1-1 only from 37 weeks, as a source's guidance with her provider first", async () => {
   await mount(expecting, 36);

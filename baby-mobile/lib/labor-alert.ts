@@ -75,12 +75,17 @@ export function onlyLetGo(held: HeldLaborAlert | undefined, rows: readonly BabyR
 }
 
 /**
- * Where the alert's session is judged from to tell whether it's over: the latest contraction it was seen to reach, when the
- * cache let its own go; otherwise the alert itself, so a break the kept rows show ends it. The banner and its Lock Screen
- * notice use the same, so neither outlasts the other (#991).
+ * Where the alert's session is judged from to tell whether it's over, when the cache let its own contraction go: the oldest
+ * one kept, or where it was last seen if that's earlier. Never later than what's kept, since `through` can be a contraction
+ * deleted since (one that joined two runs, or the last one), and the kept rows carry it on from there. Otherwise the alert
+ * itself, so a break the kept rows show ends it. The banner and its Lock Screen notice use the same, so neither outlasts
+ * the other (#991, #1054).
  */
 export function sessionEndOf(held: HeldLaborAlert, rows: readonly BabyRecord[], now: Date): HeldLaborAlert {
-  return ranIntoKept(held, rows, now) !== null && Date.parse(held.through!) > Date.parse(held.at) ? { ...held, at: held.through! } : held;
+  const oldest = ranIntoKept(held, rows, now);
+  if (oldest === null) return held;
+  const from = Math.min(Date.parse(held.through!), oldest);
+  return from > Date.parse(held.at) ? { ...held, at: new Date(from).toISOString() } : held;
 }
 
 /**

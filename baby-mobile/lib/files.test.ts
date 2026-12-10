@@ -301,8 +301,10 @@ describe("telling the same photo picked twice (#1030)", () => {
     native.bytes.mockClear();
     const size = native.size;
     native.size = 26 * 1024 * 1024;
-    expect(await fileDigest("file:///huge.jpg")).toBeNull();
-    expect(native.bytes).not.toHaveBeenCalled();
-    native.size = size;
+    // Put back even when an expectation fails, so the next test reads a normal-sized file.
+    try {
+      expect(await fileDigest("file:///huge.jpg")).toBeNull();
+      expect(native.bytes).not.toHaveBeenCalled();
+    } finally { native.size = size; }
   });
 });
