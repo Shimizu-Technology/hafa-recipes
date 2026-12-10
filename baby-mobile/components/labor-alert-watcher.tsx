@@ -4,7 +4,7 @@ import { router, usePathname } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ownContractions } from "../lib/contractions";
 import { laborView } from "../lib/labor";
-import { midPass, useLaborWatcher, type Watched } from "../lib/labor-alert";
+import { midPass, sessionEndOf, useLaborWatcher, type Watched } from "../lib/labor-alert";
 import { alertEffects } from "../lib/labor-alert-effects";
 import { activeRule, alertNotice, alertOver } from "../lib/labor-rule";
 import { familySpaces } from "../lib/spaces";
@@ -80,11 +80,11 @@ export function LaborAlertWatcher() {
         // it only for an unborn baby), with its dismissal, so Undoing the birth brings it back. It's removed only once its session is over, which is past any Undo.
         clearOnce(`born:${key}`, () => alertEffects.clearLockScreen(b.owner ?? "", id));
         const birthQueued = b.state.outbox.some((m) => m.type === "child_birth" && m.child_id === id && !!m.birth_date);
-        if (birthQueued || clearing.current.has(key) || midPass(b.state, id) || !alertOver(ownContractions(records, id), alert, now)) continue;
+        if (birthQueued || clearing.current.has(key) || midPass(b.state, id) || !alertOver(ownContractions(records, id), sessionEndOf(alert, ownContractions(records, id), now), now)) continue;
         clearing.current.add(key);
         // Done only once the alert is really gone, so a failed save is tried again.
         void Promise.resolve(b.commit((s) => { const { [id]: _, ...rest } = s.laborAlerts ?? {}; return { ...s, laborAlerts: rest }; })).catch(() => undefined).finally(() => { clearing.current.delete(key); });
-      } else if (one && !midPass(b.state, id) && alertOver(ownContractions(records, id), alert, now)) {
+      } else if (one && !midPass(b.state, id) && alertOver(ownContractions(records, id), sessionEndOf(alert, ownContractions(records, id), now), now)) {
         // That alert's own notice only: one that has replaced it (a new session, this very render) keeps its.
         clearOnce(`over:${key}`, () => alertEffects.clearLockScreen(b.owner ?? "", id, alertNotice(alert)));
       }

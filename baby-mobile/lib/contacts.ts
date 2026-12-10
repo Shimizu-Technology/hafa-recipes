@@ -54,6 +54,14 @@ export function contactFrom(name: string, phone: string): CareContact | null {
   const n = name.trim(), p = plainPhone(phone);
   return n || p ? { ...(n ? { name: n } : {}), ...(p ? { phone: p } : {}) } : null;
 }
+/**
+ * A baby's doctor from its three boxes: null if all are empty, which clears it. The API keeps an after-hours number a save
+ * leaves out, so one she's emptied is sent as null to clear it (`had`); otherwise it's left out, as older builds send it.
+ */
+export function doctorFrom(name: string, phone: string, afterHours: string, had = false): CareLine | null {
+  const late = plainPhone(afterHours), office = contactFrom(name, phone);
+  return late ? { ...office, after_hours_phone: late } : office && had ? { ...office, after_hours_phone: null } : office;
+}
 /** Only the boxes she's typed in. Everything else shows and sends whatever this phone has heard most recently. */
 export type ContactEdits = Partial<Record<keyof CareContacts, { name?: string; phone?: string; after_hours_phone?: string }>>;
 export const shownContact = (saved: CareLine | null | undefined, edited: ContactEdits[keyof CareContacts]) =>
@@ -411,7 +419,7 @@ export function withPeopleDraft(state: DeviceState, draft: PeopleDraft | null, g
     ? { ...rest, peopleDraft: draft } : rest;
 }
 
-export type DoctorField = "name" | "phone";
+export type DoctorField = "name" | "phone" | "after_hours_phone";
 /**
  * Her edit of one baby's doctor: only the boxes she typed in, each with the saved value she typed over. A box she didn't
  * touch always shows, and sends, the newest saved value, so a name-only edit can't send an older number back.
@@ -428,7 +436,7 @@ export interface DoctorDraft {
   space_generation?: number;
   edits: DoctorEdit;
 }
-export const hasDoctorEdit = (edit: DoctorEdit | undefined) => !!edit && (edit.name !== undefined || edit.phone !== undefined);
+export const hasDoctorEdit = (edit: DoctorEdit | undefined) => !!edit && (edit.name !== undefined || edit.phone !== undefined || edit.after_hours_phone !== undefined);
 /** Where a baby's doctor draft belongs: null for personal, or the family space id and generation. */
 export function doctorDestination(
   child: Pick<Child, "space_id" | "generation">,
@@ -558,15 +566,21 @@ export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (c
   if (baby) return { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id };
   return people.entries.length ? null : { title: "Add people to call" };
 }
+/** One button on the fever line: what it says, and the number it dials. */
+export interface FeverDial { label: string; phone: string }
 /**
- * The one number the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own or the
- * people to call. The reading already qualified on the family's calendar (`feverCall`), so nothing here asks the phone's
- * clock whether the baby is born. Help has every number when the baby has none saved. After-hours first is #893.
+ * The numbers the fever line calls: the doctor of the baby the reading belongs to, and never the parent's own or the
+ * people to call. Their after-hours or emergency number comes first when there's one, then the office, each said (#893);
+ * an API that doesn't keep the after-hours number yet has only the office's. The reading already qualified on the
+ * family's calendar (`feverCall`), so nothing here asks the phone's clock whether the baby is born. Help has every
+ * number when the baby has none saved.
  */
-export function feverCallNumber(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Parameters<typeof babyLabel>[1]): CallLine | null {
+export function feverCallNumber(child: Pick<Child, "name" | "space_id" | "details"> | null | undefined, bootstrap: Parameters<typeof babyLabel>[1]): { heading: string; dials: FeverDial[] } | null {
   // Built from this baby's own contact, not Help's list, which merges babies who share a number under one name.
-  const doctor = child?.details?.doctor;
-  return child && doctor?.phone && dialUrl(doctor.phone) ? { key: "baby-fever", heading: `${babyLabel(child, bootstrap)}’s doctor`, contact: doctor } : null;
+  const doctor = child?.details?.doctor, late = dialUrl(doctor?.after_hours_phone) ? doctor!.after_hours_phone! : null,
+    office = dialUrl(doctor?.phone) ? doctor!.phone! : null,
+    dials = [...(late ? [{ label: afterHoursLabel(late), phone: late }] : []), ...(office ? [{ label: callLabel(doctor!, !!late), phone: office }] : [])];
+  return child && dials.length ? { heading: `${babyLabel(child, bootstrap)}’s doctor`, dials } : null;
 }
 /** Who a summary's page is for: the baby's doctor once they're here, and before that hers. A caregiver has only the baby's. */
 export function summaryDoctor(child: Pick<Child, "birth_date" | "details"> | null, bootstrap: Account, today = new Date()): CareContact | null {
