@@ -66,14 +66,16 @@ public final class HafaBabyCareModule: Module {
     }
     // Another account's session, queue or taps go; `evicted` if anything did, and the token taken off the phone, which the
     // app revokes with itself (#936): the API won't let the account signed in now revoke another's.
+    // Every step runs even if one fails: whatever of theirs was here, the widgets redraw and the cards end, and a token
+    // already off the phone comes back to be revoked. `failed` says a step didn't, so the next adopt tries again.
     Function("evictForeign") { (owner: String) -> [String: Any] in
-      let (evicted, token) = try BabyCareStore.shared.evict(owner: owner)
+      let (evicted, token, failure) = try BabyCareStore.shared.evict(owner: owner)
       if evicted {
         WidgetCenter.shared.reloadAllTimelines()
         // Another account's feed timers go from the Lock Screen at once too.
         Task { await BabyTimerActivities.endAll() }
       }
-      var result: [String: Any] = ["evicted": evicted]
+      var result: [String: Any] = ["evicted": evicted, "failed": failure != nil]
       if let token { result["token"] = token }
       return result
     }

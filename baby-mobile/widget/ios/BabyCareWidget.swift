@@ -41,18 +41,18 @@ struct BabyCareProvider: TimelineProvider {
       // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
       // a fetch right after it would only spend the refresh budget. The redraw waits at most a second for the network
       // (#938: a tap must show at once); a slower send carries on and redraws when it's done, if it changed anything.
-      if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: Date()) {
+      if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: .now()) {
         _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait, {
           await BabyCareSyncClient.shared.refresh()
         }, later: {
           WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
         })
       }
-      let now = Date(), state = try? store.state(), pending = (try? store.pending()) ?? []
+      let clock = BabyCareInstant.now(), now = clock.date, state = try? store.state(), pending = (try? store.pending()) ?? []
       let entries = BabyCareTimeline.entryDates(from: now, state: state, pending: pending).map {
         BabyCareEntry(date: $0, content: BabyCareTimeline.content(at: $0, state: state, pending: pending))
       }
-      completion(Timeline(entries: entries, policy: .after(BabyCareTimeline.reloadDate(from: now, state: state, pending: pending))))
+      completion(Timeline(entries: entries, policy: .after(BabyCareTimeline.reloadDate(from: clock, state: state, pending: pending))))
     }
   }
 }

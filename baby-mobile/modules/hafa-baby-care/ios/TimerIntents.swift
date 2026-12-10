@@ -201,7 +201,8 @@ enum BabyTimerTaps {
       // Worked out again from the taps left, so an older tap's Undo (from the widget) doesn't leave its change on the
       // card for the next Undo to bring back (#954).
       let applied = queued.filter { $0.identity == tap.identity && $0.feedAction?.recordId == action.recordId }
-      await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied))
+      let sideBefore = BabyCareStore.sideBefore(recordId: action.recordId, pending: queued, snapshot: (try? store.state())?.snapshot)
+      await BabyTimerActivities.update(action.recordId, current.undoing(tapId, applied: applied, sideBefore: sideBefore))
     }
     reload()
   }
@@ -255,9 +256,10 @@ enum BabyTimerTaps {
     let state = try? store.state()
     if BabyTimerPlan.revoked(state) { return await BabyTimerActivities.endAll() }
     guard var current = BabyTimerActivities.state(for: recordId) else { return }
-    let now = Date()
-    // A newer tap's Undo is still open: its own afterHold settles it.
-    if current.undoOpen(at: now) { return }
+    let clock = BabyCareInstant.now(), now = clock.date
+    // A newer tap's Undo is still open: its own afterHold settles it. Asked of the queue on the phone's own clock (#954),
+    // so a clock set back can't leave a sent Stop's card stuck on its Undo; the card's own time only if it can't be read.
+    if current.undoHeld(in: try? store.pending(), at: clock) ?? current.undoOpen(at: now) { return }
     let read = try? store.feedTaps()
     if current.endedAt != nil {
       // Still queued (offline): the card stays stopped, saying so, and the app's reconcile ends it once the Stop goes.

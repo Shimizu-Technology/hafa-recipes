@@ -258,24 +258,26 @@ enum BabyCareTimeline {
 
   /// When WidgetKit asks for the next timeline: after `reloadAfter`, or a second after the first of this session's feed
   /// taps held for Undo is let go, so that tap goes then even if iOS suspended the app before it could send it (#954).
-  static func reloadDate(from now: Date, state: BabyCareState?, pending: [BabyCarePendingTap]) -> Date {
-    let later = now.addingTimeInterval(reloadAfter)
+  /// The hold's end is counted on the phone's own clock (`holdRemaining`) from now, so a clock moved meanwhile doesn't
+  /// put the reload off for 15 minutes.
+  static func reloadDate(from now: BabyCareInstant, state: BabyCareState?, pending: [BabyCarePendingTap]) -> Date {
+    let later = now.date.addingTimeInterval(reloadAfter)
     guard let state, let session = state.session, !state.requiresReconnect else { return later }
-    let holds = pending.filter { $0.identity == session.identity && $0.binding == session.binding && $0.heldForUndo(at: now) }
-      .compactMap { $0.holdUntil.flatMap(instant) }
-    return holds.min().map { min(later, $0.addingTimeInterval(1)) } ?? later
+    let left = pending.filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap { $0.holdRemaining(at: now) }
+    return left.min().map { min(later, now.date.addingTimeInterval($0 + 1)) } ?? later
   }
 
   /// Only this session's taps for its baby count, and only while its token hasn't been refused: a refused or foreign tap
   /// can't be sent, so it mustn't spend the refresh budget on every reload. A revoked token (no snapshot, reconnect) has
   /// nothing to fetch with until the app renews it.
-  static func needsFetch(_ state: BabyCareState?, pending: [BabyCarePendingTap], now: Date) -> Bool {
+  static func needsFetch(_ state: BabyCareState?, pending: [BabyCarePendingTap], now clock: BabyCareInstant) -> Bool {
+    let now = clock.date
     guard let state, let session = state.session else { return false }
     if state.requiresReconnect && state.snapshot == nil { return false }
     // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
-    // so a fetch would send nothing and reload the timeline for nothing (M4).
+    // so a fetch would send nothing and reload the timeline for nothing (M4). On the phone's own clock, as the sender's.
     if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
-      !head.heldForUndo(at: now) { return true }
+      !head.heldForUndo(at: clock) { return true }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }

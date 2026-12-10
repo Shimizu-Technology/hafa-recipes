@@ -391,13 +391,19 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
     return left > 0 && left <= BabyCareShared.undoShown
   }
 
-  /// Still held at `now`, for sending and for Undo: by uptime in the boot the hold was made in, so it lasts exactly
-  /// `undoShown` whatever the clock is set to meanwhile. Another boot, or a tap from before, goes by the wall clock.
-  func heldForUndo(at now: BabyCareInstant) -> Bool {
-    guard holdUntil != nil, let holdBoot, let holdUptime, holdBoot == now.boot else { return heldForUndo(at: now.date) }
-    let left = holdUptime - now.uptime
-    return left > 0 && left <= BabyCareShared.undoShown
+  /// Seconds the hold has left at `now`, nil once it's over: by uptime in the boot the hold was made in, so it lasts
+  /// exactly `undoShown` whatever the clock is set to meanwhile. Another boot, or a tap from before, goes by the wall
+  /// clock. Everything that waits on a hold (sending, Undo, the Live Activity's settle, the widget's reload) asks this.
+  func holdRemaining(at now: BabyCareInstant) -> TimeInterval? {
+    let left: TimeInterval
+    if holdUntil != nil, let holdBoot, let holdUptime, holdBoot == now.boot { left = holdUptime - now.uptime }
+    else if let until = holdUntil.flatMap(BabyCareShared.instant) { left = until.timeIntervalSince(now.date) }
+    else { return nil }
+    return left > 0 && left <= BabyCareShared.undoShown ? left : nil
   }
+
+  /// Still held at `now`, for sending and for Undo (`holdRemaining`).
+  func heldForUndo(at now: BabyCareInstant) -> Bool { holdRemaining(at: now) != nil }
 
   /// A queued log's client ID, the record ID the API saves it under. Nil for any other tap.
   var clientId: String? {
@@ -652,28 +658,43 @@ final class BabyCareStore: @unchecked Sendable {
   /// Sign-in as someone else without a sign-out (`signInAgain`): any session, queue or tap that isn't `owner`'s goes, so
   /// the new account can never send, see or keep using them. `owner`'s own state is untouched. True if anything went.
   @discardableResult
-  func evictForeign(owner: String) throws -> Bool { try evict(owner: owner).evicted }
+  func evictForeign(owner: String) throws -> Bool {
+    let result = try evict(owner: owner)
+    if let failure = result.failure { throw failure }
+    return result.evicted
+  }
 
   /// `evictForeign`, with the token it took off the phone, so the app can revoke that exact token with itself (#936).
-  func evict(owner: String) throws -> (evicted: Bool, token: String?) {
+  /// Each step runs whatever the others do, as sign-out's does: a Keychain delete that fails still takes the snapshot and
+  /// taps, and a queue write that fails still hands back the token already deleted. `evicted` says another account's
+  /// data was here (the widgets and cards go), `token` is set only once it's off the phone, and `failure` is the first
+  /// step that failed, so the next adopt tries again.
+  func evict(owner: String) throws -> (evicted: Bool, token: String?, failure: Error?) {
     try withFileLock {
-      var evicted = false, token: String?
+      var evicted = false, token: String?, failure: Error?
+      func step(_ work: () throws -> Void) {
+        do { try work() } catch { if failure == nil { failure = error } }
+      }
       let state = try readState()
       let foreign = (state.session?.identity ?? state.queueIdentity).map { $0.owner != owner }
         // A snapshot or token that says nothing about whose it is can't be this account's.
         ?? (state.snapshot != nil || tokens.read() != nil)
       if foreign {
-        token = tokens.read()
-        try tokens.delete()
-        try remove(BabyCareShared.stateFile)
         evicted = true
+        let held = tokens.read()
+        step {
+          try tokens.delete()
+          token = held
+        }
+        step { try remove(BabyCareShared.stateFile) }
       }
-      let pending = try readPending(), mine = pending.filter { $0.identity.owner == owner }
-      if mine.count != pending.count {
+      step {
+        let pending = try readPending(), mine = pending.filter { $0.identity.owner == owner }
+        guard mine.count != pending.count else { return }
+        evicted = true
         try writePending(mine)
-        evicted = true
       }
-      return (evicted, token)
+      return (evicted, token, failure)
     }
   }
 
@@ -1077,8 +1098,9 @@ final class BabyCareStore: @unchecked Sendable {
     if let feed = tap.feedTap {
       var state = try readState()
       guard state.session?.identity == tap.identity else { return }
+      // To the millisecond, as the snapshot's "as of" is, so a send and a snapshot within the same second compare right.
       let sent = BabyCareSentFeedTap(recordId: feed.recordId, actionId: feed.actionId, action: feed.action,
-                                     sentAt: ISO8601DateFormatter().string(from: now), identity: tap.identity, binding: tap.binding)
+                                     sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding)
       state.sentFeedTaps = Array(((state.sentFeedTaps ?? []).filter { $0.actionId != feed.actionId } + [sent]).filter { kept in
         kept.identity == tap.identity && BabyCareShared.instant(kept.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
       }.suffix(20))
@@ -1435,23 +1457,28 @@ actor BabyCareSyncClient {
 
 extension BabyTimerAttributes.ContentState {
   /// The card after Undo of the Switch or Stop `tapId` (#954). `applied` is the feed's Switch and Stop taps queued here,
-  /// in order, read before the Undo took `tapId` out: the card shows all of them. The feed before the first is worked out
-  /// from the card and their times and sides, then the ones left are put back, so undoing an older tap (from the widget,
-  /// while the card offers a newer one's Undo) can't leave its change for the next Undo to bring back. The card keeps
+  /// in order, read before the Undo took `tapId` out: the card shows all of them. `sideBefore` is the side before the
+  /// first of them, as the API has it (`BabyCareStore.sideBefore`). The feed before them is worked out from the card and
+  /// their times and sides, then the ones left are put back, so undoing an older tap (from the widget, while the card
+  /// offers a newer one's Undo) can't leave its change for the next Undo to bring back. A Switch goes to the side it
+  /// names, and is nothing if the feed is on that side already: that's what the API does with it. The card keeps
   /// offering the Undo it had for another tap, which now puts back the feed as it was before that tap.
-  func undoing(_ tapId: String, applied: [BabyCarePendingTap]) -> Self {
-    let taps = applied.compactMap { tap -> (id: String, action: String, at: Date)? in
+  func undoing(_ tapId: String, applied: [BabyCarePendingTap], sideBefore: String? = nil) -> Self {
+    let taps = applied.compactMap { tap -> (id: String, action: String, side: String?, at: Date)? in
       guard let feed = tap.feedAction, let at = BabyCareShared.instant(feed.at) else { return nil }
-      return (tap.id, feed.action, at)
+      return (tap.id, feed.action, feed.side, at)
     }
     guard let first = taps.first, taps.contains(where: { $0.id == tapId }) else { return undo?.tapId == tapId ? restored() : self }
-    func apply(_ state: Self, _ tap: (id: String, action: String, at: Date)) -> Self {
-      tap.action == "finish" ? state.ended(at: tap.at) : state.switched(at: tap.at)
+    func apply(_ state: Self, _ tap: (id: String, action: String, side: String?, at: Date)) -> Self {
+      if tap.action == "finish" { return state.ended(at: tap.at) }
+      return tap.side == state.side ? state : state.switched(at: tap.at)
     }
-    // Before the first tap: on the side each Switch since flipped from, and with this card's time on each side less what
-    // the taps' own stretch adds, both measured to the last tap.
+    // Before the first tap: on the side the API has, or else the one the first Switch left (it was tapped as a switch
+    // away from it), and with this card's time on each side less what the taps' own stretch adds, both measured to the
+    // last tap.
+    let firstSwitch = taps.first { $0.action == "switch" }?.side
     var before = self
-    before.side = taps.filter { $0.action == "switch" }.count % 2 == 0 ? side : (side == "left" ? "right" : "left")
+    before.side = sideBefore ?? firstSwitch.map { $0 == "left" ? "right" : "left" } ?? side
     before.sideStartedAt = first.at
     before.leftSeconds = 0
     before.rightSeconds = 0
@@ -1469,5 +1496,23 @@ extension BabyTimerAttributes.ContentState {
       if let offered, offered.tapId == tap.id { next = next.undoable(tap.id, action: offered.action, until: offered.until, before: prior) }
     }
     return next
+  }
+
+  /// Whether the Undo this card offers still holds its tap at `now` (#954): asked of the queue, on the phone's own clock,
+  /// not of the card's `until`, which is wall-clock time. Its tap gone from the queue (sent, or taken back) is no Undo.
+  /// Nil when the queue couldn't be read.
+  func undoHeld(in pending: [BabyCarePendingTap]?, at now: BabyCareInstant) -> Bool? {
+    guard let undo else { return false }
+    guard let pending else { return nil }
+    return pending.first { $0.id == undo.tapId }?.heldForUndo(at: now) ?? false
+  }
+}
+
+extension BabyCareStore {
+  /// The side a feed was on before the Switch and Stop taps queued here for it: its own Start's, if that's queued too,
+  /// or else the snapshot's, which the queued taps haven't reached. Nil when neither says.
+  static func sideBefore(recordId: String, pending: [BabyCarePendingTap], snapshot: BabyCareSnapshot?) -> String? {
+    pending.lazy.compactMap(\.feedStart).first { $0.recordId == recordId }?.side
+      ?? snapshot?.running.first { $0.recordId == recordId }?.currentSide
   }
 }

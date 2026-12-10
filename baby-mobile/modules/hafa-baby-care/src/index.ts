@@ -39,7 +39,7 @@ const bridge = requireOptionalNativeModule<{
   flushPending(owner: string): Promise<CareFlushResult>;
   reconcileFeedActivities(desired: string): Promise<boolean>;
   feedTaps(): { record_id: string; action: string; queued: boolean }[];
-  evictForeign(owner: string): { evicted: boolean; token?: string };
+  evictForeign(owner: string): { evicted: boolean; token?: string; failed?: boolean };
   purgeSpace(spaceId: string, keepGeneration: number | null, owner: string): number;
   dropSession(owner: string): void;
   discardTaps(ids: string[], owner: string): number;
@@ -121,12 +121,13 @@ export async function flushCareTaps(owner: string): Promise<CareFlushResult | nu
 }
 /**
  * Another account's widget session, snapshot, token or taps (a sign-in as someone else without a sign-out) are cleared,
- * so this account never sends or sees them. `evicted` if anything was, and the token taken off the phone, if one was,
- * so the app can revoke it with itself (#936). Throws if the store couldn't be changed.
+ * so this account never sends or sees them. `evicted` if any was here, and the token taken off the phone, if one was,
+ * so the app can revoke it with itself (#936). Every step runs even if one fails: `failed` says one did, and the token
+ * still comes back if it's off the phone. Throws only if the store couldn't be opened at all.
  */
-export function evictForeignCare(owner: string): { evicted: boolean; token: string | null } {
+export function evictForeignCare(owner: string): { evicted: boolean; token: string | null; failed: boolean } {
   const result = bridge?.evictForeign(owner);
-  return { evicted: result?.evicted ?? false, token: result?.token ?? null };
+  return { evicted: result?.evicted ?? false, token: result?.token ?? null, failed: result?.failed ?? false };
 }
 /** A space this account lost, or its old generations: their taps, and the token and snapshot if they were for it. */
 export function purgeCareSpace(spaceId: string, keepGeneration: number | undefined, owner: string): number {

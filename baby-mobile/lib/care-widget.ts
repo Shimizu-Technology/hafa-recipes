@@ -325,6 +325,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
   async function adopt(owner: string) {
     if (!native.nativeCareAvailable || retired || !owner) return;
     let evicted: ReturnType<CareNative["evictForeignCare"]>;
+    // A step that failed still hands back a token already off the phone (`failed`); the next adopt tries the rest again.
     try { evicted = native.evictForeignCare(owner); } catch { return; }
     // An API before #936 can't revoke the other account's token from here: this installation's is revoked as this
     // account, as before, and theirs expires on its own (or with their sign-out or account deletion).

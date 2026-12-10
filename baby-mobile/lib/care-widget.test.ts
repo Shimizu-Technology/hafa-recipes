@@ -68,7 +68,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     // A native store that refuses every publish, however many tokens it's given.
     alwaysRefuse: false,
     // The queue file can't be read, or written.
-    unreadable: false, discardFails: false, clearFails: false };
+    unreadable: false, discardFails: false, clearFails: false, evictFails: false as false | "keychain" | "queue" };
   const identity = () => (store.session?.owner ? { owner: store.session.owner, installation: store.session.installation! } : store.queue);
   const native = {
     nativeCareAvailable: true,
@@ -108,7 +108,9 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
       const mine = store.taps.filter((tap) => tap.owner === owner);
       if (mine.length !== store.taps.length) { store.taps = mine; evicted = true; }
       if (evicted) calls.push(`evict for ${owner}`);
-      return { evicted, token };
+      // A Keychain delete that failed keeps the token here; a queue write that failed after it still hands it back.
+      if (store.evictFails === "keychain") return { evicted, token: null, failed: true };
+      return { evicted, token, failed: store.evictFails === "queue" };
     }),
     purgeCareSpace: vi.fn((space: string, keep: number | undefined, owner: string) => {
       calls.push(`purge ${space} ${keep ?? "-"}`);
@@ -396,6 +398,21 @@ describe("a sign-in as someone else (signInAgain)", () => {
     // #936: Leon's token is revoked with itself, which Kami's session couldn't do by installation.
     expect(kami.calls).toEqual([`revoke ${heldToken}`]);
     expect(kami.revoke).not.toHaveBeenCalled();
+  });
+  it("revokes the previous account's token when another step of the eviction failed", async () => {
+    const { native, store } = leonsPhone();
+    store.evictFails = "queue";
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.adopt("kami");
+    expect(kami.calls).toEqual([`revoke ${heldToken}`]);
+  });
+  it("presents no token it couldn't take off the phone (the next adopt tries again), revoking by installation as before", async () => {
+    const { native, store } = leonsPhone();
+    store.evictFails = "keychain";
+    const kami = fixture(native, { account: "account-kami" });
+    await kami.widget.adopt("kami");
+    expect(kami.transport).not.toHaveBeenCalled();
+    expect(kami.revoke).toHaveBeenCalledWith("install-1");
   });
   it("falls back to revoking this installation as the new account on an API before #936", async () => {
     const { native } = leonsPhone();
@@ -986,7 +1003,6 @@ describe("signing out", () => {
     try {
       const { native } = fakeNative({ session: liveSession(binding) });
       let answer!: (value: IssuedCareToken) => void;
-      const { widget, revoke, calls } = fixture(native, { issue: () => new Promise((resolve) => { answer = resolve; }) });
       // A renewal still out when she signs out: the token on the phone goes at once, the new one once it answers.
       const saved = savedFor(binding, new Date(now.getTime() + 2 * day));
       const renewing = fixture(native, { saved, issue: () => new Promise((resolve) => { answer = resolve; }) });
@@ -1000,7 +1016,6 @@ describe("signing out", () => {
       await vi.waitFor(() => expect(renewing.calls).toEqual([`revoke ${heldToken}`, "revoke hfbc_v1.cred.secret"]));
       expect(native.configureCareSession).not.toHaveBeenCalled();
       expect(renewing.revoke).not.toHaveBeenCalled();
-      expect([calls, revoke.mock.calls]).toEqual([[], []]);
     } finally { vi.useRealTimers(); }
   });
   it("asks for no token when sign-out lands while the publish is still reading", async () => {
@@ -1161,6 +1176,7 @@ describe("signing out", () => {
     expect(await asked(careRefused)).toBe("done");
     expect(await asked(beforeSelf)).toBe("unsupported");
     expect(await asked(() => new Response(null, { status: 404 }))).toBe("unsupported");
+    expect(await asked(() => new Response(null, { status: 405 }))).toBe("unsupported");
     expect(await asked(() => new Response(null, { status: 422 }))).toBe("unsupported");
     expect(await asked(() => new Response(null, { status: 500 }))).toBe("failed");
     expect(await revokeCareToken("https://api.example.test", "t", async () => { throw new TypeError("offline"); })).toBe("failed");
