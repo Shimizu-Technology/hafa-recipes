@@ -682,10 +682,10 @@ describe("Today follows the trackers", () => {
     await render();
     expect(find("TrackerSuggestion", () => true)).toHaveLength(0);
   });
-  it("points to What shows when she's turned everything off, rather than leave no way back", async () => {
+  it("points to Buttons & cards when she's turned everything off, rather than leave no way back", async () => {
     baby({ tracking: { breast: false, bottle: false, diaper: false, sleep: false, growth: false, milestone: false } });
     await render();
-    const row = find("Row", (p) => p.title === "What shows")[0];
+    const row = find("Row", (p) => p.title === "Buttons & cards")[0];
     expect(row).toBeDefined();
     (row.props.onPress as () => void)();
     expect(scope.push).toHaveBeenCalledWith({ pathname: "/what-shows", params: { child: "baby" } });

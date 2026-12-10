@@ -1,6 +1,7 @@
 import { Image } from "expo-image";
 import type { Attachment } from "./models";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
+import { forgetUploadDigests } from "./upload-digests";
 
 /**
  * What makes a saved photo quick to show again, kept in memory only and per account: each file's metadata, read once,
@@ -81,9 +82,10 @@ export function savedPhotoSource(b: Pick<Account, "api">, id: string, size: Phot
     headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } };
 }
 
-/** Signing out or switching account: every picture, type and token this phone holds in memory goes. */
+/** Signing out or switching account: every picture, type, token and uploaded photo's hash this phone holds in memory goes. */
 export function clearPhotoCaches() {
   scopes = new WeakMap();
   forgetAttachmentTypes();
+  forgetUploadDigests();
   void Image.clearMemoryCache?.().catch(() => undefined);
 }

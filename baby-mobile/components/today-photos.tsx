@@ -81,7 +81,7 @@ function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
     { rows, failed, items } = useGallery(childId), [, setKnown] = useState(0), photos = items.filter(canShow),
     words = doorWords({ read: !!rows, failed, photos: photos.length, empty }),
     set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
-  const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and What shows brings this back.", { label: "Undo", onPress: () => void set(false) }));
+  const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and Buttons & cards brings this back.", { label: "Undo", onPress: () => void set(false) }));
   return <View testID="today-photos" style={{ height: stackHeight(fontScale), borderRadius: radii.tile, overflow: "hidden", backgroundColor: c.soft }}>
     <PressTarget accessibilityRole="button" accessibilityLabel={words ?? "Your photos"} accessibilityHint="Opens your album" onPress={() => openAlbum(childId)}
       style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 56 }}>
@@ -122,6 +122,9 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
       ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone) }))].filter((one) => !broken.includes(one.key)),
     count = showing.length, top = count ? showing[depthOf(turn, 0, count)] : undefined;
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  // One that failed (offline, say) is tried again when Today comes back to the front, the phone is back online or a new
+  // token comes (#1021). The room is fixed, so one that comes back only joins the stack.
+  useEffect(() => { if (focused && b.online) setBroken((now) => now.length ? [] : now); }, [focused, b.online, token]);
   // The one that just went to the back settles in behind the others.
   useEffect(() => { if (left) Animated.timing(settle, { toValue: 1, duration: settleMs, easing: easeOut, useNativeDriver: native }).start(); }, [settle]);
   const step = (by: number) => { setLeft(null); setTurn((n) => n + by); };

@@ -9,6 +9,7 @@ import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
+import { uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
@@ -352,9 +353,11 @@ export default function Edit() {
         if (result.canceled) return;
         // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
         // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
+        // A saved one counts when this phone uploaded it (#1054): its hash is in memory, never read back from the API.
         let seen: Set<string> | undefined;
-        const onDraft = async () => seen ??= new Set((await Promise.all(latest.current!.files.map((file) =>
-          file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null)))).filter((hash): hash is string => !!hash));
+        const onDraft = async () => seen ??= new Set([...await Promise.all(latest.current!.files.map((file) =>
+          file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null))),
+          ...(latest.current!.data.attachment_ids ?? []).map((id) => uploadDigest(b, b.latest ? b.latest() : b.state, id))].filter((hash): hash is string => !!hash));
         // Never more than there's room for, whatever the picker hands back.
         for (const asset of result.assets.slice(0, room)) {
           const sha256 = type === "photo" && asset.type !== "video" ? await fileDigest(asset.uri) : null;

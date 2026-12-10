@@ -42,7 +42,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    // Note and Custom aren't here: Save has Note, and Custom is switched on in What shows.
+    // Note and Custom aren't here: Save has Note, and Custom is switched on in Buttons & cards.
     listed = trackersFor(stage).filter(inAdd),
     panel = quick.flow.panel;
   function open(tracker: Tracker) {
@@ -85,7 +85,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
     <Keep child={child} />
     {group(`For ${babyLabel(child, b.state.bootstrap)}`, rest.filter((tracker) => listedFor(tracker) === "baby"))}
     {group("For you", rest.filter((tracker) => listedFor(tracker) === "her"))}
-    {canChangeBaby(b.state.bootstrap, child) && <Row title="What shows" detail="Choose the buttons on Today and Tracker" icon="options-outline" onPress={() => router.replace({ pathname: "/what-shows", params: { child: child.id } })} />}
+    {canChangeBaby(b.state.bootstrap, child) && <Row title="Buttons & cards" detail="Choose what’s on Today and Tracker" icon="options-outline" onPress={() => router.replace({ pathname: "/what-shows", params: { child: child.id } })} />}
   </>;
 }
 

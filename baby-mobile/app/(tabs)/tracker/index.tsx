@@ -104,8 +104,8 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     blank = (() => {
       if (future) return { title: "Nothing planned yet", body: "This day is still ahead. The calendar is where to add to it.", action: <HeaderPill title="Open the calendar" onPress={() => setView("month")} /> };
       const title = day === today ? "Nothing logged today" : "Nothing logged this day";
-      if (logging) return { title: "Nothing logged this day", body: onNow.length || moreShown.length ? "Tap one of the log buttons to add one." : "Nothing is switched on to log. What shows has the list." };
-      if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one above.` : "Nothing is switched on to log. What shows has the list." };
+      if (logging) return { title: "Nothing logged this day", body: onNow.length || moreShown.length ? "Tap one of the log buttons to add one." : "Nothing is switched on to log. Buttons & cards has the list." };
+      if (expecting) return { title, body: moreShown.length ? `You can log ${loggableWords(moreShown)}. Tap one above.` : "Nothing is switched on to log. Buttons & cards has the list." };
       if (child) return { title, body: "Add a due date or a birth date, and what you can log will show here.", action: <Button secondary title="Add a date" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} /> };
       return { title, body: "Set up your baby, and what you can log will show here.", action: <Button secondary title="Set up your baby" onPress={() => router.push("/child")} /> };
     })(),
@@ -171,7 +171,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
         {/* The baby's name opens their overview (D7). */}
         {!!child && <QuietRow title={child.name.trim() || "Baby"} detail="Photos, visits, growth, shots and firsts" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
         <QuietRow title="Care logs" onPress={() => router.push(careLogs)} />
-        {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="What shows" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
+        {!!child && canChangeBaby(b.state.bootstrap, child) && <QuietRow title="Buttons & cards" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </View>
       </>}
     </Screen>

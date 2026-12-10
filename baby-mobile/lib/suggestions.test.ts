@@ -112,7 +112,7 @@ describe("undoing an accept", () => {
       [accepted(tea, "labor"), accepted(bag, "new-bag"), folder("labor", "Labor prep", ["older", "tea"]), folder("new-bag", "Hospital bag", ["bag"], 1)]);
     const result = await undoAccepted(b, outcomeFor([[tea, "labor", "Labor prep"], [bag, "new-bag", "Hospital bag"]], ["new-bag"]));
     expect(result).toEqual({ restored: 2, remaining: null, offline: false });
-    expect(undoMessage(result)).toBe("Moved back to Uncategorized.");
+    expect(undoMessage(result)).toBe("Moved back to Needs a category.");
     expect(b.store.get("labor")!.data.record_ids).toEqual(["older"]);
     expect(b.api.remove).toHaveBeenCalledTimes(1);
     expect(b.api.remove).toHaveBeenCalledWith(expect.objectContaining({ id: "new-bag" }), 4);

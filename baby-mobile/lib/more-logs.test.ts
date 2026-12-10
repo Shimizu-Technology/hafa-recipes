@@ -54,7 +54,7 @@ describe("the one list of trackers", () => {
 
 describe("D2: Note and Custom leave Add", () => {
   const note = trackerById("note")!, custom = trackerById("custom")!;
-  it("leaves both out of Add, keeps Custom in What shows, and Note there only while it's on", () => {
+  it("leaves both out of Add, keeps Custom in Buttons & cards, and Note there only while it's on", () => {
     expect(trackers.filter((tracker) => !inAdd(tracker)).map((tracker) => tracker.id)).toEqual(["note", "custom"]);
     expect(listedWhileOn(custom, false)).toBe(true);
     expect(listedWhileOn(note, false)).toBe(false);

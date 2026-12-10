@@ -252,7 +252,7 @@ export async function babyArrived(b: Account, child: Child, today: string) {
   };
 }
 
-/** A "What shows" switch. It moves at once and waits on this phone if it must; quick taps travel as one change. */
+/** A "Buttons & cards" switch. It moves at once and waits on this phone if it must; quick taps travel as one change. */
 export async function setTracking(b: Account, child: Child, changes: Record<string, boolean>) {
   const previous = Object.fromEntries(Object.keys(changes).map((id) => [id, child.details?.tracking?.[id] ?? null]));
   await b.commit((state) => {

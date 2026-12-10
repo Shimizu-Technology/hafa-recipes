@@ -12,8 +12,8 @@ import { MedicalSource } from "./medical-source";
 import { useExpectingVoice } from "./expecting-voice";
 import { Button, Copy, Grouped, PressTarget, Row, Section, fonts, typeScale, useColors, useToast } from "./ui";
 
-/** "Hide", top right of the section, with Undo. What shows brings it back, unless `said` names where else it is. */
-function useHide(card: TodayCard, words: string, said = `${words} hidden. What shows brings it back.`) {
+/** "Hide", top right of the section, with Undo. Buttons & cards brings it back, unless `said` names where else it is. */
+function useHide(card: TodayCard, words: string, said = `${words} hidden. Buttons & cards brings it back.`) {
   const b = useBaby(), toast = useToast();
   const set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, hide) }));
   return {

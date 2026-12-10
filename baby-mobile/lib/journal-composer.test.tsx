@@ -61,6 +61,7 @@ import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
+import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
 
 /** A retired door's route (D2), opened on its old slot: the editor a draft already kept there still opens in. */
 const legacy = (route: EditRoute & Record<string, string>) => ({ ...route, draft: oldSlot(route) });
@@ -1319,6 +1320,29 @@ describe("D1: one Photo editor and one Note editor", () => {
     expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
     expect(account.saveDraft.mock.calls.length).toBe(writes);
     expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+  });
+  it("Photo: a photo this phone uploaded and saved on the entry is caught when picked again (#1054)", async () => {
+    forgetUploadDigests();
+    const account = family([mia]);
+    // Its saved picture never loads here.
+    Object.assign(account.api, { attachment: vi.fn(() => new Promise(() => undefined)), attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}) });
+    // Saved: only its id is on the entry. This phone noted its hash when it uploaded it.
+    account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z",
+      data: { moment: true, attachment_ids: ["saved-a"] }, files: [], on_today: true };
+    rememberUploadDigest(account, account.state, "saved-a", "sha-a");
+    files.fileDigest.mockImplementation(async (uri: string) => (uri.endsWith("/a.jpg") ? "sha-a" : `sha-${uri}`));
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    picks("a", "b");
+    files.preserveFile.mockReset();
+    files.preserveFile.mockResolvedValueOnce({ id: "b", uri: "file:///kept/b.jpg", name: "b.jpg", mime_type: "image/jpeg", size: 1024 });
+    await act(async () => { await control("Add photos").props.onPress(); });
+    await settle();
+    expect(files.preserveFile).toHaveBeenCalledTimes(1);
+    expect(account.state.drafts["new:photo-mode"].files.map((file: { id: string }) => file.id)).toEqual(["b"]);
+    expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+    forgetUploadDigests();
   });
   it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);

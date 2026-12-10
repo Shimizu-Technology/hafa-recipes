@@ -168,7 +168,7 @@ export function SuggestionLine({ record, busy, isNew, onAccept, onDismiss }: {
         hitSlop={4}>
         <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.action }}>Add</Text>
       </PressTarget>
-      <PressTarget accessibilityRole="button" accessibilityLabel={`Not ${suggestion.name} for “${title}”`} accessibilityHint="Keeps this post in Uncategorized without a suggestion"
+      <PressTarget accessibilityRole="button" accessibilityLabel={`Not ${suggestion.name} for “${title}”`} accessibilityHint="Keeps this post in Needs a category without a suggestion"
         disabled={busy} onPress={onDismiss} hitSlop={4}
         style={{ minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" }}>
         <Icon name="close" size={18} color={c.muted} />

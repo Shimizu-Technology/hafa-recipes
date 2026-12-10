@@ -113,6 +113,7 @@ import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
 import { clearPhotoCaches } from "./photo-cache";
+import { rememberUploadDigest } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
@@ -814,6 +815,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }
               // Its type is known now, so a concern's new photo still reads as a photo once it's saved.
               if (keeps()) rememberAttachmentType(uploaded.id, file.mime_type);
+              // And its hash, so picking it again for the entry it's saved on is caught (#1054). Memory only, cleared with the photos.
+              if (file.sha256) rememberUploadDigest({ api, keeps }, ref.current, uploaded.id, file.sha256);
               files = files.map((f) => (f.id === file.id ? { ...f, uploaded_id: uploaded.id } : f));
               // Onto the files the change holds now, so one taken off while it uploaded stays off, and its copy on the
               // server is let go once nothing else on this phone holds it.

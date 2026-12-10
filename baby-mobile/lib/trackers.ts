@@ -15,22 +15,22 @@ export interface Tracker {
   offeredIn: readonly Stage[];
   /** A log about her isn't about the baby, so it has no `child_id`. */
   about: "baby" | "her";
-  /** Where Add and "What shows" list it, when that isn't who it's about. Pumping is hers to do, and still logged for the baby. */
+  /** Where Add and "Buttons & cards" list it, when that isn't who it's about. Pumping is hers to do, and still logged for the baby. */
   listed?: "her";
   /** What tapping it reaches: its `TrackerPanel`, a panel inside `QuickLog`, or its own screen. */
   opens: "panel" | "quick-log" | "/kicks" | "/contractions" | "/well-visits" | "/milestones";
   /** A line for where it's listed with room to say what it does. */
   detail?: string;
   /**
-   * Left out of Add (Batch D): Add's Note is the one place to write, and Custom is switched on in "What shows". Note leaves
-   * "What shows" too, except while it's on, so its tile can still go. Once on, its tile works on Today and Tracker.
+   * Left out of Add (Batch D): Add's Note is the one place to write, and Custom is switched on in "Buttons & cards". Note leaves
+   * "Buttons & cards" too, except while it's on, so its tile can still go. Once on, its tile works on Today and Tracker.
    */
   retired?: "add" | "both";
 }
 
 const born: readonly Stage[] = ["born"], expecting: readonly Stage[] = ["expecting"], both: readonly Stage[] = ["expecting", "born"], none: readonly Stage[] = [];
 
-/** Every tracker in the app, the one list that Add and "what shows" read. Its words are labels, with no reading of anything logged. */
+/** Every tracker in the app, the one list that Add and "Buttons & cards" read. Its words are labels, with no reading of anything logged. */
 export const trackers: readonly Tracker[] = [
   { id: "breast", label: "Breastfeed", icon: "care:mother-nurse", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose left, right or both. A tap saves it." },
   { id: "bottle", label: "Bottle", icon: "care:baby-bottle-outline", kind: "feeding", defaultOn: born, offeredIn: both, about: "baby", opens: "quick-log", detail: "Choose an amount and breast milk or formula. A tap saves it." },
@@ -73,9 +73,9 @@ export const moreKinds: readonly Kind[] = unique(trackers.filter((tracker) => tr
 export const trackerById = (id: string) => trackers.find((tracker) => tracker.id === id);
 /** Whether Add offers it. */
 export const inAdd = (tracker: Tracker) => !tracker.retired;
-/** Whether "What shows", or another day on Tracker, lists it: a retired Note only while it's on. */
+/** Whether "Buttons & cards", or another day on Tracker, lists it: a retired Note only while it's on. */
 export const listedWhileOn = (tracker: Tracker, on: boolean) => tracker.retired !== "both" || on;
-/** Which group Add and "What shows" put it in: "For [baby]" or "For you". */
+/** Which group Add and "Buttons & cards" put it in: "For [baby]" or "For you". */
 export const listedFor = (tracker: Tracker) => tracker.listed ?? tracker.about;
 export const trackersFor = (stage: Stage) => trackers.filter((tracker) => tracker.offeredIn.includes(stage));
 /** The ones with a `TrackerPanel` of their own, for a stage. */

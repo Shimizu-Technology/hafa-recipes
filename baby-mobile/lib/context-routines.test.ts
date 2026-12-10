@@ -105,6 +105,7 @@ import { endSetKnows, withSessionAction } from "./session-actions";
 import type { SessionAction } from "./models";
 import { removePhotos, undoRemoval } from "./album";
 import { rememberAttachmentType } from "./concerns";
+import { uploadDigest } from "./upload-digests";
 import { reminderNotificationData } from "./notification-route";
 import { routineSchedule } from "./routine-report";
 import { goingHomeWrite, hepBWrite } from "./birth-sync";
@@ -201,6 +202,14 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a"]);
     expect(sent()).toEqual([["kept", "server-a"]]);
     expect(baby.state.outbox).toEqual([]);
+  });
+  it("notes each uploaded library photo's hash in memory by its saved id, so picking it again for this entry is caught (#1054)", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: [{ ...file("a"), sha256: "sha-a" }, file("b")] }] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(sent()).toEqual([["kept", "server-a", "server-b"]]);
+    expect(uploadDigest(baby, baby.state, "server-a")).toBe("sha-a");
+    expect(uploadDigest(baby, baby.state, "server-b")).toBeUndefined();
   });
   it("comes off again when taken off while the visit's save is on its way", async () => {
     mock.api.save.mockImplementationOnce(async (r: BabyRecord) => { await takeOff("a"); return { ...r, revision: 3 }; });
@@ -445,7 +454,7 @@ describe("from the review of #543: when the queue meets a failure", () => {
     expect(mock.api.record.mock.calls.map((call: unknown[]) => call[0])).toEqual(["sleep", "gone"]);
   });
 });
-describe("a What shows switch with no signal", () => {
+describe("a Buttons & cards switch with no signal", () => {
   const child = { id: "baby", name: "Mia", revision: 3, birth_date: "2026-11-01", details: { sex: "girl", tracking: { kicks: true } } },
     server = { ...bootstrap, children: [child] },
     off = { id: "off", generation: 1, type: "child_tracking" as const, child_id: "baby", tracking: { diaper: false }, previous: { diaper: null } };

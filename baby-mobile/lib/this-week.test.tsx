@@ -152,7 +152,7 @@ describe("on Today", () => {
     await act(async () => { renderer = create(<ThisWeek child={expecting} today={new Date(2026, 10, 15)} />); });
     await act(async () => { all("Section")[0].props.action.props.onPress(); });
     expect(m.baby.state.hiddenToday).toEqual(["this_week"]);
-    expect(m.toast.mock.calls[0][0]).toBe("This week hidden. What shows brings it back.");
+    expect(m.toast.mock.calls[0][0]).toBe("This week hidden. Buttons & cards brings it back.");
     await act(async () => { renderer!.update(<ThisWeek child={expecting} today={new Date(2026, 10, 15)} />); });
     expect(renderer!.toJSON()).toBeNull();
     await act(async () => { m.toast.mock.calls[0][1].onPress(); });

@@ -154,7 +154,7 @@ it("names a waiting switch, and asks the API about a sent one before showing the
   await discard();
   expect(b.discardQueued).toHaveBeenCalledWith("t", undefined, child);
   const words = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join();
-  expect(words).toContain("What shows");
+  expect(words).toContain("Buttons & cards");
   expect(words).toContain("Diaper off, Breastfeed off.");
 });
 

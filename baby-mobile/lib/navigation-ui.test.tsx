@@ -751,7 +751,7 @@ it("keeps Accept all where it was in Select, resting, so the list under it doesn
   const records = [tip("Pregnancy tea at 37 weeks", { suggested_category: labor }), tip("Hospital bag list", { suggested_category: { ...labor, name: "Hospital bag", collection_id: null } })];
   mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records } };
   await mount(<Library />);
-  await press("Uncategorized");
+  await press("Needs a category");
   const accept = () => renderer!.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === "Accept all 2 suggestions")[0];
   expect(accept().props.disabled).toBeFalsy();
   await press("Select");
@@ -760,7 +760,7 @@ it("keeps Accept all where it was in Select, resting, so the list under it doesn
   await press("Cancel");
   expect(accept().props.disabled).toBeFalsy();
 });
-it("accepts one suggested category, all of them, or says not this from Uncategorized", async () => {
+it("accepts one suggested category, all of them, or says not this from Needs a category", async () => {
   const records = [tip("Pregnancy tea at 37 weeks", { suggested_category: labor }), tip("Hospital bag list", { suggested_category: { ...labor, name: "Hospital bag", collection_id: null } }),
     tip("Untitled reel", {})];
   const decide = vi.fn(async (items: { record_id: string }[], _g: number, action = "accept") => ({
@@ -768,9 +768,9 @@ it("accepts one suggested category, all of them, or says not this from Uncategor
   mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records }, api: { ...mock.baby.api, decideSuggestions: decide, record: async () => records[0] } };
   await mount(<Library />);
   const text = () => renderer!.root.findAllByType("Text" as React.ElementType).map(n => [n.props.children].flat().join(""));
-  // Saved opens on All saved; suggestions wait under Uncategorized.
+  // Saved opens on All saved; suggestions wait under Needs a category.
   expect(text()).not.toContain("Suggested: Labor prep");
-  await press("Uncategorized");
+  await press("Needs a category");
   expect(text()).toContain("Suggested: Labor prep");
   expect(text()).toContain("Suggested: Hospital bag (new)");
   await press("Add “Pregnancy tea at 37 weeks” to Labor prep");
@@ -859,7 +859,7 @@ it("shows All saved as category sections and Not sorted yet; a heading opens its
   expect(headings()).toEqual([]);
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).length).toBeGreaterThan(0);
 });
-it("orders Saved's chips All saved, For now, Coming up, Uncategorized, then her topics, and opens a topic in one tap", async () => {
+it("orders Saved's chips All saved, For now, Coming up, Needs a category, then her topics, and opens a topic in one tap", async () => {
   const due = new Date(Date.now() + 39 * 86400000), iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
   const folder = (id: string, title: string) => ({ ...optimisticRecord({ id, kind: "collection", title, body: "", child_id: null,
     occurred_at: "2026-10-30T00:00:00Z", data: { record_ids: [] } }), revision: 1 });
@@ -868,7 +868,7 @@ it("orders Saved's chips All saved, For now, Coming up, Uncategorized, then her 
     children: [{ id: "kid", name: "Isla", due_date: iso, revision: 1 }] } } };
   await mount(<Library />);
   const radios = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityRole === "radio");
-  expect(radios().map(n => n.props.accessibilityLabel)).toEqual(["All saved", "For now", "Coming up", "Uncategorized", "Hospital bag", "Sleep", "Categories"]);
+  expect(radios().map(n => n.props.accessibilityLabel)).toEqual(["All saved", "For now", "Coming up", "Needs a category", "Hospital bag", "Sleep", "Categories"]);
   expect(checked()).toEqual(["All saved"]);
   await press("Sleep");
   expect(checked()).toEqual(["Sleep"]);
@@ -1001,7 +1001,7 @@ it("hides suggestions on posts with a queued save, drops (new) for a same-name c
   const outbox = [{ type: "save", id: "m1", generation: 1, files: [], record: records[0] }];
   mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records, outbox }, api: { ...mock.baby.api, decideSuggestions: decide, record: async () => records[1] } };
   await mount(<Library />);
-  await press("Uncategorized");
+  await press("Needs a category");
   const labels = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).map(n => String(n.props.accessibilityLabel));
   expect(labels().some(label => label.includes("“Pregnancy tea”"))).toBe(false);
   expect(labels()).toContain("Add “Bag list” to hospital bag");
@@ -1019,7 +1019,7 @@ it("offers another category when the suggested one can't be updated, and says pl
   const decide = vi.fn(async () => { throw new ApiError("Some details need review.", 422); });
   mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records }, api: { ...mock.baby.api, decideSuggestions: decide } };
   await mount(<Library />);
-  await press("Uncategorized");
+  await press("Needs a category");
   await press("Add “Pregnancy tea” to Labor prep");
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   const notices = () => renderer!.root.findAllByType("Text" as React.ElementType).map(n => [n.props.children].flat().join(""));

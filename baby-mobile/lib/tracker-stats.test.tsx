@@ -257,7 +257,7 @@ describe("following the stage", () => {
     expect(empty().props.body).not.toMatch(/kicks/i);
     expect(empty().props.body).toMatch(/contractions and your own logs/i);
   });
-  it("after the birth, a blank range follows What shows", async () => {
+  it("after the birth, a blank range follows Buttons & cards", async () => {
     await mount(answer(week()), { on: ["breast", "sleep"] });
     expect(empty().props.body).toMatch(/feeds and sleep/i);
     expect(empty().props.body).not.toMatch(/diapers/i);

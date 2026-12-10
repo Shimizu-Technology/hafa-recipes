@@ -208,5 +208,5 @@ export function organizeWords(run: OrganizeRun | undefined, waitingCount: number
     : run.stopped === "ai_off" && left ? ` ${left === 1 ? "1 is" : `${left} are`} still waiting: AI processing is off or unavailable right now. You can organize the rest later.`
     : run.stopped === "cancelled" && left ? ` ${left === 1 ? "1 is" : `${left} are`} still saved as ${left === 1 ? "it was" : "they were"}.` : "";
   return { heading: run.attention.length || (run.stopped && left) ? "Done for now" : "All organized",
-    body: `${organized}${attention}${rest}${run.organized ? " Suggested categories are in Uncategorized." : ""}`, settled };
+    body: `${organized}${attention}${rest}${run.organized ? " Suggested categories are waiting in Needs a category." : ""}`, settled };
 }

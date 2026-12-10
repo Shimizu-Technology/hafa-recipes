@@ -542,10 +542,10 @@ describe("drafts by baby", () => {
   });
 });
 
-it("reaches What shows from a saved baby's profile, and not before there is one", async () => {
+it("reaches Buttons & cards from a saved baby's profile, and not before there is one", async () => {
   f.children = [saved({ due_date: "2026-12-10" })]; f.params = { edit: "1", id: "kid" };
   await open();
-  expect(view.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toContain("What shows");
+  expect(view.root.findAll((n) => String(n.type) === "Row").map((n) => n.props.title)).toContain("Buttons & cards");
   await act(async () => view.unmount());
   f.children = []; f.params = { stage: "expecting" };
   await open();
