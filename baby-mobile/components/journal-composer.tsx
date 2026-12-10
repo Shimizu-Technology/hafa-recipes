@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import DateTimePicker from "@react-native-community/datetimepicker";
@@ -6,6 +6,7 @@ import { Image } from "expo-image";
 import { Stack } from "expo-router";
 import { friendlyTime } from "@/lib/care-format";
 import { useBaby } from "@/lib/context";
+import { BannerShown } from "../lib/offline-account";
 import type { EditorDraft } from "@/lib/models";
 import { photoLimit, type EntryMode } from "../lib/entry-shape";
 import { tooLong } from "../lib/text-limits";
@@ -224,7 +225,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     </Tile>)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
-  return <SafeAreaView collapsable={false} edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
+  // Under offline mode's banner, which has taken the top inset.
+  const underBanner = useContext(BannerShown);
+  return <SafeAreaView collapsable={false} edges={underBanner ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
     <Stack.Screen options={{ headerShown: false }} />
     <TopBar back close={false} trailing={(!!status || (everSaved.current && roomy)) && <Pressable accessibilityRole="button" accessibilityLabel={[status, everSaved.current ? "Draft saved" : "", "Details"].filter(Boolean).join(". ")} onPress={openSheet}
       style={{ flexShrink: 1, minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", gap: 10 }}>

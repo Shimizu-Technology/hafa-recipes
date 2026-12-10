@@ -23,6 +23,7 @@ import Sync, { rebase } from "../app/sync";
 import { ApiError } from "./api";
 import { withoutHeldDraft, withoutRefusedRetry } from "./outbox";
 import { startLocked } from "./contractions";
+import { offlineBanner } from "./offline-account";
 
 let renderer: ReactTestRenderer | undefined;
 const action = (over: object = {}): Mutation => ({ id: "end", generation: 1, type: "feed_action", record_id: "feed", action: { id: "end", action: "finish", at: "2026-11-05T02:00:00.000Z" }, error: "Needs review", ...over });
@@ -41,6 +42,26 @@ const discard = async () => {
 const notices = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => [n.props.children].flat().join(""));
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); scope.alerts = []; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("says what's holding changes while sign-in can't be reached, instead of a Sync now that does nothing", async () => {
+  const b = setup([]);
+  b.signInUnreachable = true;
+  b.unreachable = true;
+  await act(async () => { renderer = create(<Sync />); });
+  expect(notices()).toContain(offlineBanner);
+  const button = renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.icon === "sync-outline")!;
+  expect(button.props.title).toBe("Waiting for sign-in");
+  expect(button.props.disabled).toBe(true);
+});
+
+it("offers Sync now, enabled, while sign-in is answering", async () => {
+  setup([]);
+  await act(async () => { renderer = create(<Sync />); });
+  expect(notices()).not.toContain(offlineBanner);
+  const button = renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.icon === "sync-outline")!;
+  expect(button.props.title).toBe("Sync now");
+  expect(button.props.disabled).toBeFalsy();
+});
 
 it("reads the record before discarding a sent tap, so a finished feed can't reappear as running", async () => {
   const b = setup([action({ sent: true })]);

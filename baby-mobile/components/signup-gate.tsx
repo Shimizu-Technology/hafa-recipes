@@ -6,6 +6,7 @@ import { confirmSignOut } from "../lib/waiting-shares";
 import { revokeShareSession } from "../lib/share-session-state";
 import { signupSetup } from "../lib/signup-setup";
 import { openingAccount } from "../lib/startup";
+import { useOfflineAccount } from "../lib/offline-account";
 import { Button, Loading, Notice, Screen } from "./ui";
 
 /** Keep private queries closed until this exact explicit signup is provisioned. */
@@ -19,6 +20,10 @@ export function SignupGate({ children }: PropsWithChildren) {
     [busy, setBusy] = useState(configuration.clerkEnvironment === "production"), [error, setError] = useState(""),
     [hasIntent, setHasIntent] = useState(false), [needsFinish, setNeedsFinish] = useState(false);
   const retry = useRef(async (_finish = false) => {}), leave = useRef(async () => {});
+  // Offline, the saved account set up before: it was opened here, which only happens after setup. When Clerk comes back
+  // for it, what's open stays open while that's checked again; anything the check finds still shows.
+  const offline = useOfflineAccount(), wasOffline = useRef(false);
+  if (offline) wasOffline.current = true;
   useEffect(() => {
     if (configuration.clerkEnvironment !== "production") return;
     if (!sessionReady) { setReadyFor(null); setBusy(true); setError(""); return; }
@@ -80,8 +85,8 @@ export function SignupGate({ children }: PropsWithChildren) {
     void run();
     return () => { active = false; };
   }, [sessionId, userId, sessionReady]);
-  if (configuration.clerkEnvironment !== "production" ||
-    (sessionReady && readyFor === `${sessionId}:${userId}`)) return children;
+  if (configuration.clerkEnvironment !== "production" || offline ||
+    (sessionReady && readyFor === `${sessionId}:${userId}`) || (wasOffline.current && !error && !needsFinish)) return children;
   return <Screen title={needsFinish ? "Finish account setup" : "Getting your account ready"}>
     {busy && <Loading />}
     {!!error && <Notice error>{error}</Notice>}

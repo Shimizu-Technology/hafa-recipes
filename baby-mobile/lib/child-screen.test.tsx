@@ -7,7 +7,7 @@ const f = vi.hoisted(() => ({
   params: {} as { id?: string; stage?: string; edit?: string },
   back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
-  generation: 3, commits: 0, spaces: undefined as unknown,
+  generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
   drafts: undefined as Record<string, unknown> | undefined,
   contacts: undefined as object | undefined,
   growth: [] as unknown[], push: vi.fn(), read: true, careError: "",
@@ -19,7 +19,7 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
   records: [], refresh: f.refresh,
-  commit: async (update: (s: any) => any) => { f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
+  commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: { child: f.child, request: f.request, deleteChild: async () => undefined },
 }) }));
 vi.mock("@/components/ui", () => ({
@@ -36,6 +36,11 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/child-setup", () => import("./child-setup"));
 import ChildEditor from "../app/child";
+import { OfflineAccount, type OfflineSession } from "./offline-account";
+const reloadSaves = new Set<() => Promise<unknown>>();
+const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
+  flushes: (save) => { reloadSaves.add(save); return () => { reloadSaves.delete(save); }; } };
+
 import { ApiError } from "./api";
 
 let view: ReactTestRenderer;
@@ -657,4 +662,18 @@ it("doesn't call a checkup on the birth day the measurement at birth, so its box
   await open();
   expect(view.root.findAll((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth")).toEqual([]);
   expect(field("Weight, lb").props.value).toBe("7");
+});
+
+it("saves her half-typed profile at once when Clerk is about to reload under it offline, and says when it couldn't", async () => {
+  reloadSaves.clear();
+  f.params = { stage: "here" };
+  await act(async () => { view = create(<OfflineAccount.Provider value={offlineSession}><ChildEditor /></OfflineAccount.Provider>); });
+  await type("Name or nickname", "Mia");
+  expect(reloadSaves.size).toBe(1);
+  const [save] = reloadSaves;
+  await act(async () => { await save(); });
+  expect(Object.values(f.drafts ?? {})).toEqual([expect.objectContaining({ form: expect.objectContaining({ name: "Mia" }) })]);
+  f.commitError = Error("disk full");
+  await expect(save()).rejects.toThrow("disk full");
+  f.commitError = undefined;
 });

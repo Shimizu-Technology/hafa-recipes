@@ -20,6 +20,11 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Notice: "Notice",
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer], useToast: () => f.toast }));
 import PeopleScreen from "../app/people";
+import { OfflineAccount, type OfflineSession } from "./offline-account";
+const reloadSaves = new Set<() => Promise<unknown>>();
+const offlineSession: OfflineSession = { account: { instance: "i", userId: "u", sessionId: "s" }, end: async () => {}, settles: () => () => {},
+  flushes: (save) => { reloadSaves.add(save); return () => { reloadSaves.delete(save); }; } };
+
 import { withoutFamily } from "./outbox";
 import { applyChanges } from "./changes";
 import { callLines, callSheetLines, purgeEndedFamilies, summaryDoctor } from "./contacts";
@@ -791,4 +796,17 @@ it("keeps what she typed when she goes straight Back and opens it again from the
   expect(f.careContacts).not.toHaveBeenCalled();
   expect(f.profile).not.toHaveBeenCalled();
   expect(f.child).not.toHaveBeenCalled();
+});
+
+it("saves her half-typed changes at once when Clerk is about to reload under it offline, and says when it couldn't", async () => {
+  await act(async () => view.unmount());
+  reloadSaves.clear();
+  await act(async () => { view = create(<OfflineAccount.Provider value={offlineSession}><PeopleScreen /></OfflineAccount.Provider>); });
+  await type("Name", 0, "Dr. Sheih’s clinic");
+  expect(reloadSaves.size).toBe(1);
+  const [save] = reloadSaves;
+  await act(async () => { await save(); });
+  expect(f.people.people.entries[0].name).toBe("Dr. Sheih’s clinic");
+  f.commitError = Error("disk full");
+  await expect(save()).rejects.toThrow("disk full");
 });

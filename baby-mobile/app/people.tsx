@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSaveBeforeReload } from "../lib/offline-account";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -74,7 +75,10 @@ export default function PeopleScreen() {
   const latestDoctors = useRef(doctorDrafts);
   latestDoctors.current = doctorDrafts;
   // Always, even once saved and leaving: a save clears them first, and a change made while the last request was out stays.
-  const keepDrafts = () => void b.commit((s) => withDoctorDrafts(withPeopleDraft(s, latestPeople.current, generation), latestDoctors.current, generation)).catch(() => undefined);
+  const saveDrafts = () => b.commit((s) => withDoctorDrafts(withPeopleDraft(s, latestPeople.current, generation), latestDoctors.current, generation)),
+    keepDrafts = () => void saveDrafts().catch(() => undefined);
+  // A reload of Clerk under an offline account closes this page: what's inside the pause above is saved first.
+  useSaveBeforeReload(saveDrafts);
   useEffect(() => {
     const timer = setTimeout(keepDrafts, 400);
     return () => clearTimeout(timer);

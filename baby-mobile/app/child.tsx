@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSaveBeforeReload } from "../lib/offline-account";
 import { Alert, View, useWindowDimensions, type ScrollView } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -104,12 +105,15 @@ function ChildEditor() {
   };
   const latest = useRef({ b, edits, creationId });
   latest.current = { b, edits, creationId };
-  async function keepDraft() {
+  /** `strict`: a failed write is the caller's (a reload of Clerk stops for it). Otherwise the next change tries again. */
+  async function keepDraft(strict = false) {
     const now = latest.current,
       wanted = failed.current || now.edits.touched.some((field) => field !== "stage" || (!!id && !stageFromToday.current));
     if (finished.current || (!wanted && !now.b.state.childDrafts?.[slot])) return;
-    await now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation, space_generation: spaceGeneration } : null, generation)).catch(() => undefined);
+    const write = now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation, space_generation: spaceGeneration } : null, generation));
+    await (strict ? write : write.catch(() => undefined));
   }
+  useSaveBeforeReload(() => keepDraft(true));
   useEffect(() => {
     const timer = setTimeout(() => void keepDraft(), 400);
     return () => clearTimeout(timer);

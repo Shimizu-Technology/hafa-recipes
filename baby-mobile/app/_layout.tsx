@@ -1,15 +1,19 @@
-import { ClerkProvider, useAuth } from "@clerk/expo";
-import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from "expo-router";
+import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
+import { Stack, ThemeProvider, DarkTheme, DefaultTheme, useSegments } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useEffect } from "react";
-import { Platform, useColorScheme } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Platform, useColorScheme } from "react-native";
+import NetInfo from "@react-native-community/netinfo";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { ShareIntentProvider } from "expo-share-intent";
 import { configuration, checkAuthConfiguration } from "@/lib/config";
 import { clerkTokenCache } from "@/lib/clerk-token-cache";
 import { BabyProvider } from "@/lib/context";
+import { secret } from "@/lib/device-secret";
+import { OfflineAccount, beforeReload, createReconnectPace, offlineWaitMs, signInReachable, useSignInState, type OfflineSession, type ReconnectPace } from "@/lib/offline-account";
+import { OfflineFrame } from "@/components/offline-banner";
 import { SignupGate } from "@/components/signup-gate";
 import { AccountGate } from "@/components/account-gate";
 import { SpaceBoundary } from "@/components/space-boundary";
@@ -22,20 +26,95 @@ import { ShareSessionGuard } from "@/lib/use-share-session";
 import { StockShareBoundary } from "@/components/stock-share-boundary";
 import { ShareCapture } from "@/components/share-capture";
 import { OrganizeRunner } from "../components/organize-waiting";
-import { Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors } from "@/components/ui";
+import { Button, Copy, Loading, Notice, Screen, ToastProvider, NativeHeaderContext, fonts, palettes, useColors, useToast } from "@/components/ui";
 import { fontFiles } from "@/lib/fonts";
 
 // The sand splash stays up until Newsreader and DM Sans are ready, so the first frame is already in Soft.
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-function Routes() {
-  const { isLoaded, isSignedIn, userId, sessionId } = useAuth(),
+/** Clerk loads once per provider. `retry` makes a new one; `resume` reopens offline at once while it loads, not after the wait. */
+export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => void; resume: boolean; pace: ReconnectPace }) {
+  const auth = useAuth(), clerk = useClerk(),
+    { state: signIn, end } = useSignInState(auth, secret, `${configuration.clerkEnvironment}:${configuration.clerkKey}`, resume ? 0 : offlineWaitMs),
     c = useColors();
-  if (!isLoaded)
+  const offline = signIn.kind === "offline" ? signIn.account : null,
+    settlers = useRef(new Set<() => Promise<unknown>>()).current, flushers = useRef(new Set<() => Promise<unknown>>()).current,
+    session = useMemo<OfflineSession | null>(() => offline && {
+      account: offline, end,
+      settles: (pending) => { settlers.add(pending); return () => { settlers.delete(pending); }; },
+      flushes: (save) => {
+        flushers.add(save);
+        // The last editor closed: a reload put off for it goes now.
+        return () => { flushers.delete(save); if (!flushers.size && deferred.current && live.current) void reconnect.current(false); };
+      },
+    }, [offline]);
+  // A reload reopens the app at Today: one it starts by itself waits until she's on a tab's own page (not Ask's chat),
+  // with no editor open, so nothing she's in the middle of (a log, a timer, words) is closed under her.
+  const segments = useSegments() as string[],
+    resting = segments[0] === "(tabs)" && segments.length <= 2 && segments[1] !== "ask",
+    deferred = useRef(false), restingNow = useRef(resting), toast = useToast();
+  restingNow.current = resting;
+  // Open offline: when she comes back to the app, the phone's network comes back (both paced), or she taps the banner,
+  // and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet arrive. Nor once
+  // this has closed, Clerk has loaded, or offline has ended meanwhile: there's nothing left to reload.
+  const reconnecting = useRef(false), reconnect = useRef(async (_tapped: boolean) => {}), live = useRef(false);
+  live.current = !!offline && !auth.isLoaded;
+  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
+  // Read when asked, after each wait too: she may have opened a log, a timer or an editor meanwhile.
+  const putOff = (tapped: boolean) => {
+    if (tapped || (restingNow.current && !flushers.size)) return false;
+    deferred.current = true;
+    return true;
+  };
+  reconnect.current = async (tapped) => {
+    if (putOff(tapped)) return;
+    if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
+    deferred.current = false;
+    reconnecting.current = true;
+    try {
+      if (!(await signInReachable(configuration.clerkKey)) || putOff(tapped)) return;
+      if (!(await beforeReload(flushers, settlers))) {
+        toast("What you’re writing couldn’t be saved, so sign-in wasn’t reopened. It’s still open. Try again in a moment.");
+        return;
+      }
+      if (!live.current || putOff(tapped)) return;
+      pace.reloaded();
+      retry(true);
+    } finally {
+      reconnecting.current = false;
+    }
+  };
+  useEffect(() => {
+    if (offline && resting && deferred.current) void reconnect.current(false);
+  }, [resting, segments.join("/")]);
+  useEffect(() => {
+    if (!offline) return;
+    const app = AppState.addEventListener("change", (status) => { if (status === "active") void reconnect.current(false); });
+    let wasOn: boolean | undefined;
+    const net = NetInfo.addEventListener((network) => {
+      const on = network.isConnected !== false && network.isInternetReachable !== false;
+      if (on && wasOn === false) void reconnect.current(false);
+      wasOn = on;
+    });
+    return () => { app.remove(); net(); };
+  }, [!!offline]);
+  if (signIn.kind === "waiting")
     return (
       <Screen brand title="Håfa Baby">
         <Loading />
       </Screen>
     );
+  if (signIn.kind === "unreachable")
+    return (
+      <Screen brand title="Can’t reach sign-in right now">
+        <Notice>Håfa Baby couldn’t reach its sign-in service. Nothing on this phone was changed.</Notice>
+        <Copy tone="muted">If this keeps happening, close Håfa Baby and open it again.</Copy>
+        <Button title="Try again" secondary onPress={() => retry(false)} />
+      </Screen>
+    );
+  // Offline, the saved account stands in for Clerk's until Clerk loads; then Clerk's answer decides, as for any sign-in.
+  const isSignedIn = offline ? true : auth.isSignedIn, userId = offline ? offline.userId : auth.userId,
+    sessionId = offline ? offline.sessionId : auth.sessionId;
   const stack = (
     // Native push and sheet transitions, as the system draws them.
     <Stack screenOptions={{ headerShown: false, headerBackTitle: "Back", headerBackButtonDisplayMode: "minimal", headerShadowVisible: false, headerTintColor: c.action,
@@ -96,7 +175,7 @@ function Routes() {
       </Stack.Protected>
     </Stack>
   );
-  return isSignedIn ? (
+  const signedIn = isSignedIn ? (
     <SignupGate key={sessionId}>
       <BabyProvider key={userId}>
         <AccountGate>
@@ -114,6 +193,11 @@ function Routes() {
   ) : (
     stack
   );
+  return (
+    <OfflineAccount.Provider value={session}>
+      <OfflineFrame offline={!!offline} onRetry={() => void reconnect.current(true)}>{signedIn}</OfflineFrame>
+    </OfflineAccount.Provider>
+  );
 }
 /** Navigation paints the same sand / warm-dark ground as the screens, so pushes and sheets never flash white or black. */
 function navigationTheme(scheme: string | null | undefined) {
@@ -121,7 +205,12 @@ function navigationTheme(scheme: string | null | undefined) {
   return { ...base, colors: { ...base.colors, background: c.background, card: c.background, text: c.text, border: c.tabBarBorder, primary: c.action } };
 }
 export default function Root() {
-  const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError;
+  const scheme = useColorScheme(), [fontsLoaded, fontError] = useFonts(fontFiles), ready = fontsLoaded || !!fontError,
+    // A new ClerkProvider each attempt, so Clerk itself loads again. The old one is unmounted for a commit first: its
+    // cleanup is what lets go of the failed instance, and a provider mounted in the same commit would be handed it back.
+    [attempt, setAttempt] = useState({ resume: false, reloading: false }),
+    pace = useRef(createReconnectPace()).current;
+  useEffect(() => { if (attempt.reloading) setAttempt((now) => ({ ...now, reloading: false })); }, [attempt.reloading]);
   useEffect(() => { if (ready) void SplashScreen.hideAsync().catch(() => undefined); }, [ready]);
   const error = checkAuthConfiguration(
     configuration.clerkKey,
@@ -144,10 +233,16 @@ export default function Root() {
           <ShareIntentProvider
             options={{ resetOnBackground: false, scheme: "hafababy", debug: false, disabled: Platform.OS === "web" }}
           >
-            <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
+            {attempt.reloading ? (
+              <Screen brand title="Håfa Baby">
+                <Loading />
+              </Screen>
+            ) : <ClerkProvider publishableKey={configuration.clerkKey} tokenCache={clerkTokenCache}>
               <ShareSessionGuard />
-              <StockShareBoundary><Routes /></StockShareBoundary>
-            </ClerkProvider>
+              <StockShareBoundary>
+                <Routes resume={attempt.resume} pace={pace} retry={(resume) => setAttempt({ resume, reloading: true })} />
+              </StockShareBoundary>
+            </ClerkProvider>}
           </ShareIntentProvider>
         )}
       </ToastProvider>

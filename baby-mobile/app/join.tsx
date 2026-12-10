@@ -1,10 +1,10 @@
 import { Redirect, router } from "expo-router";
-import { useAuth } from "@clerk/expo";
+import { useAccount } from "../lib/use-account";
 import { Button, Copy, Screen, Section } from "@/components/ui";
 
 /** Where a family link lands. `+native-intent` has already taken the code out of the address. */
 export default function JoinLink() {
-  const { isSignedIn } = useAuth();
+  const { isSignedIn } = useAccount();
   if (isSignedIn) return <Redirect href="/family" />;
   return <Screen title="Join a family">
     <Section title="You’ve been invited to a family">
