@@ -1770,6 +1770,42 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => { await account.drain(); });
       expect(account.state.drafts["new:photo-mode:born:mia"]).toEqual(mine);
       expect(account.state.drafts["new:photo-mode:born:ana"]?.id).toBe(anas);
+      // The page goes back to Mia and says why, so the autosave that follows keeps Mia's photo as Mia's (#1058 review).
+      await settle();
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ id: mine.id, child_id: "mia", files: [{ id: "a" }] });
+      expect(account.state.drafts["new:photo-mode:born:ana"]?.id).toBe(anas);
+      expect(about().props.value).toBe("mia");
+      expect(scope.toast).toHaveBeenLastCalledWith(anas ? "Ana already has unfinished photos from the birth. Save or discard these first, then open that one."
+        : "You’re no longer in this family, so these photos can’t be for that baby.");
+    });
+    it("says in a toast, and moves nothing, when her place in the family has gone before she taps (#1058 review)", async () => {
+      const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      const mine = account.state.drafts["new:photo-mode:born:mia"];
+      account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, active: false } };
+      await act(async () => about().props.onChange("ana"));
+      await settle();
+      expect(scope.toast).toHaveBeenLastCalledWith("You’re no longer in this family, so these photos can’t be for that baby.");
+      expect(about().props.value).toBe("mia");
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ id: mine.id, child_id: "mia" });
+      expect(account.state.drafts["new:photo-mode:born:ana"]).toBeUndefined();
+    });
+    it("keeps First on when the move to the other twin is refused (#1058 review)", async () => {
+      const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);
+      account.state.drafts["new:photo-mode:born:ana"] = { id: "theirs", kind: "journal", title: "Ana's first nap", body: "", child_id: "ana", occurred_at: "2026-12-01T02:00:00.000Z",
+        data: { moment: true }, files: [{ id: "b", uri: "file:///kept/b.jpg", name: "b.jpg", mime_type: "image/jpeg", size: 1 }] };
+      scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+      picks("a");
+      await open();
+      await settle();
+      await toggle("First");
+      await act(async () => about().props.onChange("ana"));
+      await settle();
+      expect(about().props.value).toBe("mia");
+      expect(isOn("First")).toBe(true);
     });
     it("takes First off a photo from the birth moved to the other twin, in the same write (#1058)", async () => {
       const ana = { id: "ana", name: "Ana", revision: 1, space_id: "fam", birth_date: "2026-12-01" } as never, account = family([mia, ana]);

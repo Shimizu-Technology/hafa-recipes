@@ -413,24 +413,33 @@ export default function Edit() {
         // About Me takes them out of the birth, to a Photo's own draft, so the baby's link doesn't take them back (#1054).
         to = from.startsWith("new:photo-mode:born") ? modeSlot("photo", !!id, id) : from;
       if (to === from) return change(next);
-      const held = state.drafts[to];
-      if (held && held.id !== d.id && keepDraft(held, true))
-        return void toast(id ? `${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`
-          : "You already have unfinished photos. Save or discard these first, then open those from Journal.");
+      // Said in a toast: a Photo's page has no place for a notice under About.
+      const taken = id ? `${name} already has unfinished photos from the birth. Save or discard these first, then open that one.`
+          : "You already have unfinished photos. Save or discard these first, then open those from Journal.",
+        gone = "You’re no longer in this family, so these photos can’t be for that baby.",
+        held = state.drafts[to];
+      if (held && held.id !== d.id && keepDraft(held, true)) return void toast(taken);
       const moved: EditorDraft = { ...d, ...next };
-      if (!stampedDraft(state, undefined, moved)) return setBabyNotice("You’re no longer in this family, so these photos can’t be for that baby.");
+      if (state.bootstrap?.active === false || !stampedDraft(state, undefined, moved)) return void toast(gone);
       slotRef.current = to;
       change(next);
       // Moved in one write, as a concern is: in its new place and gone from the old, so that baby's link starts fresh and
       // nothing is lost if the app closes before the autosave. Placed again from what the phone holds when the write runs:
-      // if that baby has unfinished photos from the birth by then, or her place has gone, it stays where it was.
-      let stayed = false;
+      // if that baby has unfinished photos from the birth by then, or her place has gone, it stays where it was, and so does
+      // the page, so the autosave keeps it as it was, where it was.
+      let refused: string | undefined;
       void b.commit((current) => {
         const there = current.drafts[to], placed = current.bootstrap?.active === false ? null : stampedDraft(current, undefined, moved);
-        if (!placed || (there && there.id !== moved.id && keepDraft(there, true))) { stayed = true; return current; }
+        refused = !placed ? gone : there && there.id !== moved.id && keepDraft(there, true) ? taken : undefined;
+        if (refused || !placed) return current;
         const { [from]: _, ...drafts } = current.drafts;
         return { ...current, drafts: keeps(placed) ? { ...drafts, [to]: placed } : drafts };
-      }).then(() => { if (stayed) slotRef.current = from; }).catch((e) => fail(messageFor(e)));
+      }).then(() => {
+        if (!refused) return;
+        if (slotRef.current === to) slotRef.current = from;
+        change(Object.fromEntries(Object.keys(next).map((key) => [key, d[key as keyof EditorDraft]])) as Partial<EditorDraft>);
+        toast(refused);
+      }).catch((e) => fail(messageFor(e)));
       return;
     }
     // A plain journal entry follows the new baby's starting choice, as a moment does, unless she chose it herself or it's a
@@ -438,7 +447,7 @@ export default function Edit() {
     if (d.kind === "journal" && (!isConcern(d) || !from.startsWith("new:concern:"))) {
       const follows = !sharingChosen.current && !restored.current && d.space_id === undefined,
         next = follows ? choiceFor(boot, { ...d, child_id: id, shared: undefined }) : null;
-      return change({ child_id: id, ...(next ? { shared: next.shared } : {}) });
+      return change({ child_id: id, ...(next ? { shared: next.shared } : {}), ...(d.first && id !== d.child_id ? { first: false } : {}) });
     }
     const to = `new:concern:${id ?? ""}`;
     if (!isConcern(d) || !from.startsWith("new:concern:") || to === from) return change({ child_id: id });
@@ -894,11 +903,8 @@ export default function Edit() {
         : <RowLine>Caregivers don’t see this</RowLine>),
       rows = mode && <>
         {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
-        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => {
-          // A first was the other baby's, so choosing someone else takes First off.
-          if (latest.current?.first && (id || null) !== latest.current.child_id) change({ first: false });
-          chooseBaby(id || null);
-        }} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
+        {/* A first was the other baby's, so choosing someone else takes First off: chooseBaby does, only once she's moved. */}
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
