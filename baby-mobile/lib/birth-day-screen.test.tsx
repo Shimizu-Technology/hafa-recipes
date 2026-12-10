@@ -6,15 +6,21 @@ import { addMutation, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
+vi.mock("react-native", () => ({ View: "View", Modal: "Modal", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
+  AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/outbox", () => import("./outbox"));
+vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet", MenuButton: "MenuButton" }));
+vi.mock("@/components/category-picker", () => ({ CategoryPicker: "CategoryPicker" }));
+vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++m.n}` }));
 vi.mock("expo-router", () => ({ router: { push: m.push, back: vi.fn() }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW) }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
-  Section: "Section", tap: () => undefined, useToast: () => m.toast }));
+  Section: "Section", tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black" }) }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
 import BirthDay from "../app/birth-day";
@@ -45,7 +51,7 @@ function Live({ children }: { children: () => React.ReactElement }) {
 const mount = async () => { await act(async () => { renderer = create(<Live>{() => <BirthDay />}</Live>); }); };
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(NOW)); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; setup(); });
+  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; m.reader = false; setup(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("the birth day screen (Kami, Dec 9)", () => {
@@ -116,6 +122,41 @@ describe("the birth day screen (Kami, Dec 9)", () => {
   });
 });
 
+describe("the birth day's step sheet (#1023)", () => {
+  it("keeps Undo working for as long as VoiceOver's toast stays", async () => {
+    m.reader = true;
+    await mount();
+    await press(button("Water broke"));
+    await press(row("Water broke"));
+    await press(button("Delete"));
+    expect(row("Water broke")(renderer!.root)).toBeUndefined();
+    expect(all("Modal")).toHaveLength(0);
+    // Past the 8 seconds a sighted toast stays, still inside VoiceOver's.
+    await act(async () => { vi.setSystemTime(new Date(Date.parse(NOW) + 15_000)); });
+    await undo();
+    expect(row("Water broke")(renderer!.root)).toBeDefined();
+  });
+  it("opens over the page, so switching from a fixed step to one of hers moves nothing (UI-07)", async () => {
+    await mount();
+    await press(row("Checked in"));
+    await press(button("Water broke"));
+    await press(row("Checked in"));
+    expect(all("Modal")).toHaveLength(1);
+    await expectNothingAboveMoves(renderer!, row("Water broke"), () => row("Water broke")(renderer!.root)!.props.onPress());
+    expect(all("DateField")[0].props.value).toBe(NOW);
+    expect(all("Modal")).toHaveLength(1);
+  });
+  it("lists the other parent's tap of the same step, to change here too", async () => {
+    const step = (id: string, at: string) => ({ id, kind: "journal", title: "Checked in", body: "", child_id: "c", occurred_at: at, data: { birth_step: "checked_in" }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
+    setup("parent", expecting, [step("mine", "2026-12-09T11:00:00Z"), step("theirs", "2026-12-09T11:02:00Z")]);
+    await mount();
+    const rows = all("Row").filter((node) => node.props.title === "Checked in");
+    expect(rows).toHaveLength(2);
+    await act(async () => { rows[1].props.onPress(); });
+    expect(all("DateField")[0].props.value).toBe("2026-12-09T11:02:00Z");
+  });
+});
+
 describe("the timeline on the birth record", () => {
   it("is in order, with the birth, what the hospital measured, and how long it took", async () => {
     const step = (id: string, at: string, title: string, birth_step: string) => ({ id, kind: "journal", title, body: "", child_id: "c", occurred_at: at, data: { birth_step }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
@@ -126,5 +167,13 @@ describe("the timeline on the birth record", () => {
     await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
     expect(all("Copy").map((node) => node.props.children)).toEqual(["Nov 1, 10:40 PM · Left for the hospital", "Nov 1, 11:30 PM · Checked in", "Nov 2, 3:15 AM · Labor started",
       "Nov 2, 12:45 PM · Mia was born · 7 lb 8 oz · 20 in", "About 14 hours from leaving home to meeting Mia", "Labor: about 9½ hours"]);
+  });
+  it("puts a step after the birth when it was, whatever offset its phone wrote (#1023)", async () => {
+    const born = { ...expecting, birth_date: "2026-11-02", details: { birth_time: "12:45" } } as unknown as Child,
+      // 10:50 PM in New York on Nov 1 is 12:50 PM Nov 2 in Guam: five minutes after the birth, though its text sorts first.
+      after = { id: "after", kind: "journal", title: "Skin to skin", body: "", child_id: "c", occurred_at: "2026-11-01T22:50:00-04:00", data: { birth_step: "other" }, revision: 1, created_at: "", updated_at: "" } as BabyRecord;
+    setup("parent", born, [after]);
+    await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
+    expect(all("Copy").map((node) => node.props.children)).toEqual(["Nov 2, 12:45 PM · Mia was born", "Nov 2, 12:50 PM · Skin to skin"]);
   });
 });

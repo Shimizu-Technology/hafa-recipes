@@ -5,6 +5,7 @@ import { friendlyTime, growthWords, weightText } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
 import { recordDay } from "./tracker";
 import { birthEntries } from "./growth-chart";
+import { startingUnit } from "./child-setup";
 
 /**
  * The birth day, timed as it happens (Kami, Dec 9): when they left, checked in and labor started, then the birth itself,
@@ -23,10 +24,17 @@ export const otherSuggestions = ["Water broke", "Epidural", "Pushing started", "
 /** From 37 weeks while she's expecting, and once there's a birth day to look back on. */
 export const birthDayDue = (child: Pick<Child, "birth_date"> | null | undefined, week: number | undefined) => !!child && (!!child.birth_date || (week ?? 0) >= 37);
 
+/** Earlier first by the instant, not the text: "…T23:00-04:00" is after "…T01:00Z" (#1023). */
+export const byInstant = (a: string, b: string) => Date.parse(a) - Date.parse(b);
+
 /** This baby's steps, in the order they happened. Two phones logging the same step both show; the first leads. */
 export const birthSteps = (records: readonly BabyRecord[], childId: string) => records
   .filter((row) => row.kind === "journal" && !!row.data.birth_step && row.child_id === childId)
-  .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at) || a.id.localeCompare(b.id));
+  .sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
+
+/** A fixed step logged again, as when both parents tap it: the first leads its row, and these are listed to change too. */
+export const repeatedSteps = (steps: readonly BabyRecord[]) =>
+  steps.filter((row, index) => row.data.birth_step !== "other" && steps.findIndex((one) => one.data.birth_step === row.data.birth_step) !== index);
 
 /** A new step, in the baby's space: a family's reaches the other parent. */
 export function stepWrite(child: Pick<Child, "id" | "space_id">, step: BirthStep, at: Date, title: string): RecordWrite {
@@ -50,6 +58,7 @@ export function laborSuggestion(records: readonly BabyRecord[], childId: string,
 /** A length of time as she'd say it: "about 45 minutes", "about 2½ hours", "about 14 hours". */
 export function aboutWords(ms: number) {
   const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return "less than a minute";
   if (minutes < 60) return `about ${minutes} minute${minutes === 1 ? "" : "s"}`;
   const halves = Math.round(minutes / 30), hours = Math.floor(halves / 2), half = halves % 2 ? "½" : "";
   return `about ${hours}${half} hour${hours === 1 && !half ? "" : "s"}`;
@@ -68,12 +77,16 @@ export function birthDayLines(steps: readonly BabyRecord[], born: Date | null, n
 }
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** What the hospital measured, as she gave it at the birth: the birth's own growth entry, or the baby's details. */
+/**
+ * What the hospital measured, as she gave it at the birth: the birth's own growth entry, or the baby's details, in the
+ * units she uses (her bottles' unit, as setup reads it).
+ */
 export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, timeZone: string | null | undefined) {
   // The birth day's growth entries, never the going-home weight on that day (`birthEntries`).
   const growth = birthEntries(records, child, timeZone)[0];
   if (growth) return growthWords(growth.data);
   const grams = child.details?.weight_at_birth_g, cm = child.details?.length_at_birth_cm;
+  if (startingUnit([...records]) === "metric") return [grams && `${Math.round(grams / 10) / 100} kg`, cm && `${Math.round(cm * 10) / 10} cm`].filter(Boolean).join(" · ");
   return [grams && weightText(grams / 453.59237, "lb"), cm && `${Math.round((cm / 2.54) * 10) / 10} in`].filter(Boolean).join(" · ");
 }
 
