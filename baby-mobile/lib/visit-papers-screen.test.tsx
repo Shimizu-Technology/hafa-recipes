@@ -12,7 +12,8 @@ vi.mock("expo-document-picker", () => ({ getDocumentAsync: mock.documents }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
-vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string; size?: number }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType, size: f.size })) }));
+vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, sendablePhoto: async <T,>(photo: T) => photo,
+  preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string; size?: number }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType, size: f.size })) }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));

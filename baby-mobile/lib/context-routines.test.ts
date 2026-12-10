@@ -95,7 +95,7 @@ vi.mock("./push-native", () => ({ nativePushDevice: () => ({ ensure: mock.pushEn
 import { BabyProvider, useBaby } from "./context";
 import { ApiError, MovedError } from "./api";
 import { vaultProblem } from "./vault";
-import { notSentMessage, withoutFamily } from "./outbox";
+import { notSentMessage, retryMutation, withoutFamily } from "./outbox";
 import { unavailableMessage } from "./spaces";
 import { clearFiles, uploadFile, removeLocal } from "./files";
 import { runningFeed } from "./feed-reducer";
@@ -231,13 +231,73 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(sent()).toEqual([["kept", "server-a"]]);
     expect(baby.state.outbox).toEqual([]);
   });
-  it("doesn't upload one taken off while an earlier one uploaded, so it can't fail the save (#996)", async () => {
-    vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("b"); return { id: "server-a" } as never; });
-    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [change] } as unknown as DeviceState;
+  it("doesn't upload one taken off while earlier ones uploaded, so it can't fail the save (#996)", async () => {
+    // Two go at once, so the third is the one still waiting its turn.
+    vi.mocked(uploadFile).mockImplementationOnce(async () => { await takeOff("c"); return { id: "server-a" } as never; });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: [file("a"), file("b"), file("c")] }] } as unknown as DeviceState;
     await mount();
     await act(async () => { await baby.sync(); await settle(); });
-    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a"]);
-    expect(sent()).toEqual([["kept", "server-a"]]);
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a", "b"]);
+    expect(sent()).toEqual([["kept", "server-a", "server-b"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("uploads two at a time, and saves them in the order she added them whichever lands first", async () => {
+    const landing: (() => void)[] = [], going: string[] = [];
+    let most = 0;
+    vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
+      going.push(f.id);
+      most = Math.max(most, going.length);
+      await new Promise<void>((resolve) => landing.push(resolve));
+      going.splice(going.indexOf(f.id), 1);
+      return { id: `server-${f.id}` } as never;
+    });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: ["a", "b", "c", "d"].map(file) }] } as unknown as DeviceState;
+    await mount();
+    let syncing!: Promise<void>;
+    await act(async () => { syncing = baby.sync(); await settle(); });
+    expect(going).toEqual(["a", "b"]);
+    // The second lands first: the third starts, and the second is kept on its own.
+    await act(async () => { landing[1](); await settle(); });
+    expect(going).toEqual(["a", "c"]);
+    expect(baby.state.fileUploads).toEqual({ b: "server-b" });
+    await act(async () => { for (let i = 0; i < 6; i++) { landing.forEach((land) => land()); await settle(); } await syncing; await settle(); });
+    expect(most).toBe(2);
+    expect(sent()).toEqual([["kept", "server-a", "server-b", "server-c", "server-d"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("sends one at a time when the API takes only one upload at once (429), and none goes twice", async () => {
+    let going = 0;
+    vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
+      if (going) throw new ApiError("Please wait a moment before trying again.", 429);
+      going++;
+      await settle();
+      going--;
+      return { id: `server-${f.id}` } as never;
+    });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: ["a", "b", "c"].map(file) }] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a", "b", "b", "c"]);
+    expect(sent()).toEqual([["kept", "server-a", "server-b", "server-c"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("keeps each upload that landed when another fails, and sends only the rest next time", async () => {
+    vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
+      if (f.id === "a") throw new ApiError("Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later.", 503);
+      return { id: `server-${f.id}` } as never;
+    });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: ["a", "b", "c"].map(file) }] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    // The second was already going and is kept; nothing new starts after the failure, and the save waits.
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a", "b"]);
+    expect(baby.state.fileUploads).toEqual({ b: "server-b" });
+    expect(sent()).toEqual([]);
+    vi.mocked(uploadFile).mockClear().mockImplementation(async (_: unknown, f: { id: string }) => ({ id: `server-${f.id}` }) as never);
+    // Retry, as from Sync: only the one that didn't land goes up, and the one never started.
+    await act(async () => { await baby.commit((s) => ({ ...s, outbox: s.outbox.map(retryMutation) })); await baby.sync(); await settle(); });
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a", "c"]);
+    expect(sent()).toEqual([["kept", "server-a", "server-b", "server-c"]]);
     expect(baby.state.outbox).toEqual([]);
   });
   it("notes each uploaded library photo's hash in memory by its saved id, so picking it again for this entry is caught (#1054)", async () => {

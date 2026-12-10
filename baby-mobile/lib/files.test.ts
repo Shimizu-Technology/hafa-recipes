@@ -17,9 +17,25 @@ vi.mock("expo-crypto", async () => {
     digest: async (_algorithm: string, data: Uint8Array) => { const hash = createHash("sha256").update(data).digest(); return hash.buffer.slice(hash.byteOffset, hash.byteOffset + hash.byteLength); } };
 });
 vi.mock("expo-sharing", () => ({ shareAsync: native.share, isAvailableAsync: async () => true }));
+const drawing = vi.hoisted(() => ({ resize: vi.fn(), save: vi.fn(), released: [] as string[], fail: false }));
+vi.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg" },
+  ImageManipulator: { manipulate: (uri: string) => {
+    let size = { width: 0, height: 0 };
+    const context = {
+      resize: (to: { width?: number; height?: number }) => { drawing.resize(uri, to); size = { width: to.width ?? 1536, height: to.height ?? 1536 }; return context; },
+      renderAsync: async () => {
+        if (drawing.fail) throw Error("Can't read that image");
+        return { saveAsync: async (options: unknown) => { drawing.save(options); return { uri: "file:///cache/ImageManipulator/made.jpg", ...size }; }, release: () => drawing.released.push("image") };
+      },
+      release: () => drawing.released.push("context"),
+    };
+    return context;
+  } },
+}));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, uploadFile } from "./files";
+import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, sendablePhoto, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -288,6 +304,39 @@ it("deletes a freshly picked photo when its held draft retires on a generation c
   const file = await preserveFile("owner", { uri: "file:///picker/photo.jpg", name: "photo.jpg", mimeType: "image/jpeg" });
   await clearFiles("owner", () => new Set(), () => new Set([file.uri]));
   expect(native.remove).toHaveBeenCalledWith(directory("owner"), { idempotent: true });
+});
+
+describe("a photo made the size it's sent", () => {
+  beforeEach(() => { drawing.resize.mockClear(); drawing.save.mockClear(); drawing.released = []; drawing.fail = false; });
+  it("brings a big library or camera photo's longest side to 2048 px, as a high-quality JPEG with nothing from the camera", async () => {
+    const heic = { uri: "file:///picker/IMG_1.heic", width: 4032, height: 3024, fileName: "IMG_1.heic", mimeType: "image/heic", fileSize: 2_700_000, assetId: "LIB/1" };
+    expect(await sendablePhoto(heic)).toEqual({ uri: "file:///cache/ImageManipulator/made.jpg", width: 2048, height: 1536, fileName: "IMG_1.jpg",
+      mimeType: "image/jpeg", fileSize: undefined, assetId: "LIB/1", temporary: true });
+    expect(drawing.save).toHaveBeenCalledWith({ format: "jpeg", compress: 0.9 });
+    // A portrait photo is held to its height, as it shows.
+    await sendablePhoto({ uri: "file:///camera/shot.jpg", width: 3024, height: 4032, mimeType: "image/jpeg" });
+    expect(drawing.resize.mock.calls).toEqual([["file:///picker/IMG_1.heic", { width: 2048 }], ["file:///camera/shot.jpg", { height: 2048 }]]);
+    // Its pixels are let go each time.
+    expect(drawing.released.sort()).toEqual(["context", "context", "image", "image"]);
+  });
+  it("leaves a photo that's small enough, a screenshot or GIF, or one it can't read as it was", async () => {
+    const small = { uri: "file:///picker/small.jpg", width: 2048, height: 1365, mimeType: "image/jpeg" },
+      screenshot = { uri: "file:///picker/shot.png", width: 1179, height: 2556, mimeType: "image/png" },
+      gif = { uri: "file:///picker/moving.gif", width: 3000, height: 3000, fileName: "moving.gif" },
+      unknown = { uri: "file:///picker/what.jpg", mimeType: "image/jpeg" };
+    for (const photo of [small, screenshot, gif, unknown]) expect(await sendablePhoto(photo)).toBe(photo);
+    expect(drawing.resize).not.toHaveBeenCalled();
+    drawing.fail = true;
+    const unreadable = { uri: "file:///picker/broken.heic", width: 4032, height: 3024, mimeType: "image/heic" };
+    expect(await sendablePhoto(unreadable)).toBe(unreadable);
+    expect(drawing.released).toEqual(["context"]);
+  });
+  it("moves the smaller copy in rather than copying it, so no second copy is left behind", async () => {
+    native.copy.mockClear(); native.move.mockClear().mockResolvedValue(undefined);
+    const kept = await preserveFile("owner", { uri: "file:///cache/ImageManipulator/made.jpg", name: "IMG_1.jpg", mimeType: "image/jpeg", temporary: true });
+    expect(native.move).toHaveBeenCalledWith({ from: "file:///cache/ImageManipulator/made.jpg", to: kept.uri });
+    expect(native.copy).not.toHaveBeenCalled();
+  });
 });
 
 describe("telling the same photo picked twice (#1030)", () => {

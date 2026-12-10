@@ -5,7 +5,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { preserveFile, removeLocal } from "@/lib/files";
+import { preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { messageFor, type BabyRecord, type DeviceState, type LocalFile } from "@/lib/models";
 import { addMutation, pendingRecords } from "@/lib/outbox";
 import { paperChange, paperProblems, paperTooBig, stuckPaper, takeOffWaiting, visitPapers } from "../lib/visit-papers";
@@ -31,8 +31,12 @@ async function pickPapers(owner: string, kind: PaperKind, name?: string, quiet =
     if (kind === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) throw Error(cameraOff);
     const result = kind === "camera" ? await ImagePicker.launchCameraAsync({ quality: 0.8 }).catch((e) => { if (quiet) return { canceled: true as const, assets: null }; throw e; })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsMultipleSelection: true, quality: 0.8, selectionLimit: 4 });
-    if (!result.canceled) files = await Promise.all(result.assets.map((asset) =>
-      preserveFile(owner, { uri: asset.uri, name: name ?? asset.fileName ?? "photo.jpg", mimeType: asset.mimeType ?? "image/jpeg", size: asset.fileSize })));
+    // Each made the size it's sent, one at a time, then kept.
+    if (!result.canceled) for (const picked of result.assets) {
+      const asset = await sendablePhoto(picked);
+      files.push(await preserveFile(owner, { uri: asset.uri, name: name ?? asset.fileName ?? "photo.jpg", mimeType: asset.mimeType ?? "image/jpeg", size: asset.fileSize,
+        temporary: "temporary" in asset }));
+    }
   }
   const problem = files.map(paperTooBig).find(Boolean);
   if (problem) {

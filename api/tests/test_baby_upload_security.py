@@ -1,6 +1,7 @@
 """Upload admission authenticates before receiving bytes or taking bounded slots."""
 
 import asyncio
+from collections import Counter
 from types import SimpleNamespace
 
 import httpx
@@ -24,7 +25,7 @@ async def upload_api(monkeypatch):
 
     app.include_router(router)
     monkeypatch.setattr(security, "get_settings", lambda: SimpleNamespace(baby_api_enabled=True))
-    monkeypatch.setattr(security, "_upload_owners", set())
+    monkeypatch.setattr(security, "_upload_owners", Counter())
 
     async def database():
         yield None
@@ -73,56 +74,52 @@ async def test_unauthenticated_upload_never_reads_body_or_takes_slot(
     assert not security._upload_owners
 
 
-async def test_stable_owner_slots_allow_other_owners_and_bound_process_buffers(
+async def test_stable_owner_slots_allow_two_per_owner_and_bound_process_buffers(
     upload_api, monkeypatch
 ):
     app, client = upload_api
     owner_override(app)
-    monkeypatch.setattr(security, "MAX_CONCURRENT_UPLOADS", 2)
-    entered, finish = asyncio.Event(), asyncio.Event()
-
-    async def held_body():
-        entered.set()
-        await finish.wait()
-        yield b"first"
-
-    first = asyncio.create_task(client.post("/upload", content=held_body()))
-    await asyncio.wait_for(entered.wait(), timeout=2)
-    assert security._upload_owners == {"stable-owner"}
+    assert security.MAX_UPLOADS_PER_OWNER == 2
+    monkeypatch.setattr(security, "MAX_CONCURRENT_UPLOADS", 3)
+    finish = asyncio.Event()
     consumed = []
+
+    async def held(owner):
+        entered = asyncio.Event()
+
+        async def body():
+            entered.set()
+            await finish.wait()
+            yield owner.encode()
+
+        task = asyncio.create_task(
+            client.post("/upload", headers={"X-Owner": owner}, content=body())
+        )
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        return task
 
     async def rejected_body():
         consumed.append(True)
         yield b"not read"
 
+    tasks = []
     try:
+        # A phone sends its next photo while the last is still going: two from one owner at once.
+        tasks += [await held("stable-owner"), await held("stable-owner")]
+        assert security._upload_owners == {"stable-owner": 2}
         same = await client.post("/upload", content=rejected_body())
-        assert same.status_code == 429 and not consumed
+        assert same.status_code == 429 and same.headers["retry-after"] == "2" and not consumed
         other = await client.post("/upload", headers={"X-Owner": "other"}, content=b"other")
         assert other.status_code == 200
-        other_entered = asyncio.Event()
-
-        async def other_body():
-            other_entered.set()
-            await finish.wait()
-            yield b"second"
-
-        second = asyncio.create_task(
-            client.post("/upload", headers={"X-Owner": "other"}, content=other_body())
-        )
-        try:
-            await asyncio.wait_for(other_entered.wait(), timeout=2)
-            assert security._upload_owners == {"stable-owner", "other"}
-            capped = await client.post(
-                "/upload", headers={"X-Owner": "third"}, content=rejected_body()
-            )
-            assert capped.status_code == 429 and not consumed
-        finally:
-            finish.set()
-            assert (await second).status_code == 200
+        tasks.append(await held("other"))
+        assert security._upload_owners == {"stable-owner": 2, "other": 1}
+        # The process still holds at most its cap of bodies, whoever sends them.
+        capped = await client.post("/upload", headers={"X-Owner": "third"}, content=rejected_body())
+        assert capped.status_code == 429 and not consumed
     finally:
         finish.set()
-        assert (await first).status_code == 200
+        assert [(await task).status_code for task in tasks] == [200] * len(tasks)
+    assert not security._upload_owners
 
 
 async def test_account_fence_rejects_before_receiving_body(upload_api):

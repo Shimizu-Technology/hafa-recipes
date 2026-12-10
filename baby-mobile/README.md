@@ -52,6 +52,10 @@ Reassess after dependency/navigation/signing changes. Web is a preview/export
 surface with memory-only state, not the supported release target.
 
 
+## expo-image-manipulator 57.0.23 (2026-12-11)
+
+Added so photos are made the size they're sent (2048 px, JPEG) before they upload. The lock gains only `expo-image-manipulator` 57.0.23, the version Workouts already ships; its one dependency, `expo-image-loader`, was already in the tree. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. Reviewed lock SHA-256: `d7bb80e1d85d584e1912c381a07165956961e88145a677d79171cf789bb56d23`. It's a native module, so it ships in a new build; Baby has no over-the-air path.
+
 ## css-what:1252497, 1252498, 1252499 (2026-12-10)
 
 Three moderate css-what advisories published 2026-12-10: [raw structural delimiters re-emitted in selectors](https://github.com/advisories/GHSA-4x64-245j-54h4), [deeply nested selectors overflow the parser stack](https://github.com/advisories/GHSA-2xp8-p559-r942) and [serializing deeply nested selector ASTs exhausts the stack](https://github.com/advisories/GHSA-9j36-46c5-8qff). They affect css-what below 8.1.0. Our only copy is 6.2.2, which react-native-svg 15.15.4 reaches through css-select 5.2.2. The fix, css-what 8.1.0, is ESM-only and needs css-select 7, which react-native-svg 15 doesn't allow, so an override would break it.

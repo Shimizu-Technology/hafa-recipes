@@ -1,4 +1,5 @@
 """F4e real uploads, reads, retention, deletion and stored-key quota reconciliation."""
+import asyncio
 from datetime import timedelta
 from io import BytesIO
 from uuid import uuid4
@@ -35,6 +36,32 @@ async def upload(baby_api, family, monkeypatch, tmp_path):
         return identifier
 
     return run
+
+
+async def test_two_uploads_at_once_from_one_parent_both_land(baby_api, family, monkeypatch, tmp_path):
+    """A phone sends a photo while the last is still going; each lands once, and a replay is the same upload."""
+    monkeypatch.setattr(storage, "local_root", lambda: tmp_path)
+    c, ids = baby_api.client, [str(uuid4()), str(uuid4())]
+
+    def photo(color):
+        payload = BytesIO()
+        Image.new("RGB", (64, 48), color).save(payload, "JPEG")
+        return payload.getvalue()
+
+    async def send(identifier, color):
+        return await c.post("/api/v1/baby/attachments",
+            headers={**records.headers(family), "Idempotency-Key": identifier},
+            files={"file": (f"{color}.jpg", photo(color), "image/jpeg")})
+
+    results = await asyncio.gather(send(ids[0], "white"), send(ids[1], "black"))
+    assert [r.status_code for r in results] == [200, 200], [r.text for r in results]
+    assert [r.json()["id"] for r in results] == ids
+    replay = await send(ids[1], "black")
+    assert replay.status_code == 200 and replay.json() == results[1].json()
+    async with baby_api.sessions() as db:
+        rows = [await db.get(BabyAttachment, identifier) for identifier in ids]
+        assert [row.state for row in rows] == ["ready", "ready"]
+        assert len({row.object_key for row in rows}) == 2
 
 
 async def test_unattached_upload_is_private_then_shared_reference_retains_it(baby_api, family, upload):

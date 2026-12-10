@@ -36,7 +36,8 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null) }));
+const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null),
+  sendablePhoto: vi.fn(async <T,>(photo: T) => photo) }));
 vi.mock("@/lib/files", () => files);
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
@@ -1386,6 +1387,24 @@ describe("D1: one Photo editor and one Note editor", () => {
     await act(async () => { await control("Add photos").props.onPress(); });
     expect(files.preserveFile).not.toHaveBeenCalled();
     expect(account.state.drafts["new:photo-mode"].files).toHaveLength(2);
+  });
+  it("Photo: each photo is made the size it's sent before it's hashed and kept, and the smaller copy is what's kept", async () => {
+    const account = family([mia]);
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    picks("a", "b");
+    files.sendablePhoto.mockClear().mockImplementation(async (photo: any) => ({ ...photo, uri: photo.uri.replace("file:///", "file:///small/"), fileName: "small.jpg", temporary: true }));
+    files.fileDigest.mockClear().mockImplementation(async (uri: string) => `sha-${uri}`);
+    try {
+      await act(async () => { await control("Add photos").props.onPress(); });
+      await settle();
+    } finally { files.sendablePhoto.mockImplementation(async (photo: any) => photo); }
+    expect(files.sendablePhoto.mock.calls.map(([photo]: any[]) => photo.uri)).toEqual(["file:///a.jpg", "file:///b.jpg"]);
+    expect(files.fileDigest.mock.calls.map(([uri]) => uri)).toEqual(["file:///small/a.jpg", "file:///small/b.jpg"]);
+    expect(files.preserveFile.mock.calls.slice(-2).map(([, file]: any[]) => [file.uri, file.name, file.temporary])).toEqual([
+      ["file:///small/a.jpg", "small.jpg", true], ["file:///small/b.jpg", "small.jpg", true]]);
+    expect(account.state.drafts["new:photo-mode"].files.map((file: { sha256?: string }) => file.sha256)).toEqual(["sha-file:///small/a.jpg", "sha-file:///small/b.jpg"]);
   });
   it("Photo: a photo kept on the draft before hashes were stored is still matched, and a pick of only repeats changes nothing (#1030)", async () => {
     const account = family([mia]);

@@ -45,7 +45,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, doorWords, photoSide, stackHeight, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { listWith, maxTodayPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withChosen, withLanded } from "./today-photos";
+import { listWith, maxTodayPhotos, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { ApiError } from "./api";
 import { changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
@@ -459,6 +459,12 @@ describe("Photos you can find", () => {
     await act(async () => { renderer!.update(<Today />); });
     expect(tile()).toBeDefined();
   });
+  it("says how far several uploads have got, and stays at the last while the entry saves", () => {
+    expect(uploadingCaption([{}])).toBe("New photo, uploading");
+    const eight = Array.from({ length: 8 }, (_, i) => ({ uploaded_id: i < 2 ? `server-${i}` : undefined }));
+    expect(uploadingCaption(eight)).toBe("Uploading 3 of 8");
+    expect(uploadingCaption(eight.map((_, i) => ({ uploaded_id: `server-${i}` })))).toBe("Uploading 8 of 8");
+  });
   it("swaps the tile for the stack in the same room, with her new photos from this phone while they upload", async () => {
     const account = setup("parent", []);
     act(() => { renderer = create(<Today />); });
@@ -471,7 +477,7 @@ describe("Photos you can find", () => {
     expect(tile().props.style.height).toBe(room);
     expect(all("Image").at(-1)!.props.source).toEqual({ uri: "file:///kept/f1.jpg" });
     expect(all("Image").every((n) => n.props.cachePolicy === "none")).toBe(true);
-    expect(cards()[0].props.accessibilityLabel).toBe("New photo, uploading, photo 1 of 2");
+    expect(cards()[0].props.accessibilityLabel).toBe("Uploading 1 of 2, photo 1 of 2");
   });
   it("puts them in her list once the save has gone, newest first, and lets the entry go", async () => {
     const landed = { ...row("new", "journal", { moment: true }), occurred_at: "2026-12-05T00:00:00Z" };

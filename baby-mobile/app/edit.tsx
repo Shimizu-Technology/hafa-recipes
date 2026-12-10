@@ -9,7 +9,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
-import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
+import { fileDigest, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
@@ -394,8 +394,11 @@ export default function Edit() {
           ...latest.current!.files.map((file) => named(uploadAsset(b, access(), file.id))),
           ...(latest.current!.data.attachment_ids ?? []).flatMap((id) => [uploadDigest(b, access(), id), named(uploadAsset(b, access(), id))])].filter((hash): hash is string => !!hash));
         // Never more than there's room for, whatever the picker hands back.
-        for (const asset of result.assets.slice(0, room)) {
-          const library = type === "photo" && asset.type !== "video",
+        for (const picked of result.assets.slice(0, room)) {
+          // A photo is made the size it's sent before anything else, so its hash is of what's kept and sent (the photo
+          // picked again is made the same), and an upload that's tried again sends the same bytes.
+          const asset = picked.type === "video" ? picked : await sendablePhoto(picked),
+            library = type === "photo" && asset.type !== "video",
             sha256 = library ? await fileDigest(asset.uri) : null, name = library ? named(asset.assetId) : null;
           const keys = [sha256, name].filter((key): key is string => !!key), known = keys.length ? await onDraft() : undefined;
           if (known && keys.some((key) => known.has(key))) { twice++; continue; }
@@ -405,6 +408,7 @@ export default function Edit() {
             name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
             mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
             size: asset.fileSize,
+            temporary: "temporary" in asset,
           });
           if (name) rememberPickedAsset(b, access(), kept.id, asset.assetId!);
           files.push(sha256 ? { ...kept, sha256 } : kept);

@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import type { LocalFile } from "../lib/models";
 import type { GalleryItem } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, captionFor, depthOf, stripItems } from "../lib/today-photos";
+import { canShow, captionFor, depthOf, stripItems, uploadingCaption } from "../lib/today-photos";
 import { useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
@@ -118,7 +118,8 @@ function Stack({ childId, chosen, waiting }: { childId: string; chosen: string[]
     handOff = useMemo(() => new Animated.Value(0), [turn]), settle = useMemo(() => new Animated.Value(left ? 0 : 1), [turn]),
     size = card(fontScale), height = stackHeight(fontScale),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
-    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading" })),
+    uploading = uploadingCaption(waiting),
+    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: uploading })),
       ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone) }))].filter((one) => !broken.includes(one.key)),
     count = showing.length, top = count ? showing[depthOf(turn, 0, count)] : undefined;
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
