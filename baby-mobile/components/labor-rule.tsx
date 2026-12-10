@@ -8,8 +8,8 @@ import { sameSpace } from "../lib/child-setup";
 import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
 import type { Voice } from "../lib/labor";
 import { friendlyTime } from "../lib/care-format";
-import { Button, Copy, Icon, Notice, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
-import { Sheet } from "./sheet";
+import { Button, Copy, Icon, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
+import { Sheet, SheetProblem } from "./sheet";
 
 /** Her doctor, in whose words it is: hers, the family's everyday ones, or her partner's view of her by name. */
 const doctorOf = (voice: Voice) => voice === "mine" ? "your doctor" : voice === "neutral" ? "the doctor" : `${voice.name}’s doctor`;
@@ -54,7 +54,7 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
       // Rule changes aren't queued, but with no answer there's no telling if it went through: say so, and let her look before she changes it again.
-      // Said in the sheet, which stays open, under its buttons.
+      // Said in the sheet, which stays open, under its Save.
       setProblem(failure instanceof ApiError && failure.status === 0 ? "Couldn’t confirm the save. Check the rule shown before changing it again." : messageFor(failure));
     } finally { inFlight.current = false; setBusy(false); }
   }
@@ -76,9 +76,9 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} busy={busy} onChange={(hours) => setDraft({ ...draft, hours })} />
       <Copy kind="small" numeric>{`Saves as ${ruleName(draft)}`}</Copy>
       <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && saved} onPress={() => void save(draft)} />
+      <SheetProblem>{problem}</SheetProblem>
       <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setDraft(null)} />
       {saved && <Button variant="ghost" title={applies ? `Use ${ruleName(defaultRule)} again` : "Clear saved rule"} disabled={busy} onPress={() => void save(null)} />}
-      {!!problem && <Notice error>{problem}</Notice>}
     </>}</Sheet>
   </View>;
 }

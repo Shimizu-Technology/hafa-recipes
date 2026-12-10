@@ -12,7 +12,8 @@ const n = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
-vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
+vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
+  SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", HeaderAction: "HeaderAction",
   Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Section: "Section", tap: vi.fn(), useColors: () => ({}), useToast: () => m.toast }));
 import HospitalBag from "../app/hospital-bag";
@@ -167,5 +168,41 @@ describe("the screen", () => {
     await act(async () => { m.toast.mock.calls[0][1].onPress(); });
     expect(m.baby.queue.mock.calls[2][0].record).toMatchObject({ id: "bag" });
     expect(m.baby.queue.mock.calls[2][0].record.data.items[0]).toMatchObject({ id: "bag:mom:robe" });
+  });
+  describe("adding in the sheet (#1051 review)", () => {
+    const openSheet = async () => {
+      await act(async () => { all("Screen")[0].props.action.props.onPress(); });
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await act(async () => { all("Field")[0].props.onChange("Pacifier"); });
+    };
+    const addButton = () => all("Sheet")[0].findAll((node) => String(node.type) === "Button" && node.props.title === "Add")[0];
+    it("adds one line on a double tap or Return then Add, and can't be closed while it's on its way", async () => {
+      setup([bag()]);
+      let release!: () => void;
+      m.baby.queue = vi.fn(() => new Promise<void>((done) => { release = done; }));
+      await mount();
+      await openSheet();
+      await act(async () => { void addButton().props.onPress(); void all("Field")[0].props.onSubmit(); void addButton().props.onPress(); });
+      expect(m.baby.queue).toHaveBeenCalledTimes(1);
+      expect(all("Sheet")[0].props.busy).toBe(true);
+      expect(addButton().props.busy).toBe(true);
+      expect(all("Sheet")[0].findAll((node) => String(node.type) === "Button" && node.props.title === "Cancel")[0].props.disabled).toBe(true);
+      await act(async () => { release(); });
+      expect(all("Sheet")).toEqual([]);
+    });
+    it("keeps what she typed and says why in the sheet when it can't be kept", async () => {
+      setup([bag()]);
+      m.baby.queue = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });
+      await mount();
+      await openSheet();
+      await act(async () => { await addButton().props.onPress(); });
+      expect(all("Sheet")).toHaveLength(1);
+      expect(all("Field")[0].props.value).toBe("Pacifier");
+      expect(all("SheetProblem")[0].props.children).toBe("This phone is full. Free up some space and try again.");
+      // Straight under Add, above Cancel.
+      const order = all("Sheet")[0].children.map((node) => typeof node === "string" ? node : String(node.type) === "Button" ? node.props.title : typeof node.type === "function" ? "SheetProblem" : String(node.type));
+      expect(order.slice(-3)).toEqual(["Add", "SheetProblem", "Cancel"]);
+      expect(m.toast).not.toHaveBeenCalled();
+    });
   });
 });

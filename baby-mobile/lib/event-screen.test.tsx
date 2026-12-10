@@ -164,9 +164,20 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
   mock.params = { id: "class" };
   await mount(EventDetail);
-  await act(async () => { await sheetItem("Edit").props.onPress(); });
+  // Not "Edit", which they can't (#1051 review): the phone's calendar is all there is, behind More actions.
+  expect(sheetItem("Edit")).toBeUndefined();
+  await act(async () => { await sheetItem("More actions").props.onPress(); });
   expect(sheetItem("Edit event")).toBeUndefined();
   expect(sheetItem("Delete event")).toBeUndefined();
+  expect(sheetItem("Add to my phone’s calendar")).toBeDefined();
+  // With no phone calendar there's nothing to do, so no button at all.
+  await act(async () => renderer!.unmount());
+  mock.phone.available = false;
+  try {
+    await mount(EventDetail);
+    expect(sheetItem("Edit")).toBeUndefined();
+    expect(sheetItem("More actions")).toBeUndefined();
+  } finally { mock.phone.available = true; }
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
   const b = setup([event()]);

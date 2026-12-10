@@ -46,7 +46,8 @@ vi.mock("@/components/doctor-note", () => import("../components/doctor-note"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
-vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
+vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
+  SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
 vi.mock("@/components/birth-day", () => ({ BirthDaySteps: "BirthDaySteps" }));
 const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_owner: string, _child: string) => undefined), reconcile: vi.fn(async (_owner: string, _expecting: readonly string[]) => undefined) }));
 vi.mock("../lib/labor-alert-effects", () => ({ alertEffects: effects }));
@@ -724,10 +725,12 @@ describe("when her rule is met (#979)", () => {
   const dismiss = async () => { await act(async () => { await button("Dismiss this alert")[0].props.onPress(); }); await settle(); };
   const headline = "Your contractions match your 5-1-1 plan for the last hour.", action = "Call your provider or head in, as planned.";
   const titled = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === title);
-  /** What the open sheet says went wrong, under its buttons. */
+  /** What the open sheet says went wrong, straight under its Save and above Cancel (#1051 review). */
   const sheetProblem = () => {
-    const notice = renderer!.root.findAll((n) => String(n.type) === "Sheet")[0]?.findAll((n) => String(n.type) === "Notice" && n.props.error)[0];
-    return notice && [notice.props.children].flat().join("");
+    const sheet = renderer!.root.findAll((n) => String(n.type) === "Sheet")[0];
+    const order = sheet.children.map((n) => typeof n === "string" ? n : String(n.type) === "Button" ? n.props.title : typeof n.type === "function" ? "SheetProblem" : String(n.type));
+    expect(order.slice(order.indexOf("Save"), order.indexOf("Save") + 3)).toEqual(["Save", "SheetProblem", "Cancel"]);
+    return sheet.findAll((n) => String(n.type) === "SheetProblem")[0]?.props.children;
   };
 
   it("shows the rule the timer is checking, on the first screen, from a known 37 weeks", async () => {

@@ -19,7 +19,7 @@ import { visitAfter, visitFollowUps, visitMember, visitNotes, visitQuestions } f
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
 import { headerActions } from "../../components/tab-stack";
-import { ActionSheet, AskButton, type MenuAction } from "../../components/detail-chrome";
+import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
 import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
 
@@ -110,7 +110,9 @@ export default function EventDetail() {
   return <Screen title={eventKindName(shown) || "Event"} back
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
-    <Stack.Screen options={headerActions(<EditButton onPress={() => setMenu(true)} />)} />
+    {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, so theirs stays "More actions", and nothing to do shows no button. */}
+    <Stack.Screen options={actions.length ? headerActions(parentsOnly ? <MenuButton label="More actions" onPress={() => setMenu(true)} /> : <EditButton onPress={() => setMenu(true)} />)
+      : { unstable_headerRightItems: () => [], headerRight: () => null }} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={!!asking} title={asking === "edit" ? "This event repeats. What should change?" : "This event repeats. What should go?"}
       actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(null)} />

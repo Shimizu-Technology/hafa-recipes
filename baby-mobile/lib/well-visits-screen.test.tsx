@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
+const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: vi.fn(), setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
@@ -12,7 +12,7 @@ vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
   careWrite: (kind: string, child_id: string, data: unknown, at: Date) => ({ id: "new", kind, title: "Entry", body: "", child_id, data, occurred_at: at.toISOString() }),
-  logCare: async (_: unknown, record: never) => { m.logged.push(record); return async () => undefined; },
+  logCare: async (_: unknown, record: never) => { m.logged.push(record); await m.hold; return async () => undefined; },
 }));
 vi.mock("@/lib/outbox", () => ({ pendingRecords: () => m.rows }));
 vi.mock("@/lib/visit-titles", () => import("./visit-titles"));
@@ -32,7 +32,8 @@ vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children }: { childre
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-03-10T02:00:00Z") }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
-vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null }));
+vi.mock("@/components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
+  SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
 import WellVisits from "../app/well-visits";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
@@ -97,13 +98,33 @@ it("records a shot as a custom entry labelled Shot, with its name, date and note
   expect(field("Which shot").props.autoFocus).toBeUndefined();
   await act(async () => button("Save shot").props.onPress());
   expect(m.logged).toHaveLength(0);
-  // Said in the sheet, under its buttons, where she can fix it.
-  expect(renderer!.root.findAll((n) => String(n.type) === "Notice" && n.props.error).map((n) => n.props.children)).toEqual(["Add the shot’s name."]);
+  // Said in the sheet, straight under Save and above Cancel, where she can fix it (#1051 review).
+  const sheetParts = () => renderer!.root.findAll((n) => String(n.type) === "Sheet")[0].children.map((n) => typeof n === "string" ? n : String(n.type) === "Button" ? n.props.title : typeof n.type === "function" ? "SheetProblem" : String(n.type));
+  expect(sheetParts().slice(-3)).toEqual(["Save shot", "SheetProblem", "Cancel"]);
+  expect(renderer!.root.findByType("SheetProblem" as React.ElementType).props.children).toBe("Add the shot’s name.");
   await act(async () => field("Which shot").props.onChange("  Hep B  "));
   await act(async () => field("Note (optional)").props.onChange("Left leg"));
   await act(async () => button("Save shot").props.onPress());
   expect(m.logged[0]).toMatchObject({ kind: "custom", title: "Hep B", body: "Left leg", data: { label: "Shot" } });
   expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
+});
+
+it("logs one shot on a double tap, and can't be closed while it's saving (#1051 review)", async () => {
+  let release!: () => void;
+  m.hold = new Promise<void>((done) => { release = done; });
+  await mount();
+  await act(async () => button("Record a shot").props.onPress());
+  await act(async () => field("Which shot").props.onChange("Hep B"));
+  await act(async () => { void button("Save shot").props.onPress(); void button("Save shot").props.onPress(); });
+  expect(m.logged).toHaveLength(1);
+  const sheet = renderer!.root.findByType("Sheet" as React.ElementType);
+  expect(sheet.props.busy).toBe(true);
+  expect(button("Save shot").props.busy).toBe(true);
+  expect(button("Cancel").props.disabled).toBe(true);
+  await act(async () => { release(); await m.hold; });
+  m.hold = undefined;
+  expect(renderer!.root.findAll((n) => String(n.type) === "Sheet")).toHaveLength(0);
+  expect(m.logged).toHaveLength(1);
 });
 
 it("won't take a shot dated before birth or in the future", async () => {

@@ -878,6 +878,31 @@ it("orders Saved's chips All saved, For now, Coming up, Uncategorized, then her 
   await press("Hospital bag. 0 saved posts");
   expect(checked()).toEqual(["Hospital bag"]);
 });
+it("in Select, ticks only the shelves' rows: For now rests unticked and out of VoiceOver's way, and See all keeps her ticks (#1051 review)", async () => {
+  const due = new Date(Date.now() + 39 * 86400000), iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}`;
+  const folder = { ...optimisticRecord({ id: "bag", kind: "collection", title: "Hospital bag", body: "", child_id: null,
+    occurred_at: "2026-10-30T00:00:00Z", data: { record_ids: ["Bag"] } }), revision: 1 };
+  const records = [tip("Bag", {}), folder];
+  mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records, bootstrap: { ...mock.baby.state.bootstrap,
+    children: [{ id: "kid", name: "Isla", due_date: iso, revision: 1 }] } } };
+  // At this size For now draws saved rows too, the ones that could have picked up a tick.
+  mock.fontScale = 2;
+  await mount(<Library />);
+  await press("Select");
+  const resting = renderer!.root.findAll((n) => String(n.type) === "View" && n.props.accessibilityElementsHidden === true && n.props.importantForAccessibility === "no-hide-descendants");
+  expect(resting).toHaveLength(1);
+  const shelfRows = resting[0].findAll((n) => n.props.accessibilityRole === "button" && String(n.props.accessibilityLabel).startsWith("Bag"));
+  expect(shelfRows.length).toBeGreaterThan(0);
+  expect(resting[0].findAll((n) => n.props.accessibilityRole === "checkbox")).toEqual([]);
+  const ticks = () => renderer!.root.findAll((n) => typeof n.type === "string" && n.props.accessibilityRole === "checkbox");
+  expect(ticks().length).toBeGreaterThan(0);
+  await act(async () => ticks()[0].props.onPress());
+  // A section heading's See all does nothing while she selects, so her tick stays.
+  const sections = renderer!.root.findAll((n) => typeof n.props.onOpenCategory === "function")[0];
+  await act(async () => { sections.props.onOpenCategory("bag"); sections.props.onSeeUnsorted(); });
+  expect(ticks()[0].props.accessibilityState).toMatchObject({ checked: true });
+  expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "Cancel").length).toBeGreaterThan(0);
+});
 it("falls back to All saved when For now has no current week, such as a due date past 44 weeks", async () => {
   const records = [tip("Pregnancy tea", { relevance: { stage: "pregnancy" } })];
   mock.baby = { ...mock.baby, records, state: { ...mock.baby.state, records, bootstrap: { ...mock.baby.state.bootstrap,

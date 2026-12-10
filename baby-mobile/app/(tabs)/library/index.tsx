@@ -178,15 +178,18 @@ export default function Library() {
       {suggested.length > 0 && <Button secondary icon="checkmark-done-outline" busy={deciding === "all"} disabled={!!deciding || selecting}
         title={suggested.length === 1 ? "Accept suggestion" : `Accept all ${suggested.length} suggestions`}
         onPress={() => void accept(suggested, "all")} />}
-      <SavedSelection.Provider value={selecting ? { selected, toggle } : null}>
-      {/* Resting while she selects, as Organize does: its covers open posts, and it stays put so nothing under it moves. */}
-      {shelves && !!context && <View pointerEvents={selecting ? "none" : "auto"} style={{ opacity: selecting ? 0.4 : 1 }}>
+      {/* Resting while she selects, as Organize does: its covers open posts, and it stays put so nothing under it moves.
+          Outside the selection, so it draws no ticks, and VoiceOver skips it until she's done. */}
+      {shelves && !!context && <View pointerEvents={selecting ? "none" : "auto"} style={{ opacity: selecting ? 0.4 : 1 }}
+        accessibilityElementsHidden={selecting} importantForAccessibility={selecting ? "no-hide-descendants" : "auto"}>
         <NowShelf title={nowShelfTitle(context, tipsChild, today)} rows={now.rows} count={now.rows.length} pending={pending}
           onSeeAll={() => chooseView("now")} />
       </View>}
+      <SavedSelection.Provider value={selecting ? { selected, toggle } : null}>
       {history.loading && !rows.length ? <Loading label="Loading saved posts…" /> : shelves && grouped.sections.length ? (
-        <SavedSections sections={grouped.sections} unsorted={grouped.unsorted} pending={pending} onOpenCategory={openCategory}
-          onSeeUnsorted={() => chooseView("inbox")} extra={(record) => decidable(b.state, record) && <SuggestionLine record={record} busy={!!deciding || selecting}
+        // A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked.
+        <SavedSections sections={grouped.sections} unsorted={grouped.unsorted} pending={pending} onOpenCategory={selecting ? () => undefined : openCategory}
+          onSeeUnsorted={selecting ? () => undefined : () => chooseView("inbox")} extra={(record) => decidable(b.state, record) && <SuggestionLine record={record} busy={!!deciding || selecting}
             isNew={createsCategory(record.data.suggested_category!, knownCategories)}
             onAccept={() => void accept([record], record.id)} onDismiss={() => void dismiss(record)} />} />
       ) : rows.length ? (
