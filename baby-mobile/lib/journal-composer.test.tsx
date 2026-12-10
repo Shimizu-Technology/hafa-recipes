@@ -958,6 +958,17 @@ describe("#988: good moments and firsts", () => {
     expect(scope.toast).toHaveBeenCalledWith("Choose a day from the birth to today.");
     expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
   });
+  it("says the same problem again on a second Save, not just the first time (#1009)", async () => {
+    setup([], {}, [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-01-01" } as never]);
+    scope.params = legacy({ kind: "milestone", child: "baby" });
+    await open();
+    await name("First tooth");
+    await act(async () => renderer!.root.findAll((node) => String(node.type) === "DateField")[0].props.onChange("2099-01-01"));
+    const saveTap = () => act(async () => renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer.props.onPress());
+    await saveTap();
+    await saveTap();
+    expect(scope.toast.mock.calls.filter(([words]) => words === "Choose a day from the birth to today.")).toHaveLength(2);
+  });
   it("round 2: refuses a photo too big to save before it waits on this phone, and lets the copy go", async () => {
     setup([], {}, [kid]);
     scope.params = legacy({ kind: "milestone", child: "baby" });
@@ -1672,9 +1683,24 @@ describe("D1: one Photo editor and one Note editor", () => {
       picks("a");
       await open();
       await settle();
-      expect(account.state.drafts["new:photo-mode:born"]).toMatchObject({ child_id: "mia", data: { moment: true } });
-      expect(account.state.drafts["new:photo-mode:born"].occurred_at.slice(0, 10)).toBe("2026-12-01");
+      expect(account.state.drafts["new:photo-mode:born:mia"]).toMatchObject({ child_id: "mia", data: { moment: true }, born_on: "2026-12-01" });
+      expect(account.state.drafts["new:photo-mode:born:mia"].occurred_at.slice(0, 10)).toBe("2026-12-01");
       expect(isOn("First")).toBe(false);
+    });
+    it("moves an unfinished photo from the birth to a corrected birth date, and never one she put on another day (#1017)", async () => {
+      for (const [day, expected] of [["2026-12-01", "2026-11-30"], ["2026-12-03", "2026-12-03"]] as const) {
+        const account = family([{ ...(mia as object), birth_date: "2026-11-30" } as never]);
+        account.state.drafts["new:photo-mode:born:mia"] = { id: `kept-${day}`, kind: "journal", title: "", body: "", child_id: "mia", occurred_at: `${day}T02:00:00.000Z`, born_on: "2026-12-01",
+          data: { moment: true }, files: [{ id: "a", uri: "file:///kept/a.jpg", name: "a.jpg", mime_type: "image/jpeg", size: 1 }], shared: true, space_id: "fam", generation: 3 };
+        scope.params = { kind: "journal", mode: "photo", born: "1", child: "mia" };
+        await open();
+        await settle();
+        await type("What happened", "Hello, Mia");
+        const saved = await saveAs("Save photo");
+        expect(saved.record.occurred_at.slice(0, 10)).toBe(expected);
+        expect(saved.record).not.toHaveProperty("born_on");
+        await act(async () => renderer!.unmount());
+      }
     });
     it("an old Health concern link opens a Note about that baby with Worried on", async () => {
       family([mia]);

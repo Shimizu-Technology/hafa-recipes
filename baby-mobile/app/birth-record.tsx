@@ -5,12 +5,15 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { addMutation } from "../lib/outbox";
 import { messageFor } from "../lib/models";
-import { canChangeBaby, familySpaces } from "../lib/spaces";
+import { canChangeBaby, familySpaces, startsShared } from "../lib/spaces";
 import { startingUnit } from "../lib/child-setup";
 import { birthMoments, birthRecords, hospitalEdit, hospitalForm, hospitalReverse, newBirthRecord, type HospitalForm } from "../lib/birth";
 import { HospitalFields } from "@/components/hospital-fields";
 import { VisitPapers } from "@/components/visit-papers";
 import { keepEvents } from "@/lib/use-events";
+import { useTodayCare } from "../lib/today-care";
+import { dayRange } from "../lib/tracker";
+import type { Child } from "../lib/models";
 import { RecordRow } from "@/components/record-row";
 import { BirthTimeline } from "@/components/birth-day";
 import { goingHomeRow, hepBShot, ownHepB, reconcileBirth } from "../lib/birth-sync";
@@ -29,7 +32,7 @@ export default function BirthRecord() {
     [form, setForm] = useState<HospitalForm>(() => hospitalForm(child?.details?.hospital, unit)),
     // What she opened: only the fields she changes from it are saved, and the API merges them over the other parent's.
     [opened] = useState(() => child?.details?.hospital ?? null),
-    [error, setError] = useState(""), [saving, setSaving] = useState(false), saved = useRef(false),
+    [saving, setSaving] = useState(false), saved = useRef(false),
     // She unticked Hep B and said to take it off Shots too: done with Save, with Undo.
     [dropShot, setDropShot] = useState(false),
     family = !!child && familySpaces(bootstrap).some((space) => space.id === child.space_id),
@@ -47,7 +50,7 @@ export default function BirthRecord() {
   if (!child?.birth_date) return <Screen title="Birth record" back>
     <Notice>This baby’s birth isn’t on this phone. Add the birth from Today first.</Notice>
   </Screen>;
-  const babyName = child.name.trim() || "your baby", moments = birthMoments(b.records ?? [], child, bootstrap.profile.timezone),
+  const babyName = child.name.trim() || "your baby",
     // Any Hep B in Shots says "In Shots"; only the Birth record's own can come off with the tick, never one she typed.
     shot = hepBShot(b.records ?? [], child, bootstrap.profile.timezone), own = ownHepB(b.state, b.records ?? [], child.id),
     goingHome = goingHomeRow(b.state, b.records ?? [], child.id);
@@ -59,7 +62,7 @@ export default function BirthRecord() {
     if ("error" in read) return toast(read.error);
     const change = read.hospital;
     if (!change) return router.back();
-    saved.current = true; setSaving(true); setError("");
+    saved.current = true; setSaving(true);
     try {
       // A birth change with the date it already has: only the hospital fields she changed go, merged on the API (#986).
       // With it, in the same write, the Hep B shot and going-home weight she just put on it (D4).
@@ -74,7 +77,8 @@ export default function BirthRecord() {
       router.back();
     } catch (failure) {
       saved.current = false;
-      setError(messageFor(failure));
+      // In a toast, as a form problem is, so nothing appears over the papers and fields she's working in (UI-07).
+      toast(messageFor(failure));
     } finally { setSaving(false); }
   }
   function toggleHepB() {
@@ -102,17 +106,9 @@ export default function BirthRecord() {
     </View>;
   return <Screen title="Birth record" back footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
-    {!!error && <Notice error>{error}</Notice>}
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
     {!looked && !records.length ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
-    {/* The baby's photos stay moments, shared as each one says; this only lists the birth day's and adds one there. */}
-    <View style={{ gap: 10 }}>
-      <Copy kind="heading">{`Photos of ${babyName}`}</Copy>
-      <Copy kind="small" tone="muted">{family ? "Kept as moments on the birth day. Shared with your family; caregivers see them only if you choose." : "Kept as moments on the birth day."}</Copy>
-      {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
-      <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
-        onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
-    </View>
+    <BirthPhotos child={child} babyName={babyName} family={family} />
     {/* When they left, checked in and labor started, then the birth: logged on the day, fixed here. */}
     <View style={{ gap: 10 }}>
       <Copy kind="heading">Birth day</Copy>
@@ -122,4 +118,26 @@ export default function BirthRecord() {
     <Copy kind="heading">What the papers say</Copy>
     <HospitalFields form={form} unit={unit} onChange={(change) => setForm((current) => ({ ...current, ...change }))} hepBRow={hepBRow} weightNote={weightNote} />
   </Screen>;
+}
+
+/**
+ * The baby's photos stay moments, shared as each one says; this only lists the birth day's and adds one there. The
+ * birth day's moments and firsts are read for that day, so ones past the phone's newest 100 rows still list (#1017).
+ * They go under Add, so the button never moves when they arrive.
+ */
+function BirthPhotos({ child, babyName, family }: { child: Child; babyName: string; family: boolean }) {
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
+    care = useTodayCare({ kinds: ["journal", "milestone"], child: child.id, occurred_from: day.from, occurred_to: day.to, pages: 2, limit: 200, poll: false }),
+    moments = birthMoments([...new Map([...care.all, ...b.records ?? []].map((row) => [row.id, row])).values()], child, timeZone),
+    // As her "New entries start as" says: a moment starts Just me when she's chosen that.
+    shared = startsShared(b.state.bootstrap);
+  return <View style={{ gap: 10 }}>
+    <Copy kind="heading">{`Photos of ${babyName}`}</Copy>
+    <Copy kind="small" tone="muted">{!family ? "Kept as moments on the birth day."
+      : shared ? "Kept as moments on the birth day. Shared with your family; caregivers see them only if you choose."
+      : "Kept as moments on the birth day. Each starts as Just me; you can share it when you save."}</Copy>
+    <Button secondary size="lg" icon="camera-outline" title={`Add photos of ${babyName}`}
+      onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
+    {!!moments.length && <Grouped>{moments.map((row) => <RecordRow key={row.id} record={row} />)}</Grouped>}
+  </View>;
 }

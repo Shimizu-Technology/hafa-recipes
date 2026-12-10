@@ -207,7 +207,11 @@ export default function Edit() {
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
         const baby = params.born && made ? b.state.bootstrap!.children.find((one) => one.id === d!.child_id) : undefined;
-        if (baby?.birth_date) d = { ...d, occurred_at: birthPhotoInstant(baby, timezone).toISOString() };
+        if (baby?.birth_date) d = { ...d, occurred_at: birthPhotoInstant(baby, timezone).toISOString(), born_on: baby.birth_date };
+        // One left unfinished before the birth date was corrected goes to the new date, unless she chose another day (#1017).
+        const reborn = !made && d.born_on && !d.existing ? b.state.bootstrap!.children.find((one) => one.id === d!.child_id) : undefined;
+        if (reborn?.birth_date && reborn.birth_date !== d.born_on && recordDay(d.occurred_at, timezone) === d.born_on)
+          d = { ...d, occurred_at: birthPhotoInstant(reborn, timezone).toISOString(), born_on: reborn.birth_date };
         // The page won't say the same words twice. That's all this does: what's stored stays, and goes back as it was unless she types a title.
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
@@ -225,7 +229,7 @@ export default function Edit() {
           });
         }
       } catch (e) {
-        if (active) setError(messageFor(e));
+        if (active) fail(messageFor(e));
       }
     })();
     return () => {
@@ -241,13 +245,10 @@ export default function Edit() {
       void b
         .saveDraft(slotRef.current, keeps(draft) ? draft : null)
         .then(() => setSaved(keeps(draft)))
-        .catch((e) => setError(messageFor(e)));
+        .catch((e) => fail(messageFor(e)));
     }, 400);
     return () => clearTimeout(timer);
   }, [draft]);
-  // An error above a long form can be off the top of the screen when she taps Save, and one put there would push the
-  // fields down under her thumb (UI-07): it's a toast. The journal composer shows its own, beside its Save.
-  useEffect(() => { if (error && draft && draft.kind !== "journal") toast(error); }, [error]);
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
@@ -273,6 +274,15 @@ export default function Edit() {
     latest.current = settled;
     setDraft(settled);
   }, [draft, b.state.bootstrap]);
+  /**
+   * An error above a long form can be off the top of the screen when she taps Save, and one put there would push the
+   * fields down under her thumb (UI-07): it's a toast, said each time, even the same words twice (#1009). The journal
+   * composer shows its own, beside its Save.
+   */
+  function fail(message: string) {
+    setError(message);
+    if (latest.current && latest.current.kind !== "journal") toast(message);
+  }
   function change(value: Partial<EditorDraft>) {
     changed.current = true;
     // What she was told was about what's on the page, and she's just changed it.
@@ -295,7 +305,7 @@ export default function Edit() {
     try {
       await fn();
     } catch (e) {
-      setError(messageFor(e));
+      fail(messageFor(e));
     } finally {
       working.current = false;
       setBusy(false);
@@ -417,7 +427,7 @@ export default function Edit() {
       delete drafts[from];
       // A blank draft isn't kept, here or anywhere: the next save stores it once there's something in it.
       return { ...current, drafts: keepDraft(placed, changed.current) ? { ...drafts, [to]: placed } : drafts };
-    }).catch((e) => setError(messageFor(e)));
+    }).catch((e) => fail(messageFor(e)));
   }
   /** A file taken off the draft. One already uploaded goes from what's saved too, or it would come back with the save. */
   function removeFile(id: string) {
@@ -531,7 +541,7 @@ export default function Edit() {
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
         if (!from) return null;
-        const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, ...record } = from,
+        const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
           chosen = choice?.just_me ? { ...from.data, just_me: true } : from.data,
           // Only an entry going to the family can be shown to caregivers. Just me, or a baby who's only hers, sends none (#988).
@@ -566,7 +576,7 @@ export default function Edit() {
         });
         latest.current = null;
         setDraft(null);
-        setError("You’re no longer in this family, so this draft was removed.");
+        fail("You’re no longer in this family, so this draft was removed.");
         return;
       }
       const importMutation: Mutation | undefined = shouldProcess ? {
@@ -632,7 +642,7 @@ export default function Edit() {
       if (dropped) {
         latest.current = null;
         setDraft(null);
-        setError("You’re no longer in this family, so this draft was removed.");
+        fail("You’re no longer in this family, so this draft was removed.");
         return;
       }
       latest.current = null;

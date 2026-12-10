@@ -6,6 +6,7 @@ import { findBag, packedLine } from "../lib/hospital-bag";
 import { birthMoments, welcome } from "../lib/birth";
 import { waitingFiles } from "../lib/concerns";
 import { pregnancyProgress } from "../lib/timing";
+import { startsShared } from "../lib/spaces";
 import { callIf, dayOfLife, dayPlan, hiddenOnToday, todoDone, typicalNote, weekPlan, withHidden, type Sourced, type TodayCard, type Todo } from "../lib/this-week";
 import { MedicalSource } from "./medical-source";
 import { useExpectingVoice } from "./expecting-voice";
@@ -95,7 +96,10 @@ export function BirthWelcome({ child, today, family }: { child: Child; today: Da
     <Copy kind="small" tone="muted">Add photos whenever you’re ready. Both are optional.</Copy>
     <Grouped>
       <Row wrap wrapDetail numericDetail title={`Photos of ${name || "your baby"}`} icon="camera-outline"
-        detail={count ? `${count} photo${count === 1 ? "" : "s"} · Add more` : family ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose." : "Of the baby and what’s going on. Kept as a moment."}
+        detail={count ? `${count} photo${count === 1 ? "" : "s"} · Add more` : !family ? "Of the baby and what’s going on. Kept as a moment."
+          // As her "New entries start as" says (#1017).
+          : startsShared(b.state.bootstrap) ? "Of the baby and what’s going on. Shared with your family; caregivers only if you choose."
+          : "Of the baby and what’s going on. Starts as Just me; you can share it when you save."}
         onPress={() => router.push({ pathname: "/edit", params: { kind: "journal", mode: "photo", born: "1", child: child.id } })} />
       <Row wrap wrapDetail title="Hospital papers" icon="document-text-outline" detail={family ? "Photos and PDFs of the papers. Only parents see them." : "Photos and PDFs of the papers, on the birth record."}
         onPress={() => router.push({ pathname: "/birth-record", params: { id: child.id } })} />
