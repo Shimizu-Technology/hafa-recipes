@@ -8,7 +8,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
-import { preserveFile, removeLocal } from "@/lib/files";
+import { fileDigest, preserveFile, removeLocal } from "@/lib/files";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
@@ -316,6 +316,7 @@ export default function Edit() {
     if (room <= 0) return;
     await run(async () => {
       const files: EditorDraft["files"] = [];
+      let twice = 0;
       if (type === "document") {
         const result = await DocumentPicker.getDocumentAsync({
           type: ["image/*", "application/pdf", "video/*", "audio/*"],
@@ -341,16 +342,21 @@ export default function Edit() {
                 selectionLimit: Math.min(first?.limit ?? (photoMode ? room : 4), room),
               });
         if (result.canceled) return;
+        // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
+        const seen = new Set(latest.current!.files.flatMap((file) => (file.sha256 ? [file.sha256] : [])));
         // Never more than there's room for, whatever the picker hands back.
-        for (const asset of result.assets.slice(0, room))
-          files.push(
-            await preserveFile(b.owner, {
-              uri: asset.uri,
-              name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
-              mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
-              size: asset.fileSize,
-            })
-          );
+        for (const asset of result.assets.slice(0, room)) {
+          const sha256 = type === "photo" && asset.type !== "video" ? await fileDigest(asset.uri) : null;
+          if (sha256 && seen.has(sha256)) { twice++; continue; }
+          if (sha256) seen.add(sha256);
+          const kept = await preserveFile(b.owner, {
+            uri: asset.uri,
+            name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
+            mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
+            size: asset.fileSize,
+          });
+          files.push(sha256 ? { ...kept, sha256 } : kept);
+        }
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
       const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
@@ -361,6 +367,7 @@ export default function Edit() {
       if (!b.current()) return;
       change({ files: [...latest.current!.files, ...files] });
       await b.saveDraft(slotRef.current, latest.current!);
+      if (twice) toast(twice === 1 ? "That photo is already here, so it wasn’t added again." : `${twice} of those are already here, so they weren’t added again.`);
     });
   }
   /**

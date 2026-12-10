@@ -11,11 +11,15 @@ vi.mock("expo-file-system", () => ({
     bytes = native.bytes;
   },
 }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "copy-id" }));
+vi.mock("expo-crypto", async () => {
+  const { createHash } = await import("node:crypto");
+  return { randomUUID: () => "copy-id", CryptoDigestAlgorithm: { SHA256: "SHA-256" },
+    digest: async (_algorithm: string, data: Uint8Array) => { const hash = createHash("sha256").update(data).digest(); return hash.buffer.slice(hash.byteOffset, hash.byteOffset + hash.byteLength); } };
+});
 vi.mock("expo-sharing", () => ({ shareAsync: native.share, isAvailableAsync: async () => true }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, openAttachment, preserveFile, uploadFile } from "./files";
+import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -284,4 +288,13 @@ it("deletes a freshly picked photo when its held draft retires on a generation c
   const file = await preserveFile("owner", { uri: "file:///picker/photo.jpg", name: "photo.jpg", mimeType: "image/jpeg" });
   await clearFiles("owner", () => new Set(), () => new Set([file.uri]));
   expect(native.remove).toHaveBeenCalledWith(directory("owner"), { idempotent: true });
+});
+
+describe("telling the same photo picked twice (#1030)", () => {
+  it("is the SHA-256 of the file's bytes, and none when it can't be read", async () => {
+    // "ABC"
+    expect(await fileDigest("file:///picked.jpg")).toBe("b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78");
+    native.bytes.mockRejectedValueOnce(Error("gone"));
+    expect(await fileDigest("file:///gone.jpg")).toBeNull();
+  });
 });

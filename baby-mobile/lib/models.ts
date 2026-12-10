@@ -214,6 +214,8 @@ export interface LocalFile {
   mime_type: string;
   size?: number;
   uploaded_id?: string;
+  /** A library photo's SHA-256, kept on this phone only, so picking it again for the same entry adds it once (#1030). */
+  sha256?: string;
 }
 export interface Evidence {
   location?: string;

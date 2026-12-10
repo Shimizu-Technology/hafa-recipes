@@ -47,6 +47,19 @@ export async function preserveFile(
   });
   return { id, uri, name, mime_type: mime, size };
 }
+/**
+ * A file's SHA-256, so the same photo picked twice from the library is told apart from two photos (#1030). Null on the
+ * web, or when it can't be read: then it's kept, as before.
+ */
+export async function fileDigest(uri: string): Promise<string | null> {
+  if (Platform.OS === "web") return null;
+  try {
+    const hash = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, await new File(uri).bytes());
+    return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
+}
 export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fence) {
   const body = new FormData();
   if (Platform.OS === "web") {

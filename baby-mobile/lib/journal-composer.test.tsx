@@ -36,7 +36,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
+const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null) }));
 vi.mock("@/lib/files", () => files);
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
@@ -99,7 +99,7 @@ async function save(account: any) {
   return account.state.outbox.at(-1)?.record;
 }
 beforeEach(() => {
-  vi.clearAllMocks(); vi.useFakeTimers(); scope.holdArrival = false; scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = [];
+  vi.clearAllMocks(); files.fileDigest.mockImplementation(async () => null); vi.useFakeTimers(); scope.holdArrival = false; scope.params = { kind: "journal" }; scope.fontScale = 1; scope.alerts = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
@@ -1270,6 +1270,24 @@ describe("D1: one Photo editor and one Note editor", () => {
   };
   const photoMode = (over: Record<string, string> = {}) => { scope.params = { kind: "journal", mode: "photo", child: "mia", ...over }; };
 
+  it("Photo: the same library photo picked twice, at once or again later, is added once and says so (#1030)", async () => {
+    const account = family([mia]);
+    photoMode();
+    // a2 is a as picked again: the same bytes.
+    files.fileDigest.mockImplementation(async (uri: string) => (uri.includes("/a") ? "sha-a" : `sha-${uri}`));
+    picks("a", "a2", "b");
+    files.preserveFile.mockReset();
+    for (const id of ["a", "b"]) files.preserveFile.mockResolvedValueOnce({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", size: 1024 });
+    await open();
+    await settle();
+    expect(account.state.drafts["new:photo-mode"].files.map((file: { id: string; sha256?: string }) => [file.id, file.sha256])).toEqual([["a", "sha-a"], ["b", "sha-file:///b.jpg"]]);
+    expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+    picks("a");
+    files.preserveFile.mockReset();
+    await act(async () => { await control("Add photos").props.onPress(); });
+    expect(files.preserveFile).not.toHaveBeenCalled();
+    expect(account.state.drafts["new:photo-mode"].files).toHaveLength(2);
+  });
   it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);
     photoMode();
