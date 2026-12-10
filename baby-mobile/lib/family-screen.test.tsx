@@ -39,6 +39,9 @@ const all = (type: string) => view!.root.findAll((n) => String(n.type) === type)
 const button = (title: string) => all("Button").find((n) => n.props.title === title);
 const press = async (title: string) => { const found = button(title); expect(found, title).toBeDefined(); await act(async () => { await found!.props.onPress(); }); await act(async () => {}); };
 const text = () => JSON.stringify(view!.toJSON());
+/** What a failed tap said: a toast over the page, so nothing above the form moves (UI-07, #1009). */
+const said = () => f.toast.mock.calls.map(([message]) => message).join("\n");
+const errorsOnPage = () => all("Notice").filter((n) => n.props.error);
 /** Nothing is picked for her, so every invite starts with a choice. */
 const pick = async (label: "Parent" | "Caregiver") => { await act(async () => all("Choice").find((n) => n.props.label === label)!.props.onPress()); };
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("React", React); vi.spyOn(console, "error").mockImplementation(() => {}); f.alerts = []; vi.clearAllMocks(); forgetInvite(); });
@@ -157,8 +160,9 @@ describe("before there's a family", () => {
     await press("Invite someone");
     await pick("Parent");
     await press("Share and get a code");
-    expect(text()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
-    expect(text()).not.toMatch(/doesn’t look like a family code/);
+    expect(errorsOnPage()).toEqual([]);
+    expect(said()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
+    expect(said()).not.toMatch(/doesn’t look like a family code/);
   });
   it("creates it once she's agreed, shows the code once and can send it", async () => {
     const b = setup();
@@ -259,8 +263,8 @@ describe("the update gate", () => {
     await press("That phone is updated or gone");
     await act(async () => { await f.alerts.at(-1)!.buttons.find((x) => x.text === "Yes, it’s updated or gone")!.onPress!(); });
     await act(async () => {});
-    expect(text()).toMatch(/aren’t open yet/);
-    expect(text()).not.toMatch(/no longer available/);
+    expect(said()).toMatch(/aren’t open yet/);
+    expect(said()).not.toMatch(/no longer available/);
   });
   it("says when an older version was used, with no phone to name, and asks the same way", async () => {
     setup([own], { readiness: vi.fn(async () => ({ ready: false, phones: [], older_client_at: "2026-11-01T00:00:00Z" })) });
@@ -422,8 +426,8 @@ describe("joining with a code", () => {
     await press("I have a code");
     await press("Paste");
     expect(b.api.previewInvite).not.toHaveBeenCalled();
-    expect(text()).toMatch(/doesn’t look like/);
-    expect(text()).not.toMatch(/expired/);
+    expect(said()).toMatch(/doesn’t look like/);
+    expect(said()).not.toMatch(/expired/);
   });
   it.each([[409, /expired or been used/], [404, /aren’t open yet/], [422, /doesn’t look like/]])("explains a %i", async (status, message) => {
     setup([own], { previewInvite: vi.fn(async () => { throw new ApiError("x", status as number); }) });
@@ -431,7 +435,8 @@ describe("joining with a code", () => {
     await press("I have a code");
     await act(async () => all("Field")[0].props.onChange(code));
     await press("Check the code");
-    expect(text()).toMatch(message);
+    expect(said()).toMatch(message);
+    expect(errorsOnPage()).toEqual([]);
   });
 });
 
@@ -469,21 +474,21 @@ describe("opened from a family link", () => {
     setup([own], { previewInvite: failing(409) });
     holdJoinLink(code);
     await open();
-    expect(text()).toMatch(/expired or been used/);
+    expect(said()).toMatch(/expired or been used/);
     expect(button("Join this family")).toBeUndefined();
   });
   it("says plainly when invites aren't open for this account", async () => {
     setup([own], { previewInvite: failing(404) });
     holdJoinLink(code);
     await open();
-    expect(text()).toMatch(/aren’t open yet/);
+    expect(said()).toMatch(/aren’t open yet/);
   });
   it("says plainly when the link has no real code in it, and doesn't ask the API", async () => {
     const b = setup();
     holdJoinLink("");
     await open();
     expect(b.api.previewInvite).not.toHaveBeenCalled();
-    expect(text()).toMatch(/doesn’t have a working family code/);
+    expect(said()).toMatch(/doesn’t have a working family code/);
     expect(all("Field").find((n) => n.props.label === "Code")!.props.value).toBe("");
   });
   it("still lets them paste a code after a bad link", async () => {
@@ -652,8 +657,8 @@ describe("in a family", () => {
     await press("Delete this family");
     await act(async () => { await f.alerts.at(-1)!.buttons.find((x) => x.style === "destructive")!.onPress!(); });
     await act(async () => {});
-    expect(text()).toMatch(/Something here just changed/);
-    expect(text()).not.toMatch(/expired or been used/);
+    expect(said()).toMatch(/Something here just changed/);
+    expect(said()).not.toMatch(/expired or been used/);
     expect(f.baby.refresh).toHaveBeenCalled();
     expect(button("Delete this family")).toBeUndefined();
     expect(button("Leave this family")).toBeDefined();
@@ -694,6 +699,8 @@ describe("in a family", () => {
     const familyMembers = vi.fn().mockRejectedValueOnce(new ApiError("Offline", 0)).mockResolvedValue({ items: [{ app_user_id: "me", role: "parent", status: "active", access_version: 1, display_name: "Me" }, { app_user_id: "them", role: "parent", status: "active", access_version: 1, display_name: "Them" }] });
     inFamily({ familyMembers });
     await open();
+    // Why, said where the list would be, with Try again under it.
+    expect(errorsOnPage()).toHaveLength(1);
     expect(button("Delete this family")).toBeUndefined();
     expect(button("Leave this family")).toBeUndefined();
     expect(button("Invite someone")).toBeUndefined();
@@ -820,8 +827,8 @@ describe("choosing who they'll be", () => {
     await open();
     await pick("Parent");
     await press("Invite someone");
-    expect(text()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
-    expect(text()).not.toMatch(/doesn’t look like a family code/);
+    expect(said()).toContain("We couldn’t make the invite. Update Håfa Baby, then try again.");
+    expect(said()).not.toMatch(/doesn’t look like a family code/);
   });
   it("asks the same for a later invite, and asks again for the next one", async () => {
     const b = setup([own, shared]);

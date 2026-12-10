@@ -97,8 +97,9 @@ def dialable_phone(value):
 
 
 class CareLine(CareContact):
-    """Her doctor or where she'll deliver. `phone` is the office number every build knows; the after-hours or
-    emergency one is newer, and only PATCH /care-contacts sets it."""
+    """Her doctor or where she'll deliver, or the baby's doctor. `phone` is the office number every build knows; the
+    after-hours or emergency one is newer. PATCH /care-contacts sets it for hers, and `ChildDetails.doctor` on /children
+    for the baby's (#893)."""
 
     after_hours_phone: str | None = Field(default=None, max_length=40)
 
@@ -194,12 +195,25 @@ class CareContactsChange(DomainModel):
 MAX_TODAY_PHOTOS = 12
 
 
+TodayPhotoKey = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
 class TodayPhoto(BaseModel):
     """One photo on Today's strip: a saved file's id and the baby it's for. Stored with the profile, so read back loosely."""
 
     model_config = ConfigDict(extra="ignore")
-    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    child: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    id: TodayPhotoKey
+    child: TodayPhotoKey
+
+
+def today_photos_with(current, by_child):
+    """`current` with each named baby's choices replaced by its ids, in that order after the others, the way the app's
+    `listWith` builds them. Another baby's choices stay as stored. It can come to more than the limit, when another phone
+    added some since this one read the list: the caller refuses that rather than keep only some of what was sent."""
+    photos = [photo for photo in current if photo.child not in by_child]
+    for child, ids in by_child.items():
+        photos += [TodayPhoto(id=photo, child=child) for photo in dict.fromkeys(ids)]
+    return photos
 
 
 class Profile(DomainModel):
@@ -255,9 +269,20 @@ class ProfilePatch(DomainModel):
     auto_process_shares: StrictBool | None = None
     new_entries_shared: StrictBool | None = None
     today_photos: list[TodayPhoto] | None = Field(default=None, max_length=MAX_TODAY_PHOTOS)
+    # Only the babies whose choices changed (#1021), merged into what's stored, so two phones saving for different babies
+    # don't undo each other. Builds before it send the whole list above, which still replaces it.
+    today_photos_by_child: dict[TodayPhotoKey, Annotated[list[TodayPhotoKey], Field(max_length=MAX_TODAY_PHOTOS)]] | None = Field(
+        default=None, max_length=MAX_TODAY_PHOTOS, exclude=True)
     # Apps send their whole cached profile back, so this field never changes anything.
     ai_consent_version: Annotated[int, Field(strict=True, ge=0)] | None = None
     acknowledge_ai_consent_version: Annotated[int, Field(strict=True, ge=1)] | None = None
+
+    @model_validator(mode="after")
+    def one_way_to_choose_today(self):
+        sent = self.model_fields_set
+        if "today_photos_by_child" in sent and (self.today_photos_by_child is None or "today_photos" in sent):
+            raise ValueError("Send Today's photos whole or by baby, not both")
+        return self
 
 
 TrackerId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
@@ -312,6 +337,17 @@ class HospitalDetails(BaseModel):
         return {key: value for key, value in handler(self).items() if value is not None}
 
 
+def caregiver_child_details(details):
+    """A baby's details as a caregiver reads them: without the hospital papers (#986) or the doctor's after-hours number
+    (#893), which stay the parents'. The office number stays, as it always has."""
+    shown = {key: value for key, value in details.items() if key != "hospital"}
+    doctor = shown.get("doctor")
+    if isinstance(doctor, dict) and "after_hours_phone" in doctor:
+        office = {key: value for key, value in doctor.items() if key != "after_hours_phone"}
+        shown = {key: value for key, value in shown.items() if key != "doctor"} | ({"doctor": office} if office else {})
+    return shown
+
+
 class ChildDetails(BaseModel):
     """Optional setup answers. Unknown keys are ignored, so a newer client can't fail an older API."""
 
@@ -322,8 +358,9 @@ class ChildDetails(BaseModel):
     weeks_at_birth: int | None = Field(default=None, strict=True, ge=20, le=45)
     feeding: Literal["nursing", "bottle", "both"] | None = None
     tracking: dict[TrackerId, StrictBool] | None = Field(default=None, max_length=MAX_TRACKERS)
-    # With the baby, so it follows them into a family, and everyone there can read and call it.
-    doctor: CareContact | None = None
+    # With the baby, so it follows them into a family, and everyone there can read and call it. Its after-hours or
+    # emergency number (#893) is newer: only parents read it, and a save that leaves it out keeps it (router.py).
+    doctor: CareLine | None = None
     # Wall-clock time of birth on the birth date, "HH:MM" in 24 hours. Optional: the date alone is enough.
     birth_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     # Who's expecting: a parent in the baby's family, by app user id. Set to whoever adds a pregnancy, and
@@ -1123,6 +1160,8 @@ class RecordCreate(DomainModel):
         self.data = DATA_MODELS[self.kind].model_validate(self.data).model_dump(mode="json")
         if self.kind == "question" and (self.data.get("moment") or self.data.get("caregivers")):
             raise ValueError("A doctor question can't be a moment")
+        if self.kind == "question" and self.data.get("birth_step"):
+            raise ValueError("A doctor question can't be a birth-day step")
         if not self.title.strip():
             raise ValueError("Enter a title")
         if self.kind == "feeding" and self.data.get("actions"):

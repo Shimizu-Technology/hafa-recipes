@@ -534,6 +534,12 @@ it("scopes appointment questions, names the visit and lets her read before ticki
   await settle();
   expect(choices().find((n) => n.props.label === "Another visit")!.props.selected).toBe(false);
 });
+it("calls a repeating visit's questions what they are, in plain words (#909)", async () => {
+  mock.params = { visit: "visit", visitTitle: "Weekly check", series: "1", at: new Date().toISOString() };
+  await mount();
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Questions for this repeating visit");
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain("series");
+});
 it("does not request future totals for a future appointment", async () => {
   mock.params = { visit: "visit", visitTitle: "Next check", at: "2099-11-01T00:00:00Z" };
   await mount();

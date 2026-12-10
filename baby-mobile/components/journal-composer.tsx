@@ -222,7 +222,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
         {!!sharing && <View style={{ paddingBottom: 8 }}>{sharing}</View>}
         {!!caregivers && <View style={{ paddingBottom: 12 }}>{caregivers}</View>}
-        {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">Clinician instruction · labeled by you</Copy></View>}
+        {draft.data.provenance === "clinician_instruction" && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">From your doctor · marked by you</Copy></View>}
         <TextInput key={`t:${fontScale}`} ref={title} accessibilityLabel={concern ? "What you noticed" : moment ? "What happened" : "Title, optional"} multiline={!photo} value={titleUntouched ? "" : draft.title} placeholder={concern ? "What did you notice?" : moment ? "What happened?" : "Title (optional)"}
           autoFocus={(concern || moment) && !photoFirst && !draft.existing} placeholderTextColor={c.muted} selectionColor={c.accentText}
           // Wraps instead of sliding sideways. Return goes on to the entry, and a pasted line break is only a space.

@@ -6,12 +6,14 @@ import { galleryItems } from "./gallery";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { emptyState, type BabyRecord, type Bootstrap, type Child, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: {} as Record<string, string>, fontScale: 1 }));
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: {} as Record<string, string>, fontScale: 1, read: [] as any[], asked: [] as any[], readError: "", refresh: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${Math.random().toString(36).slice(2)}` }));
 vi.mock("expo-router", () => ({ router: { push: m.push, back: m.back }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/use-events", () => ({ keepEvents: async () => undefined }));
+// The birth day's own read: what the API has for that day, past the phone's newest rows.
+vi.mock("../lib/today-care", () => ({ useTodayCare: (asked: unknown) => { m.asked.push(asked); return { all: m.read, error: m.readError, loading: false, refresh: m.refresh }; } }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/hospital-fields", () => ({ HospitalFields: "HospitalFields" }));
 vi.mock("@/components/visit-papers", () => ({ VisitPapers: "VisitPapers" }));
@@ -89,6 +91,11 @@ describe("Today's welcome after the birth", () => {
     await act(async () => all("Row")[1].props.onPress());
     expect(m.push).toHaveBeenLastCalledWith({ pathname: "/birth-record", params: { id: "c" } });
   });
+  it("says a moment starts Just me when that's where her new entries start (#1017)", async () => {
+    m.baby.state.bootstrap = { profile: { timezone: zone, new_entries_shared: false } } as never;
+    await mount();
+    expect(all("Row")[0].props.detail).toBe("Of the baby and what’s going on. Starts as Just me; you can share it when you save.");
+  });
   it("says how many photos she's added, counting those still uploading, and Add more opens several at once", async () => {
     m.baby.records = [row("moment", "journal", { moment: true }), row("other-day", "journal", { moment: true }, "2026-12-12T05:00:00.000Z")];
     m.baby.state.outbox = [{ id: "s", type: "save", generation: 1, record: { ...row("moment", "journal", { moment: true }) }, files: [{ id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" }] }] as never;
@@ -147,7 +154,7 @@ describe("the birth record's photos", () => {
       spaces: [{ id: "fam", kind: "family", role, generation: 1 }] } } as unknown as DeviceState;
     m.baby = { owner: "kami", records, state, sync: vi.fn(), commit: vi.fn() };
   }
-  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.push.mockClear(); m.params = { id: "c" }; setup(); });
+  beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.push.mockClear(); m.toast.mockClear(); m.params = { id: "c" }; m.read = []; m.asked = []; m.readError = ""; m.refresh.mockClear(); setup(); });
   afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
   const mount = async () => { await act(async () => { renderer = create(<BirthRecord />); }); };
   const heading = (root: ReactTestRenderer["root"]) => root.findAll((node) => String(node.type) === "Copy" && node.props.children === "Photos of Mia")[0];
@@ -171,6 +178,54 @@ describe("the birth record's photos", () => {
       renderer!.update(<BirthRecord />);
     });
     expect(all("RecordRow")).toHaveLength(1);
+  });
+  it("reads the birth day's moments, so ones past the phone's newest rows still list (#1017)", async () => {
+    m.read = [row("older", "journal", { moment: true }), row("first", "milestone", {}, "2026-12-10T06:00:00.000Z")];
+    setup("parent", [row("moment", "journal", { moment: true }, "2026-12-10T05:30:00.000Z")]);
+    await mount();
+    expect(m.asked[0]).toMatchObject({ kinds: ["journal", "milestone"], child: "c", occurred_from: "2026-12-09T14:00:00.000Z", occurred_to: "2026-12-10T14:00:00.000Z", poll: false });
+    expect(all("RecordRow").map((one) => one.props.record.id)).toEqual(["older", "moment", "first"]);
+  });
+  it("lists them under Add, so the button never moves when they arrive (UI-07)", async () => {
+    await mount();
+    const add = (root: ReactTestRenderer["root"]) => root.findAll((node) => String(node.type) === "Button" && node.props.title === "Add photos of Mia")[0];
+    await expectNothingAboveMoves(renderer!, add, () => { m.read = [row("older", "journal", { moment: true })]; renderer!.update(<BirthRecord />); });
+    expect(all("RecordRow")).toHaveLength(1);
+  });
+  it("lists the birth day's moments last, so nothing she can see moves when they arrive (UI-07)", async () => {
+    await mount();
+    const fields = (root: ReactTestRenderer["root"]) => root.findAll((node) => String(node.type) === "HospitalFields")[0];
+    await expectNothingAboveMoves(renderer!, fields, () => { m.read = [row("older", "journal", { moment: true })]; renderer!.update(<BirthRecord />); });
+    const order = renderer!.root.findAll((node) => ["HospitalFields", "RecordRow"].includes(String(node.type))).map((node) => String(node.type));
+    expect(order).toEqual(["HospitalFields", "RecordRow"]);
+    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("From the birth day");
+  });
+  it("says when the birth day's photos couldn't load, with Try again, and nothing when there are none", async () => {
+    await mount();
+    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).not.toContain("From the birth day");
+    m.readError = "Offline";
+    await act(async () => renderer!.update(<BirthRecord />));
+    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("The birth day’s photos couldn’t load.");
+    await act(async () => all("Button").find((one) => one.props.title === "Try again")!.props.onPress());
+    expect(m.refresh).toHaveBeenCalled();
+    // What's on the phone still lists, failed read or not.
+    m.baby.records = [row("moment", "journal", { moment: true })];
+    await act(async () => renderer!.update(<BirthRecord />));
+    expect(all("RecordRow")).toHaveLength(1);
+    expect(all("Button").some((one) => one.props.title === "Try again")).toBe(false);
+  });
+  it("says each moment starts Just me when that's where her new entries start (#1017)", async () => {
+    m.baby.state.bootstrap.profile.new_entries_shared = false;
+    await mount();
+    expect(JSON.stringify(all("Copy").map((one) => one.props.children))).toContain("Each starts as Just me; you can share it when you save.");
+  });
+  it("says a save that fails in a toast, with nothing put above the papers (#1009)", async () => {
+    m.baby.commit = vi.fn(async () => { throw Error("No room on this phone."); });
+    await mount();
+    await act(async () => { all("HospitalFields")[0].props.onChange({ place: "Guam Memorial" }); });
+    await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
+    expect(m.toast).toHaveBeenLastCalledWith("No room on this phone.");
+    expect(all("Notice")).toHaveLength(0);
   });
   it("is a parent's: a caregiver sees neither the papers nor the photos here", async () => {
     setup("caregiver", [row("moment", "journal", { moment: true, caregivers: true })]);

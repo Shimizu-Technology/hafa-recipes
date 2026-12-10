@@ -126,7 +126,7 @@ it("never lists a journal entry's words twice, and shows what's under a title sh
   expect(await detail(row("journal", {}, "First day felt good", "First day felt good"))).toEqual(expect.objectContaining({ title: "First day felt good", detail: expect.stringMatching(/^Journal entry · \d/) }));
   expect((await detail(row("journal", {}, "First kick", "After dinner"))).detail).toMatch(/^After dinner · \d/);
   expect((await detail(row("journal", {}, "First day felt good", "First day felt good\nThen home"))).detail).toMatch(/^Then home · \d/);
-  expect((await detail(row("journal", { provenance: "clinician_instruction" }, "What my doctor told me", "Rest"))).detail).toMatch(/^Clinician instruction · Rest · \d/);
+  expect((await detail(row("journal", { provenance: "clinician_instruction" }, "What my doctor told me", "Rest"))).detail).toMatch(/^From your doctor · Rest · \d/);
 });
 it("#977: marks a diaper or concern with its photos, and leaves other rows as they were", async () => {
   const photo = "11111111-2222-3333-4444-555555555555";

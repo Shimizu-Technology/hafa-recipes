@@ -39,8 +39,9 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, doorWords, photoSide, stackHeight, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { maxTodayPhotos, pendingStatus, roomOnToday, waitingFor, withChosen, withLanded } from "./today-photos";
-import { changeTodayPhotos } from "./use-today-photos";
+import { listWith, maxTodayPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withChosen, withLanded } from "./today-photos";
+import { ApiError } from "./api";
+import { changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 import { rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
@@ -52,6 +53,9 @@ const row = (id: string, kind: BabyRecord["kind"], data: RecordData): BabyRecord
 const rows = [row("moment", "journal", { moment: true, caregivers: true }), row("milestone", "milestone", {}), row("journal", "journal", {}),
   row("visit", "event", { category: "appointment" })];
 const pick = (...ids: string[]): TodayPhoto[] => ids.map((id) => ({ id: `${id}-file`, child: "mia" }));
+/** The API's answer to a save: her list with each baby that was sent replaced, merged as it does (#1021). */
+const answered = (profile: any, { today_photos_by_child: babies = {}, ...change }: any) => ({ ...profile, ...change,
+  today_photos: Object.entries(babies).reduce((list: TodayPhoto[], [child, ids]) => listWith(list, child, ids as string[]), profile.today_photos ?? []) });
 function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRecord[] = rows) {
   const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam", display_name: "", ai_consent: false, today_photos: chosen },
     children: [{ id: "mia", name: "Mia", space_id: "fam" }],
@@ -61,7 +65,7 @@ function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRec
     online: true, syncing: false, changeTick: 0, bootstrapFresh: () => true,
     commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); }),
     api: { records: vi.fn(), attachment: vi.fn(() => new Promise(() => undefined)), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
-      profile: vi.fn(async (change: any) => ({ ...account.state.bootstrap.profile, ...change })) } };
+      profile: vi.fn(async (change: any) => answered(account.state.bootstrap.profile, change)) } };
   mock.baby = account;
   return account;
 }
@@ -199,9 +203,11 @@ it("lets her choose and unchoose photos she can see, only photos, and saves them
   await act(async () => { all("PressTarget")[0].props.onPress(); });
   expect(tiles()).toEqual([["moment-file", false]]);
   await act(async () => { all("PressTarget")[0].props.onPress(); });
+  expect(tiles()).toEqual([["moment-file", true]]);
+  await act(async () => { all("PressTarget")[0].props.onPress(); });
   await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
-  expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("moment") }, 1);
-  expect(account.state.bootstrap.profile.today_photos).toEqual(pick("moment"));
+  expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: [] } }, 1);
+  expect(account.state.bootstrap.profile.today_photos).toEqual([]);
   expect(mock.back).toHaveBeenCalled();
 });
 it("drops a choice that's gone once the list is read, and keeps the other babies' choices", async () => {
@@ -210,7 +216,9 @@ it("drops a choice that's gone once the list is read, and keeps the other babies
   expect(all("Copy")[1].props.children).toBe("1 of 11 chosen");
   await act(async () => { all("PressTarget")[0].props.onPress(); });
   await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
-  expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "other-file", child: "leo" }, ...pick("milestone", "moment")] }, 1);
+  // Only Mia's are sent: Leo's stay as the API has them.
+  expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["milestone-file", "moment-file"] } }, 1);
+  expect(account.state.bootstrap.profile.today_photos).toEqual([{ id: "other-file", child: "leo" }, ...pick("milestone", "moment")]);
 });
 it("stops at the most Today shows, across every baby", async () => {
   const others = Array.from({ length: maxTodayPhotos - 1 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
@@ -231,6 +239,7 @@ it("tells her when saving fails, and stays", async () => {
   const account = setup("parent", []);
   account.api.profile.mockRejectedValueOnce(new Error("offline"));
   await mount(<ChooseTodayPhotos />);
+  await act(async () => { all("PressTarget")[0].props.onPress(); });
   await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
   expect(mock.toast).toHaveBeenCalled();
   expect(mock.back).not.toHaveBeenCalled();
@@ -309,7 +318,9 @@ it("shows 24 at a time, and keeps a choice further down when she saves", async (
   expect(all("PressTarget")).toHaveLength(24);
   expect(all("Copy")[1].props.children).toBe("1 of 12 chosen");
   await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
-  expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("p29") }, 1);
+  // Nothing she chose was dropped, so there's nothing to send.
+  expect(account.api.profile).not.toHaveBeenCalled();
+  expect(account.state.bootstrap.profile.today_photos).toEqual(pick("p29"));
   await act(async () => { all("Button").find((n) => n.props.title === "Show more")!.props.onPress(); });
   expect(all("PressTarget")).toHaveLength(30);
 });
@@ -421,7 +432,7 @@ describe("Photos you can find", () => {
     account.records = [landed];
     await mount(<Today />);
     await act(async () => undefined);
-    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: pick("new", "milestone") }, 1);
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["new-file", "milestone-file"] } }, 1);
     expect(account.state.todayPending).toEqual([]);
     await act(async () => { renderer!.update(<Today />); });
     expect(shown()).toEqual(["new-file", "milestone-file"]);
@@ -474,7 +485,7 @@ describe("Photos you can find", () => {
     await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
     expect(all("PressTarget").filter((n) => n.props.accessibilityState.checked).map((n) => n.findByType("SavedThumb" as any).props.id).sort()).toEqual(["moment-file", "new-file"]);
     await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
-    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("new", "moment") }, 1);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["new-file", "moment-file"] } }, 1);
     expect(account.state.todayPending).toEqual([]);
   });
   it("offers Add photos only to a parent", async () => {
@@ -504,12 +515,13 @@ describe("Today photos fix round: settling safely", () => {
     await act(async () => { renderer!.update(<Today />); });
     await flush();
     expect(account.api.profile).toHaveBeenCalledTimes(1);
-    expect(account.api.profile).toHaveBeenCalledWith({ today_photos: [{ id: "leo-file", child: "leo" }, ...pick("new", "milestone")] }, 1);
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["new-file", "milestone-file"] } }, 1);
+    expect(account.state.bootstrap.profile.today_photos).toEqual([{ id: "leo-file", child: "leo" }, ...pick("new", "milestone")]);
   });
   it("sends writes of her list one at a time, each built on the one before", async () => {
     const account = setup("parent", []);
     const answers: ((value: unknown) => void)[] = [];
-    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve(answered(account.state.bootstrap.profile, change)))));
     const add = (id: string) => (list: TodayPhoto[]) => [...list, { id, child: "mia" }];
     const first = changeTodayPhotos(account, add("a")), second = changeTodayPhotos(account, add("b"));
     await flush();
@@ -518,7 +530,37 @@ describe("Today photos fix round: settling safely", () => {
     await flush();
     answers[1](undefined);
     await Promise.all([first, second]);
-    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("a", "b").map((one) => ({ ...one, id: one.id.replace("-file", "") })) }, 1);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["a", "b"] } }, 1);
+  });
+  it("sends only the baby she changed, so her other phone's choice for another baby stays (#1021)", async () => {
+    const account = setup("parent", pick("milestone"));
+    // Her other phone already saved one for Leo; this phone hasn't read it yet.
+    let server = { ...account.state.bootstrap.profile, today_photos: [{ id: "leo-file", child: "leo" }, ...pick("milestone")] };
+    account.api.profile = vi.fn(async (change: any) => (server = answered(server, change)));
+    await changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file", "milestone-file"]));
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["moment-file", "milestone-file"] } }, 1);
+    expect(account.state.bootstrap.profile.today_photos).toEqual([{ id: "leo-file", child: "leo" }, ...pick("moment", "milestone")]);
+    // A change that leaves every baby's choices as they were sends nothing.
+    await changeTodayPhotos(account, (list) => [...list.filter((one) => one.child === "mia"), ...list.filter((one) => one.child !== "mia")]);
+    expect(account.api.profile).toHaveBeenCalledTimes(1);
+  });
+  it("tells her Today is full when her other phone filled it first, and keeps none of it, so what waits still waits", async () => {
+    const account = setup("parent", Array.from({ length: 10 }, (_, n) => ({ id: `leo-${n}`, child: "leo" })));
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }] };
+    const before = account.state;
+    // The API keeps all of a save or none of it: with Leo's eleventh from the other phone, two for Mia don't fit.
+    account.api.profile = vi.fn(async () => { throw new ApiError("Some details need review. Check your entries and try again.", 422); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["a", "b"]), () => true)).rejects.toThrow(todayFull);
+    expect(account.state).toBe(before);
+    // Any other failure is left as it was.
+    account.api.profile = vi.fn(async () => { throw new ApiError("offline", 0); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["a"]))).rejects.toThrow("offline");
+  });
+  it("names each baby whose choices changed, in their new order, and one with none left as empty", () => {
+    const from = [{ id: "a", child: "mia" }, { id: "b", child: "mia" }, { id: "c", child: "leo" }, { id: "d", child: "ana" }];
+    expect(changedBabies(from, from)).toEqual({});
+    expect(changedBabies(from, [from[2], from[3], from[0], from[1]])).toEqual({});
+    expect(changedBabies(from, [from[1], from[0], from[3], { id: "e", child: "kai" }])).toEqual({ mia: ["b", "a"], leo: [], kai: ["e"] });
   });
   it("treats a queued delete as deleted: nothing shows, nothing settles, and the entry goes once the delete has", async () => {
     const row1 = landed("new");
@@ -564,9 +606,11 @@ describe("Today photos fix round: settling safely", () => {
   it("keeps a photo that lands while the chooser's Save is out, waiting for Today", async () => {
     const account = setup("parent", pick("moment"));
     const answers: (() => void)[] = [];
-    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve(answered(account.state.bootstrap.profile, change)))));
     account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
     await mount(<ChooseTodayPhotos />);
+    // She takes one off, so there's something to save.
+    await act(async () => { all("PressTarget")[0].props.onPress(); });
     let saved: Promise<void> | undefined;
     await act(async () => { saved = all("Screen")[0].props.footer.props.onPress(); });
     // It lands while the write is out: it was still uploading on the page, so this Save didn't decide it.
@@ -574,13 +618,13 @@ describe("Today photos fix round: settling safely", () => {
     account.state = { ...account.state, outbox: [], records: [done] };
     account.records = [done];
     await act(async () => { answers[0](); await saved; });
-    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("moment") }, 1);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: [] } }, 1);
     expect(account.state.todayPending).toEqual([{ record: "new", child: "mia" }]);
   });
   it("runs again for an entry that landed while it was writing", async () => {
     const account = setup("parent", [], [landed("a"), landed("b"), ...rows]);
     const answers: (() => void)[] = [];
-    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve({ ...account.state.bootstrap.profile, ...change }))));
+    account.api.profile = vi.fn((change: any) => new Promise((resolve) => answers.push(() => resolve(answered(account.state.bootstrap.profile, change)))));
     account.state = { ...account.state, todayPending: [{ record: "a", child: "mia" }, { record: "b", child: "mia" }], records: [landed("a")],
       outbox: [saving("b", [file("f1")])] };
     await mount(<Today />);
@@ -594,7 +638,7 @@ describe("Today photos fix round: settling safely", () => {
     expect(account.api.profile).toHaveBeenCalledTimes(2);
     answers[1]();
     await flush();
-    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("b", "a") }, 1);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["b-file", "a-file"] } }, 1);
     expect(account.state.todayPending).toEqual([]);
   });
   it("keeps one that failed to send, and tries again on the next sync", async () => {
@@ -616,7 +660,7 @@ describe("Today photos fix round: settling safely", () => {
     account.syncing = false;
     await act(async () => { renderer!.update(<Today />); });
     await flush();
-    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos: pick("a") }, 1);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["a-file"] } }, 1);
     expect(account.state.todayPending).toEqual([]);
   });
   it("shows photos still on this phone before a token arrives", async () => {

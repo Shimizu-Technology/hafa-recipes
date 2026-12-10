@@ -17,7 +17,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
-vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}), CareActions: () => null }));
+vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}), CareActions: () => null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
 vi.mock("../components/detail-chrome", () => ({ MenuButton: () => null, ActionSheet: "ActionSheet" }));
 import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../components/record-menu";
 import { withDeleteQuestion } from "./outbox";
@@ -294,4 +294,16 @@ it("#988: gives a caregiver no way to change a moment a parent showed them, and 
     await act(async () => renderer!.unmount());
   }
   renderer = undefined;
+});
+
+it("says Edit at the top right, in a word, not a \"⋯\", and folds to a pencil at the largest text (#909)", async () => {
+  const { EditButton } = await import("../components/record-menu"), open = vi.fn();
+  await act(async () => { renderer = create(<EditButton onPress={open} />); });
+  expect(renderer!.root.findByType("HeaderPill" as React.ElementType).props).toMatchObject({ title: "Edit", onPress: open });
+  await act(async () => renderer!.unmount());
+  scope.fontScale = 1.5;
+  try {
+    await act(async () => { renderer = create(<EditButton onPress={open} />); });
+    expect(renderer!.root.findByType("HeaderIconButton" as React.ElementType).props).toMatchObject({ icon: "pencil-outline", label: "Edit", onPress: open });
+  } finally { scope.fontScale = 1; }
 });

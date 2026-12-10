@@ -456,6 +456,18 @@ it("gives a caregiver no \"Add the birth date\" button: it's a parent's to say (
   expect(find("Copy", p => String(p.children).startsWith("Due Sep 1"))).toHaveLength(1);
   expect(find("Button", p => p.title === "Add the birth date")).toHaveLength(0);
 });
+it("welcomes the baby for a parent only: a caregiver never sees the birth photos and papers card (#1017)", async () => {
+  const account = setup();
+  Object.assign(account.state.bootstrap!.children[0], { birth_date: "2026-10-18", space_id: "f" });
+  account.state.bootstrap!.personal_space_id = "p";
+  const spaces = (role: string) => [{ id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role, generation: 2, access_version: 1 }] as never;
+  account.state.bootstrap!.spaces = spaces("parent");
+  await render();
+  expect(find("BirthWelcome", () => true)).toHaveLength(1);
+  account.state = { ...account.state, bootstrap: { ...account.state.bootstrap!, spaces: spaces("caregiver") } };
+  await render();
+  expect(find("BirthWelcome", () => true)).toHaveLength(0);
+});
 it("keeps the pregnancy layout with a sibling's running feed timer on top", async () => {
   const account = setup(), state = account.state;
   state.bootstrap!.children = [{ id: "ana", name: "Ana", birth_date: "2025-01-05", revision: 1 }, { id: "baby", name: "Mia", due_date: "2026-11-20", revision: 1 }];

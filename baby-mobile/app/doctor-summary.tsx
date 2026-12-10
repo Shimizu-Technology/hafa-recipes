@@ -108,7 +108,7 @@ export default function DoctorSummary() {
   useEffect(() => { setDoctorFor(null); }, [doctorKey]);
 
   async function send(numbers: CareStats | null, check: () => void) {
-    const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Appointment series" : ""}` : undefined, child, timezone, prepared: new Date(),
+    const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined, child, timezone, prepared: new Date(),
         questions: picked!.questions, concerns: picked!.concerns,
         // A photo taken offline is named too, though only words go on the page.
         waiting: Object.fromEntries([...picked!.concerns, ...picked!.notes].map((row) => [row.id, waitingFiles(b.state, row)])),
@@ -201,7 +201,7 @@ export default function DoctorSummary() {
       </>}
     </Section> : !problem && !why && <Copy kind="small" tone="muted">Checking synced records…</Copy>}
     {!!rows && <>
-      <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this series" : "Questions for this visit" : "Questions for the doctor"}>
+      <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
         {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
         {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
       </Section>

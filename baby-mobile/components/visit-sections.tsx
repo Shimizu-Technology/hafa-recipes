@@ -92,15 +92,15 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
     {family && <>
       {family.role === "parent" && <>
         <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
-        <Choice label={series ? "Share with the family in this series" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
+        <Choice label={series ? "Share with the family on this repeating visit" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
       </>}
       {/* The longer line keeps its room either way, so choosing never moves the box below. */}
       <View>
         <View accessibilityElementsHidden={shared} importantForAccessibility={shared ? "no-hide-descendants" : "auto"} style={{ opacity: shared ? 0 : 1 }}>
-          <Copy kind="small" tone="muted">{kind === "journal" ? "Only you will see it, here and in your Journal." : `This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "series" : "visit"}.`}</Copy>
+          <Copy kind="small" tone="muted">{kind === "journal" ? "Only you will see it, here and in your Journal." : `This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "repeating visit" : "visit"}.`}</Copy>
         </View>
         {shared && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-          <Copy kind="small" tone="muted">{series ? "Shared with family in this series." : "Shared with family on this visit."}</Copy>
+          <Copy kind="small" tone="muted">{series ? "Shared with family on this repeating visit." : "Shared with family on this visit."}</Copy>
         </View>}
       </View>
     </>}
@@ -119,7 +119,7 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
         });
         // What the doctor said can be taken back from the toast, as Numbers and Shots can.
         const undo = kind === "journal" && saved ? undoSaved(b, saved) : undefined;
-        const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "series" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
+        const said = privateNote ? (kind === "journal" ? "Saved. Only you can see it, here and in Journal." : `Saved on this phone in Journal. Not attached to the shared ${series ? "repeating visit" : "visit"}.`) : "Saved on this phone. Waiting to sync.";
         if (undo) toast(said, { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } });
         else toast(said);
         void b.sync();
@@ -142,7 +142,7 @@ export function VisitQuestions({ visit, limit, drafts }: { visit: Visit; limit?:
   // The box leads, so a question she adds goes in under it and never pushes the box down.
   return <View style={{ gap: 10 }}>
     <VisitCapture visit={visit} kind="question" drafts={drafts} />
-    {shown.length > 0 && <Grouped>{shown.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Appointment series"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
+    {shown.length > 0 && <Grouped>{shown.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series && "Repeating visit"].filter(Boolean).join(" · ") || undefined} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>}
     {rows.length > shown.length && <Copy kind="small" tone="muted">{`And ${rows.length - shown.length} more`}</Copy>}
   </View>;
 }
@@ -164,16 +164,16 @@ export function VisitSections({ visit }: { visit: Visit }) {
   useVisitRecords(visit.id, true);
   return <>
     <View style={{ gap: 10 }}>
-      <Copy kind="heading">{series ? "Questions for this appointment series" : "Questions for the doctor"}</Copy>
-      {series && <Copy kind="small" tone="muted">Questions and notes belong to every date in this series.</Copy>}
+      <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
+      {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} drafts={questionDrafts} />
       <Grouped><Row title="Doctor summary" detail="One page with your questions, notes and daily totals" icon="document-text-outline"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: visit.child_id ?? undefined, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } })} /></Grouped>
     </View>
     {loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
-      <Grouped>{loose.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series ? "Tap to add to this series" : "Tap to add to this visit"].filter(Boolean).join(" · ")} icon="add-circle-outline"
-        onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this series." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
+      <Grouped>{loose.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series ? "Tap to add to this repeating visit" : "Tap to add to this visit"].filter(Boolean).join(" · ")} icon="add-circle-outline"
+        onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this repeating visit." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
     {event && <VisitActions visit={visit} event={event} at={at} />}
     <VisitMeasurements visit={visit} at={at} />
@@ -196,9 +196,9 @@ export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<
   useVisitRecords(visit.id, true);
   return <>
     {b.records.find((row) => row.id === visit.id && row.kind === "event") && <EventNotes event={b.records.find((row) => row.id === visit.id)!} />}
-    {series && notes.length > 0 && <Copy kind="small" tone="muted">These notes belong to the appointment series.</Copy>}
+    {series && notes.length > 0 && <Copy kind="small" tone="muted">These notes belong to every date of this repeating visit.</Copy>}
     {questions.length > 0 && <View style={{ gap: 10 }}>
-      <Copy kind="heading">{series ? "Questions for this appointment series" : "Questions for the doctor"}</Copy>
+      <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       <Grouped>{questions.map((row) => <Row key={row.id} title={questionWords(row)} icon={kindIcon.question} onPress={() => openRecord(row, visit, at)} />)}</Grouped>
     </View>}
     {notes.length > 0 && <View style={{ gap: 10 }}>
@@ -240,10 +240,10 @@ export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
     event = useVisitEvent(visit?.event_id).event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);
   if (!visit || !event || !loose.length) return null;
   const count = loose.length === 1 ? "this question" : `these ${loose.length} questions`;
-  return <Row numericDetail icon="link-outline" title={`Add ${count} to ${visit.title}${visit.repeats ? " series" : ""}`} detail={visit.repeats ? "Every date in this appointment series" : eventWhen(visit, today, timeZone)} onPress={() => void (async () => {
+  return <Row numericDetail icon="link-outline" title={`Add ${count} to ${visit.title}`} detail={visit.repeats ? "Every date of this repeating visit" : eventWhen(visit, today, timeZone)} onPress={() => void (async () => {
     for (const row of loose) await b.queue(linked(b, row, visit.event_id));
     tap("success");
-    toast(`Added to ${visit.title}${visit.repeats ? " series" : ""}.`);
+    toast(`Added to ${visit.title}${visit.repeats ? ", every date" : ""}.`);
   })().catch((e) => toast(messageFor(e)))} />;
 }
 /**
@@ -285,10 +285,10 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
     change = (id: string | null, message: string) => void b.queue(linked(b, record, id)).then(() => toast(message)).catch((e) => toast(messageFor(e)));
   const series = !!event?.data.recurrence;
   if (eventId) return <Grouped>
-    {unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : record.kind === "custom" ? herLog(record) ? "Appointment unavailable. Your numbers stay in Tracker." : "Appointment unavailable. This shot stays in Well visits & shots." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Series" : ""}` : "Linked appointment"} detail={series ? "Belongs to the appointment series" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
-    {(record.kind === "question" || record.kind === "growth") && <Row title={series ? "Take off this series" : "Take off this visit"} detail={record.kind === "growth" ? "It stays in Growth" : "It stays in Journal"} icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this series." : "Taken off this visit.")} />}
+    {unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : record.kind === "custom" ? herLog(record) ? "Appointment unavailable. Your numbers stay in Tracker." : "Appointment unavailable. This shot stays in Well visits & shots." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Repeats" : ""}` : "Linked appointment"} detail={series ? "Belongs to every date of this repeating visit" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
+    {(record.kind === "question" || record.kind === "growth") && <Row title={series ? "Take off this repeating visit" : "Take off this visit"} detail={record.kind === "growth" ? "It stays in Growth" : "It stays in Journal"} icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this repeating visit." : "Taken off this visit.")} />}
   </Grouped>;
-  return record.kind === "question" && visit && resolved && questionFits(record, { ...resolved, child_id: visit.child_id }, b.owner) ? <Row numericDetail title={`Add to ${visit.title}${visit.repeats ? " series" : ""}`} detail={visit.repeats ? "Every date in this appointment series" : eventWhen(visit, today, timeZone)} icon="link-outline" onPress={() => change(visit.event_id, `Added to ${visit.title}${visit.repeats ? " series" : ""}.`)} /> : null;
+  return record.kind === "question" && visit && resolved && questionFits(record, { ...resolved, child_id: visit.child_id }, b.owner) ? <Row numericDetail title={`Add to ${visit.title}`} detail={visit.repeats ? "Every date of this repeating visit" : eventWhen(visit, today, timeZone)} icon="link-outline" onPress={() => change(visit.event_id, `Added to ${visit.title}${visit.repeats ? ", every date" : ""}.`)} /> : null;
 }
 
 /** Ordinary event notes use Journal's existing photo editor and never imply clinician instructions. */

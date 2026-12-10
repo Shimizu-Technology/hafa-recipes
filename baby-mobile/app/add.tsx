@@ -13,7 +13,7 @@ import { useTodayCare } from "@/lib/today-care";
 import { journalHome } from "../lib/use-open-journal";
 import { canAddBaby, canChangeBaby, familySpaces } from "../lib/spaces";
 import { readParents } from "../lib/visits";
-import { profileToday, timingChild, todayStage, trackerStage } from "@/lib/timing";
+import { careChild, profileToday, todayStage, trackerStage } from "@/lib/timing";
 import { messageFor, type Child } from "@/lib/models";
 import { inAdd, keepItems, listedFor, otherStage, trackerById, trackerOn, trackerRoute, trackersFor, type Tracker } from "../lib/trackers";
 import { babyLabel } from "../lib/spaces";
@@ -42,7 +42,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
       if (current) close();
     },
     quick = useQuickLog({ child, rows: care.all, now, who, afterSave }),
-    // Note and Custom aren't here: Keep has Note, and Custom is switched on in What shows.
+    // Note and Custom aren't here: Save has Note, and Custom is switched on in What shows.
     listed = trackersFor(stage).filter(inAdd),
     panel = quick.flow.panel;
   function open(tracker: Tracker) {
@@ -96,7 +96,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
  */
 function Keep({ child }: { child?: Child }) {
   return <View style={{ gap: 8 }}>
-    <Copy kind="heading">Keep</Copy>
+    <Copy kind="heading">Save</Copy>
     <View style={tileRow}>
       {/* Her photos open straight away, then Save. The baby here is who it's about. */}
       <LogTile icon="image-outline" label="Photo" hint="Pick photos, add a line if you like"
@@ -119,7 +119,8 @@ function Keep({ child }: { child?: Child }) {
 export default function Add() {
   const b = useBaby(), now = useMinuteClock(), { open } = useLocalSearchParams<{ open?: string }>(),
     today = profileToday(now, b.state.bootstrap!.profile.timezone),
-    child = timingChild(b.state, today);
+    // Add is where care is logged: with nobody chosen, the one baby who's born, even while Today shows a pregnancy (#970).
+    child = careChild(b.state, today);
   // Visit's "Who is it for?" names the other parent from its first draw: what the bootstrap read, freshened before it's tapped.
   useEffect(() => {
     const family = familySpaces(b.state.bootstrap).find((space) => space.role === "parent");

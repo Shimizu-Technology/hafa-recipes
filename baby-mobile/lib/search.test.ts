@@ -35,7 +35,17 @@ describe("one search (D6)", () => {
     expect(textMatches(bp, "blood pressure")).toBe(true);
     expect(textMatches(bp, "118")).toBe(false);
     expect(textMatches(list, "car seat")).toBe(true);
-    expect(dataText({ birth_step: "left_home", child_id: "x", note: "Left at 5" })).toEqual(["Left at 5"]);
+    expect(dataText("journal", { birth_step: "left_home", child_id: "x" })).toEqual([]);
+  });
+
+  it("finds typed words with a slash or underscore, and none of the app's single-word values (#1039)", () => {
+    const visit = row("v", "event", { doctor: "OB/GYN", results: "BP 120/80, sugar 90 mg/dL", category: "appointment", result_status: "received", timezone: "Pacific/Guam" }, { title: "Visit" }),
+      dose = row("d", "medicine", { name: "Tylenol", dose: "2.5ml/kg" }),
+      feed = row("f", "feeding", { method: "bottle", unit: "ml", state: "running", contents: "breast_milk" }, { title: "Bottle" });
+    for (const word of ["ob/gyn", "120/80", "mg/dl"]) expect(textMatches(visit, word), word).toBe(true);
+    expect(textMatches(dose, "2.5ml/kg")).toBe(true);
+    for (const word of ["appointment", "received", "pacific"]) expect(textMatches(visit, word), word).toBe(false);
+    for (const word of ["running", "breast_milk", "ml"]) expect(textMatches(feed, word), word).toBe(false);
   });
 
   it("merges what's waiting to sync over the API's rows and keeps a deleted one gone", () => {
@@ -66,6 +76,20 @@ describe("one search (D6)", () => {
     ]);
   });
 
+  it("lists each day once when a visit on another clock sorts between two rows of one day (#1039)", () => {
+    const rows = searchRows([
+      row("dec2-late", "feeding", {}, { title: "Bottle", occurred_at: "2026-12-02T08:00:00Z" }),
+      // Dec 2 on Guam's clock, Dec 1 in Los Angeles: it sorts between two Guam Dec 2 rows.
+      row("visit", "event", { timezone: "America/Los_Angeles" }, { title: "Bottle check", occurred_at: "2026-12-02T05:00:00Z" }),
+      row("dec2-early", "feeding", {}, { title: "Bottle", occurred_at: "2026-12-01T20:00:00Z" }),
+    ], [], new Set(), "bottle");
+    const days = byDay(rows, "Pacific/Guam");
+    expect(days.map(({ day, rows: on }) => [day, on.map((one) => one.id)])).toEqual([
+      ["2026-12-02", ["dec2-late", "dec2-early"]], ["2026-12-01", ["visit"]],
+    ]);
+    expect(new Set(days.map(({ day }) => day)).size).toBe(days.length);
+  });
+
   it("keeps loading while a page comes back short and the API has more, and never treats a short page as the end", async () => {
     const flag = (id: string) => row(id, "journal", { moment: true }, { title: "Photo" });
     const hit = (id: string) => row(id, "journal", {}, { title: "Moment by the window" });
@@ -90,6 +114,13 @@ describe("one search (D6)", () => {
     const next = await readMatches(load, "fever", result.offset, 5);
     expect(load.mock.calls.at(-1)![0]).toBe(9);
     expect(next.offset).toBe(12);
+  });
+
+  it("stops before the next page once the screen has moved on (#1039)", async () => {
+    let active = true;
+    const load = vi.fn(async () => { active = false; return page([row("f", "journal", { moment: true }, { title: "Photo" })], true); });
+    await readMatches(load, "moment", 0, undefined, () => active);
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it("can't load forever on a run of flag-only pages", async () => {

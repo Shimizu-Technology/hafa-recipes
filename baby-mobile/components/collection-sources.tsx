@@ -85,7 +85,7 @@ export function CollectionSources({
         )}
         {!!choices.error && (
           <>
-            <Notice error>{choices.error} Sources already on this device are shown below.</Notice>
+            <Notice error>{choices.error} Posts already on this device are shown below.</Notice>
             <Button
               secondary
               title="Try loading posts again"

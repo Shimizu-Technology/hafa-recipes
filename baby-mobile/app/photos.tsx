@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
 import { messageFor } from "../lib/models";
+import { ApiError } from "../lib/api";
 import { knownNotPhoto, knownPhoto } from "../lib/concerns";
 import { attachmentInfo } from "../lib/photo-cache";
 import { recordDay } from "../lib/tracker";
@@ -75,6 +76,8 @@ function Album({ childId }: { childId?: string }) {
   }
   // The viewer covers the page's toasts, so what it needs to say goes on the viewer.
   const say = (message: string) => open.current ? setNotice({ text: message, at: Date.now() }) : void toast(message);
+  /** Why a Today change went back: full, as the API found it with another phone's choices (422), or the write failed. */
+  const unchanged = (e: unknown) => e instanceof ApiError && e.status === 422 ? todayFull : `Today didn’t change. ${messageFor(e)}`;
   /** Shows a Today change at once; the returned call lets it go once its write has landed or failed. */
   function flip(ids: readonly string[], on: boolean) {
     const mark = ++flipped.current;
@@ -110,7 +113,7 @@ function Album({ childId }: { childId?: string }) {
         || next.length !== now.length + ids.length) { answer = "full"; return null; }
       answer = "added";
       return next;
-    }).then(() => { settle(); if (answer === "full") say(todayFull); }, (e) => { settle(); say(`Today didn’t change. ${messageFor(e)}`); });
+    }).then(() => { settle(); if (answer === "full") say(todayFull); }, (e) => { settle(); say(unchanged(e)); });
   }
   /** Off Today at once; back on, and she's told, if the write fails. */
   function offToday(item: GalleryItem) {
@@ -118,7 +121,7 @@ function Album({ childId }: { childId?: string }) {
     // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
     if (!open.current) toast("Removed from Today.");
     return changeTodayPhotos(b, (now) => listWith(now, child!.id, now.filter((one) => one.child === child!.id && one.id !== item.id).map((one) => one.id)))
-      .then(settle, (e) => { settle(); say(`Today didn’t change. ${messageFor(e)}`); });
+      .then(settle, (e) => { settle(); say(unchanged(e)); });
   }
   /** Asked first; then they're off their entries at once, held on this phone while Undo shows. */
   function remove(list: readonly GalleryItem[]) {

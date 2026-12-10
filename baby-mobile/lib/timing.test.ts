@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { optimisticRecord, type BabyRecord, type Child, type Relevance } from "./models";
 import {
-  babyAgeCard, babyAgeWeeks, byStart, careLogsStarted, dueLine, matchesTiming, pregnancyProgress, profileToday, relevanceFromForm, timingChild, timingContext, timingForm,
+  babyAgeCard, babyAgeWeeks, byStart, careChild, careLogsStarted, dueLine, matchesTiming, pregnancyProgress, profileToday, relevanceFromForm, timingChild, timingContext, timingForm,
   timingLabel, tipTopic, todayStage,
 } from "./timing";
 import { glanceChild } from "./care-glance";
@@ -62,6 +62,20 @@ describe("a stale due date, several children and the profile's day", () => {
     expect(timingChild(state([older, stale]), today)?.id).toBe("ana"); // ambiguous for the API: keep Today's child
     expect(timingChild(state([stale, { id: "none", name: "A", revision: 1 }]), today)?.id).toBe("old");
     expect(timingChild(state([]), today)).toBeNull();
+  });
+  it("logs care for the one born baby on Everything, while Today keeps the pregnancy, as the API does (#970)", () => {
+    const state = (children: Child[], selectedChild: string | null = null) => ({ selectedChild,
+        bootstrap: { generation: 1, ai_available: false, children, profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } }),
+      mia: Child = { id: "mia", name: "Mia", birth_date: "2026-10-01", revision: 1 },
+      lani: Child = { id: "lani", name: "Lani", due_date: "2026-12-10", revision: 1 },
+      ana: Child = { id: "ana", name: "Ana", birth_date: "2024-05-01", revision: 1 };
+    expect(timingChild(state([lani, mia]), today)?.id).toBe("lani");
+    expect(careChild(state([lani, mia]), today)?.id).toBe("mia");
+    // Choosing still wins, and with two born it's whose timing it is.
+    expect(careChild(state([lani, mia], "lani"), today)?.id).toBe("lani");
+    expect(careChild(state([ana, mia]), today)?.id).toBe("mia");
+    expect(careChild(state([lani]), today)?.id).toBe("lani");
+    expect(careChild(state([]), today)).toBeNull();
   });
   it("on Everything, picks the newborn when another baby is older, and otherwise keeps to the same rule", () => {
     const state = (children: Child[], selectedChild: string | null = null) => ({ selectedChild,

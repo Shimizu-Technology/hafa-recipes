@@ -9,6 +9,7 @@ import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, re
 import type { Voice } from "../lib/labor";
 import { friendlyTime } from "../lib/care-format";
 import { Button, Copy, Icon, PressTarget, fonts, radii, space, tap, useColors, useToast } from "./ui";
+import { Sheet, SheetProblem } from "./sheet";
 
 /** Her doctor, in whose words it is: hers, the family's everyday ones, or her partner's view of her by name. */
 const doctorOf = (voice: Voice) => voice === "mine" ? "your doctor" : voice === "neutral" ? "the doctor" : `${voice.name}’s doctor`;
@@ -20,7 +21,7 @@ const contractionsOf = (voice: Voice) => voice === "mine" ? "your contractions" 
  * change it (a caregiver reads it), and saving needs a signal: it is never queued, so a failed save says nothing was saved.
  */
 export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?: number; voice?: Voice }) {
-  const b = useBaby(), toast = useToast(), rule = ruleOf(child), active = activeRule(child, week), saved = ruleSaved(child), [draft, setDraft] = useState<LaborRule | null>(null), [busy, setBusy] = useState(false),
+  const b = useBaby(), toast = useToast(), rule = ruleOf(child), active = activeRule(child, week), saved = ruleSaved(child), [draft, setDraft] = useState<LaborRule | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState(""),
     inFlight = useRef(false), mayChange = canChangeBaby(b.state.bootstrap, child), doctor = doctorOf(voice), applies = defaultApplies(week);
   // Demoted to caregiver while editing: nothing she could save any more.
   useEffect(() => { if (!mayChange) setDraft(null); }, [mayChange]);
@@ -29,6 +30,7 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
+    setProblem("");
     try {
       const generation = b.state.bootstrap!.generation, result = await b.api.child({ id: child.id, revision: child.revision, details: { labor_rule: next } }, rowFence(child, generation)), kept = readRule(result.details?.labor_rule);
       // An API that hasn't learned the rule drops it without saying so: that isn't a save.
@@ -52,7 +54,8 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       // Someone changed the profile since: read it again, and she can save once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);
       // Rule changes aren't queued, but with no answer there's no telling if it went through: say so, and let her look before she changes it again.
-      toast(failure instanceof ApiError && failure.status === 0 ? "Couldn’t confirm the save. Check the rule shown before changing it again." : messageFor(failure));
+      // Said in the sheet, which stays open, under its Save.
+      setProblem(failure instanceof ApiError && failure.status === 0 ? "Couldn’t confirm the save. Check the rule shown before changing it again." : messageFor(failure));
     } finally { inFlight.current = false; setBusy(false); }
   }
   const sentence = active ? `${ruleLine(active)}${saved ? "" : ` (change to what ${doctor} said)`}` : "When to go: not set",
@@ -65,16 +68,18 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
       {/* So nobody is surprised when two phones taking turns don't add up: each person's own timing is judged on its own. */}
       {!!active && <Copy kind="small" tone="muted">The alert counts each person’s own timing.</Copy>}
     </View>
-    {!draft && mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => setDraft(rule)} />}
-    {!!draft && mayChange && <View style={{ gap: space.sm }}>
+    {/* Always here, and the editor opens over the page, so nothing on the timer's screen grows or moves for it (UI-07). */}
+    {mayChange && <Button secondary title={!active ? "Set when to go" : saved ? "Change when to go" : `Change to what ${doctor} said`} accessibilityLabel={`${sentence}. ${active ? "Change it" : "Set it"}`} onPress={() => { setProblem(""); setDraft(rule); }} />}
+    <Sheet visible={!!draft && mayChange} title="When to go" busy={busy} onClose={() => setDraft(null)}>{!!draft && <>
       <RuleStepper label="Minutes apart" unit="minutes apart" detail="from the start of one to the start of the next" value={draft.apart_min} range={ruleLimits.apart_min} busy={busy} onChange={(apart_min) => setDraft({ ...draft, apart_min })} />
       <RuleStepper label="Minutes each lasts" unit="minutes each lasts" value={draft.long_min} range={ruleLimits.long_min} busy={busy} onChange={(long_min) => setDraft({ ...draft, long_min })} />
       <RuleStepper label="For how many hours" unit="hours" value={draft.hours} range={ruleLimits.hours} busy={busy} onChange={(hours) => setDraft({ ...draft, hours })} />
       <Copy kind="small" numeric>{`Saves as ${ruleName(draft)}`}</Copy>
       <Button title="Save" busy={busy} disabled={sameRule(draft, rule) && saved} onPress={() => void save(draft)} />
+      <SheetProblem>{problem}</SheetProblem>
       <Button variant="ghost" title="Cancel" disabled={busy} onPress={() => setDraft(null)} />
       {saved && <Button variant="ghost" title={applies ? `Use ${ruleName(defaultRule)} again` : "Clear saved rule"} disabled={busy} onPress={() => void save(null)} />}
-    </View>}
+    </>}</Sheet>
   </View>;
 }
 

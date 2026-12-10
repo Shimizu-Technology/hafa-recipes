@@ -11,8 +11,8 @@ import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { sourceTitle } from "../lib/source-title";
 import { CategoryPicker } from "@/components/category-picker";
 import { Button, Card, Copy, useToast } from "@/components/ui";
-import { CareActions, headerActions } from "@/components/tab-stack";
-import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
+import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "@/components/tab-stack";
+import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 
 /** A saved post's own link, when it's one that can be shared. */
@@ -24,14 +24,14 @@ export function shareableLink(record: BabyRecord) {
   } catch { return null; }
 }
 
-/** The ⋯ menu's heading: a saved post by its own title, so she knows which post she's acting on. */
+/** The Edit menu's heading: a saved post by its own title, so she knows which post she's acting on. */
 export function recordMenuTitle(record: BabyRecord, label: string) {
   if (record.kind !== "source") return label;
   const title = sourceTitle(record).trim();
   return title && title !== "Saved source" ? title : "Saved post";
 }
 
-/** What an entry's ⋯ menu offers, in order. Organizing comes first on a saved post, since that's what Saved is for. */
+/** What an entry's Edit menu offers, in order. Organizing comes first on a saved post, since that's what Saved is for. */
 export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category" | "edit" | "share" | "delete")[] {
   // A moment a parent shows a caregiver is theirs to see, not to change (#988).
   if (readOnly) return [];
@@ -126,7 +126,16 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
 }
 
 /**
- * An entry's actions, in the ⋯ menu at the top right instead of a pile at the bottom of the page:
+ * Edit, the word in a pill at the top right, instead of a "⋯" that's easy to miss half asleep or the first time (#909).
+ * It opens the page's choices, Edit and Delete among them. At large text it folds to a pencil, as Help folds to its circle.
+ */
+export function EditButton({ onPress }: { onPress: () => void }) {
+  const { fontScale } = useWindowDimensions();
+  return fontScale >= 1.5 ? <HeaderIconButton icon="pencil-outline" label="Edit" onPress={onPress} /> : <HeaderPill title="Edit" onPress={onPress} />;
+}
+
+/**
+ * An entry's actions, behind Edit at the top right instead of a pile at the bottom of the page:
  * organize, edit, share and delete. A log is deleted at once with Undo; anything else still asks first.
  */
 export function RecordMenu({ record, title, onError }: { record: BabyRecord; title: string; onError: (message: string) => void }) {
@@ -171,7 +180,7 @@ export function RecordMenu({ record, title, onError }: { record: BabyRecord; tit
     delete: { title: "Delete", icon: "trash-outline", destructive: true, onPress: remove },
   };
   return <>
-    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <MenuButton label="More actions" onPress={() => setOpen(true)} /> : undefined} />)} />
+    <Stack.Screen options={headerActions(<CareActions action={keys.length ? <EditButton onPress={() => setOpen(true)} /> : undefined} />)} />
     <ActionSheet visible={open} title={recordMenuTitle(record, title)} actions={keys.map((key) => all[key])} onClose={() => setOpen(false)} />
     {organizing && <CategoryPicker sourceIds={[record.id]} onClose={() => setOrganizing(false)} onSaved={(category, added) => void categorized(category, added)} />}
   </>;
