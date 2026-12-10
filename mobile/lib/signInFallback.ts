@@ -19,6 +19,7 @@ export interface SavedAccount {
 /** How long the loading screen stays before "Can't reach sign-in" is shown. */
 export const signInWaitMs = 8000;
 const recordKey = 'hafa.signed-in';
+const recordOptions: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 type SecretStorage = Pick<typeof SecureStore, 'getItemAsync' | 'setItemAsync' | 'deleteItemAsync'>;
 
 /** The account Clerk last said was signed in on this phone. Cleared whenever Clerk says nobody is, and at sign-out. */
@@ -34,7 +35,7 @@ export function createSignedInRecord(storage: SecretStorage, instance: string) {
       }
     },
     save: (userId: string, sessionId: string) =>
-      storage.setItemAsync(recordKey, JSON.stringify({ instance, userId, sessionId } satisfies SavedAccount)),
+      storage.setItemAsync(recordKey, JSON.stringify({ instance, userId, sessionId } satisfies SavedAccount), recordOptions),
     clear: () => storage.deleteItemAsync(recordKey),
   };
 }
@@ -56,7 +57,7 @@ export async function readOfflineShelf(saved: SavedAccount | null): Promise<Offl
     const kept = await offlineRecipes.peek(saved.userId);
     if (!kept) return null;
     const groceries = await peekCachedGrocerySnapshot(saved.userId, kept.owner).catch(() => null);
-    return groceries || kept.recipes.length ? { groceries, recipes: kept.recipes } : null;
+    return groceries?.items.length || kept.recipes.length ? { groceries, recipes: kept.recipes } : null;
   } catch {
     return null;
   }
@@ -127,15 +128,15 @@ export async function signInReachable(publishableKey: string, transport: typeof 
 }
 
 /**
- * How often reloading Clerk may be tried by itself (coming back to the app, the network coming back), across reloads:
- * after each reload the next waits twice as long, up to 10 minutes. Try again always reloads. A load that succeeds
- * starts it afresh.
+ * How often sign-in may be checked by itself (coming back to the app, the network coming back), across reloads: after
+ * each check, answered or not, the next waits twice as long, up to 10 minutes. Try again always reloads. A load that
+ * succeeds starts it afresh.
  */
 export function createReconnectPace(now = Date.now, first = 30_000, longest = 10 * 60_000) {
   let next = 0, pause = first;
   return {
     allows: () => now() >= next,
-    reloaded() {
+    tried() {
       next = now() + pause;
       pause = Math.min(pause * 2, longest);
     },

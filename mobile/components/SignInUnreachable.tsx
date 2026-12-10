@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Text, useColors } from '@/components/Themed';
 import { fontFamily, layout, spacing } from '@/constants/Colors';
+import { getCookingNotes } from '@/lib/recipeTrust';
 import type { OfflineShelf } from '@/lib/signInFallback';
 import type { Ingredient, Recipe } from '@/types/recipe';
 
@@ -15,7 +16,13 @@ const line = (item: { quantity: string | null; unit: string | null; name: string
  * for the account last signed in here, to read until sign-in is back. Nothing here changes anything.
  */
 export function SignInUnreachable({ shelf, onRetry }: { shelf: OfflineShelf | null; onRetry: () => void }) {
-  const colors = useColors(), insets = useSafeAreaInsets(), [open, setOpen] = useState<string | null>(null);
+  // Each card opens and closes by itself: closing another above would move the one just tapped (UI-07).
+  const colors = useColors(), insets = useSafeAreaInsets(), [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (id: string) => setOpen((now) => {
+    const next = new Set(now);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const groceries = shelf?.groceries?.items ?? [];
   const heading = { color: colors.text, fontFamily: fontFamily.semibold, fontSize: 17, marginTop: layout.section } as const;
   const muted = { color: colors.textSecondary, fontSize: 15, lineHeight: 20 } as const;
@@ -46,11 +53,11 @@ export function SignInUnreachable({ shelf, onRetry }: { shelf: OfflineShelf | nu
           )}
           {shelf.recipes.map(({ recipe }) => (
             <View key={recipe.id} style={{ backgroundColor: colors.backgroundElevated, borderRadius: 12, padding: spacing.md }}>
-              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: open === recipe.id }}
-                onPress={() => setOpen(open === recipe.id ? null : recipe.id)} style={{ minHeight: 44, justifyContent: 'center' }}>
+              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: open.has(recipe.id) }}
+                onPress={() => toggle(recipe.id)} style={{ minHeight: 44, justifyContent: 'center' }}>
                 <Text style={{ color: colors.text, fontFamily: fontFamily.recipeTitle, fontSize: 17 }}>{recipe.extracted.title}</Text>
               </TouchableOpacity>
-              {open === recipe.id && <RecipeText recipe={recipe} />}
+              {open.has(recipe.id) && <RecipeText recipe={recipe} />}
             </View>
           ))}
         </>
@@ -60,8 +67,8 @@ export function SignInUnreachable({ shelf, onRetry }: { shelf: OfflineShelf | nu
 }
 
 function RecipeText({ recipe }: { recipe: Recipe }) {
-  const colors = useColors(), { components, ingredients, steps } = recipe.extracted;
-  const parts = components?.length ? components : [{ name: '', ingredients: ingredients ?? [], steps: steps ?? [] }];
+  const colors = useColors(), { components, ingredients, steps } = recipe.extracted, notes = getCookingNotes(recipe.extracted.notes);
+  const parts = components?.length ? components : [{ name: '', ingredients: ingredients ?? [], steps: steps ?? [], notes: null }];
   const body = { color: colors.text, fontSize: 15, lineHeight: 21 } as const;
   return (
     <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
@@ -70,8 +77,10 @@ function RecipeText({ recipe }: { recipe: Recipe }) {
           {!!part.name && <Text style={{ ...body, fontFamily: fontFamily.semibold }}>{part.name}</Text>}
           {part.ingredients.map((ingredient: Ingredient, row) => <Text key={`i${row}`} style={body}>◦ {line(ingredient)}</Text>)}
           {part.steps.map((step, row) => <Text key={`s${row}`} style={body}>{row + 1}. {step}</Text>)}
+          {!!getCookingNotes(part.notes) && <Text style={{ ...body, color: colors.textSecondary }}>{getCookingNotes(part.notes)}</Text>}
         </View>
       ))}
+      {!!notes && <Text style={{ ...body, color: colors.textSecondary }}>{notes}</Text>}
     </View>
   );
 }

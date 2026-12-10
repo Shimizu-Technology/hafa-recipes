@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 // The root screen when sign-in (Clerk) never loads (Dec 10): no endless loading screen.
 const f = vi.hoisted(() => ({
   loaded: false, user: null as string | null, secrets: new Map<string, string>(), storage: new Map<string, string>(),
+  secretOptions: new Map<string, unknown>(),
   // @clerk/react's IsomorphicClerk.getOrCreateInstance(): one shared instance, made (and loaded) only when there's none.
   // A provider's effect cleanup lets go of it, after any provider rendered in the same commit has been handed it.
   loads: 0, status: 'error', instance: null as object | null,
@@ -15,8 +16,10 @@ const f = vi.hoisted(() => ({
 }));
 vi.mock('@clerk/expo', () => ({
   ClerkProvider: ({ children }: { children: React.ReactNode }) => {
-    React.useRef(f.instance ?? (f.loads++, f.instance = {}));
-    React.useEffect(() => () => { f.instance = null; }, []);
+    // Taken once, on the first render; a later render (or a provider beside it) never makes another.
+    const own = React.useRef<object | null>(null);
+    if (!own.current) own.current = f.instance ?? (f.loads++, f.instance = {});
+    React.useEffect(() => () => { if (f.instance === own.current) f.instance = null; }, []);
     return children;
   },
   useClerk: () => ({ status: f.loaded ? 'ready' : f.status }),
@@ -51,8 +54,9 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: {
   getAllKeys: async () => [...f.storage.keys()],
 } }));
 vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (key: string) => f.secrets.get(key) ?? null,
-  setItemAsync: async (key: string, value: string) => { f.secrets.set(key, value); },
+  setItemAsync: async (key: string, value: string, options?: unknown) => { f.secrets.set(key, value); f.secretOptions.set(key, options); },
   deleteItemAsync: async (key: string) => { f.secrets.delete(key); },
 }));
 vi.mock('expo-crypto', () => ({
@@ -108,6 +112,7 @@ vi.mock('@/lib/sentry', () => ({ initSentry: () => {}, setSentryUser: () => {}, 
 vi.mock('@/hooks/useShareIntent', () => ({ useHandleShareIntent: () => {} }));
 
 import RootLayout from '../app/_layout';
+import { SignInUnreachable } from '@/components/SignInUnreachable';
 import { bindOfflineGroceryIdentity, cacheGrocerySnapshot, addToSyncQueue, getGroceryStorageLease, getPendingSyncQueue, applyLocalGroceryMutation } from '@/lib/offlineStorage';
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { createSignedInRecord, forgetSignedIn, readOfflineShelf, signInWaitMs } from '@/lib/signInFallback';
@@ -121,6 +126,10 @@ const record = createSignedInRecord({
 }, instance);
 let view: ReactTestRenderer | undefined;
 const texts = () => JSON.stringify(view!.toJSON());
+const checks = () => vi.mocked(fetch).mock.calls.length;
+async function cameBack() {
+  await act(async () => { f.appState('active'); await vi.advanceTimersByTimeAsync(1); });
+}
 const button = (title: string) => view!.root.findAll((node) => String(node.type) === 'Button' && node.props.title === title)[0];
 async function open() {
   await act(async () => { view = create(<RootLayout />); });
@@ -160,6 +169,7 @@ beforeEach(async () => {
   f.loaded = false;
   f.user = null;
   f.secrets.clear();
+  f.secretOptions.clear();
   f.storage.clear();
   f.loads = 0;
   f.instance = null;
@@ -217,20 +227,78 @@ it('reloads by itself when the network comes back and sign-in answers, paced, an
   await open();
   await wait(signInWaitMs);
   // Still unreachable: back to the app. Nothing reloads.
-  await act(async () => { f.appState('active'); await vi.advanceTimersByTimeAsync(1); });
+  await cameBack();
   expect(f.loads).toBe(1);
   f.reachable = true;
+  await wait(30_000);
   await act(async () => { f.network({ isConnected: false }); f.network({ isConnected: true }); await vi.advanceTimersByTimeAsync(1); });
   expect(f.loads).toBe(2);
   // Reopened at once, not after another wait.
   await wait(1);
   expect(texts()).toContain('Can’t reach sign-in right now');
   // Paced: coming back to the app right away doesn't reload again.
-  await act(async () => { f.appState('active'); await vi.advanceTimersByTimeAsync(1); });
+  await cameBack();
   expect(f.loads).toBe(2);
-  await wait(30_000);
-  await act(async () => { f.appState('active'); await vi.advanceTimersByTimeAsync(1); });
+  await wait(60_000);
+  await cameBack();
   expect(f.loads).toBe(3);
+});
+
+it('backs off between checks that sign-in doesn’t answer, and Try again still reloads at once', async () => {
+  vi.useFakeTimers();
+  await open();
+  await wait(signInWaitMs);
+  await cameBack();
+  expect(checks()).toBe(1);
+  // Each failed check waits longer before the next: 30 seconds, then a minute.
+  await cameBack();
+  await act(async () => { f.network({ isConnected: false }); f.network({ isConnected: true }); await vi.advanceTimersByTimeAsync(1); });
+  expect(checks()).toBe(1);
+  await wait(30_000);
+  await cameBack();
+  expect(checks()).toBe(2);
+  await wait(30_000);
+  await cameBack();
+  expect(checks()).toBe(2);
+  await wait(30_000);
+  await cameBack();
+  expect(checks()).toBe(3);
+  expect(f.loads).toBe(1);
+  await act(async () => button('Try again').props.onPress());
+  expect(f.loads).toBe(2);
+});
+
+it('doesn’t check or reload while Clerk is still loading', async () => {
+  vi.useFakeTimers();
+  await open();
+  await wait(signInWaitMs);
+  f.reachable = true;
+  f.status = 'loading';
+  await act(async () => view!.update(<RootLayout />));
+  await cameBack();
+  expect(checks()).toBe(0);
+  expect(f.loads).toBe(1);
+  f.status = 'error';
+  await act(async () => view!.update(<RootLayout />));
+  await cameBack();
+  expect(checks()).toBe(1);
+  expect(f.loads).toBe(2);
+});
+
+it('doesn’t reload when Clerk loads while sign-in is being checked', async () => {
+  vi.useFakeTimers();
+  await open();
+  await wait(signInWaitMs);
+  let answer!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+  await cameBack();
+  expect(checks()).toBe(1);
+  f.loaded = true;
+  f.user = 'first';
+  await act(async () => view!.update(<RootLayout />));
+  await act(async () => { answer(Response.json({ object: 'environment' })); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.loads).toBe(1);
+  expect(texts()).toContain('App');
 });
 
 it('shows the saved account’s grocery list and kept recipes, read-only, under the plain screen', async () => {
@@ -286,6 +354,7 @@ it('keeps queued grocery changes through the outage and hands them to the same a
   await offlineRecipes.bindSubject('first');
   await bindOfflineGroceryIdentity('first');
   expect(JSON.parse(offlineRecipes.scope())[1]).toBe('app-first');
+  expect(f.secretOptions.get('hafa.signed-in')).toEqual({ keychainAccessible: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY' });
   expect(queued()).toEqual([{ owner: 'app-first', id: 'queued-onions' }]);
   expect(await record.read()).toEqual({ instance, userId: 'first', sessionId: 'session-first' });
 });
@@ -317,4 +386,49 @@ it('counts sign-in as answering only on an OK JSON answer from the key’s own h
   expect(await signInReachable(instance, (async () => new Response('Bad gateway', { status: 502 })) as typeof fetch)).toBe(false);
   expect(await signInReachable(instance, (async () => new Response('<html>Sign in to Wi-Fi</html>', { status: 200 })) as typeof fetch)).toBe(false);
   expect(await signInReachable('pk_test_%%%', transport as unknown as typeof fetch)).toBe(false);
+});
+
+it('shows no “Saved on this phone” for an empty grocery list and no kept recipes', async () => {
+  await record.save('first', 'session-first');
+  await offlineRecipes.bindSubject('first');
+  await offlineRecipes.verify('first', 'app-first');
+  await bindOfflineGroceryIdentity('first');
+  await cacheGrocerySnapshot(snapshot([]), getGroceryStorageLease());
+  expect(await readOfflineShelf(await record.read())).toBeNull();
+  vi.useFakeTimers();
+  await open();
+  await wait(signInWaitMs);
+  expect(texts()).toContain('Can’t reach sign-in right now');
+  expect(texts()).not.toContain('Saved on this phone');
+});
+
+it('shows a kept recipe’s component notes under each component and its recipe notes after them', async () => {
+  const kept = { id: 'r2', is_owner: true, extracted: { title: 'Kelaguen with titiyas', notes: 'Keeps two days in the fridge.',
+    components: [
+      { name: 'Kelaguen', ingredients: [{ quantity: '1', unit: 'lb', name: 'chicken' }], steps: ['Grill the chicken.'], notes: 'Add lemon to taste.' },
+      { name: 'Titiyas', ingredients: [{ quantity: '2', unit: 'cups', name: 'flour' }], steps: ['Roll thin.'] },
+    ] } } as unknown as Recipe;
+  await act(async () => { view = create(<SignInUnreachable shelf={{ groceries: null, recipes: [{ recipe: kept, savedAt: 0, pinned: false }] }} onRetry={() => {}} />); });
+  await act(async () => view!.root.findAll((node) => String(node.type) === 'TouchableOpacity')[0].props.onPress());
+  const lines = view!.root.findAll((node) => String(node.type) === 'Text' && typeof node.props.children === 'string')
+    .map((node) => node.props.children as string);
+  const at = (text: string) => lines.indexOf(text);
+  expect(at('Add lemon to taste.')).toBeGreaterThan(-1);
+  expect(at('Add lemon to taste.')).toBeLessThan(at('Titiyas'));
+  expect(at('Keeps two days in the fridge.')).toBeGreaterThan(at('Titiyas'));
+});
+
+it('opens and closes each kept recipe by itself, so a tap never moves the card tapped', async () => {
+  const recipes = [recipe('r1', 'Chicken kelaguen'), recipe('r2', 'Red rice')].map((kept) => ({ recipe: kept, savedAt: 0, pinned: false }));
+  await act(async () => { view = create(<SignInUnreachable shelf={{ groceries: null, recipes }} onRetry={() => {}} />); });
+  const cards = () => view!.root.findAll((node) => String(node.type) === 'TouchableOpacity');
+  const steps = () => (texts().match(/Rinse the rice\./g) ?? []).length;
+  await act(async () => cards()[0].props.onPress());
+  await act(async () => cards()[1].props.onPress());
+  // The first stays open when the second opens.
+  expect(cards().map((card) => card.props.accessibilityState.expanded)).toEqual([true, true]);
+  expect(steps()).toBe(2);
+  await act(async () => cards()[1].props.onPress());
+  expect(cards().map((card) => card.props.accessibilityState.expanded)).toEqual([true, false]);
+  expect(steps()).toBe(1);
 });

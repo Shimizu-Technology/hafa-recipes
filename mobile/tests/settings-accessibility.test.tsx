@@ -20,6 +20,19 @@ const mocks = vi.hoisted(() => ({
   saveAnalyticsPreference: vi.fn().mockResolvedValue(undefined),
   countError: false,
   showDeveloperTools: true,
+  // The sign-out and account-deletion cleanup, in the order it ran.
+  forgetSignedIn: vi.fn(),
+  markMigrationSignedOut: vi.fn(),
+  clearVerifiedAccountOwner: vi.fn(),
+  clearAccountOnboarding: vi.fn(),
+  clearPendingPantry: vi.fn(),
+  clearAccountChatStorage: vi.fn(),
+  clearGroceryWidgetSession: vi.fn(),
+  cancelQueries: vi.fn(),
+  clearAllOfflineGroceryData: vi.fn(),
+  clearDrafts: vi.fn(),
+  setTokenGetter: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 vi.mock('react-native', async () => {
@@ -44,11 +57,11 @@ vi.mock('react-native', async () => {
     View: host('NativeView'),
   };
 });
-vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ clear: vi.fn(), getQueryData: () => mocks.cachedOwner }) }));
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ clear: vi.fn(), cancelQueries: mocks.cancelQueries, getQueryData: () => mocks.cachedOwner }) }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@clerk/expo', () => ({
   useAuth: () => ({ isSignedIn: true, isLoaded: true, sessionId: 'sess-1' }),
-  useClerk: () => ({ signOut: vi.fn() }),
+  useClerk: () => ({ signOut: mocks.signOut }),
   useUser: () => ({ user: { firstName: 'Leon', lastName: 'S', update: vi.fn() } }),
 }));
 vi.mock('expo-router', () => ({ Stack: { Screen: (props: any) => React.createElement(React.Fragment, null, props.options?.headerLeft?.(), props.options?.headerRight?.(), props.options?.title ? React.createElement('Text', null, props.options.title) : null) },  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
@@ -96,19 +109,21 @@ vi.mock('@/lib/api', () => ({
   get SHOW_DEVELOPER_TOOLS() {
     return mocks.showDeveloperTools;
   },
-  api: { getCurrentUserIdentity: mocks.getIdentity, deleteAccount: mocks.deleteAccount },
+  api: { getCurrentUserIdentity: mocks.getIdentity, deleteAccount: mocks.deleteAccount, setTokenGetter: mocks.setTokenGetter },
 }));
 vi.mock('@/lib/sentry', () => ({ captureMessage: vi.fn(), captureError: vi.fn() }));
 vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ themePreference: 'dark', setThemePreference: mocks.setThemePreference }),
 }));
-vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: vi.fn() }));
-vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn(async () => {}) }));
-vi.mock('@/lib/chatDrafts', () => ({ clearAccountChatStorage: vi.fn() }));
-vi.mock('@/lib/clerkMigration', () => ({ CLERK_ENVIRONMENT: 'production', markMigrationSignedOut: vi.fn() }));
-vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn() }));
+vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: mocks.clearAllOfflineGroceryData }));
+vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: mocks.forgetSignedIn }));
+vi.mock('@/lib/chatDrafts', () => ({ clearAccountChatStorage: mocks.clearAccountChatStorage }));
+vi.mock('@/lib/clerkMigration', () => ({ CLERK_ENVIRONMENT: 'production', markMigrationSignedOut: mocks.markMigrationSignedOut }));
+vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: mocks.clearGroceryWidgetSession }));
+vi.mock('@/lib/pantryWrites', () => ({ clearPendingPantry: mocks.clearPendingPantry }));
+vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: mocks.clearDrafts } }));
 vi.mock('@/lib/accountAccess', () => ({ hasDurableSignInMethod: () => true }));
-vi.mock('@/lib/accountOnboarding', () => ({ clearAccountOnboarding: vi.fn(), clearVerifiedAccountOwner: vi.fn() }));
+vi.mock('@/lib/accountOnboarding', () => ({ clearAccountOnboarding: mocks.clearAccountOnboarding, clearVerifiedAccountOwner: mocks.clearVerifiedAccountOwner }));
 vi.mock('@/hooks/useTimerSound', () => ({
   TIMER_SOUNDS: [
     { id: 'default', label: 'Default', description: 'Pleasant notification sound' },
@@ -175,7 +190,7 @@ const originalLoad = loader._load;
 describe('SettingsScreen accessibility', () => {
   beforeAll(() => {
     loader._load = (request, ...rest) => (
-      request === '@/lib/api' ? { API_BASE_URL: 'https://api.example.test', api: { getCurrentUserIdentity: mocks.getIdentity, deleteAccount: mocks.deleteAccount } } : originalLoad(request, ...rest)
+      request === '@/lib/api' ? { API_BASE_URL: 'https://api.example.test', api: { getCurrentUserIdentity: mocks.getIdentity, deleteAccount: mocks.deleteAccount, setTokenGetter: mocks.setTokenGetter } } : originalLoad(request, ...rest)
     );
   });
   afterAll(() => {
@@ -191,6 +206,87 @@ describe('SettingsScreen accessibility', () => {
     mocks.setThemePreference.mockClear();
     mocks.setTextSize.mockClear();
     mocks.refetchCount.mockClear();
+    for (const step of [mocks.forgetSignedIn, mocks.markMigrationSignedOut, mocks.clearVerifiedAccountOwner, mocks.clearAccountOnboarding,
+      mocks.clearPendingPantry, mocks.clearAccountChatStorage, mocks.clearGroceryWidgetSession, mocks.cancelQueries,
+      mocks.clearAllOfflineGroceryData, mocks.clearDrafts, mocks.signOut]) step.mockReset().mockResolvedValue(undefined);
+    mocks.setTokenGetter.mockReset();
+  });
+
+  const order = (step: { mock: { invocationCallOrder: number[] } }) => step.mock.invocationCallOrder[0];
+  const pressAlertButton = (text: string) =>
+    mocks.alert.mock.calls.at(-1)![2].find((button: { text: string }) => button.text === text).onPress();
+  async function deleteAccount() {
+    mocks.alert.mockClear();
+    mocks.getIdentity.mockReset().mockResolvedValue({ id: 'owner-a' });
+    const renderer = await renderSettings();
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Delete Account'))!.props.onPress());
+    await act(async () => pressAlertButton('Delete Account'));
+    await act(async () => pressAlertButton('Delete Forever'));
+  }
+  const alerted = () => mocks.alert.mock.calls.filter(([title]) => title !== 'Delete Account' && title !== 'Final Confirmation');
+
+  it('forgets the saved account before anything else at sign-out, and signs out last', async () => {
+    mocks.alert.mockClear();
+    const renderer = await renderSettings();
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
+    await act(async () => pressAlertButton('Sign Out'));
+    expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
+    expect(order(mocks.markMigrationSignedOut)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));
+    expect(order(mocks.clearAllOfflineGroceryData)).toBeLessThan(order(mocks.signOut));
+  });
+
+  it('stays signed in, and says so, when the saved account can’t be forgotten', async () => {
+    mocks.alert.mockClear();
+    mocks.forgetSignedIn.mockRejectedValue(new Error('keychain locked'));
+    const renderer = await renderSettings();
+    await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
+    await act(async () => pressAlertButton('Sign Out'));
+    expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', expect.any(String));
+    expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  it('deletes the account, forgets the saved account first, erases this phone, then signs out', async () => {
+    mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
+    await deleteAccount();
+    expect(mocks.deleteAccount).toHaveBeenCalledOnce();
+    expect(order(mocks.deleteAccount)).toBeLessThan(order(mocks.forgetSignedIn));
+    for (const step of [mocks.clearPendingPantry, mocks.clearVerifiedAccountOwner, mocks.clearAccountOnboarding, mocks.clearAllOfflineGroceryData, mocks.clearDrafts]) {
+      expect(order(mocks.forgetSignedIn)).toBeLessThan(order(step));
+      expect(order(step)).toBeLessThan(order(mocks.signOut));
+    }
+    expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
+    expect(alerted()).toEqual([]);
+  });
+
+  it('still erases this phone and signs out when a cleanup step fails after deletion, and says what was left', async () => {
+    mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
+    mocks.forgetSignedIn.mockRejectedValue(new Error('keychain locked'));
+    mocks.clearPendingPantry.mockRejectedValue(new Error('storage full'));
+    mocks.clearVerifiedAccountOwner.mockRejectedValue(new Error('keychain locked'));
+    await deleteAccount();
+    expect(mocks.clearAccountOnboarding).toHaveBeenCalled();
+    expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
+    expect(mocks.clearDrafts).toHaveBeenCalled();
+    expect(mocks.signOut).toHaveBeenCalled();
+    expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
+  });
+
+  it('says the account was deleted but this phone wasn’t fully cleared when sign-out fails too', async () => {
+    mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
+    mocks.clearAllOfflineGroceryData.mockRejectedValue(new Error('storage full'));
+    mocks.signOut.mockRejectedValue(new Error('offline'));
+    await deleteAccount();
+    expect(alerted()).toEqual([['Account Deleted', expect.stringContaining('could not finish signing out or remove its saved data')]]);
+  });
+
+  it('leaves this phone as it was when the account can’t be deleted', async () => {
+    mocks.deleteAccount.mockReset().mockRejectedValue(new Error('server error'));
+    await deleteAccount();
+    expect(mocks.forgetSignedIn).not.toHaveBeenCalled();
+    expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(alerted()).toEqual([['Error', 'Failed to delete account. Please try again.']]);
   });
 
   it.each([undefined, { id: 'previous-owner' }])('does not delete an account before its stable owner is known for local cleanup (cached %s)', async cached => {

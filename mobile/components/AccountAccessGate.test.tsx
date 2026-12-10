@@ -10,6 +10,12 @@ const mocks = vi.hoisted(() => ({
   onboarding: { status: 'idle' as const },
   rememberOwner: vi.fn(),
   updatePassword: vi.fn(),
+  alert: vi.fn(),
+  forgetSignedIn: vi.fn(),
+  markMigrationSignedOut: vi.fn(),
+  clearAllOfflineGroceryData: vi.fn(),
+  clearDrafts: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 function host(name: string) {
@@ -19,7 +25,7 @@ function host(name: string) {
 
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
-  Alert: { alert: vi.fn() },
+  Alert: { alert: mocks.alert },
   StyleSheet: { create: <T,>(styles: T) => styles },
   TouchableOpacity: host('TouchableOpacity'),
   View: host('NativeView'),
@@ -34,7 +40,7 @@ vi.mock('@clerk/expo', () => ({
     sessionId: 'sess_recovered_owner',
     userId: 'user_recovered_owner',
   }),
-  useClerk: () => ({ signOut: vi.fn() }),
+  useClerk: () => ({ signOut: mocks.signOut }),
   useUser: () => ({
     isLoaded: true,
     user: {
@@ -104,12 +110,13 @@ vi.mock('@/lib/api', () => ({ api: { getRecipeCount: vi.fn(), setTokenGetter: vi
 vi.mock('@/lib/clerkMigration', () => ({
   CLERK_ENVIRONMENT: 'production',
   getOrCreateInstallationId: vi.fn(),
-  markMigrationSignedOut: vi.fn(),
+  markMigrationSignedOut: mocks.markMigrationSignedOut,
   onboardProductionAccount: vi.fn(),
 }));
-vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn() }));
-vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: vi.fn() }));
-vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn(async () => {}) }));
+vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn(async () => {}) }));
+vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: mocks.clearAllOfflineGroceryData }));
+vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: mocks.forgetSignedIn }));
+vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: mocks.clearDrafts } }));
 vi.mock('@/lib/sentry', () => ({ captureError: vi.fn() }));
 vi.mock('@/lib/socialAuthentication', () => ({
   inspectOAuthCallback: vi.fn(),
@@ -124,6 +131,55 @@ describe('AccountAccessGate recovery security step', () => {
     mocks.rememberOwner.mockResolvedValue(undefined);
     mocks.updatePassword.mockReset();
     mocks.updatePassword.mockResolvedValue({ passwordEnabled: true });
+    mocks.alert.mockReset();
+    for (const step of [mocks.forgetSignedIn, mocks.markMigrationSignedOut, mocks.clearAllOfflineGroceryData, mocks.clearDrafts, mocks.signOut]) {
+      step.mockReset().mockResolvedValue(undefined);
+    }
+  });
+
+  async function signOutFromSecurityStep() {
+    const renderer = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      renderer.render(React.createElement(AccountAccessGate, null, React.createElement('PrivateRecipes')));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const differentAccount = renderer.container.queryAll(
+      (instance) => instance.type === 'TouchableOpacity' &&
+        instance.queryAll((text) => text.type === 'Text' && text.props.children === 'Use a different account').length > 0,
+    )[0];
+    await act(async () => differentAccount.props.onPress());
+    const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
+    await act(async () => {
+      buttons.find((button: { text: string }) => button.text === 'Sign Out Anyway').onPress();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    return renderer;
+  }
+  const order = (step: { mock: { invocationCallOrder: number[] } }) => step.mock.invocationCallOrder[0];
+
+  it('forgets the saved account before clearing anything at sign-out, and signs out last', async () => {
+    const renderer = await signOutFromSecurityStep();
+    try {
+      expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
+      expect(order(mocks.markMigrationSignedOut)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));
+      expect(order(mocks.clearAllOfflineGroceryData)).toBeLessThan(order(mocks.signOut));
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
+  it('stays signed in, and says so, when the saved account can’t be forgotten', async () => {
+    mocks.forgetSignedIn.mockRejectedValue(new Error('keychain locked'));
+    const renderer = await signOutFromSecurityStep();
+    try {
+      expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', 'Please try again.');
+      expect(mocks.markMigrationSignedOut).not.toHaveBeenCalled();
+      expect(mocks.clearAllOfflineGroceryData).not.toHaveBeenCalled();
+      expect(mocks.signOut).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => renderer.unmount());
+    }
   });
 
   it('creates a durable password on the recovered account before opening its recipes', async () => {

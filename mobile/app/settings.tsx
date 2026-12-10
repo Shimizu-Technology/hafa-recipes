@@ -278,6 +278,7 @@ export default function SettingsScreen() {
                     setIsDeleting(true);
                     let accountDeleted = false;
                     let chatCleanupFailed = false;
+                    let deviceCleanupFailed = false;
                     try {
                       let appUserId = JSON.parse(creationScope)[1] ?? undefined;
                       if (!appUserId) {
@@ -293,24 +294,32 @@ export default function SettingsScreen() {
                       assertRecipeScope(creationScope);
                       await api.deleteAccount();
                       accountDeleted = true;
-                      await forgetSignedIn().catch(() => undefined);
-                      chatCleanupFailed = !appUserId;
-                      if (appUserId) {
-                        await (await import('@/lib/pantryWrites')).clearPendingPantry(appUserId);
+                      // The account is gone: every erase below runs even if one before it fails, and a failure is
+                      // reported. The saved-account pointer goes first, so a half-done erase is never shown offline.
+                      const erase = async (operation: string, step: () => Promise<unknown>) => {
                         try {
-                          await clearAccountChatStorage(appUserId);
+                          await step();
                         } catch (error) {
-                          chatCleanupFailed = true;
-                          captureError(error instanceof Error ? error : new Error(String(error)), {
-                            tags: { operation: 'clearChatOnAccountDelete' },
-                          });
+                          deviceCleanupFailed = true;
+                          captureError(error instanceof Error ? error : new Error(String(error)), { tags: { operation } });
                         }
+                      };
+                      await erase('forgetSignedInOnAccountDelete', forgetSignedIn);
+                      await erase('clearPantryOnAccountDelete', async () =>
+                        (await import('@/lib/pantryWrites')).clearPendingPantry(appUserId));
+                      try {
+                        await clearAccountChatStorage(appUserId);
+                      } catch (error) {
+                        chatCleanupFailed = true;
+                        captureError(error instanceof Error ? error : new Error(String(error)), {
+                          tags: { operation: 'clearChatOnAccountDelete' },
+                        });
                       }
                       if (sessionId) {
                         await markMigrationSignedOut(sessionId).catch(() => undefined);
                       }
-                      await clearVerifiedAccountOwner();
-                      await clearAccountOnboarding();
+                      await erase('clearVerifiedOwnerOnAccountDelete', clearVerifiedAccountOwner);
+                      await erase('clearOnboardingOnAccountDelete', clearAccountOnboarding);
                       await clearGroceryWidgetSession(false, appUserId).catch((error) =>
                         captureError(error instanceof Error ? error : new Error(String(error)), {
                           tags: { operation: 'clearGroceryWidgetOnAccountDelete' },
@@ -321,25 +330,30 @@ export default function SettingsScreen() {
                       api.setTokenGetter(null);
 
                       // Cancel all in-flight queries
-                      await queryClient.cancelQueries();
+                      await erase('cancelQueriesOnAccountDelete', () => queryClient.cancelQueries());
 
                       // Clear all cached data
                       queryClient.clear();
-                      await clearAllOfflineGroceryData(appUserId);
-            await privateRecipeDrafts.clearAll();
+                      // Offline recipe copies and the grocery list, then private drafts.
+                      await erase('clearOfflineDataOnAccountDelete', () => clearAllOfflineGroceryData(appUserId));
+                      await erase('clearDraftsOnAccountDelete', () => privateRecipeDrafts.clearAll());
 
                       await signOut();
-                      if (chatCleanupFailed) {
+                      if (chatCleanupFailed || deviceCleanupFailed) {
                         Alert.alert(
                           'Account Deleted',
-                          'Chat history saved on this device could not be removed. Uninstall Håfa Recipes to clear it.',
+                          deviceCleanupFailed
+                            ? 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.'
+                            : 'Chat history saved on this device could not be removed. Uninstall Håfa Recipes to clear it.',
                         );
                       }
                     } catch (error: any) {
                       if (accountDeleted) {
                         Alert.alert(
                           'Account Deleted',
-                          chatCleanupFailed
+                          deviceCleanupFailed
+                            ? 'Your account was deleted, but this device could not finish signing out or remove its saved data. Uninstall Håfa Recipes to clear the local data.'
+                            : chatCleanupFailed
                             ? 'Your account was deleted, but this device could not finish signing out or remove saved chat history. Uninstall Håfa Recipes to clear the local data.'
                             : 'Your account was deleted, but this device could not finish signing out. Close and reopen Håfa Recipes, or reinstall it if the session remains.',
                         );

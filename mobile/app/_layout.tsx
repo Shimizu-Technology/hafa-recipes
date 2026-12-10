@@ -139,15 +139,15 @@ export function SignInGate({ retry, resume, pace, children }: {
   live.current = unreachable && !auth.isLoaded;
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => { if (auth.isLoaded) pace.loaded(); }, [auth.isLoaded]);
-  // Coming back to the app, or the network coming back, reloads Clerk once sign-in answers (paced). Not while its
-  // load is still trying, nor once it has loaded or this screen has closed meanwhile.
+  // Coming back to the app, or the network coming back, reloads Clerk once sign-in answers. Each check is paced,
+  // answered or not. Not while its load is still trying, nor once it has loaded or this screen has closed meanwhile.
   const reconnect = useRef(async () => {});
   reconnect.current = async () => {
     if (reconnecting.current || (clerk as { status?: string }).status === 'loading' || !pace.allows()) return;
     reconnecting.current = true;
+    pace.tried();
     try {
       if (!(await signInReachable(CLERK_PUBLISHABLE_KEY)) || !live.current) return;
-      pace.reloaded();
       retry(true);
     } finally {
       reconnecting.current = false;
