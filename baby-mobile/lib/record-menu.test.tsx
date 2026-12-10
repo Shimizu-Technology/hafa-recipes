@@ -4,22 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
-const scope = vi.hoisted(() => ({ account: null as any, reader: false, readerAnswer: undefined as Promise<boolean> | undefined, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(), alert: vi.fn(), back: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, reader: false, readerAnswer: undefined as Promise<boolean> | undefined, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(), alert: vi.fn(), back: vi.fn(), push: vi.fn() }));
 vi.mock("react-native", () => ({
   Alert: { alert: (...args: unknown[]) => scope.alert(...args) },
   Platform: { OS: "ios" }, Share: { share: vi.fn() }, View: "View", useWindowDimensions: () => ({ fontScale: scope.fontScale }),
   AccessibilityInfo: { isScreenReaderEnabled: () => scope.readerAnswer ?? Promise.resolve(scope.reader) },
 }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { back: () => scope.back(), push: vi.fn() } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: { options: { element?: React.ReactNode } }) => options.element ?? null }, router: { back: () => scope.back(), push: (route: unknown) => scope.push(route) } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: () => null }));
 vi.mock("@/components/ui", () => ({ useToast: () => scope.toast, Button: "Button", Card: "Card", Copy: "Copy" }));
-vi.mock("@/components/tab-stack", () => ({ headerActions: () => ({}), CareActions: () => null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
-vi.mock("../components/detail-chrome", () => ({ MenuButton: () => null, ActionSheet: "ActionSheet" }));
+vi.mock("@/components/tab-stack", () => ({ headerActions: (element: React.ReactNode) => ({ element }), CareActions: ({ action }: { action?: React.ReactNode }) => action ?? null, HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton" }));
+vi.mock("../components/detail-chrome", () => ({ MenuButton: "MenuButton", ActionSheet: "ActionSheet" }));
 import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../components/record-menu";
+import { deletable, screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { withDeleteQuestion } from "./outbox";
 import { undoableDelete } from "./quick-care";
 
@@ -37,23 +38,34 @@ function setup(records: BabyRecord[]) {
   return b;
 }
 const row = (kind: BabyRecord["kind"], id: string = kind) => ({ id, kind, title: kind, body: "", child_id: "baby", occurred_at: start.toISOString(), data: {}, revision: 2, created_at: "", updated_at: "" }) as BabyRecord;
-async function remove(record: BabyRecord, title: string) {
-  await act(async () => { renderer = create(<RecordMenu record={record} title={title} onError={vi.fn()} />); });
-  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
-  await act(async () => { await sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+/** The editor's Delete, as the editor draws it (app/edit.tsx), leaving with `scope.back`. */
+function Deleter({ id }: { id: string }) {
+  const entry = useDeleteEntry(id, undefined, () => scope.back());
+  return entry && React.createElement("Delete", { title: entry.title, onPress: entry.ask });
+}
+/** Taps Delete at the bottom of the editor. What comes back is the confirm's Delete entry. */
+async function tapDelete(record: BabyRecord): Promise<() => Promise<void>> {
+  await act(async () => { renderer = create(<Deleter id={record.id} />); });
+  await act(async () => { renderer!.root.findByType("Delete" as React.ElementType).props.onPress(); });
+  const [, , buttons] = scope.alert.mock.calls.at(-1)!;
+  return buttons.find((button: { text: string }) => button.text === "Delete entry").onPress;
+}
+async function remove(record: BabyRecord) {
+  const confirm = await tapDelete(record);
+  await act(async () => { await confirm(); });
 }
 
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  scope.reader = false; scope.readerAnswer = undefined; scope.fontScale = 1; scope.toast.mockReset(); scope.dismiss = vi.fn(); scope.toast.mockImplementation(() => scope.dismiss); scope.alert.mockReset(); scope.back.mockReset();
+  scope.reader = false; scope.readerAnswer = undefined; scope.fontScale = 1; scope.toast.mockReset(); scope.dismiss = vi.fn(); scope.toast.mockImplementation(() => scope.dismiss); scope.alert.mockReset(); scope.back.mockReset(); scope.push.mockReset();
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("deletes a log at once with no confirm, goes back, and offers Undo for as long as the delete is held", async () => {
+it("asks first, then deletes a log at once, leaves, and offers Undo for as long as the delete is held (#1054)", async () => {
   const b = setup([row("diaper")]);
-  await remove(row("diaper"), "Diaper");
-  expect(scope.alert).not.toHaveBeenCalled();
+  await remove(row("diaper"));
+  expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
   expect(scope.back).toHaveBeenCalledOnce();
   expect(pendingRecords(b.state)).toEqual([]);
   const [message, action] = scope.toast.mock.calls[0];
@@ -68,16 +80,22 @@ it("deletes a log at once with no confirm, goes back, and offers Undo for as lon
 it("gives VoiceOver 20 seconds to reach Undo", async () => {
   scope.reader = true;
   const b = setup([row("medicine")]);
-  await remove(row("medicine"), "Medicine");
+  await remove(row("medicine"));
   expect(scope.toast.mock.calls[0][1].until).toBe(start.getTime() + 20_000);
   expect(b.state.outbox[0]).toMatchObject({ hold_until: new Date(start.getTime() + 20_500).toISOString() });
 });
 
 it("still asks first before deleting a journal entry or a saved post", async () => {
   const b = setup([row("journal")]);
-  await remove(row("journal"), "Journal entry");
-  expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", expect.any(String), expect.any(Array));
+  await act(async () => { renderer = create(<Deleter id="journal" />); });
+  await act(async () => { renderer!.root.findByType("Delete" as React.ElementType).props.onPress(); });
+  expect(scope.alert).toHaveBeenCalledWith("Delete this entry?", expect.stringContaining("cannot be undone after syncing"), expect.any(Array));
   expect(b.state.outbox).toEqual([]);
+  // Keep entry is the cancel; only Delete entry deletes, and then she leaves.
+  await act(async () => { await scope.alert.mock.calls[0][2].find((button: { text: string }) => button.text === "Delete entry").onPress(); });
+  expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: "journal" }) })]);
+  expect(scope.toast).toHaveBeenCalledWith("Entry removed.");
+  expect(scope.back).toHaveBeenCalledOnce();
   expect(["feeding", "sleep", "diaper", "medicine", "temperature"].every((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(true);
   expect(["journal", "source", "question", "event"].some((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(false);
 });
@@ -143,11 +161,11 @@ it.each([[1, 0], [1.3, "100%"], [3.1, "100%"]])("at text size %s, gives Delete a
 
 it.each(["now", "after a relaunch"])("takes the delete's toast away, label and all, once the held delete is gone, %s", async (when) => {
   const b = setup([row("diaper")]);
-  const view = () => <><RecordMenu record={row("diaper")} title="Diaper" onError={vi.fn()} /><HeldDeletes /></>;
+  const view = () => <><Deleter id="diaper" /><HeldDeletes /></>;
   if (when === "now") {
     await act(async () => { renderer = create(view()); });
-    const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
-    await act(async () => { await sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+    await act(async () => { renderer!.root.findByType("Delete" as React.ElementType).props.onPress(); });
+    await act(async () => { await scope.alert.mock.calls[0][2].find((button: { text: string }) => button.text === "Delete entry").onPress(); });
   } else {
     b.state = { ...b.state, outbox: [{ id: "held", generation: 2, type: "delete", record: row("diaper"), label: "Diaper", hold_until: new Date(start.getTime() + 4000).toISOString() }] };
     await act(async () => { renderer = create(view()); });
@@ -173,10 +191,9 @@ it.each([
   b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces } as any };
   let answer!: (reader: boolean) => void;
   scope.readerAnswer = new Promise((done) => { answer = done; });
-  await act(async () => { renderer = create(<RecordMenu record={family} title="Diaper" onError={vi.fn()} />); });
-  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+  const confirm = await tapDelete(family);
   let deleting!: Promise<void>;
-  await act(async () => { deleting = sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+  await act(async () => { deleting = confirm(); });
   const after = purge(spaces);
   b.state = { ...b.state, records: after.records ?? b.state.records, bootstrap: { ...b.state.bootstrap!, spaces: after.spaces } as any };
   await act(async () => { answer(false); await deleting; });
@@ -189,10 +206,9 @@ it("queues the row as it is now, not as it was when she tapped", async () => {
   const b = setup([row("diaper")]);
   let answer!: (reader: boolean) => void;
   scope.readerAnswer = new Promise((done) => { answer = done; });
-  await act(async () => { renderer = create(<RecordMenu record={row("diaper")} title="Diaper" onError={vi.fn()} />); });
-  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+  const confirm = await tapDelete(row("diaper"));
   let deleting!: Promise<void>;
-  await act(async () => { deleting = sheet.props.actions.find((action: { title: string }) => action.title === "Delete").onPress(); });
+  await act(async () => { deleting = confirm(); });
   b.state = { ...b.state, records: [{ ...row("diaper"), revision: 3 }] };
   await act(async () => { answer(false); await deleting; });
   expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ revision: 3 }) })]);
@@ -200,10 +216,10 @@ it("queues the row as it is now, not as it was when she tapped", async () => {
 });
 
 it.each([["contraction", "Contraction"], ["kick_session", "Kick count"], ["milestone", "Milestone"]] as const)(
-  "deletes a %s the same way as any log: no permanent confirm, held, with Undo that puts it back", async (kind, title) => {
+  "deletes a %s the same way as any log: held, with Undo that puts it back", async (kind, title) => {
     const b = setup([row(kind)]);
-    await remove(row(kind), title);
-    expect(scope.alert).not.toHaveBeenCalled();
+    await remove(row(kind));
+    expect(scope.alert.mock.calls[0][1]).toBe("You can undo this right after.");
     expect(b.state.outbox[0]).toMatchObject({ type: "delete", label: title, hold_until: new Date(start.getTime() + 8500).toISOString() });
     expect(pendingRecords(b.state)).toEqual([]);
     const [message, action] = scope.toast.mock.calls[0];
@@ -278,22 +294,58 @@ describe("deleting several logs in one tap", () => {
   });
 });
 
-it("#988: gives a caregiver no way to change a moment a parent showed them, and keeps their own entries' menu", async () => {
+it("#988: gives a caregiver no Edit, More or Delete on a moment a parent showed them, and keeps their own entries'", async () => {
   const b = setup([]);
   b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "p", spaces: [
     { id: "p", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 2, access_version: 1 }] } as any };
   const moment = { ...row("journal", "m"), space_id: "f", data: { moment: true, caregivers: true } } as BabyRecord;
-  await act(async () => { renderer = create(<RecordMenu record={moment} title="Moment" onError={vi.fn()} />); });
-  expect(renderer!.root.findByType("ActionSheet" as React.ElementType).props.actions).toEqual([]);
-  expect(JSON.stringify(renderer!.toJSON())).not.toContain("More actions");
+  b.state = { ...b.state, records: [moment] };
+  await act(async () => { renderer = create(<><RecordMenu record={moment} title="Moment" onError={vi.fn()} /><Deleter id="m" /></>); });
+  expect(renderer!.root.findAllByType("HeaderPill" as React.ElementType)).toEqual([]);
+  expect(renderer!.root.findAllByType("MenuButton" as React.ElementType)).toEqual([]);
+  expect(renderer!.root.findAllByType("Delete" as React.ElementType)).toEqual([]);
+  expect(deletable(b.state.bootstrap, moment)).toBe(false);
   await act(async () => renderer!.unmount());
   for (const record of [{ ...row("journal", "mine"), space_id: "p" }, { ...row("milestone", "first"), space_id: "f" }] as BabyRecord[]) {
-    await act(async () => { renderer = create(<RecordMenu record={record} title="Entry" onError={vi.fn()} />); });
-    const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
-    expect(sheet.props.actions.map((action: { title: string }) => action.title)).toEqual(["Edit", "Delete"]);
+    b.state = { ...b.state, records: [record] };
+    await act(async () => { renderer = create(<><RecordMenu record={record} title="Entry" onError={vi.fn()} /><Deleter id={record.id} /></>); });
+    expect(renderer!.root.findByType("HeaderPill" as React.ElementType).props.title).toBe("Edit");
+    expect(renderer!.root.findAllByType("MenuButton" as React.ElementType)).toEqual([]);
+    expect(renderer!.root.findByType("Delete" as React.ElementType).props.title).toBe("Delete entry");
     await act(async () => renderer!.unmount());
   }
   renderer = undefined;
+});
+
+it("Edit opens the editor in one tap, with no menu between, as on iPhone (#1054)", async () => {
+  setup([row("diaper")]);
+  await act(async () => { renderer = create(<RecordMenu record={row("diaper")} title="Diaper" onError={vi.fn()} />); });
+  expect(renderer!.root.findAllByType("MenuButton" as React.ElementType)).toEqual([]);
+  await act(async () => { renderer!.root.findByType("HeaderPill" as React.ElementType).props.onPress(); });
+  expect(scope.push).toHaveBeenCalledWith({ pathname: "/edit", params: { id: "diaper", kind: "diaper" } });
+  expect(renderer!.root.findByType("ActionSheet" as React.ElementType).props.visible).toBe(false);
+});
+
+it("keeps a saved post's organizing and sharing behind More actions beside Edit, with no Edit or Delete in it (#1054)", async () => {
+  const post = { ...row("source", "post"), data: { url: "https://example.com/a" } } as BabyRecord;
+  setup([post]);
+  await act(async () => { renderer = create(<RecordMenu record={post} title="Saved post" onError={vi.fn()} />); });
+  const more = renderer!.root.findByType("MenuButton" as React.ElementType);
+  expect(more.props.label).toBe("More actions");
+  await act(async () => { more.props.onPress(); });
+  const sheet = renderer!.root.findByType("ActionSheet" as React.ElementType);
+  expect(sheet.props.visible).toBe(true);
+  expect(sheet.props.actions.map((action: { title: string }) => action.title)).toEqual(["Add to a category", "Share link"]);
+  expect(renderer!.root.findByType("HeaderPill" as React.ElementType).props.title).toBe("Edit");
+});
+
+it("leaves the entry's own page with the editor once it's deleted, and only the editor from anywhere else (#1054)", () => {
+  const stack = (...routes: [string, string?][]) => ({ index: routes.length - 1, routes: routes.map(([name, id]) => ({ name, ...(id ? { params: { id } } : {}) })) });
+  expect(screensToLeave(stack(["(tabs)"], ["record/[id]", "a"], ["edit"]), "a")).toBe(2);
+  expect(screensToLeave(stack(["(tabs)"], ["event/[id]", "a"], ["edit"]), "a")).toBe(2);
+  expect(screensToLeave(stack(["(tabs)"], ["record/[id]", "b"], ["edit"]), "a")).toBe(1);
+  expect(screensToLeave(stack(["milestones"], ["edit"]), "a")).toBe(1);
+  expect(screensToLeave(undefined, "a")).toBe(1);
 });
 
 it("says Edit at the top right, in a word, not a \"⋯\", and folds to a pencil at the largest text (#909)", async () => {

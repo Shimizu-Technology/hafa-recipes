@@ -220,7 +220,7 @@ it("has a short How to after every number and warning sign, each folded until sh
   const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
   expect(["Log a feed, diaper or sleep", "Take back what you just saved", "Change or delete something", "Time contractions", "Call someone",
     "Get ready for a checkup", "Share with your family", "Make the words bigger"].every((title) => !!topic(title))).toBe(true);
-  expect(copy()).not.toContain("Open it, then tap Edit at the top right.");
+  expect(copy()).not.toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
   await act(async () => topic("Change or delete something").props.onPress());
-  expect(copy()).toContain("Open it, then tap Edit at the top right.");
+  expect(copy()).toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
 });

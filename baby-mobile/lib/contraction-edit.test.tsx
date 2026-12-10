@@ -34,6 +34,8 @@ const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => u
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
+// Delete in the editor has its own tests (record-menu, event-screen).
+vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
 import Edit from "../app/edit";
 
 const start = "2026-12-06T13:00:00.000Z", at = (seconds: number) => new Date(new Date(start).getTime() + seconds * 1000).toISOString();

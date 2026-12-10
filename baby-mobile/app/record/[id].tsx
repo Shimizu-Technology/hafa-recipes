@@ -193,7 +193,7 @@ export default function RecordDetail() {
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
-      {/* Edit, organize, share and delete live behind Edit at the top right; Ask floats at the bottom right. */}
+      {/* Edit at the top right opens the editor, where Delete is; a saved post's organize and share sit beside it under More actions. Ask floats at the bottom right. */}
       <RecordMenu record={record} title={heading} onError={fail} />
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
