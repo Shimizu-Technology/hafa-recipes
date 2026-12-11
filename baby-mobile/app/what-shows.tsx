@@ -49,7 +49,7 @@ export default function WhatShows() {
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>
       <Grouped separatorInset={48}>{[...(stage === "expecting" ? [["this_week", "This week: what to expect and get ready"]] as const
-        : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "A place for photos, until you add some"] as const].map(([card, label]) =>
+        : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "A Photos row, until you choose some"] as const].map(([card, label]) =>
         <Line key={card} tracker={{ label, icon: "sunny-outline" }} on={!hiddenOnToday(b.state.hiddenToday, card)}
           onChange={(on) => void b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, !on) }))} />)}</Grouped>
     </View>
