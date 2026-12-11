@@ -1,0 +1,128 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TrashItem } from "./models";
+
+const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn() }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Alert: { alert: mock.alert } }));
+vi.mock("expo-image", () => ({ Image: "Image" }));
+vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
+vi.mock("../components/album-tile", () => ({ tileCell: {} }));
+vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
+  Screen: "Screen", fonts: {}, typeScale: { footnote: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }), useToast: () => mock.toast }));
+import RecentlyDeleted from "../app/recently-deleted";
+import { ApiError } from "./api";
+import { clearPhotoCaches } from "./photo-cache";
+
+let renderer: ReactTestRenderer | undefined;
+const item = (id: string, more: Partial<TrashItem> = {}): TrashItem => ({ id, kind: "entry", space_id: "fam", record_id: `r-${id}`,
+  deleted_at: "2026-12-10T00:00:00Z", purge_after: "2027-01-09T00:00:00Z",
+  entry: { kind: "journal", occurred_at: "2026-12-09T00:00:00Z", child_id: null, title: `Moment ${id}`, moment: true },
+  files: [{ id: `${id}-photo`, name: "a.webp", mime_type: "image/webp" }], ...more });
+function setup({ items = [item("a"), item("b", { files: [] })], role = "parent", days = 30 }: { items?: TrashItem[]; role?: string; days?: number } = {}) {
+  const state = { bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, recently_deleted: { days },
+    spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 4 }] } };
+  const api = { trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
+    trashFileUrl: (a: string, f: string) => `https://api/trash/${a}/files/${f}`, fileHeaders: () => ({}), attachment: vi.fn(), attachmentUrl: vi.fn() };
+  mock.baby = { state, latest: () => mock.baby.state, api, getToken: async () => "header.e30.sig", sync: vi.fn(async () => undefined) };
+  return api;
+}
+const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+const words = () => all("Copy").map((n) => [n.props.children].flat().join(""));
+const tiles = () => all("PressTarget");
+const sheet = () => all("ActionSheet")[0];
+async function mount() { await act(async () => { renderer = create(<RecentlyDeleted />); }); await act(async () => undefined); }
+async function choose(index: number, title: string) {
+  await act(async () => { tiles()[index].props.onPress(); });
+  await act(async () => { await sheet().props.actions.find((one: { title: string }) => one.title === title).onPress(); });
+  await act(async () => undefined);
+}
+
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); mock.toast.mockReset(); mock.alert.mockReset(); clearPhotoCaches(); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+describe("Recently Deleted", () => {
+  it("is a grid of what was deleted, each with its days left, a photo or its words, and says who sees it", async () => {
+    setup({ days: 21 });
+    await mount();
+    expect(tiles().map((n) => n.props.accessibilityLabel)).toEqual([expect.stringMatching(/^Moment a, .*days? left$/), expect.stringMatching(/^Moment b, /)]);
+    expect(all("Image")).toHaveLength(1);
+    expect(words()[0]).toBe("Moments, notes and photos deleted in the last 21 days stay here, then they’re erased. Both parents see what’s deleted from your family.");
+    expect(words()).toContain("Moment b");
+  });
+  it("tells a caregiver they see only their own", async () => {
+    setup({ role: "caregiver" });
+    await mount();
+    expect(words()[0]).toMatch(/You see only what you deleted\.$/);
+  });
+  it("keys each picture by account, item and photo, never the token, and draws the words if it can't be drawn", async () => {
+    setup();
+    await mount();
+    const image = all("Image")[0];
+    expect(image.props.source.uri).toBe("https://api/trash/a/files/a-photo?size=thumb");
+    expect(image.props.source.cacheKey).toMatch(/^p\d+:trash:a:a-photo$/);
+    expect(image.props.source.cacheKey).not.toContain("header");
+    await act(async () => { image.props.onError(); });
+    expect(all("Image")).toHaveLength(0);
+    expect(words()).toContain("Moment a");
+  });
+  it("restores in the item's own space and generation, reads the list again and syncs", async () => {
+    const api = setup();
+    await mount();
+    await choose(0, "Restore");
+    expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { generation: 4, space_id: "fam" });
+    expect(mock.toast).toHaveBeenCalledWith("Restored.");
+    expect(api.trash).toHaveBeenCalledTimes(2);
+    expect(mock.baby.sync).toHaveBeenCalled();
+  });
+  it("asks before Delete now, and erases only when she says so", async () => {
+    const api = setup();
+    await mount();
+    await choose(1, "Delete now");
+    const [title, message, buttons] = mock.alert.mock.calls[0];
+    expect([title, message]).toEqual(["Delete now?", "This can’t be undone."]);
+    expect(api.deleteTrash).not.toHaveBeenCalled();
+    await act(async () => { await buttons.find((one: { text: string }) => one.text === "Delete now").onPress(); });
+    await act(async () => undefined);
+    expect(api.deleteTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }), { generation: 4, space_id: "fam" });
+    expect(tiles()).toHaveLength(1);
+    expect(mock.toast).toHaveBeenCalledWith("Deleted.");
+  });
+  it.each([
+    ["erased", 410, 1, false],
+    ["already_back", 409, 1, true],
+    ["no_room", 429, 2, false],
+  ])("on %s, says so, and takes the tile away only when it's gone", async (code, status, left, synced) => {
+    const api = setup();
+    api.restoreTrash.mockRejectedValueOnce(new ApiError(`said ${code}`, status, false, undefined, code));
+    await mount();
+    await choose(0, "Restore");
+    expect(mock.toast).toHaveBeenCalledWith(`said ${code}`);
+    expect(tiles()).toHaveLength(left);
+    expect(mock.baby.sync).toHaveBeenCalledTimes(synced ? 1 : 0);
+  });
+  it("sends nothing for an item from a space this phone no longer holds, and reads the list again", async () => {
+    const api = setup({ items: [item("a", { space_id: "gone" })] });
+    await mount();
+    await choose(0, "Restore");
+    expect(api.restoreTrash).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenCalledWith("You’re no longer in the space this was deleted from.");
+    expect(api.trash).toHaveBeenCalledTimes(2);
+  });
+  it("says when nothing was deleted, and when it can't load, with Try again", async () => {
+    const api = setup({ items: [], days: 30 });
+    await mount();
+    expect(words()).toContain("Nothing deleted in the last 30 days.");
+    await act(async () => renderer?.unmount());
+    api.trash.mockRejectedValueOnce(new Error("offline"));
+    await mount();
+    expect(all("Notice")[0].props.children).toBe("Recently Deleted needs a connection to load.");
+    await act(async () => { all("Button")[0].props.onPress(); });
+    await act(async () => undefined);
+    expect(all("Notice")).toHaveLength(0);
+    expect(words()).toContain("Nothing deleted in the last 30 days.");
+  });
+});

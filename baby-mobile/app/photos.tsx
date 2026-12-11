@@ -147,8 +147,8 @@ function Album({ childId }: { childId?: string }) {
       await holdLonger(b, ids, until + undoGrace);
       setViewing(null);
       setPicking(null);
-      // At an API that keeps them, a removed photo is in Recently Deleted for 30 days, and the toast says so.
-      toast(bootstrap?.recently_deleted ? `${many ? `${list.length} photos` : "Photo"} moved to Recently Deleted.` : many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
+      // At an API that keeps them, a removed photo is in Recently Deleted for its days, and the toast says so.
+      toast((b.latest ? b.latest() : b.state).bootstrap?.recently_deleted ? `${many ? `${list.length} photos` : "Photo"} moved to Recently Deleted.` : many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
         onPress: async () => {
           try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
         } });

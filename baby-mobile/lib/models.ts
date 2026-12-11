@@ -1018,7 +1018,10 @@ export function pendingChanges(count: number) {
   return `${count} pending ${count === 1 ? "change" : "changes"}`;
 }
 
-/** One item in Recently Deleted: a whole entry, or a file taken off one. Only the person who deleted it gets it. */
+/**
+ * One item in Recently Deleted: a whole entry, or a file taken off one. In a family both parents get what either deleted
+ * there; a caregiver only their own milestones and photos; a personal space's only its owner.
+ */
 export interface TrashItem {
   id: string;
   kind: "entry" | "file";

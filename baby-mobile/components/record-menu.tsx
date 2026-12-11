@@ -80,7 +80,7 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
   const now = Date.now(), outbox = (b.latest ? b.latest() : b.state).outbox, queued = ids.map((id) => outbox.find((m) => m.id === id)),
     held = queued.every((m) => takeable(m, now)) ? Math.min(...queued.map((m) => heldUntil(m!, now))) : 0;
   // At an API that keeps them (Recently Deleted), the toast says where they went.
-  const kept = goesToRecentlyDeleted(b.state.bootstrap, records.map((record) => record.kind));
+  const kept = goesToRecentlyDeleted((b.latest ? b.latest() : b.state).bootstrap, records.map((record) => record.kind));
   deleted?.();
   if (held <= now) toast(deletedWords(label, kept));
   else undoToast(b, toast, label, ids, Math.min(now + shown, held), kept);
@@ -110,7 +110,8 @@ export function HeldDeletes() {
     // be taken back now, Undo would fail, so there's none.
     const batch = last.batch ? b.state.outbox.filter((m): m is HeldDelete => m.type === "delete" && m.batch === last.batch) : [last];
     if (batch.length !== (last.batch_size ?? 1) || !batch.every((m) => takeable(m, now))) return;
-    undoToast(b, toast, last.label!, batch.map((m) => m.id), Math.min(...batch.map((m) => heldUntil(m, now))) - undoGrace);
+    undoToast(b, toast, last.label!, batch.map((m) => m.id), Math.min(...batch.map((m) => heldUntil(m, now))) - undoGrace,
+      goesToRecentlyDeleted(b.state.bootstrap, batch.map((m) => m.record.kind)));
   }, []);
   return null;
 }

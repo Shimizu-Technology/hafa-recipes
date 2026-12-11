@@ -3,58 +3,80 @@ import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type TrashItem } from "../lib/models";
-import { fileToken } from "../lib/photo-cache";
+import { ApiError } from "../lib/api";
+import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
 import { daysLeft, trashCaption } from "../lib/recently-deleted";
+import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, Screen, fonts, typeScale, useColors, useToast } from "@/components/ui";
 
 /**
- * Recently Deleted, as in Photos on the iPhone: what she deleted in the last 30 days, newest first, each with the days
- * it has left. Only she sees what she deleted. Read when it opens and kept in memory only, like the album.
+ * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
+ * has left. In a family both parents see what either deleted there; a caregiver only their own milestones and photos.
+ * Read when it opens and kept in memory only, like the album.
  */
 export default function RecentlyDeleted() {
   const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
-    [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false);
+    [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
+    bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
+    parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
+    caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
   useEffect(() => {
     let active = true;
     setFailed(false);
     b.api.trash().then((answer) => { if (active) setItems(answer.items); }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [attempt]);
-  /** Its own space's fence: a restore or Delete now goes only there. */
-  const fence = (item: TrashItem) => ({ generation: b.state.bootstrap?.spaces?.find((space) => space.id === item.space_id)?.generation ?? 0, space_id: item.space_id });
-  async function act(item: TrashItem, go: () => Promise<unknown>, done: string) {
+  const drop = (item: TrashItem) => setItems((now) => now?.filter((one) => one.id !== item.id));
+  /** Its own space's fence, as this phone holds it now: a restore or Delete now goes only there, and nowhere it's left. */
+  const fence = (item: TrashItem) => {
+    const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
+    return space ? { generation: space.generation, space_id: item.space_id } : null;
+  };
+  async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean) {
     if (busy) return;
+    const fenced = fence(item);
+    if (!fenced) {
+      toast("You’re no longer in the space this was deleted from.");
+      setAttempt((n) => n + 1);
+      return;
+    }
     setBusy(true);
     try {
-      await go();
-      setItems((now) => now?.filter((one) => one.id !== item.id));
+      await go(fenced);
+      drop(item);
       toast(done);
+      // A restore can take others with it (a photo goes back with its moment), so the list is read again.
+      if (reread) setAttempt((n) => n + 1);
       void b.sync();
     } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "erased" || code === "already_back") drop(item);
+      if (code === "already_back") void b.sync();
       toast(messageFor(error));
     } finally {
       setBusy(false);
     }
   }
-  const restore = (item: TrashItem) => void act(item, () => b.api.restoreTrash(item, fence(item)), "Restored.");
+  const restore = (item: TrashItem) => void act(item, (fenced) => b.api.restoreTrash(item, fenced), "Restored.", true);
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Delete now", style: "destructive", onPress: () => void act(item, () => b.api.deleteTrash(item, fence(item)), "Deleted.") },
+    { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },
   ]);
+  const who = parent ? " Both parents see what’s deleted from your family." : caregiver ? " You see only what you deleted." : "";
   return <Screen title="Recently Deleted" back>
-    <Copy tone="muted">Moments, notes and photos you deleted stay here for 30 days, then they’re erased. Only you see what you deleted.</Copy>
+    <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
     {failed ? <View style={{ gap: 8 }}>
       <Notice>Recently Deleted needs a connection to load.</Notice>
       <Button secondary title="Try again" onPress={() => setAttempt((n) => n + 1)} />
     </View>
-      : !items ? <Loading label="Looking for what you deleted…" />
-      : !items.length ? <Copy tone="muted">Nothing deleted in the last 30 days.</Copy>
+      : !items ? <Loading label="Looking for what was deleted…" />
+      : !items.length ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
       : <View testID="recently-deleted" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
-        {items.map((item) => <DeletedTile key={item.id} item={item} timeZone={b.state.bootstrap?.profile.timezone} onPress={() => setChosen(item)} />)}
+        {items.map((item) => <DeletedTile key={item.id} item={item} timeZone={bootstrap?.profile.timezone} onPress={() => setChosen(item)} />)}
       </View>}
-    <ActionSheet visible={!!chosen} onClose={() => setChosen(undefined)} title={chosen && trashCaption(chosen, b.state.bootstrap?.profile.timezone)}
+    <ActionSheet visible={!!chosen} onClose={() => setChosen(undefined)} title={chosen && trashCaption(chosen, bootstrap?.profile.timezone)}
       actions={chosen ? [
         { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline", disabled: busy, onPress: () => restore(chosen) },
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
@@ -62,22 +84,23 @@ export default function RecentlyDeleted() {
   </Screen>;
 }
 
-/** Its first photo, or its words when it has none, with the days it has left on a strip that's always there. */
+/** Its first photo, or its words when it has none or the photo can't be drawn, with its days left on a strip that's always there. */
 function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: string; onPress: () => void }) {
   const b = useBaby(), c = useColors(), photo = item.files.find((file) => file.mime_type.startsWith("image/")),
-    [token, setToken] = useState<string | null>(null), left = daysLeft(item.purge_after, Date.now());
+    [token, setToken] = useState<string | null>(() => peekFileToken(b)), [broken, setBroken] = useState(false),
+    left = daysLeft(item.purge_after, Date.now());
   useEffect(() => {
     let active = true;
+    setBroken(false);
     if (photo) void fileToken(b).then((value) => { if (active) setToken(value); }).catch(() => undefined);
     return () => { active = false; };
-  }, [photo?.id]);
+  }, [photo?.id, b.api]);
   const words = item.entry.title || item.entry.body || (item.files.length ? "File" : "Entry");
   return <View style={tileCell}>
     <PressTarget accessibilityRole="button" accessibilityLabel={`${trashCaption(item, timeZone)}, ${left}`} onPress={onPress}
       style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface }}>
-      {photo ? token && <Image cachePolicy="memory" contentFit="cover" style={{ flex: 1 }} source={{
-        uri: `${b.api.trashFileUrl(item.id, photo.id)}?size=thumb`, cacheKey: `trash:${item.id}:${photo.id}`,
-        headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }} />
+      {photo && !broken ? token && <Image cachePolicy="memory" contentFit="cover" style={{ flex: 1 }}
+        source={trashPhotoSource(b, item.id, photo.id, token)} onError={() => setBroken(true)} />
         : <View style={{ flex: 1, padding: 8, gap: 4 }}>
           <Icon name={item.files.length ? "document-outline" : "document-text-outline"} color={c.muted} />
           <Copy kind="small" lines={3}>{words}</Copy>
