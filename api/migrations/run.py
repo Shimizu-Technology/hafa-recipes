@@ -68,6 +68,7 @@ BABY_MIGRATIONS = (
     "migrations.061_add_baby_device_routines",
     "migrations.068_add_baby_care_credentials",
     "migrations.069_add_baby_family_contacts",
+    "migrations.072_add_baby_recently_deleted",
 )
 
 
