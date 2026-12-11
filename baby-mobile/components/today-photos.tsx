@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
-import { router, useFocusEffect, useIsFocused } from "expo-router";
+import { router, useFocusEffect, useIsFocused, useNavigation } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type LocalFile } from "../lib/models";
 import { entryRoute, type GalleryItem } from "../lib/gallery";
@@ -36,25 +36,51 @@ function useRoom() {
 }
 
 /**
+ * Out of sight entirely: a page pushed over Today (or over its tabs) has finished sliding in, until Today starts to come
+ * back, even under a swipe she might cancel. A sheet or modal over Today never counts, as Today still shows round it.
+ */
+function useOutOfSight() {
+  const navigation = useNavigation(), [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    const offs: (() => void)[] = [navigation.addListener("focus", () => setHidden(false))];
+    for (let one: typeof navigation | undefined = navigation; one; one = one.getParent()) {
+      offs.push(one.addListener("transitionEnd" as never, (e: { data?: { closing?: boolean } }) => { if (e.data?.closing) setHidden(true); }),
+        one.addListener("transitionStart" as never, (e: { data?: { closing?: boolean } }) => { if (!e.data?.closing) setHidden(false); }));
+    }
+    return () => offs.forEach((off) => off());
+  }, [navigation]);
+  return hidden;
+}
+
+/**
  * The photos she chose, one big photo at a time under the date on Today (Kami, Dec 11): she swipes sideways through
  * them, a tap opens one full screen, and a long press peeks with its actions as the album does. The room is fixed from
  * the first draw, so nothing under it moves as they load or go. Nothing moves by itself. With none chosen, a parent gets
  * one Photos row into her album instead of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
-  const b = useBaby(), focused = useIsFocused(), { chosen, waiting } = useTodayPhotos(childId), child = b.state.bootstrap?.children.find((one) => one.id === childId);
+  const b = useBaby(), focused = useIsFocused(), hidden = useOutOfSight(), { chosen, waiting, pending } = useTodayPhotos(childId),
+    child = b.state.bootstrap?.children.find((one) => one.id === childId);
   useSettleTodayPhotos();
   // Photo or row, from what this phone holds at the first draw (her list and what's on its way), never from her album's
-  // read (UI-07). While Today is in front it stays as it is, so another phone's change or a failed upload never swaps it
-  // under her; one she's adding brings the photo, and the last she takes off from the peek brings the row, at once.
-  const wants = chosen.length > 0 || waiting.length > 0, [held, setHeld] = useState({ childId, focused, pager: wants });
-  let pager = held.pager;
-  if (held.childId !== childId || held.focused !== focused || (!focused && pager !== wants) || (waiting.length > 0 && !pager)) {
-    pager = wants;
-    setHeld({ childId, focused, pager });
+  // read (UI-07). While Today shows, even behind a sheet or as a page over it slides away, it stays as it is, so another
+  // phone's change or a failed upload never swaps it under her. A change made meanwhile shows once Today is out of sight,
+  // or when it's back in front. Her own actions swap it at once: one she adds for Today brings the photo, and the last
+  // she takes off from the peek brings the row, which stays (`pinned`) until her list agrees or the write fails.
+  const wants = chosen.length > 0 || waiting.length > 0, [held, setHeld] = useState({ childId, focused, pager: wants, pinned: false });
+  let next = held;
+  if (held.childId !== childId) next = { childId, focused, pager: wants, pinned: false };
+  else {
+    if (held.pinned && held.pager === wants) next = { ...next, pinned: false };
+    if (pending && !next.pager) next = { ...next, pager: true, pinned: false };
+    else if (!next.pinned && next.pager !== wants && (focused ? !held.focused : hidden)) next = { ...next, pager: wants };
+    if (held.focused !== focused) next = { ...next, focused };
   }
-  const hold = useCallback((on: boolean) => setHeld((now) => ({ ...now, pager: on })), []);
-  if (pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} hold={hold} />;
+  if (next !== held) setHeld(next);
+  // For this baby only: a write for another she's since left never swaps the one in front.
+  const hold = useCallback((forChild: string, on: boolean) =>
+    setHeld((now) => now.childId === forChild && now.pager !== on ? { ...now, pager: on, pinned: true } : now), []);
+  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} hold={hold} />;
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
     ? <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} /> : null;
 }
@@ -88,14 +114,14 @@ function PhotosLink({ childId }: { childId: string }) {
  */
 function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
   const { rows, failed, items } = useGallery(childId), words = doorWords({ read: !!rows, failed, photos: items.filter(canShow).length, empty });
-  return <Row title="Photos" detail={words} detailLines={1} icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
+  return <Row title="Photos" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
 
 /** One photo on Today: a saved one, or one still on this phone on its way, with the line under it. */
 type Shown = ViewerPhoto & { item?: GalleryItem; line: string };
 
-/** `hold` swaps Today's photo for the Photos row (false) or back (true), for what she does here. */
-function Pager({ childId, chosen, waiting, hold }: { childId: string; chosen: string[]; waiting: LocalFile[]; hold: (pager: boolean) => void }) {
+/** `hold` swaps this baby's photo for the Photos row (false) or back (true), for what she does here. */
+function Pager({ childId, chosen, waiting, hold }: { childId: string; chosen: string[]; waiting: LocalFile[]; hold: (forChild: string, pager: boolean) => void }) {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { side, tall, card } = useRoom(), reduced = useReducedMotion(),
     { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
     [key, setKey] = useState<string | null>(null), [at, setAt] = useState(0), [viewing, setViewing] = useState<string | null>(null),
@@ -151,18 +177,19 @@ function Pager({ childId, chosen, waiting, hold }: { childId: string; chosen: st
   /**
    * Off Today at once, and she's told, as the album's Remove from Today is. If the write fails it comes back, and she's
    * told Today didn't change. If the API took it but this phone couldn't save it, it stays off, and she's told that.
-   * A second tap while it goes does nothing. With her last one off, the Photos row takes its place in the same moment.
+   * A second tap while it goes does nothing. With her last one off (counting any already off but not yet caught up), the
+   * Photos row takes its place in the same moment. Any that fails brings the photo back, even after the row has come.
    */
   const offToday = (item: GalleryItem) => {
     if (removing.current.has(item.id)) return;
     removing.current.add(item.id);
-    const last = !waiting.length && chosen.every((id) => removing.current.has(id));
+    const last = !waiting.length && chosen.every((id) => removing.current.has(id) || leaving.includes(id));
     setLeaving((now) => [...now, item.id]);
-    if (last) hold(false);
+    if (last) hold(childId, false);
     toast("Removed from Today.");
     let gone = false;
     return changeTodayPhotos(b, (now) => listWith(now, childId, now.filter((one) => one.child === childId && one.id !== item.id).map((one) => one.id)))
-      .catch((e) => { gone = e instanceof SavedNotKept; toast(gone ? e.message : `Today didn’t change. ${messageFor(e)}`); if (last && !gone) hold(true); })
+      .catch((e) => { gone = e instanceof SavedNotKept; toast(gone ? e.message : `Today didn’t change. ${messageFor(e)}`); if (!gone) hold(childId, true); })
       .finally(() => { removing.current.delete(item.id); if (!gone) setLeaving((now) => now.filter((id) => id !== item.id)); });
   };
   /** Shares one photo, one at a time however quick the taps; it's free again once the share has settled, either way. */

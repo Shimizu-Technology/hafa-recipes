@@ -45,7 +45,7 @@ export default function WhatShows() {
     {children.length > 1 && <Chips label="Baby" value={child.id} options={children.map((one) => ({ label: babyLabel(one, bootstrap), value: one.id }))} onChange={setPicked} />}
     {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => listedFor(tracker) === "baby"))}
     {group("For you", listed.filter((tracker) => listedFor(tracker) === "her"))}
-    {/* Kept on this phone. Hiding one is on its own card; this is where it comes back. */}
+    {/* Kept on this phone. This week and First two weeks hide from their own card and come back here; the Photos row has no Hide, so it's switched off only here. */}
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>
       <Grouped separatorInset={48}>{[...(stage === "expecting" ? [["this_week", "This week: what to expect and get ready"]] as const
