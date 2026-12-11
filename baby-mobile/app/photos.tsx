@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { AccessibilityInfo, Alert, View } from "react-native";
+import { AccessibilityInfo, Alert, View, type ScrollView } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyDate } from "@/lib/care-format";
@@ -19,6 +19,7 @@ import { holdLonger } from "../lib/quick-care";
 import { openAttachment } from "../lib/files";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { AlbumTile } from "../components/album-tile";
+import { SelectDrag } from "../components/select-drag";
 import { PhotoViewer, ViewerButton } from "../components/photo-viewer";
 import { ActionSheet, type MenuAction } from "../components/detail-chrome";
 import { deleteWithUndo } from "../components/record-menu";
@@ -49,7 +50,9 @@ function Album({ childId }: { childId?: string }) {
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
     [leaving, setLeaving] = useState<readonly string[]>([]), [flips, setFlips] = useState<Readonly<Record<string, { on: boolean; mark: number }>>>({}),
-    flipped = useRef(0), open = useRef(viewing), hands = useRef<Hands>(null!);
+    flipped = useRef(0), open = useRef(viewing), hands = useRef<Hands>(null!),
+    // For slide to select: the page, where it's scrolled to while she's choosing, and the footer docked over its bottom.
+    scroller = useRef<ScrollView>(null), scrolled = useRef(0), dock = useRef<View>(null);
   open.current = viewing;
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -216,11 +219,12 @@ function Album({ childId }: { childId?: string }) {
     action: (id, name) => { const item = byId.get(id); if (item) actionsFor(item).find((one) => one.title === name)?.onPress(); },
     known: typeRead,
   };
+  const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking);
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
-  return <Screen title="Photos & papers" subtitle={child.name} back
+  return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined}
     action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => setPicking(picking ? null : [])} /> : undefined}
-    footer={picking && <View style={{ gap: 8 }}>
-      <Copy kind="small" tone="muted" align="center">{picked.length ? `${picked.length} selected` : "Tap photos to choose them"}</Copy>
+    footer={picking && <View ref={dock} style={{ gap: 8 }}>
+      <Copy kind="small" tone="muted" align="center">{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <View style={{ flex: 1 }}><Button secondary title="Show on Today" disabled={busy || !showable.length} onPress={() => showOnToday(showable)} /></View>
         <View style={{ flex: 1 }}><Button secondary title="Remove" disabled={busy || !removable.length} onPress={() => remove(removable)} /></View>
@@ -246,11 +250,14 @@ function Album({ childId }: { childId?: string }) {
     </View>}
     {!rows && !failed && !items.length ? <Loading label="Looking for photos and papers…" />
       : !showing.length ? <Copy tone="muted">{items.length ? "Nothing here with this choice." : "No photos or papers yet. Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers."}</Copy>
-      : <View testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
-        {(leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown).map((item) =>
-          <Tile key={item.id} id={item.id} label={label(item)} choosing={!!picking} paper={isPaper(item)} picked={!!picking?.includes(item.id)} onToday={onToday.has(item.id)}
+      // In Select, a finger slid sideways across the grid picks what it passes, as in Photos; Show on Today and Remove check them as a tap's.
+      : <SelectDrag testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }} on={!!picking} ids={tiles.map((item) => item.id)}
+        picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && !isPaper(item); }} onPick={setPicking}
+        scroller={scroller} offset={scrolled} cover={dock}>
+        {tiles.map((item) =>
+          <Tile key={item.id} id={item.id} label={label(item)} choosing={!!picking} paper={isPaper(item)} picked={chosenNow.has(item.id)} onToday={onToday.has(item.id)}
             actions={picking ? "" : actionsFor(item).map((one) => one.title).join("\n")} on={hands} />)}
-      </View>}
+      </SelectDrag>}
     {showing.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
     {!!viewing && <PhotoViewer start={viewing} onClose={() => setViewing(null)} notice={notice}
       photos={photos.map((item) => ({ key: item.id, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))}

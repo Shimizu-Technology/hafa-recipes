@@ -339,12 +339,15 @@ export function Screen({
   followEnd = false,
   onRefresh,
   scrollRef,
+  onScrollY,
   onContentReady,
   lead,
   leadKey,
   lowToasts = false,
 }: {
   scrollRef?: RefObject<ScrollView | null>;
+  /** Where the page is scrolled to, each frame it moves (the album's slide to select scrolls it at the edges). */
+  onScrollY?: (y: number) => void;
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
@@ -488,8 +491,12 @@ export function Screen({
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
             scrollToOverflowEnabled={tracksRest}
-            onScroll={leadApart ? (event) => { scrolledTo.current = event.nativeEvent.contentOffset.y; } : undefined}
-            scrollEventThrottle={leadApart ? 100 : undefined}
+            onScroll={leadApart || onScrollY ? (event) => {
+              const y = event.nativeEvent.contentOffset.y;
+              if (leadApart) scrolledTo.current = y;
+              onScrollY?.(y);
+            } : undefined}
+            scrollEventThrottle={onScrollY ? 16 : leadApart ? 100 : undefined}
             // Something new in the lead goes in above what she's reading without moving it. At the top, the lead itself holds still.
             maintainVisibleContentPosition={leadApart ? { minIndexForVisible: 0 } : undefined}
             refreshControl={
