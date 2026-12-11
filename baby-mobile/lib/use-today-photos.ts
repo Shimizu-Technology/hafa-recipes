@@ -87,14 +87,20 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
   });
 }
 
-/** One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. */
+/**
+ * One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. A save the
+ * API took but this phone couldn't keep counts, as `reconcile` would keep it, so a photo she took off doesn't come back.
+ * `pending` is any she asked for that's on its way or has landed.
+ */
 export function useTodayPhotos(childId: string) {
-  const b = useBaby(), state = b.state, landed: string[] = [];
+  const b = useBaby(), state = b.state, landed: string[] = [], held = unkept.get(b.api);
   for (const one of state.todayPending ?? []) {
     const now = one.child === childId ? pendingStatus(state, one) : "drop";
     if (now !== "drop" && "landed" in now) landed.push(...now.landed);
   }
-  return { chosen: [...new Set([...landed, ...chosenFor(state.bootstrap, childId)])], waiting: waitingFor(state, childId) };
+  const bootstrap = held && state.bootstrap?.profile === held.over ? { ...state.bootstrap, profile: held.saved } : state.bootstrap,
+    waiting = waitingFor(state, childId);
+  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0 };
 }
 
 /**

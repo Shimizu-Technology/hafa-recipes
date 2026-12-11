@@ -356,7 +356,9 @@ async def erase_account_data(db, owner):
         return
     await erase_push_data(db, owner)
     from app.domains.baby.attachments import cleanup_job
+    from app.domains.baby.trash import purge_person
 
+    await purge_person(db, owner)
     prefixes = await owned_cleanup_prefixes(db, owner)
     if prefixes:
         db.add(cleanup_job(owner, prefixes))
@@ -474,7 +476,10 @@ async def erase_conversations(db, grants, *, actor=None, context=None):
 async def erase_space(db, space, grants):
     from app.domains.baby.attachments import acquire_asset_lock, stored_prefix
     from app.domains.baby.models import BabySpace
+    from app.domains.baby.trash import purge_space
 
+    # What its Recently Deleted holds goes now too; its files are erased with the rest below.
+    await purge_space(db, space.id)
     prefixes = []
     # Media cleanup only targets files physically erased with this space.
     for asset in await db.scalars(select(BabyAttachment).where(BabyAttachment.space_id == space.id).order_by(BabyAttachment.id)):
@@ -549,6 +554,7 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
             await touch(asset, grant)
     link.status, link.access_version = "removed" if removed else "left", link.access_version + 1
     await retire_reminders(db, actor, grant.id)
+    # What they deleted there stays the family's to take back, as their entries stay; they just stop seeing it.
     await db.flush()
     return prefixes
 
@@ -564,6 +570,9 @@ async def erase_baby_account(db, owner, grants):
 
     await erase_push_data(db, owner)
     await erase_care_credentials(db, owner)
+    from app.domains.baby.trash import purge_person
+
+    await purge_person(db, owner)
     prefixes = []
     for grant in grants:
         if grant.space.kind != "family":

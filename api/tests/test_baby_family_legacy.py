@@ -1,15 +1,18 @@
 """F4l real endpoint inventory for build 32/client 2, with the flag on and off."""
+import importlib
 import re
 from io import BytesIO
 from uuid import uuid4
 
 import pytest
 from PIL import Image
+from sqlalchemy import select, text
 
 from app.domains.baby import storage
 from app.domains.baby.models import BabyConversation, BabyMembership
 from app.domains.baby.provider import AnswerOutput
 from app.domains.baby.runtime import BabyWorker
+from app.domains.baby.trash import BabyTrash
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
@@ -58,6 +61,21 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     assert (await c.post("/api/v1/baby/records", headers=records.headers(personal, generation=1), json=new_kind)).status_code == 200
     calendar = shared.payload("event", data={"timezone": "Pacific/Guam", "recurrence": {"frequency": "daily"}})
     assert (await c.post("/api/v1/baby/records", headers=records.headers(personal, generation=1), json=calendar)).status_code == 200
+    # A client-3 delete kept in Recently Deleted (072 applied here): no older build ever reaches it, flag on or off.
+    async with baby_api.engine.begin() as connection:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await connection.execute(text(ddl))
+    photo, current = str(uuid4()), records.headers(personal, generation=1)
+    png = BytesIO()
+    Image.new("RGB", (8, 8), "white").save(png, "PNG")
+    assert (await c.post("/api/v1/baby/attachments", headers={**current, "Idempotency-Key": photo},
+                         files={"file": ("kept.png", png.getvalue(), "image/png")})).status_code == 200
+    kept_moment = shared.payload("journal", title="Kept", data={"moment": True, "attachment_ids": [photo]})
+    assert (await c.post("/api/v1/baby/records", headers=current, json=kept_moment)).status_code == 200
+    assert (await c.delete(f"/api/v1/baby/records/{kept_moment['id']}?revision=1", headers=current)).status_code == 204
+    async with baby_api.sessions() as db:
+        kept = await db.scalar(select(BabyTrash.id))
+    assert kept is not None
     baby_api.settings.baby_family_enabled = enabled
 
     async def call(method, path, *, expected=200, headers=None, **kwargs):
@@ -197,6 +215,11 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     assert hidden["id"] not in {row["id"] for row in exported["records"]}
     await call("DELETE", f"/api/v1/baby/records/{feed['id']}?revision=2", expected=204)
     await call("DELETE", f"/api/v1/baby/children/{child_id}?revision=2", expected=204)
+    for method, path in (("GET", "/api/v1/baby/trash"), ("GET", f"/api/v1/baby/trash/{kept}/files/{photo}"),
+                         ("POST", f"/api/v1/baby/trash/{kept}/restore"), ("DELETE", f"/api/v1/baby/trash/{kept}")):
+        await call(method, path, expected=404)
+    async with baby_api.sessions() as db:
+        assert await db.scalar(select(BabyTrash.id)) == kept
     # Existing personal erasure only; family deletion rules belong to the next worker.
     await call("DELETE", "/api/v1/baby/data?generation=1")
     assert executed == legacy_endpoint_inventory, legacy_endpoint_inventory - executed

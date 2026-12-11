@@ -179,6 +179,12 @@ class BabyWorker:
 
             async with self.sessions() as deferred:
                 await drain_deferred_captures(deferred)
+            from app.domains.baby.trash import purge_now_and_then
+
+            try:
+                await purge_now_and_then(self.sessions)
+            except Exception:
+                logger.warning("Baby recently deleted purge deferred")
             # Transaction-scoped ownership is released by the shielded session
             # close even if shutdown is cancelled repeatedly; never leak a
             # session advisory lock back into the pool.
