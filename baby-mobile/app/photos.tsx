@@ -12,7 +12,7 @@ import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type G
 import { useGallery } from "../lib/use-gallery";
 import { canShow, captionFor, chosenFor, detailFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
 import { SavedNotKept, changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
-import { canChangeBaby } from "../lib/spaces";
+import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
 import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
 import { holdLonger } from "../lib/quick-care";
@@ -128,13 +128,13 @@ function Album({ childId }: { childId?: string }) {
       .then(settle, (e) => { settle(); say(unchanged(e)); });
   }
   /**
-   * Asked first; then they're off their entries at once, held on this phone while Undo shows. A parent can choose to
-   * delete their whole moments instead (Kami, Dec 11), which goes the way any delete with Undo does. When nothing else
-   * would be left on them, that's the highlighted choice.
+   * Asked first; then they're off their entries at once, held on this phone while Undo shows. Removing a photo only ever
+   * removes the photo (Leon, Dec 11, after build 75): a parent is offered to delete the moment too only when nothing at
+   * all would be left on it, and Remove photo is still the highlighted choice. A whole moment is deleted from its page.
    */
   function remove(list: readonly GalleryItem[]) {
     // Her place in each family as it is when she taps: if it changes while she's asked, nothing is removed.
-    const many = list.length > 1, before = b.state.bootstrap?.spaces, whole = momentDeletion(list, b.latest());
+    const many = list.length > 1, before = b.state.bootstrap?.spaces, empties = momentDeletion(list, b.latest());
     const photosOnly = () => void run(async () => {
       // Off the grid at once; back, and she's told, if they can't be removed. The viewer closes once it's done.
       const gone = list.map((item) => item.id);
@@ -152,37 +152,35 @@ function Album({ childId }: { childId?: string }) {
           try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
         } });
     });
-    if (!whole) return Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", `${many ? "They come" : "It comes"} off ${many ? "their entries" : "its entry"}. The ${many ? "entries stay" : "entry stays"}, with ${many ? "their" : "its"} words.`, [
+    if (!empties) return Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", `${many ? "They come" : "It comes"} off ${many ? "their entries" : "its entry"}. The ${many ? "entries stay" : "entry stays"}, with ${many ? "their" : "its"} words.${
+      isCaregiver(b.state.bootstrap) ? "" : `\n\nTo delete ${many ? "a" : "the"} whole moment, open it.`}`, [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: photosOnly },
     ]);
-    const moments = whole.records.length, several = moments > 1;
+    const several = empties.length > 1;
     /**
-     * The whole moments go, with their other photos, held here while Undo shows; as she was told, or not at all. That's
-     * asked again in the write that queues the deletes. Every photo on them leaves the grid at once, and comes back if not.
+     * The empty moments go, held here while Undo shows; as she was told, or not at all. That's asked again in the write
+     * that queues the deletes. Their photos leave the grid at once, and come back if not.
      */
     const momentsToo = () => void run(async () => {
       const cannot = () => say(several ? "Those moments couldn’t be deleted here. Open them to change them." : "This moment couldn’t be deleted here. Open it to change it.");
-      if (!entriesToDelete(b.latest(), whole.records)) return cannot();
-      const gone = [...new Set([...list.map((item) => item.id), ...whole.records.flatMap((record) => record.data.attachment_ids ?? [])])];
+      if (!entriesToDelete(b.latest(), empties)) return cannot();
+      const gone = list.map((item) => item.id);
       setLeaving((now) => [...now, ...gone]);
       let done = false;
       try {
-        done = await deleteWithUndo(b, toast, whole.records, several ? `${moments} moments` : "Moment", () => { setViewing(null); setPicking(null); },
-          (state) => !!entriesToDelete(state, whole.records));
+        done = await deleteWithUndo(b, toast, empties, several ? `${empties.length} moments` : "Moment", () => { setViewing(null); setPicking(null); },
+          (state) => !!entriesToDelete(state, empties));
       } finally {
         setLeaving((now) => now.filter((id) => !gone.includes(id)));
       }
       if (!done) cannot();
     });
-    Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", [
-      `${many ? "Remove photos only" : "Remove photo only"}: the ${several ? "moments stay, with their" : "moment stays, with its"} words.`,
-      `${several ? `Delete ${moments} moments too: each whole moment is deleted.` : "Delete moment too: the whole moment is deleted."}${
-        whole.others ? ` ${several ? "Their" : "Its"} other photos go too.` : whole.empty ? ` Nothing else is on ${several ? "them" : "it"}.` : ""}`,
-    ].join("\n\n"), [
+    Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?",
+      `Nothing else is on ${several ? "their moments" : many ? "their moment" : "its moment"}: no words and no other photos.`, [
       { text: "Keep", style: "cancel" },
-      { text: many ? "Remove photos only" : "Remove photo only", onPress: photosOnly },
-      { text: several ? `Delete ${moments} moments too` : "Delete moment too", style: "destructive", isPreferred: whole.empty, onPress: momentsToo },
+      { text: many ? "Remove photos" : "Remove photo", isPreferred: true, onPress: photosOnly },
+      { text: several ? "Delete the empty moments too" : "Delete the empty moment too", style: "destructive", onPress: momentsToo },
     ]);
   }
   /** A file's type is read: one that's not a photo moves to Papers, and one that is can now be removed. */

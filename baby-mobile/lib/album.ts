@@ -46,11 +46,11 @@ const hasWords = (record: Pick<BabyRecord, "kind" | "title" | "body">) => {
 };
 
 /**
- * What "Delete moment too" would delete for these photos: their entries, as this phone holds them now, whether any holds
- * photos she didn't pick (they'd go too), and whether every entry would be left with nothing once they're off: no words,
- * no other photos, and nothing else it logs, as a milestone, a diaper or a health concern does. Null when any entry
- * isn't one this phone holds whole (an older one the album read from the API only), or can't be deleted here
- * (`canDeleteEntry`); then only the photos can go. Null too when the album read a newer copy than this phone holds (a
+ * The entries "Delete the empty moment too" would delete for these photos, as this phone holds them now: offered only
+ * when every one would be left with nothing once they're off (no words, no other photos, and nothing else it logs, as a
+ * milestone, a diaper or a health concern does). Removing a photo otherwise only ever removes the photo (Leon, Dec 11).
+ * Null when any entry would keep something, isn't one this phone holds whole (an older one the album read from the API
+ * only), or can't be deleted here (`canDeleteEntry`). Null too when the album read a newer copy than this phone holds (a
  * partner added words, a photo or a paper since): what this phone holds can't say what's on it now.
  */
 export function momentDeletion(items: readonly GalleryItem[], state: DeviceState) {
@@ -61,9 +61,9 @@ export function momentDeletion(items: readonly GalleryItem[], state: DeviceState
       return !!here && (here.revision < item.record.revision || !(here.data.attachment_ids ?? []).includes(item.id));
     });
   if (behind || !records.length || !records.every((record) => !!record && canDeleteEntry(record, state))) return null;
-  const others = (record: BabyRecord) => (record.data.attachment_ids ?? []).filter((id) => !picked.has(id)).length;
-  return { records: records as BabyRecord[], others: records.some((record) => others(record!) > 0),
-    empty: records.every((record) => !others(record!) && !hasWords(record!) && record!.kind === "journal" && !isConcern(record!)) };
+  const empty = (record: BabyRecord) => (record.data.attachment_ids ?? []).every((id) => picked.has(id)) && !hasWords(record)
+    && record.kind === "journal" && !isConcern(record);
+  return (records as BabyRecord[]).every(empty) ? records as BabyRecord[] : null;
 }
 
 /**

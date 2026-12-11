@@ -10,7 +10,7 @@ import { profileToday } from "../lib/timing";
 import { useToast } from "@/components/ui";
 import { parentsVisit, visitNotes, visitQuestions } from "../lib/visits";
 import { undoableDelete } from "../lib/quick-care";
-import { concernLabel, isConcern } from "../lib/concerns";
+import { concernLabel, isConcern, knownPhoto } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
@@ -27,6 +27,16 @@ export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefine
 
 /** What a log is called in its toast: the name it has on its page. */
 export const entryName = (row: BabyRecord) => row.data.label ?? (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : kindName[row.kind]);
+
+/**
+ * The delete's question, naming the photos that go with it, so a moment's photos are never a surprise (Leon, Dec 11,
+ * after build 75): "Delete this moment and its 8 photos?". Files not all read as photos are counted as files.
+ */
+export function deleteQuestion(row: BabyRecord) {
+  const files = row.data.attachment_ids ?? [], n = files.length, photos = files.every((id) => knownPhoto(id));
+  if (!n) return "Delete this entry?";
+  return `Delete this ${isMoment(row) ? "moment" : "entry"} and its ${n > 1 ? `${n} ` : ""}${photos ? "photo" : "file"}${n > 1 ? "s" : ""}?`;
+}
 
 /**
  * How many screens to go back once it's deleted: the editor, and the entry's own page too when that's under it, since
@@ -66,7 +76,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   }
   if (stored.kind !== "event") {
     const log = undoableDelete(stored), name = entryName(stored);
-    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert("Delete this entry?",
+    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert(deleteQuestion(stored),
       log ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.", [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log

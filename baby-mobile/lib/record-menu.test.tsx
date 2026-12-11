@@ -23,6 +23,7 @@ import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../com
 import { deletable, screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { withDeleteQuestion } from "./outbox";
 import { undoableDelete } from "./quick-care";
+import { rememberAttachmentType } from "./concerns";
 
 const start = new Date("2026-11-04T17:00:00.000Z");
 let renderer: ReactTestRenderer | undefined;
@@ -98,6 +99,22 @@ it("still asks first before deleting a journal entry or a saved post", async () 
   expect(scope.back).toHaveBeenCalledOnce();
   expect(["feeding", "sleep", "diaper", "medicine", "temperature"].every((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(true);
   expect(["journal", "source", "question", "event"].some((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(false);
+});
+
+it("names the photos that go with a moment, so deleting it never surprises her (Leon, Dec 11, after build 75)", async () => {
+  const photos = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+  photos.forEach((id) => rememberAttachmentType(id, "image/jpeg"));
+  const moment = { ...row("journal", "moment"), data: { moment: true, attachment_ids: photos } } as BabyRecord;
+  const b = setup([moment, { ...row("milestone", "first"), data: { attachment_ids: ["p1"] } } as BabyRecord, { ...row("journal", "papers"), data: { attachment_ids: ["p1", "unread"] } } as BabyRecord]);
+  await tapDelete(moment);
+  expect(scope.alert).toHaveBeenLastCalledWith("Delete this moment and its 8 photos?", expect.stringContaining("cannot be undone after syncing"), expect.any(Array));
+  await act(async () => renderer?.unmount());
+  await tapDelete(b.state.records[1]);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this entry and its photo?");
+  // A file not read as a photo yet is counted, as a file.
+  await act(async () => renderer?.unmount());
+  await tapDelete(b.state.records[2]);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this entry and its 2 files?");
 });
 
 it("after a relaunch, offers Undo again for the rest of a held delete's time, and Undo puts the log back", async () => {

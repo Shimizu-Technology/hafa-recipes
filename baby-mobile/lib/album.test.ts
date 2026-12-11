@@ -102,7 +102,7 @@ describe("Undo of Remove photo tells the truth (Neon, #1038)", () => {
   });
 });
 
-describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () => {
+describe("Delete the empty moment too is offered only where it's safe (Kami, Dec 11; Leon, Dec 11)", () => {
   const typed = (...list: string[]) => list.forEach((id) => rememberAttachmentType(id, id.startsWith("pdf") ? "application/pdf" : "image/jpeg"));
   /** This phone holding `records`, as a parent or a caregiver in the family. */
   const held = (role: "parent" | "caregiver", records: BabyRecord[], extra: Partial<DeviceState> = {}) => {
@@ -144,24 +144,29 @@ describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () 
     const pick = (id: string) => ({ id, record: entry, source: "moment" as const });
     expect(momentDeletion([pick("q1")], held("parent", [entry], { outbox: [save] }))).toBeNull();
   });
-  it("counts the moments, notices photos she didn't pick, and knows when nothing would be left", () => {
-    typed("e1", "e2", "f1", "g1");
+  it("only when every entry would be left with nothing: other photos, words or a milestone keep it photo only (Leon, Dec 11)", () => {
+    typed("e1", "e2", "f1", "g1", "l1");
     const empty = row("empty", { moment: true, attachment_ids: ["e1", "e2"] }, { title: "Journal entry", body: " " }),
+      lone = row("lone", { moment: true, attachment_ids: ["l1"] }, { title: "Journal entry", body: "" }),
       worded = row("worded", { moment: true, attachment_ids: ["f1"] }), first = row("first", { attachment_ids: ["g1"] }, { kind: "milestone", title: "", body: "" });
-    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const }), parent = held("parent", [empty, worded, first]);
-    expect(momentDeletion([pick("e1", empty), pick("e2", empty)], parent)).toEqual({ records: [empty], others: false, empty: true });
-    // Another photo on it that she didn't pick goes too, so it isn't empty.
-    expect(momentDeletion([pick("e1", empty)], parent)).toMatchObject({ others: true, empty: false });
-    expect(momentDeletion([pick("e1", empty), pick("e2", empty), pick("f1", worded)], parent)).toMatchObject({ records: [empty, worded], empty: false });
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const }), parent = held("parent", [empty, lone, worded, first]);
+    expect(momentDeletion([pick("l1", lone)], parent)).toEqual([lone]);
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty), pick("l1", lone)], parent)).toEqual([empty, lone]);
+    // Another photo on it that she didn't pick: removing one photo never deletes the rest.
+    expect(momentDeletion([pick("e1", empty)], parent)).toBeNull();
+    // Words on it.
+    expect(momentDeletion([pick("f1", worded)], parent)).toBeNull();
+    // Across entries, one that would keep anything keeps them all photo only.
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty), pick("f1", worded)], parent)).toBeNull();
     // A milestone is still a milestone without its photos.
-    expect(momentDeletion([pick("g1", first)], parent)).toMatchObject({ empty: false });
-    expect(momentDeletion([pick("e1", empty)], held("caregiver", [empty]))).toBeNull();
+    expect(momentDeletion([pick("g1", first)], parent)).toBeNull();
+    expect(momentDeletion([pick("l1", lone)], held("caregiver", [lone]))).toBeNull();
   });
   it("only for moments this phone holds whole: an older one the album read from the API keeps photo only", () => {
     typed("o1", "n1");
-    const older = row("older", { moment: true, attachment_ids: ["o1"] }), newer = row("newer", { moment: true, attachment_ids: ["n1"] });
+    const older = row("older", { moment: true, attachment_ids: ["o1"] }, { title: "Journal entry", body: "" }), newer = row("newer", { moment: true, attachment_ids: ["n1"] }, { title: "Journal entry", body: "" });
     const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const }), state = held("parent", [newer]);
-    expect(momentDeletion([pick("n1", newer)], state)).toMatchObject({ records: [newer] });
+    expect(momentDeletion([pick("n1", newer)], state)).toEqual([newer]);
     // Beyond the entries this phone keeps: the delete would have nothing to delete or undo, so it isn't offered.
     expect(momentDeletion([pick("o1", older)], state)).toBeNull();
     expect(momentDeletion([pick("n1", newer), pick("o1", older)], state)).toBeNull();
@@ -171,7 +176,7 @@ describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () 
     typed("s1", "s2");
     const cached = row("shared", { moment: true, attachment_ids: ["s1"] }, { title: "Journal entry", body: "" }), state = held("parent", [cached]);
     const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const });
-    expect(momentDeletion([pick("s1", cached)], state)).toMatchObject({ empty: true });
+    expect(momentDeletion([pick("s1", cached)], state)).toEqual([cached]);
     // The gallery's read is a revision ahead: a partner wrote on it, which this phone doesn't know yet.
     expect(momentDeletion([pick("s1", { ...cached, body: "Their words", revision: cached.revision + 1 })], state)).toBeNull();
     // Or the picked photo is one this phone's copy doesn't have on it at all.
