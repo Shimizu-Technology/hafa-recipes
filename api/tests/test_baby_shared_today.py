@@ -207,6 +207,10 @@ async def test_the_first_read_keeps_picks_saved_with_a_capital_baby_id(fam):
         await db.execute(text("UPDATE baby_children SET today_photos = '[]', today_revision = 0 WHERE id = :id"), {"id": child})
         await db.commit()
     assert await listed(fam, child, fam.ho) == [photo]
+    # The first bootstrap from a build with shared Today keeps it, and stores it as the baby's list.
+    boot = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()
+    assert next(item for item in boot["children"] if item["id"] == child)["today_photos"] == [photo]
+    assert await kept(fam, child) == ([photo], 1)
     assert without_space({"today_photos": [{"id": photo, "child": str(child).upper()}],
                           "today_seen": {str(child).upper(): [photo]}}, [child]) == {"today_photos": [], "today_seen": {}}
 
