@@ -9,7 +9,7 @@ import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { sourceWords } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, chosenPhotos, listWith, maxTodayPhotos, pendingStatus, waitingFor } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -17,8 +17,8 @@ import { Button, Copy, Loading, Notice, Row, Screen, useColors, useToast } from 
 
 /**
  * Choose photos for Today: the album (Photos & papers) opened to choose, with what's on Today ticked. Only the photos
- * saved for this baby that she can see (the same list as the album, so a caregiver never sees a parent's own), tapped on or off. Kept in her own profile, so each person chooses their own. A
- * parent can add new ones from here: they come back ticked, first, while they upload.
+ * saved for this baby that she can see (the same list as the album, so a caregiver never sees a parent's own), tapped on or off. Shared with
+ * the baby's other parent, so a Just me photo can't be ticked. A parent can add new ones from here: they come back ticked, first, while they upload.
  */
 /** As Photos & papers loads them: more only when she asks, so no tile below is fetched. */
 const pageSize = 24;
@@ -28,25 +28,39 @@ export default function TodayPhotos() {
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     { rows, failed, items } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
+    // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
+    // parent made while it was open isn't undone.
+    [ever, setEver] = useState(onToday),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     keep = (list: string[]) => settled ? list.filter((id) => ids.has(id)) : list, kept = keep(picked),
-    // What the other babies hold, counting theirs on the way, is what this one can't have.
-    room = maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
+    // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
+    // way, is what this one can't have.
+    room = sharedToday(bootstrap) ? maxTodayPhotos
+      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
   if (had.join() !== onToday.join()) {
-    const fresh = onToday.filter((id) => !had.includes(id));
+    // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room. Only those it
+    // ticks count as shown: one left off for want of room was never hers to untick, so her Save leaves it on Today.
+    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
     setHad(onToday);
-    // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room.
-    if (fresh.length) setPicked((now) => [...keep(fresh.filter((id) => !now.includes(id))).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
+    if (joined.length) {
+      setEver((now) => [...new Set([...now, ...joined])]);
+      setPicked((now) => [...joined.filter((id) => !now.includes(id)), ...now]);
+    }
   }
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
-  const toggle = (id: string) => setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
-    : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
+  const toggle = (id: string) => {
+    const item = photos.find((one) => one.id === id);
+    // Said before anything is ticked, so it's clear why this one won't go on.
+    if (!picked.includes(id) && item && !canGoOnToday(bootstrap, childId ?? "", item)) return toast(notShared);
+    setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
+      : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
+  };
   async function save() {
     if (working.current || !childId) return;
     working.current = true;
@@ -55,11 +69,19 @@ export default function TodayPhotos() {
       // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
       // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
       // Decided from what this page showed: one that lands while the save is out wasn't hers to untick, so it stays waiting.
-      const shown = b.state, decided = new Set((shown.todayPending ?? []).filter((one) => {
+      const shown = b.state, landed = (shown.todayPending ?? []).flatMap((one) => {
         const now = one.child === childId && pendingStatus(shown, one);
-        return !!now && now !== "drop" && "landed" in now;
-      }).map((one) => one.record));
-      await changeTodayPhotos(b, (list) => listWith(list, childId, kept), (one) => decided.has(one.record));
+        return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
+      }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
+        off = new Set(ever.filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
+      await changeTodayPhotos(b, (list) => {
+        // Before shared Today the list is hers alone: it's what she ticked, in her order.
+        if (!shared) return listWith(list, childId, kept);
+        // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
+        const mine = list.filter((one) => one.child === childId).map((one) => one.id),
+          on = kept.filter((id) => !mine.includes(id) && (!ever.includes(id) || arrived.has(id)));
+        return listWith(list, childId, [...on, ...mine.filter((id) => !off.has(id))]);
+      }, (one) => decided.has(one.record));
       router.back();
     } catch (e) {
       toast(messageFor(e));
@@ -69,6 +91,7 @@ export default function TodayPhotos() {
     }
   }
   if (!child) return <Screen title="Photos for Today" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
+  if (!canChangeToday(bootstrap, child)) return <Screen title="Photos for Today" back><Notice>Only a parent chooses Today’s photos.</Notice></Screen>;
   return <Screen title="Photos for Today" subtitle={child.name} back
     footer={<Button title="Save" busy={busy} onPress={() => void save()} />}>
     <Copy kind="small" tone="muted">The photos you choose take turns under the date on Today.</Copy>

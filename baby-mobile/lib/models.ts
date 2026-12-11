@@ -10,7 +10,10 @@ export interface Profile {
   ai_consent_version?: number;
   /** Where her new entries start: shared with the family unless false (Just me). Only the starting choice; an older API sends none. */
   new_entries_shared?: boolean;
-  /** The photos she chose for Today's strip, in her order, each with its baby. Hers alone; an older API sends none. */
+  /**
+   * The photos she chose for Today's strip, in her order, each with its baby: hers alone, from an API before shared Today.
+   * One with `shared_today` sends each baby's shared list here too, for builds 61 to 76; this build reads `Child.today_photos`.
+   */
   today_photos?: TodayPhoto[];
 }
 /** A saved photo's id on Today's strip, and the baby it's for. Only an id: what she may see is checked each time it shows. */
@@ -140,6 +143,12 @@ export interface Child {
   generation?: number;
   /** Who added it: for a pregnancy, the person expecting. Only in a family, from an API that sends it. */
   created_by?: string | null;
+  /**
+   * This baby's photos on Today, newest first, shared by its parents (Dec 11). Only to a parent, from an API with
+   * `shared_today`; a caregiver never gets it. `today_revision` orders its changes, apart from the baby's own `revision`.
+   */
+  today_photos?: string[];
+  today_revision?: number;
 }
 /** One of this account's spaces: its own personal one, and a family it's in. */
 export interface BabySpace {
@@ -170,6 +179,8 @@ export interface Bootstrap {
   /** Only with the API's push flag on. Until it says so this phone asks for nothing and offers nothing. */
   /** `family_news`: the API can push "contractions started" and "baby is here" to the family members she picks. */
   reminders?: { push?: boolean; routines?: boolean; family_news?: boolean };
+  /** Today's photos are each baby's, shared by its parents (`Child.today_photos`). An older API, or one rolled back, keeps her own in the profile. */
+  shared_today?: boolean;
   /** Only from an API that keeps deletions for 30 days (Recently Deleted, migration 072); none means it doesn't. */
   recently_deleted?: { days: number };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */

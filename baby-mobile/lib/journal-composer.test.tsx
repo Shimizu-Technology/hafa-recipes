@@ -1216,6 +1216,22 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     expect(account.state.todayPending).toEqual([{ record: account.state.outbox.at(-1).record.id, child: "baby" }]);
     expect(scope.dismiss).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: account.state.outbox.at(-1).record.id } });
   });
+  it("from Today's tile with Today shared, a moment kept Just me is saved, and she's told it can't go on Today (review, Dec 11)", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    account.state.bootstrap = { ...account.state.bootstrap, shared_today: true, profile: { ...account.state.bootstrap.profile, new_entries_shared: false } };
+    scope.params = legacy({ kind: "journal", moment: "1", photo: "many", today: "1", child: "baby" });
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [{ uri: "file:///p1.jpg", fileName: "p1.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.preserveFile.mockResolvedValueOnce(photo("a"));
+    await open();
+    await settle();
+    expect(shown()).toBe("Just me");
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    expect(account.state.outbox.at(-1)).toMatchObject({ space_id: "me" });
+    expect(account.state.todayPending).toBeUndefined();
+    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved. Just me photos can’t go on Today. Share the moment with the family first.");
+  });
   it("with Today already full, the save toast doesn't offer Show on Today", async () => {
     const account = setup([], {}, [kid]);
     family(account);
@@ -1666,6 +1682,21 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => renderer?.unmount());
       renderer = undefined;
     }
+  });
+  it("Photo: with Today shared, a caregiver's first goes to the family with no Today switch and nothing waiting for Today (review, Dec 11)", async () => {
+    const account = family([mia], "caregiver");
+    account.state.bootstrap = { ...account.state.bootstrap, shared_today: true };
+    photoMode();
+    picks("own");
+    await open();
+    await settle();
+    await toggle("First");
+    await type("What happened", "First laugh");
+    expect(control("Show on Today")).toBeUndefined();
+    const saved = await saveAs("Save photo");
+    expect(saved).toMatchObject({ space_id: "fam", record: { kind: "milestone", child_id: "mia" } });
+    expect(account.state.todayPending).toBeUndefined();
+    expect(scope.toast.mock.calls.at(-1)![0]).toBe("Saved");
   });
   it("Photo: with Show on Today off it saves without Today; its toast's Undo takes it back, and Open album opens the album (Leon, Dec 10)", async () => {
     const account = family([mia]);

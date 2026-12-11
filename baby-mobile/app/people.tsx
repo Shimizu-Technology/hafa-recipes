@@ -7,6 +7,7 @@ import { contactDestination, contactProblem, contactRoute, contactsShared, docto
 import { accessConfirmed } from "../lib/family-access";
 import { ApiError, ContactsChanged } from "../lib/api";
 import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
+import { withSavedChild } from "../lib/child-today";
 import { sameSpace } from "../lib/child-setup";
 import { babyLabel, canChangeBaby, rowFence } from "../lib/spaces";
 import { Button, Card, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
@@ -202,7 +203,7 @@ export default function PeopleScreen() {
             rest = (drafts: Record<string, DoctorDraft>) => dropped ? { ...drafts, [id]: kept } : withoutKey(drafts, id);
           await b.commit((s) => {
             const updated = sameSpace(s, generation) && answerFits(s.bootstrap!.children.find((one) => one.id === id), child, result)
-              ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === id ? result : one) } } : s;
+              ? { ...s, bootstrap: withSavedChild(s.bootstrap!, result) } : s;
             return withDoctorDrafts(updated, rest(latestDoctors.current), generation);
           });
           // Only once the phone has kept the saved doctor, so a failed write leaves her typing to try again.

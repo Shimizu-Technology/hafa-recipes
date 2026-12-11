@@ -3,23 +3,26 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Kind } from "../lib/models";
 import { entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
-import { canShow, chosenFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
+import { canChangeToday, canShow, chosenFor, listWith, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
+import { pendingRecords } from "../lib/outbox";
 import { changeTodayPhotos } from "../lib/use-today-photos";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Grouped, Row, Screen, useToast } from "@/components/ui";
 
 /**
  * One item from Photos & papers, as its entry shows it, with the way to that entry. The API decides whether it opens. A
- * photo that can be on Today goes on or comes off from here, in her own list.
+ * photo that can be on Today goes on or comes off from here.
  */
 export default function Photo() {
   const b = useBaby(), toast = useToast(), { id, record, kind, source, child } = useLocalSearchParams<{ id?: string; record?: string; kind?: Kind; source?: GallerySource; child?: string }>(),
     from = source && sourceWords[source], [busy, setBusy] = useState(false), working = useRef(false),
-    known = !!child && !!b.state.bootstrap?.children.some((one) => one.id === child),
+    baby = child ? b.state.bootstrap?.children.find((one) => one.id === child) : undefined, known = !!baby,
     on = !!id && !!child && chosenFor(b.state.bootstrap, child).includes(id);
   async function toggle() {
     if (working.current || !id || !child) return;
-    if (!on && !roomOnToday(b.latest())) return toast(todayFull);
+    const latest = b.latest();
+    if (!on && !sharesToday(latest.bootstrap, child, pendingRecords(latest).find((row) => row.id === record)?.space_id)) return toast(notShared);
+    if (!on && !roomOnToday(latest, child)) return toast(todayFull);
     working.current = true;
     setBusy(true);
     try {
@@ -40,7 +43,8 @@ export default function Photo() {
     {!!id && <PrivateAttachment id={id} />}
     <Grouped>
       {/* The words change with the choice, and the row stays where it is. */}
-      {!!id && !!source && known && canShow({ id, source }) && <Row title={on ? "Remove from Today" : "Show on Today"} icon={on ? "remove-circle-outline" : "add-circle-outline"}
+      {/* With Today shared, only a parent of the baby changes it. */}
+      {!!id && !!source && known && canShow({ id, source }) && canChangeToday(b.state.bootstrap, baby) && <Row title={on ? "Remove from Today" : "Show on Today"} icon={on ? "remove-circle-outline" : "add-circle-outline"}
         detail={busy ? "Saving…" : on ? "It takes turns under the date" : "Under the date, with your other photos"} onPress={() => void toggle()} />}
       {!!record && !!kind && <Row title="Go to the entry" detail={from ? `Saved in ${from}` : undefined} icon="document-text-outline"
         onPress={() => router.push(entryRoute({ id: record, kind }))} />}

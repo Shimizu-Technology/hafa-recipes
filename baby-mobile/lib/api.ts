@@ -56,6 +56,8 @@ export type ProfileChange = Partial<Pick<Profile, "display_name" | "timezone" | 
   ai_consent_version?: never;
 };
 const seriesLimit = "You can keep up to 200 repeating events";
+/** The API's answer to a Just me photo for the family's Today (today.py `NOT_SHARED`). */
+export const notSharedDetail = "Just me photos can’t go on Today. Share the moment with the family first";
 export const seriesLimitMessage = `${seriesLimit}. Delete one you no longer need, or save this one without repeating.`;
 /** Fixed server-owned 422 messages that tell the parent what to do next. Any other detail stays private. */
 const knownDetails = new Set([
@@ -70,6 +72,7 @@ const knownDetails = new Set([
   "Choose nursing, bottle or both, or leave it blank",
   "Choose contractions 2 to 15 minutes apart, lasting 1 to 3 minutes, for 1 to 4 hours",
   seriesLimit,
+  notSharedDetail,
 ]);
 export interface RecordFilters {
   kind?: Kind;
@@ -435,6 +438,12 @@ export function createBabyApi(
         Object.fromEntries(Object.entries(value).filter(([key]) => key !== "space_id" && key !== "generation" && (value.revision === undefined || key !== "id"))),
         g
       ),
+    /**
+     * Adds and takes off photos on one baby's shared Today, at an API with `shared_today`: only these change, so the other
+     * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.
+     */
+    todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[] }, g: number) =>
+      request<Child>(`/children/${child.id}/today-photos`, "POST", change, rowFence(child, g)),
     deleteChild: (child: Child, g: Fence) =>
       request<void>(`/children/${child.id}?revision=${child.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(child, g) : g),
     records: (filters: RecordFilters = {}) =>

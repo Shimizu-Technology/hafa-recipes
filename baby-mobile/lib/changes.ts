@@ -1,6 +1,7 @@
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
+import { mergeChildToday, sharedToday, withToday } from "./child-today";
 
 /** A row as `/changes` sends it, or just its id once it's gone. */
 export type ChangeItem = { id: string; seq: number } & (
@@ -129,9 +130,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         rows.set(row.id, row);
         changed = true;
       } else if (item.entity === "child") {
-        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id);
-        if (prior && prior.revision > child.revision) continue;
-        children = [child, ...children.filter((known) => known.id !== child.id)];
+        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id),
+          // Today's shared photos change apart from the baby (`today_revision`): the newer of each is kept.
+          today = mergeChildToday(prior, child, sharedToday(state.bootstrap));
+        if (prior && prior.revision > child.revision && today !== child) continue;
+        children = [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter((known) => known.id !== child.id)];
         changed = true;
       }
     }

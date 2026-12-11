@@ -35,7 +35,7 @@ import { dataFrom, formFrom, logTitle, moreKinds, type LogForm } from "../lib/mo
 import { trackerFor, type Tracker } from "../lib/trackers";
 import { isConcern } from "../lib/concerns";
 import { caregiverChoice, isMoment, offersCaregivers } from "../lib/moments";
-import { roomOnToday, todayFull } from "../lib/today-photos";
+import { canChangeToday, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
 import { useShowOnToday } from "../lib/use-today-photos";
 import { acceptableDay, milestoneInstant } from "../lib/milestones";
 import { paperTooBig, withoutTakenOff } from "../lib/visit-papers";
@@ -251,7 +251,7 @@ export default function Edit() {
           // Add's Photo goes straight to her photos (#989). A draft she left is opened as it was, without asking again.
           // A moment takes several at once, as many as Today has room for when they're going there.
           if ((params.photo || entryMode === "photo") && !restored.current && !d.existing) void (arrived.current ?? Promise.resolve()).then(() => {
-            if (active && !retired.current) void choose("photo", { limit: entryMode === "photo" ? photoLimit : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest()))) : 8 });
+            if (active && !retired.current) void choose("photo", { limit: entryMode === "photo" ? photoLimit : !params.moment ? 1 : params.today ? Math.min(8, Math.max(1, roomOnToday(b.latest(), params.child ?? ""))) : 8 });
           });
         }
       } catch (e) {
@@ -697,7 +697,7 @@ export default function Edit() {
         reader = newEnd ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
       let ended = false,
         // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
-        today: "on" | "full" | undefined;
+        today: "on" | "full" | "mine" | undefined;
       retired.current = true;
       let dropped = false;
       try {
@@ -739,8 +739,10 @@ export default function Edit() {
           // What she took off goes from the earlier saves this edit was built on, now that it's saved (#996).
           const kept = d.existing && targetMutation.type === "save" ? withoutTakenOff(saved, targetMutation) : saved;
           const child = settled.record.child_id;
+          // A caregiver, with Today shared, has no Today to put it on.
           today = entryMode === "photo" && targetMutation.type === "save" && !!child && d.on_today !== false && d.files.some((file) => file.mime_type.startsWith("image/"))
-            ? roomOnToday(s) ? "on" : "full" : undefined;
+            && canChangeToday(s.bootstrap, s.bootstrap?.children.find((one) => one.id === child))
+            ? !sharesToday(s.bootstrap, child, prepared.space_id) ? "mine" : roomOnToday(s, child) ? "on" : "full" : undefined;
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts,
             ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), { record: d.id, child: child! }] } : {}) });
         });
@@ -807,7 +809,7 @@ export default function Edit() {
         // A Photo or a Note goes back where she started. A Photo's pictures go on Today once uploaded, unless she said not.
         // Its Undo stays (the album shows a photo only once it's uploaded), with Open album beside it (Leon, Dec 10).
         const undo = undoSaved(b, mutation.record), album = entryMode === "photo" && mutation.record.child_id;
-        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "on" ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced") : "Saved",
+        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced") : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
           ...album ? [{ label: "Open album", onPress: () => router.push({ pathname: "/photos", params: { child: album } }) }] : []);
@@ -817,17 +819,18 @@ export default function Edit() {
       }
       // New photos on a moment or a first can go on Today: straight away from Today's tile, or with one tap on the toast.
       const child = mutation.type === "save" ? mutation.record.child_id : null,
-        photos = !d.existing && !!child && (isMoment(d) || d.kind === "milestone") && d.files.some((file) => file.mime_type.startsWith("image/")),
+        photos = !d.existing && !!child && (isMoment(d) || d.kind === "milestone") && d.files.some((file) => file.mime_type.startsWith("image/"))
+          && canChangeToday(b.latest().bootstrap, b.latest().bootstrap?.children.find((one) => one.id === child)),
         full = photos && params.today ? await showOnToday(d.id, child!) : undefined, onToday = photos && !!params.today && !full;
       toast(
         shouldProcess
           ? "Source saved. Processing can continue in the background."
           : onToday ? "Saved · on Today"
-          : full ?? (b.online
+          : full && full !== todayFull ? `Saved. ${full}` : full ?? (b.online
             ? "Saved. Your changes are syncing."
             : "Saved privately on this device."),
         // Offered only while there's room, so a full Today never gets a button that can only say no.
-        onToday ? undefined : photos && roomOnToday(b.latest()) ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
+        onToday ? undefined : photos && sharesToday(b.latest().bootstrap, child!, mutation.space_id) && roomOnToday(b.latest(), child!) ? { label: "Show on Today", onPress: async () => { toast((await showOnToday(d.id, child!)) ?? "On Today."); } }
         // Something new, written from Add, has no list behind it to go back to.
         : !d.existing && (d.kind === "journal" || d.kind === "question") ? { label: "See journal", onPress: () => openJournal(d.kind) } : undefined
       );
@@ -979,8 +982,8 @@ export default function Edit() {
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
         {sharingRow}
         {mode === "photo" && shownTo}
-        {mode === "photo" && (view.child_id ? <SwitchRow label="Show on Today" on={draft.on_today !== false} onPress={() => change({ on_today: draft.on_today === false })} />
-          : <RowLine>Only a baby’s photos go on Today</RowLine>)}
+        {mode === "photo" && (!view.child_id ? <RowLine>Only a baby’s photos go on Today</RowLine>
+          : canChangeToday(b.state.bootstrap, b.state.bootstrap?.children.find((one) => one.id === view.child_id)) && <SwitchRow label="Show on Today" on={draft.on_today !== false} onPress={() => change({ on_today: draft.on_today === false })} />)}
       </>;
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={!mode && sharingChips}

@@ -905,6 +905,42 @@ describe("The album (Leon, Dec 9)", () => {
     expect(tile("moment-file").props.accessibilityActions).toBeUndefined();
     expect(tile("moment-file").props.onLongPress).toBeUndefined();
   });
+  it("with Today shared, gives a caregiver no way onto it, and a parent every way (review, Dec 11)", async () => {
+    // Today is the parents' when shared: a caregiver's copy of the baby has no list, and the API turns her away (403).
+    function sharing(role: "parent" | "caregiver") {
+      parent(role);
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, shared_today: true,
+        children: [{ id: "mia", name: "Mia", space_id: "fam", ...role === "parent" ? { today_photos: [], today_revision: 1 } : {} }] } };
+    }
+    const actions = (id: string) => tile(id).props.accessibilityActions?.map((one: { label: string }) => one.label);
+    const todayWays = async () => {
+      const found = { menu: actions("moment-file").includes("Show on Today"), rows: all("Row").map((n) => n.props.title).includes("Choose for Today") };
+      await act(async () => { tile("moment-file").props.onPress(); });
+      const viewer = !!viewerButton("Show on Today");
+      await act(async () => { all("FlatList")[0].props.onRequestClose?.(); });
+      return { ...found, viewer };
+    };
+    sharing("caregiver");
+    await mount();
+    expect(await todayWays()).toEqual({ menu: false, rows: false, viewer: false });
+    // No Add photos and no Choose for Today: nothing above the grid, not even an empty card.
+    expect(all("Grouped")).toHaveLength(0);
+    await act(async () => { renderer!.update(<Photos />); });
+    await act(async () => { header().props.onPress(); });
+    expect(footer().props.children[1].props.children[0]).toBe(false);
+    // Her photo's own page has no Show on Today either.
+    mock.params = { id: "moment-file", record: "moment", kind: "journal", source: "moment", child: "mia" };
+    await act(async () => { renderer?.unmount(); renderer = create(<Photo />); });
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Go to the entry"]);
+    await act(async () => { renderer?.unmount(); renderer = undefined; });
+    mock.params = { child: "mia" };
+    sharing("parent");
+    await mount();
+    expect(await todayWays()).toEqual({ menu: true, rows: true, viewer: true });
+    mock.params = { id: "moment-file", record: "moment", kind: "journal", source: "moment", child: "mia" };
+    await act(async () => { renderer?.unmount(); renderer = create(<Photo />); });
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Show on Today", "Go to the entry"]);
+  });
   describe("Slide to select, as in Photos (Leon, Dec 11)", () => {
     // Three across, 130 square: diaper, concern, journal / moment, milestone, visit (a paper) / birth (a paper).
     const finger = (x: number, y: number, from = { x, y }) => ({ x, y, translationX: x - from.x, translationY: y - from.y, absoluteX: x, absoluteY: y });
