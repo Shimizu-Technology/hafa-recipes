@@ -67,6 +67,11 @@ async def test_a_photo_one_parent_adds_reaches_the_other_through_changes(fam):
     # Sending it again changes nothing.
     again = await change(fam, child, add=[photo])
     assert again.json()["today_photos"] == [photo] and again.json()["today_revision"] == 1
+    # An edit of the baby can't reach it, and doesn't wait on it.
+    edited = await fam.c.patch(f"{API}/children/{child}", headers=fam.ho,
+                               json={"revision": 1, "name": "Mia Rose", "details": {"today_photos": [], "today_revision": 9}})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["today_photos"] == [photo] and edited.json()["today_revision"] == 1
     # Either parent takes it off.
     off = await change(fam, child, fam.ho, remove=[photo])
     assert off.status_code == 200 and off.json()["today_photos"] == []
