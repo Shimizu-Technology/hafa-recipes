@@ -36,7 +36,8 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null) }));
+const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null),
+  sendablePhoto: vi.fn(async <T,>(photo: T) => photo), dropTemporary: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined) }));
 vi.mock("@/lib/files", () => files);
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
@@ -1386,6 +1387,67 @@ describe("D1: one Photo editor and one Note editor", () => {
     await act(async () => { await control("Add photos").props.onPress(); });
     expect(files.preserveFile).not.toHaveBeenCalled();
     expect(account.state.drafts["new:photo-mode"].files).toHaveLength(2);
+  });
+  it("Photo: each photo is made the size it's sent before it's hashed and kept, and the smaller copy is what's kept", async () => {
+    const account = family([mia]);
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    picks("a", "b");
+    files.sendablePhoto.mockClear().mockImplementation(async (photo: any) => ({ ...photo, uri: photo.uri.replace("file:///", "file:///small/"), fileName: "small.jpg", temporary: true }));
+    files.fileDigest.mockClear().mockImplementation(async (uri: string) => `sha-${uri}`);
+    try {
+      await act(async () => { await control("Add photos").props.onPress(); });
+      await settle();
+    } finally { files.sendablePhoto.mockImplementation(async (photo: any) => photo); }
+    expect(files.sendablePhoto.mock.calls.map(([photo]: any[]) => photo.uri)).toEqual(["file:///a.jpg", "file:///b.jpg"]);
+    expect(files.fileDigest.mock.calls.map(([uri]) => uri)).toEqual(["file:///small/a.jpg", "file:///small/b.jpg"]);
+    expect(files.preserveFile.mock.calls.slice(-2).map(([, file]: any[]) => [file.uri, file.name, file.temporary])).toEqual([
+      ["file:///small/a.jpg", "small.jpg", true], ["file:///small/b.jpg", "small.jpg", true]]);
+    expect(account.state.drafts["new:photo-mode"].files.map((file: { sha256?: string }) => file.sha256)).toEqual(["sha-file:///small/a.jpg", "sha-file:///small/b.jpg"]);
+  });
+  it("Photo: a smaller copy that isn't kept, as a photo already here or one that can't be kept, is let go", async () => {
+    family([mia]);
+    photoMode();
+    // b is a as picked again: made smaller to the same bytes.
+    files.fileDigest.mockImplementation(async (uri: string) => (uri.includes("/a") || uri.includes("/b") ? "sha-a" : `sha-${uri}`));
+    picks("a", "b");
+    files.preserveFile.mockReset().mockResolvedValueOnce({ id: "a", uri: "file:///kept/a.jpg", name: "a.jpg", mime_type: "image/jpeg", size: 1024 });
+    files.sendablePhoto.mockImplementation(async (photo: any) => ({ ...photo, uri: photo.uri.replace("file:///", "file:///small/"), temporary: true }));
+    files.dropTemporary.mockClear();
+    try {
+      await open();
+      await settle();
+      expect(files.preserveFile).toHaveBeenCalledTimes(1);
+      expect(files.dropTemporary).toHaveBeenCalledWith(expect.objectContaining({ uri: "file:///small/b.jpg", temporary: true }));
+      // One that can't be kept is let go too.
+      picks("c");
+      files.preserveFile.mockReset().mockRejectedValueOnce(Error("Disk full"));
+      files.dropTemporary.mockClear();
+      await act(async () => { await control("Add photos").props.onPress(); });
+      await settle();
+      expect(files.dropTemporary).toHaveBeenCalledWith(expect.objectContaining({ uri: "file:///small/c.jpg", temporary: true }));
+    } finally { files.sendablePhoto.mockImplementation(async (photo: any) => photo); }
+  });
+  it("Photo: one the library already gave this entry isn't made smaller before it's passed over", async () => {
+    forgetUploadDigests();
+    const account = family([mia]);
+    Object.assign(account.api, { attachment: vi.fn(() => new Promise(() => undefined)), attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}) });
+    account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z",
+      data: { moment: true, attachment_ids: ["saved-a"] }, files: [], on_today: true };
+    rememberUploadDigest(account, account.state, "saved-a", "sha-a", "LIB-A/L0/001");
+    scope.params = { draft: "new:photo-mode", kind: "journal" };
+    await open();
+    await settle();
+    scope.pickPhotos.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///again.jpg", assetId: "LIB-A/L0/001", fileName: "a.jpg", mimeType: "image/jpeg", fileSize: 1024 }] });
+    files.sendablePhoto.mockClear();
+    files.preserveFile.mockReset();
+    await act(async () => { await control("Add photos").props.onPress(); });
+    await settle();
+    expect(files.sendablePhoto).not.toHaveBeenCalled();
+    expect(files.preserveFile).not.toHaveBeenCalled();
+    expect(scope.toast).toHaveBeenLastCalledWith("That photo is already here, so it wasn’t added again.");
+    forgetUploadDigests();
   });
   it("Photo: a photo kept on the draft before hashes were stored is still matched, and a pick of only repeats changes nothing (#1030)", async () => {
     const account = family([mia]);

@@ -7,7 +7,7 @@ import { useBaby } from "@/lib/context";
 import { messageFor, type LocalFile } from "../lib/models";
 import { entryRoute, type GalleryItem } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, captionFor, chosenFor, detailFor, listWith, momentLine, stripItems } from "../lib/today-photos";
+import { canShow, captionFor, chosenFor, detailFor, listWith, momentLine, stripItems, uploadingCaption } from "../lib/today-photos";
 import { SavedNotKept, changeTodayPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
@@ -128,7 +128,8 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
     seen = useRef(waiting.map((file) => file.id)), dragging = useRef(false),
     list = useRef<FlatList<Shown>>(null),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
-    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading", line: "New photo, uploading" })),
+    uploading = uploadingCaption(waiting),
+    showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: uploading, line: uploading })),
       ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone), line: momentLine(item.record),
         detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key) && !leaving.includes(one.key)),
     count = showing.length,

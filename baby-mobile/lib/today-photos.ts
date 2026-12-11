@@ -79,6 +79,11 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
   return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id)) };
 }
+/** The caption on a photo on its way: with several, how far the uploads have got, so a long wait shows it's moving. */
+export function uploadingCaption(waiting: readonly Pick<LocalFile, "uploaded_id">[]) {
+  if (waiting.length < 2) return "New photo, uploading";
+  return `Uploading ${Math.min(waiting.filter((file) => file.uploaded_id).length + 1, waiting.length)} of ${waiting.length}`;
+}
 /** Photos still on their way to Today, for one baby or for all of them. */
 export const waitingFor = (state: Queue, childId?: string) => (state.todayPending ?? [])
   .filter((one) => !childId || one.child === childId).flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "waiting" in now ? now.waiting : []; });

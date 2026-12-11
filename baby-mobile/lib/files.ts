@@ -1,6 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { File } from "expo-file-system";
 import * as Crypto from "expo-crypto";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
@@ -23,31 +24,76 @@ function inTurn<T>(work: () => Promise<T>) {
 const justMade = new Set<string>();
 /** The largest file Baby keeps, as the API takes it. */
 const maxFileBytes = 25 * 1024 * 1024;
+/** `temporary`: a copy made for this, such as a smaller photo, moved in rather than copied. */
 export async function preserveFile(
   owner: string,
-  file: { uri: string; name?: string; mimeType?: string; size?: number }
+  file: { uri: string; name?: string; mimeType?: string; size?: number; temporary?: boolean }
 ): Promise<LocalFile> {
-  const mime = supportedFileMime(file.mimeType, file.name ?? file.uri);
-  if (!mime)
-    throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
-  const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
-  if (size != null && size > maxFileBytes)
-    throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
-  const id = Crypto.randomUUID(),
-    name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
-  if (Platform.OS === "web") return { id, uri: file.uri, name, mime_type: mime, size };
-  const uri = directory(owner) + id + "-" + name;
-  await inTurn(async () => {
-    await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
+  try {
+    const mime = supportedFileMime(file.mimeType, file.name ?? file.uri);
+    if (!mime)
+      throw Object.assign(Error("Choose an image, PDF, audio, or video file."), { code: "unsupported_file" });
+    const size = Platform.OS === "web" ? file.size : new File(file.uri).size;
+    if (size != null && size > maxFileBytes)
+      throw Object.assign(Error("Choose a file smaller than 25 MB."), { code: "file_too_large" });
+    const id = Crypto.randomUUID(),
+      name = (file.name ?? "attachment").replace(/[^a-zA-Z0-9._-]/g, "_");
+    if (Platform.OS === "web") return { id, uri: file.uri, name, mime_type: mime, size };
+    const uri = directory(owner) + id + "-" + name;
+    await inTurn(async () => {
+      await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
+      try {
+        await (file.temporary ? FileSystem.moveAsync : FileSystem.copyAsync)({ from: file.uri, to: uri });
+        justMade.add(uri);
+      } catch (error) {
+        await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+        throw error;
+      }
+    });
+    return { id, uri, name, mime_type: mime, size };
+  } catch (error) {
+    // A copy made for this that isn't kept is let go too.
+    await dropTemporary(file);
+    throw error;
+  }
+}
+/** Deletes a copy made only to be kept, such as a smaller photo, if it's still where it was made. */
+export async function dropTemporary(file: { uri: string; temporary?: boolean }) {
+  if (file.temporary && Platform.OS !== "web") await FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => undefined);
+}
+/** Where a smaller photo is made, until it's kept or let go. */
+const madeSmaller = () => `${FileSystem.cacheDirectory}ImageManipulator`;
+/** A photo's longest side as it's sent: the API's own, so it keeps a photo at the size it comes and only re-encodes it. */
+export const photoLongSide = 2000;
+type Picked = { uri: string; width?: number; height?: number; fileName?: string | null; mimeType?: string | null; fileSize?: number };
+/**
+ * A camera or library photo the size it's sent: its longest side at most 2000 px, a JPEG at 0.9 so a paper stays easy to
+ * read, and upright. A full-size photo is several times the bytes, and the API makes it this size anyway, so sending it
+ * whole only made her wait. One that's small enough already, isn't a JPEG or HEIC (a screenshot, say), or can't be read
+ * comes back as it was. Only one made smaller loses its location and other camera details on the phone; one sent as it
+ * was keeps them until the API, which strips them from every photo before it's stored. A new one is `temporary`: the
+ * caller keeps it with `preserveFile`, or lets it go with `dropTemporary`.
+ */
+export async function sendablePhoto<T extends Picked>(photo: T): Promise<T & { temporary?: true }> {
+  const { width = 0, height = 0 } = photo, mime = supportedFileMime(photo.mimeType ?? undefined, photo.fileName ?? photo.uri);
+  if (Platform.OS === "web" || !["image/jpeg", "image/heic", "image/heif"].includes(mime ?? "") || Math.max(width, height) <= photoLongSide) return photo;
+  // The picker's size is as the photo shows, and so is the one this draws at: the camera's turn is applied first. Its
+  // pixels are let go once it's written. Callers shrink one photo at a time, so a 48 MP one never waits beside another.
+  const context = ImageManipulator.manipulate(photo.uri);
+  try {
+    const drawn = await context.resize(width >= height ? { width: photoLongSide } : { height: photoLongSide }).renderAsync();
     try {
-      await FileSystem.copyAsync({ from: file.uri, to: uri });
-      justMade.add(uri);
-    } catch (error) {
-      await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
-      throw error;
+      const saved = await drawn.saveAsync({ format: SaveFormat.JPEG, compress: 0.9 });
+      return { ...photo, uri: saved.uri, width: saved.width, height: saved.height, fileName: (photo.fileName ?? "photo").replace(/\.[^.]*$/, "") + ".jpg",
+        mimeType: "image/jpeg", fileSize: undefined, temporary: true };
+    } finally {
+      drawn.release();
     }
-  });
-  return { id, uri, name, mime_type: mime, size };
+  } catch {
+    return photo;
+  } finally {
+    context.release();
+  }
 }
 /**
  * A file's SHA-256, so the same photo picked twice from the library is told apart from two photos (#1030). Null on the
@@ -92,6 +138,8 @@ export function clearFiles(owner: string, staying?: () => ReadonlySet<string>, r
   return inTurn(async () => {
     const retired = retiring?.(), keep = new Set([...(staying?.() ?? []), ...(staying ? [...justMade].filter((uri) => !retired?.has(uri)) : [])]);
     justMade.clear();
+    // Signed out or erased: any smaller photo made but never kept goes too.
+    if (!staying) await FileSystem.deleteAsync(madeSmaller(), { idempotent: true }).catch(() => undefined);
     if (!keep.size) return FileSystem.deleteAsync(directory(owner), { idempotent: true });
     const names = await FileSystem.readDirectoryAsync(directory(owner)).catch(() => [] as string[]);
     await Promise.all(names.filter((name) => !keep.has(directory(owner) + name)).map((name) => FileSystem.deleteAsync(directory(owner) + name, { idempotent: true })));

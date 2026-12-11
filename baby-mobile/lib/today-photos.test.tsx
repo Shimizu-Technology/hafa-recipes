@@ -51,7 +51,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, todayFull, waitingFor, withChosen, withLanded } from "./today-photos";
+import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { ApiError } from "./api";
 import { SavedNotKept, changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
@@ -746,6 +746,12 @@ describe("Photos you can find", () => {
     await act(async () => { renderer!.update(<Today />); });
     expect(tile()).toBeDefined();
   });
+  it("says how far several uploads have got, and stays at the last while the entry saves", () => {
+    expect(uploadingCaption([{}])).toBe("New photo, uploading");
+    const eight = Array.from({ length: 8 }, (_, i) => ({ uploaded_id: i < 2 ? `server-${i}` : undefined }));
+    expect(uploadingCaption(eight)).toBe("Uploading 3 of 8");
+    expect(uploadingCaption(eight.map((_, i) => ({ uploaded_id: `server-${i}` })))).toBe("Uploading 8 of 8");
+  });
   it("swaps the tile for the photo in the same room, with her new photos from this phone while they upload", async () => {
     const account = setup("parent", []);
     act(() => { renderer = create(<Today />); });
@@ -759,10 +765,18 @@ describe("Photos you can find", () => {
     expect(tile().props.style.height).toBe(room);
     expect(all("Image").map((n) => n.props.source)).toEqual([{ uri: "file:///kept/f1.jpg" }, { uri: "file:///kept/f2.jpg" }]);
     expect(all("Image").every((n) => n.props.cachePolicy === "none")).toBe(true);
-    expect(current().props.accessibilityLabel).toBe("New photo, uploading, photo 1 of 2");
-    expect(line()).toBe("New photo, uploading");
+    expect(current().props.accessibilityLabel).toBe("Uploading 1 of 2, photo 1 of 2");
+    expect(line()).toBe("Uploading 1 of 2");
     // Nothing to share or open yet: no peek.
     expect(current().props.onLongPress).toBeUndefined();
+    // As each lands on the server the line counts on, in the same one-line row, so the card never grows (UI-07).
+    await expectNothingAboveMoves(renderer!, below, async () => {
+      account.state = { ...account.state, outbox: [saving("new", [{ ...file("f1"), uploaded_id: "server-f1" }, file("f2")])] };
+      renderer!.update(<Today />);
+    }, { ignore: ["Image", "PressTarget", "Pressable", "Icon", "Copy", "FlatList", "Page", "View", "Text", "ActionSheet"] });
+    expect(line()).toBe("Uploading 2 of 2");
+    expect(all("Text").find((n) => n.props.numberOfLines === 1)!.props.maxFontSizeMultiplier).toBe(1.3);
+    expect(tile().props.style.height).toBe(room);
   });
   it("brings a photo she's just added into view, even when she was on another (review, Dec 11)", async () => {
     const account = setup("parent", pick("milestone", "moment"));

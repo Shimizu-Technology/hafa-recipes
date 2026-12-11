@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from collections import Counter
 from contextlib import AsyncExitStack
 
 from fastapi import Depends, HTTPException, Request
@@ -65,9 +66,12 @@ def push_access_token():
 
 # Per-owner admission prevents one caller from monopolizing all process slots.
 # The process cap also bounds concurrent multipart buffers to four uploads.
+# Two per owner lets a phone send its next photo while the last one is being
+# processed; builds before it send one at a time and never reach the second.
 _upload_ingress = threading.Lock()
-_upload_owners: set[str] = set()
+_upload_owners: Counter[str] = Counter()
 MAX_CONCURRENT_UPLOADS = 4
+MAX_UPLOADS_PER_OWNER = 2
 UPLOAD_TIMEOUT_SECONDS = 90
 
 
@@ -111,10 +115,11 @@ class BabyUploadRoute(BabyRoute):
         user = await authenticate_upload(request, self.dependency_overrides_provider or request.app)
         with _upload_ingress:
             admitted = (
-                user.id not in _upload_owners and len(_upload_owners) < MAX_CONCURRENT_UPLOADS
+                _upload_owners[user.id] < MAX_UPLOADS_PER_OWNER
+                and _upload_owners.total() < MAX_CONCURRENT_UPLOADS
             )
             if admitted:
-                _upload_owners.add(user.id)
+                _upload_owners[user.id] += 1
         if not admitted:
             await JSONResponse(
                 {"detail": "Another file is uploading; try again shortly"},
@@ -141,7 +146,9 @@ class BabyUploadRoute(BabyRoute):
             )
         finally:
             with _upload_ingress:
-                _upload_owners.remove(user.id)
+                _upload_owners[user.id] -= 1
+                if not _upload_owners[user.id]:
+                    del _upload_owners[user.id]
 
 
 async def require_baby_user(request: Request, user: ClerkUser = Depends(get_current_user)):
