@@ -3,14 +3,14 @@ import { Alert } from "react-native";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { dayName, occurrenceAt, withoutDate, withoutFuture } from "../lib/events";
-import { kindName, messageFor, type BabyRecord, type Bootstrap } from "../lib/models";
+import { kindName, messageFor, type BabyRecord, type Bootstrap, type LocalFile } from "../lib/models";
 import { inheritedFiles } from "../lib/outbox";
 import { dayKey, recordDay } from "../lib/tracker";
 import { profileToday } from "../lib/timing";
 import { useToast } from "@/components/ui";
 import { parentsVisit, visitNotes, visitQuestions } from "../lib/visits";
 import { undoableDelete } from "../lib/quick-care";
-import { concernLabel, isConcern } from "../lib/concerns";
+import { concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
@@ -27,6 +27,26 @@ export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefine
 
 /** What a log is called in its toast: the name it has on its page. */
 export const entryName = (row: BabyRecord) => row.data.label ?? (isConcern(row) ? concernLabel : isMoment(row) ? momentLabel : kindName[row.kind]);
+
+/**
+ * What goes with an entry, for its delete's question: "8 photos", "photo", "3 files", or nothing. Saved files count, and
+ * ones still on their way from this phone (uploading, or added offline). Photos only when every one is known to be an
+ * image, a saved one this phone has read and a waiting one by its own type; otherwise they're files.
+ */
+export function filesGoing(row: BabyRecord, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
+  const saved = row.data.attachment_ids ?? [], n = saved.length + waiting.length,
+    photos = saved.every((id) => knownPhoto(id)) && waiting.every((file) => file.mime_type.startsWith("image/"));
+  return n ? `${n > 1 ? `${n} ` : ""}${photos ? "photo" : "file"}${n > 1 ? "s" : ""}` : "";
+}
+
+/**
+ * The delete's question, naming the photos that go with it, so a moment's photos are never a surprise (Leon, Dec 11,
+ * after build 75): "Delete this moment and its 8 photos?". Files not all read as photos are counted as files.
+ */
+export function deleteQuestion(row: BabyRecord, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
+  const going = filesGoing(row, waiting);
+  return going ? `Delete this ${isMoment(row) ? "moment" : "entry"} and its ${going}?` : "Delete this entry?";
+}
 
 /**
  * How many screens to go back once it's deleted: the editor, and the entry's own page too when that's under it, since
@@ -51,7 +71,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   const b = useBaby(), toast = useToast(), [asking, setAsking] = useState(false), going = useRef(false),
     row = id ? b.records.find((one) => one.id === id) : undefined;
   if (!row || !deletable(b.state.bootstrap, row, b.owner)) return null;
-  const stored = row;
+  const stored = row, waiting = waitingFiles(b.state, stored);
   /** Once, however fast she taps, and never with a save; a failure says why in a toast and she stays where she is. */
   async function remove(change: () => Promise<unknown>, message?: string) {
     if (going.current || guard?.busy()) return;
@@ -66,7 +86,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   }
   if (stored.kind !== "event") {
     const log = undoableDelete(stored), name = entryName(stored);
-    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert("Delete this entry?",
+    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert(deleteQuestion(stored, waiting),
       log ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.", [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log
@@ -89,8 +109,9 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
     { title: "All future", icon: "calendar-outline", detail: `Removes ${inSentence} and every date after it. Earlier dates stay as they are.`, destructive: true,
       onPress: () => { const ended = withoutFuture(stored, original); void remove(() => ended ? save(ended) : deleteAll(), ended ? `Removed ${inSentence} and later dates.` : "Event removed."); } },
   ];
-  // The birth record never repeats, and deleting it always says its papers go with it (#986).
-  const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert("Delete this event?", birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
+  // The birth record never repeats, and deleting it always says its papers go with it (#986). A visit names what's on it.
+  const goesWith = filesGoing(stored, waiting);
+  const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert(goesWith ? `Delete this event and its ${goesWith}?` : "Delete this event?", birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => remove(deleteAll, "Event removed.") },
   ]);
