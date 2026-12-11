@@ -1,4 +1,5 @@
 """F5 role/space matrix tied to the complete live OpenAPI endpoint inventory."""
+import importlib
 import json
 import re
 from datetime import timedelta
@@ -7,7 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.domains.baby import reminders
 from app.domains.baby.lifecycle import now
@@ -19,6 +20,7 @@ from app.domains.baby.models import (
 )
 from app.domains.baby.provider import AnswerOutput
 from app.domains.baby.runtime import BabyWorker
+from app.domains.baby.trash import BabyTrash
 from app.models.identity import AppUser
 from tests import test_baby_family_records as records
 from tests import test_baby_invites as invites
@@ -96,6 +98,25 @@ async def matrix(privacy_api):
     removed = await api.client.delete(f"{API}/family/{family}/members/removed", headers=records.headers(family, generation=1))
     assert removed.status_code == 200, removed.text
     return api, owner, family, personal, seeded, png.getvalue(), at, invitation
+
+
+async def owner_deletes(api, space, png):
+    """Two moments with a photo each, deleted by the owner, kept in Recently Deleted (072 applied here)."""
+    async with api.engine.begin() as connection:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await connection.execute(text(ddl))
+    h, kept = records.headers(space, "owner", 1), []
+    for title in ("TRASH_RESTORE", "TRASH_ERASE"):
+        photo = str(uuid4())
+        upload = await api.client.post(API + "/attachments", headers={**h, "Idempotency-Key": photo},
+                                       files={"file": ("kept.png", png, "image/png")})
+        assert upload.status_code == 200, upload.text
+        body = privacy.shared.payload("journal", title=title, data={"moment": True, "attachment_ids": [photo]})
+        assert (await api.client.post(API + "/records", headers=h, json=body)).status_code == 200
+        assert (await api.client.delete(f"{API}/records/{body['id']}?revision=1", headers=h)).status_code == 204
+        async with api.sessions() as db:
+            kept.append((await db.scalar(select(BabyTrash.id).where(BabyTrash.record_id == UUID(body["id"]))), photo))
+    return kept
 
 
 @pytest.mark.parametrize("actor", ROLES)
@@ -215,6 +236,19 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     await call("DELETE", f"{API}/records/{rows['care']['id']}?revision=2", 204 if member else hidden)
     await call("DELETE", f"{API}/children/{child}?revision={2 if parent else 1}", 204 if parent else hidden)
     await call("DELETE", API + "/data?generation=1", 422)
+    # Recently Deleted: the owner's deleted moments here. A family's parents see and may restore or erase them; its
+    # caregiver never sees a parent's; nobody sees into another person's personal space.
+    kept = await owner_deletes(api, sample["space"], png)
+    listed = await call("GET", API + "/trash", 200 if member else hidden)
+    if member:
+        assert {item["id"] for item in listed.json()["items"]} == ({str(item) for item, _ in kept} if parent else set())
+    (restored, photo), (erased, _) = kept
+    picture = f"{API}/trash/{restored}/files/{photo}"
+    await call("GET", picture, 200 if parent else (404 if member else hidden))
+    await call("POST", f"{API}/trash/{restored}/restore", 200 if parent else (404 if member else hidden))
+    await call("DELETE", f"{API}/trash/{erased}", 204 if parent else (404 if member else hidden))
+    async with api.sessions() as db:
+        assert {row.id for row in await db.scalars(select(BabyTrash))} == (set() if parent else {restored, erased})
     # Positive exits are exercised by F9c; these test generation and role admission
     # without ending the membership needed by the rest of this inventory.
     wrong = {**h, "X-Baby-Generation": "2"} if member else h

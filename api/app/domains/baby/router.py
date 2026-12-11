@@ -1894,7 +1894,7 @@ async def delete_data(
         await erase_push_data(db, user.id)
         await erase_conversations(db, grants, actor=user.id)
         prefixes = []
-        # What she deleted anywhere goes now, not in 30 days.
+        # What she deleted in her own space goes now, not in 30 days. A family keeps what she deleted there.
         await purge_person(db, user.id)
         for grant in grants:
             if grant.id == personal_id:
