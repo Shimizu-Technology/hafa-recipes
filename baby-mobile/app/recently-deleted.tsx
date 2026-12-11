@@ -92,7 +92,9 @@ function DeletedTile({ item, timeZone, onPress }: { item: TrashItem; timeZone?: 
   useEffect(() => {
     let active = true;
     setBroken(false);
-    if (photo) void fileToken(b).then((value) => { if (active) setToken(value); }).catch(() => undefined);
+    // No token means no picture: its words instead.
+    if (photo) void fileToken(b).then((value) => { if (active) { setToken(value); setBroken(!value); } })
+      .catch(() => { if (active) setBroken(true); });
     return () => { active = false; };
   }, [photo?.id, b.api]);
   const words = item.entry.title || item.entry.body || (item.files.length ? "File" : "Entry");

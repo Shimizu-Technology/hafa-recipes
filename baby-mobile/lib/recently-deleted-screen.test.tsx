@@ -69,6 +69,14 @@ describe("Recently Deleted", () => {
     expect(all("Image")).toHaveLength(0);
     expect(words()).toContain("Moment a");
   });
+  it.each([["there's no token for the picture", async () => null],
+    ["asking for one fails", async () => { throw new Error("offline"); }]])("draws the words when %s", async (_, getToken) => {
+    setup();
+    mock.baby.getToken = getToken;
+    await mount();
+    expect(all("Image")).toHaveLength(0);
+    expect(words()).toContain("Moment a");
+  });
   it("restores in the item's own space and generation, reads the list again and syncs", async () => {
     const api = setup();
     await mount();

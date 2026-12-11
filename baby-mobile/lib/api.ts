@@ -261,7 +261,7 @@ export function createBabyApi(
             const error = await response.json();
             check();
             assertLease(captured);
-            code = typeof error?.detail?.code === "string" && error.detail.code in trashRefusals ? error.detail.code : "";
+            code = typeof error?.detail?.code === "string" && Object.hasOwn(trashRefusals, error.detail.code) ? error.detail.code : "";
             refusal = trashRefusals[code] ?? "";
           } catch (failure) {
             if (failure instanceof ApiError) throw failure;

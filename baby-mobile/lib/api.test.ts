@@ -810,6 +810,11 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
   it("never reads a code it doesn't know, or one from another route", async () => {
     const unknown = await answer(410, { code: "something_else" }).restoreTrash(item, fence).catch((error) => error);
     expect(unknown.code).toBeUndefined();
+    // Nor a name every object has, which isn't one of its answers.
+    for (const inherited of ["constructor", "toString", "__proto__"]) {
+      const odd = await answer(409, { code: inherited }).restoreTrash(item, fence).catch((error) => error);
+      expect([odd.code, typeof odd.message]).toEqual([undefined, "string"]);
+    }
     expect(unknown.message).toBe("Your Baby data was cleared. Older device drafts will not be uploaded.");
     const elsewhere = await answer(429, { code: "no_room" }).records({}).catch((error) => error);
     expect(elsewhere.code).toBeUndefined();
