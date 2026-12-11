@@ -171,12 +171,13 @@ def attachment_references(owner, generation, identifier):
     return or_(record, capture)
 
 
-async def retire_unreferenced_attachments(db, owner, generation, identifiers):
+async def retire_unreferenced_attachments(db, owner, generation, identifiers, *, held=None):
     """Release candidates without unlinking another record or a live import.
 
     Account-first locking serializes saves/import admission with this check.
     Asset locks also fence external cleanup and any already-admitted SDK write.
     The caller commits the tombstone and durable cleanup together with its edit.
+    With `held`, the retired rows are appended to it instead, for Recently Deleted to queue one delayed cleanup for them.
     """
     if not getattr(owner, "enabled", False):
         with db.no_autoflush:
@@ -214,7 +215,11 @@ async def retire_unreferenced_attachments(db, owner, generation, identifiers):
         await acquire_asset_lock(db, row.id)
         if getattr(owner, "enabled", False) and owner.target.role != "parent" and row.app_user_id != owner.actor:
             continue
-        db.add(cleanup_job(actor_id(owner), [stored_prefix(row)]))
+        if held is None:
+            db.add(cleanup_job(actor_id(owner), [stored_prefix(row)]))
+        else:
+            stored_prefix(row)
+            held.append(row)
         row.state = "deleted"
         await touch(row, owner.grant(row) if getattr(owner, "enabled", False) else None)
         retired += 1

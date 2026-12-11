@@ -356,7 +356,9 @@ async def erase_account_data(db, owner):
         return
     await erase_push_data(db, owner)
     from app.domains.baby.attachments import cleanup_job
+    from app.domains.baby.trash import purge_person
 
+    await purge_person(db, owner)
     prefixes = await owned_cleanup_prefixes(db, owner)
     if prefixes:
         db.add(cleanup_job(owner, prefixes))
@@ -490,6 +492,7 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
     from app.domains.baby.care_credentials import revoke_care_credentials
     from app.domains.baby.models import BabySpaceInvite, BabySpaceMember
     from app.domains.baby.share_models import BabyCareCredential, BabyShareCredential
+    from app.domains.baby.trash import purge_person
 
     # A widget's care token ends with the membership on every path, even when the space itself goes.
     await revoke_care_credentials(db, BabyCareCredential.app_user_id == actor, BabyCareCredential.space_id == grant.id)
@@ -504,6 +507,7 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
             if link.status != "removed":
                 link.status, link.access_version = "removed", link.access_version + 1
             await retire_reminders(db, actor, grant.id)
+            await purge_person(db, actor, space_id=grant.id)
             await db.flush()
         return []
     parents = list(await db.scalars(select(BabySpaceMember.app_user_id).where(
@@ -542,6 +546,8 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
             await touch(asset, grant)
     link.status, link.access_version = "removed" if removed else "left", link.access_version + 1
     await retire_reminders(db, actor, grant.id)
+    # What they deleted there was theirs to take back; once they're out, it goes now.
+    await purge_person(db, actor, space_id=grant.id)
     await db.flush()
     return prefixes
 
@@ -557,6 +563,9 @@ async def erase_baby_account(db, owner, grants):
 
     await erase_push_data(db, owner)
     await erase_care_credentials(db, owner)
+    from app.domains.baby.trash import purge_person
+
+    await purge_person(db, owner)
     prefixes = []
     for grant in grants:
         if grant.space.kind != "family":

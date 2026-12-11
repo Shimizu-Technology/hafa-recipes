@@ -134,6 +134,9 @@ from app.domains.baby.stats import (
     session_stats,
 )
 from app.domains.baby.suggestions import router as suggestions_router
+from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import available as trash_available
+from app.domains.baby.trash import router as trash_router
 
 router = APIRouter(prefix="/api/v1/baby", tags=["baby"], route_class=BabyRoute)
 # The app's own words for it (today-photos.ts `todayFull`), which it shows for this refusal.
@@ -624,6 +627,9 @@ async def bootstrap_state(user, db, *, create, request):
             "generation": g.generation, "access_version": g.access_version,
             **({"parents": parents[g.id]} if g.id in parents else {}),
         } for g in access.spaces if g.space.status == "active"], people={actor: name or "" for actor, name, *_ in people})
+        if await trash_available(db):
+            # Only from an API that keeps deletions, so a phone shows Recently Deleted only where there's one.
+            result["recently_deleted"] = {"days": TRASH_DAYS}
         # Someone already in a family keeps its row, whatever the rehearsal's list says.
         if not families and not family_open_to(user.id):
             result["family_available"] = False
@@ -1603,7 +1609,8 @@ async def patch_record(
         # What's about another baby no longer fits this visit.
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
-    if removed_attachments:
+    # Files taken off an entry go to Recently Deleted, each on its own.
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:
@@ -1778,11 +1785,12 @@ async def delete_record(
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     removed_attachments = row.data.get("attachment_ids", [])
-    child_id = row.child_id
+    child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
-    if removed_attachments:
+    # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
+    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
         await retire_unreferenced_attachments(db, access, generation, removed_attachments)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, child_id)
@@ -1846,6 +1854,7 @@ async def delete_data(
         erase_space,
         lock_family_data,
     )
+    from app.domains.baby.trash import purge_person
 
     grants = await lock_family_data(db, user.id)
     member = await membership_for(db, user.id, write=True, active=False)
@@ -1885,6 +1894,8 @@ async def delete_data(
         await erase_push_data(db, user.id)
         await erase_conversations(db, grants, actor=user.id)
         prefixes = []
+        # What she deleted anywhere goes now, not in 30 days.
+        await purge_person(db, user.id)
         for grant in grants:
             if grant.id == personal_id:
                 prefixes.extend(await erase_space(db, grant.space, grants))
@@ -1916,3 +1927,4 @@ router.include_router(suggestions_router)
 router.include_router(events_router)
 router.include_router(push_router)
 router.include_router(family_news_router)
+router.include_router(trash_router)
