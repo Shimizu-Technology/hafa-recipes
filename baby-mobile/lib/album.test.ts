@@ -162,6 +162,28 @@ describe("Delete the empty moment too is offered only where it's safe (Kami, Dec
     expect(momentDeletion([pick("g1", first)], parent)).toBeNull();
     expect(momentDeletion([pick("l1", lone)], held("caregiver", [lone]))).toBeNull();
   });
+  it("never for an entry that logs something or holds words, only a plain untitled journal entry or moment with all its photos picked", () => {
+    typed("k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8");
+    const bare = { title: "Journal entry", body: "" }, entries = {
+      journal: row("journal", { attachment_ids: ["k1"] }, bare),
+      moment: row("moment", { moment: true, attachment_ids: ["k2"] }, bare),
+      diaper: row("diaper", { attachment_ids: ["k3"] }, { kind: "diaper", title: "", body: "" }),
+      concern: row("concern", { concern: true, attachment_ids: ["k4"] }, bare),
+      milestone: row("milestone", { attachment_ids: ["k5"] }, { kind: "milestone", title: "", body: "" }),
+      // A birth-day step is the day's own record (lib/birth-day.ts).
+      birthStep: row("birthStep", { birth_step: "checked_in", attachment_ids: ["k6"] }, bare),
+      // Pasted words show on its page as "Original words".
+      pasted: row("pasted", { paste_origin: { text: "Week 20 scan, all fine", start: 0, end: 22, original: false }, attachment_ids: ["k7"] }, bare),
+      twoPhotos: row("twoPhotos", { moment: true, attachment_ids: ["k8", "k1"] }, bare),
+    };
+    const state = held("parent", Object.values(entries)), offered = (record: BabyRecord, id = record.data.attachment_ids![0]) =>
+      momentDeletion([{ id, record, source: "moment" as const }], state);
+    expect(offered(entries.journal)).toEqual([entries.journal]);
+    expect(offered(entries.moment)).toEqual([entries.moment]);
+    for (const kept of [entries.diaper, entries.concern, entries.milestone, entries.birthStep, entries.pasted]) expect(offered(kept)).toBeNull();
+    // One photo of two picked.
+    expect(offered(entries.twoPhotos, "k8")).toBeNull();
+  });
   it("only for moments this phone holds whole: an older one the album read from the API keeps photo only", () => {
     typed("o1", "n1");
     const older = row("older", { moment: true, attachment_ids: ["o1"] }, { title: "Journal entry", body: "" }), newer = row("newer", { moment: true, attachment_ids: ["n1"] }, { title: "Journal entry", body: "" });
@@ -185,12 +207,19 @@ describe("Delete the empty moment too is offered only where it's safe (Kami, Dec
   });
   it("deletes only what she was told about: never an entry that gained a photo, was edited, or is gone since she was asked", () => {
     typed("h1", "h2");
-    const entry = row("entry", { moment: true, attachment_ids: ["h1"] }), b = phone([entry]);
+    const entry = row("entry", { moment: true, attachment_ids: ["h1"] }, { title: "Journal entry", body: "" }), b = phone([entry]);
     expect(entriesToDelete(b.state, [entry])).toEqual([entry]);
     expect(entriesToDelete({ ...b.state, records: [{ ...entry, data: { ...entry.data, attachment_ids: ["h1", "h2"] } }] }, [entry])).toBeNull();
     // A partner changed its words: same photos, a later revision.
     expect(entriesToDelete({ ...b.state, records: [{ ...entry, body: "Their words", revision: 2 }] }, [entry])).toBeNull();
     expect(entriesToDelete({ ...b.state, records: [] }, [entry])).toBeNull();
     expect(entriesToDelete({ ...b.state, records: [{ ...entry, cache_partial: true }] }, [entry])).toBeNull();
+    // Its photo twice where she was told about two photos: the same length, not the same photos.
+    const told = { ...entry, data: { ...entry.data, attachment_ids: ["h1", "h2"] } };
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, data: { ...entry.data, attachment_ids: ["h1", "h1"] } }] }, [told])).toBeNull();
+    // Words she queued on it here since she was asked keep its revision, and still stop it.
+    const here = phone([entry]);
+    here.state.outbox = [{ id: "words", generation: 1, type: "save", record: { ...entry, body: "First smile" }, files: [] }];
+    expect(entriesToDelete(here.state, [entry])).toBeNull();
   });
 });
