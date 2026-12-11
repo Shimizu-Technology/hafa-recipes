@@ -117,7 +117,6 @@ READERS = {
     "changes": "/changes, which returns child_response",
     "push_worker": "Expo's own ticket `details`",
     "family_news": "a birth's time, on the recipient's own Today; never a lock screen or a model",
-    "today": "a baby's shared Today photos, kept in its details and sent apart from them, to its parents only",
 }
 
 

@@ -293,6 +293,9 @@ async def create_family(db, access):
     children = list(await db.scalars(select(BabyChild).where(
         BabyChild.space_id == personal.id, BabyChild.generation == personal.generation,
         BabyChild.deleted_at.is_(None)).order_by(BabyChild.id)))
+    from app.domains.baby.today import carried, today_lists
+
+    today = await today_lists(db, access, children)
     space = BabySpace(id=uuid4(), kind="family", created_by=access.actor, generation=1,
                       timezone=personal.space.timezone)
     db.add(space)
@@ -330,5 +333,6 @@ async def create_family(db, access):
     for row in moving:
         await validate_relations(db, replace(access, target=destination), 1, row.child_id, row.data,
                                  record_id=row.id, kind=row.kind)
+    await carried(db, access, children, today, file_map)
     await rotate_credentials(db, access)
     return space

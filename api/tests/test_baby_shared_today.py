@@ -1,12 +1,16 @@
 """Today's photos, one list per baby that both parents share (Leon, Dec 11). See app/domains/baby/today.py."""
 import asyncio
+import importlib
 import json
 from datetime import timedelta
 
+from sqlalchemy import text
+
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyChild, BabyMembership
+from app.domains.baby.models import BabyAttachment, BabyMembership, BabyRecord
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_integration as shared
+from tests import test_baby_invites as invites
 
 baby_api, shared_privacy_api, privacy_api, fam, pytestmark = (recheck.baby_api, recheck.shared_privacy_api,
     recheck.privacy_api, recheck.fam, recheck.pytestmark)
@@ -46,6 +50,21 @@ async def cursor(fam, headers):
     return (await fam.c.get(API + "/changes", headers=headers)).json()["cursor"]
 
 
+async def kept(fam, child):
+    """The baby's list as stored (migration 073's columns), and its details, which never hold it."""
+    async with fam.api.engine.connect() as connection:
+        row = (await connection.execute(text("SELECT today_photos, today_revision, details FROM baby_children WHERE id = :id"),
+                                        {"id": child})).one()
+    assert not {"today_photos", "today_revision"} & set(row.details)
+    return row.today_photos, row.today_revision
+
+
+async def copy(fam, actor="owner"):
+    """What builds 61 to 76 read as her list: the copy her profile was last sent."""
+    async with fam.api.sessions() as db:
+        return [photo["id"] for photo in (await db.get(BabyMembership, actor)).profile.get("today_photos", [])]
+
+
 async def test_a_photo_one_parent_adds_reaches_the_other_through_changes(fam):
     child = await baby(fam)
     photo, _ = await moment(fam, child)
@@ -59,6 +78,8 @@ async def test_a_photo_one_parent_adds_reaches_the_other_through_changes(fam):
     items = [item for space in page["spaces"] for item in space["items"] if item.get("entity") == "child"]
     assert [(item["id"], item["today_photos"]) for item in items] == [(child, [photo])]
     assert "today_photos" not in items[0]["details"]
+    # Kept in its own columns, which an API from before this never reads or sends, so a rollback can't show it to anyone.
+    assert await kept(fam, child) == ([photo], 1)
     boot = (await fam.c.post(API + "/bootstrap", headers=fam.ho)).json()
     assert boot["shared_today"] is True
     assert next(item for item in boot["children"] if item["id"] == child)["today_photos"] == [photo]
@@ -180,30 +201,32 @@ async def test_the_first_read_merges_both_parents_own_picks_newest_first(fam):
     async with fam.api.sessions() as db:
         for age, photo in enumerate(photos):
             (await db.get(BabyAttachment, photo)).created_at = at - timedelta(minutes=age)
-        for actor, picks in (("owner", photos[:7]), ("other", [hers, *photos[6:]])):
+        # Two files added at the same moment are ordered by id, so every read merges them the same way: here the
+        # other parent's list has them the other way round.
+        low, high = sorted(photos[10:12])
+        (await db.get(BabyAttachment, photos[11])).created_at = at - timedelta(minutes=10)
+        for actor, picks in (("owner", photos[:7]), ("other", [hers, *photos[6:10], low, high, photos[12]])):
             member = await db.get(BabyMembership, actor)
             # One entry that doesn't read, or a setting that doesn't, never stops the rest.
             junk = [{"id": "../x", "child": child}, "photo"] if actor == "other" else []
             member.profile = {**member.profile, **({"timezone": "Not/AZone"} if actor == "other" else {}),
                               "today_photos": [*junk, *({"id": photo, "child": child} for photo in picks)]}
-        row = await db.get(BabyChild, child)
-        row.details = {key: value for key, value in row.details.items() if not key.startswith("today_")}
         await db.commit()
+        await db.execute(text("UPDATE baby_children SET today_photos = '[]', today_revision = 0 WHERE id = :id"), {"id": child})
+        await db.commit()
+    expected = [*photos[:10], high, low]
     # Read before anyone opens a build with it: already merged, and nothing written yet.
-    assert await listed(fam, child, fam.ho) == photos[:12]
-    async with fam.api.sessions() as db:
-        assert "today_revision" not in (await db.get(BabyChild, child)).details
+    assert await listed(fam, child, fam.ho) == expected
+    assert await kept(fam, child) == ([], 0)
     boot = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()
-    assert next(item for item in boot["children"] if item["id"] == child)["today_photos"] == photos[:12]
-    async with fam.api.sessions() as db:
-        details = (await db.get(BabyChild, child)).details
-        assert details["today_photos"] == photos[:12] and details["today_revision"] == 1
+    assert next(item for item in boot["children"] if item["id"] == child)["today_photos"] == expected
+    assert await kept(fam, child) == (expected, 1)
     # Kept once made: her own list no longer feeds it.
     async with fam.api.sessions() as db:
         member = await db.get(BabyMembership, "other")
         member.profile = {**member.profile, "today_photos": []}
         await db.commit()
-    assert await listed(fam, child, fam.ho) == photos[:12]
+    assert await listed(fam, child, fam.ho) == expected
 
 
 async def test_moved_deleted_or_removed_photos_leave_today(fam):
@@ -224,8 +247,7 @@ async def test_moved_deleted_or_removed_photos_leave_today(fam):
     again = await change(fam, child, fam.ho, add=[photos[0]])
     assert again.status_code == 422 and again.json()["detail"] == NOT_SHARED
     assert (await change(fam, child, fam.ho, remove=[photos[3]])).json()["today_photos"] == []
-    async with fam.api.sessions() as db:
-        assert (await db.get(BabyChild, child)).details["today_photos"] == []
+    assert (await kept(fam, child))[0] == []
 
 
 async def test_a_baby_only_she_has_keeps_a_list_only_she_sees(fam):
@@ -241,3 +263,178 @@ async def test_a_baby_only_she_has_keeps_a_list_only_she_sees(fam):
     # A family photo can't go on it: only she sees this baby.
     family_photo, _ = await moment(fam, None)
     assert (await change(fam, child, own, add=[family_photo])).status_code == 422
+
+
+async def test_a_moved_babys_conflict_answer_never_carries_the_list(fam):
+    """A save aimed at the space a baby has left gets 409 with the baby as it is now: without Today's photos."""
+    child = await baby(fam)
+    photo, _ = await moment(fam, child)
+    assert (await change(fam, child, add=[photo])).status_code == 200
+    caregiver = await invites.personal(fam.api, "caregiver")
+    for headers in ({**fam.h, "X-Baby-Space": str(fam.personal)}, {**fam.hc, "X-Baby-Space": str(caregiver)}):
+        stale = await fam.c.patch(f"{API}/children/{child}", headers=headers, json={"revision": 1, "name": "Mia Rose"})
+        assert stale.status_code == 409 and stale.json()["code"] == "moved", stale.text
+        assert stale.json()["record"]["id"] == child
+        assert photo not in stale.text and "today_" not in stale.text
+
+
+async def test_two_parents_filling_the_last_places_at_once_never_pass_twelve(fam):
+    child = await baby(fam)
+    photos = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=photos[:10])).status_code == 200
+    first, second = await asyncio.gather(change(fam, child, add=photos[10:12]), change(fam, child, fam.ho, add=photos[12:14]))
+    assert sorted([first.status_code, second.status_code]) == [200, 422], (first.text, second.text)
+    refused = first if first.status_code == 422 else second
+    assert refused.json()["detail"] == TODAY_FULL
+    winner = photos[10:12] if first.status_code == 200 else photos[12:14]
+    assert await listed(fam, child, fam.h) == await listed(fam, child, fam.ho) == [*winner, *photos[:10]]
+    assert (await kept(fam, child)) == ([*winner, *photos[:10]], 2)
+
+
+async def restore(fam, entry, photo):
+    """As Recently Deleted (#1074) brings an entry back: the entry and its file as they were."""
+    async with fam.api.sessions() as db:
+        row = await db.get(BabyRecord, entry["id"])
+        row.deleted_at, row.data = None, entry["data"]
+        (await db.get(BabyAttachment, photo)).state = "ready"
+        await db.commit()
+        return row.revision
+
+
+async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_doesnt(fam):
+    child = await baby(fam)
+    (first, entry), (second, _), (third, _) = [await moment(fam, child) for _ in range(3)]
+    assert (await change(fam, child, add=[first, second])).status_code == 200
+    assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision=1", headers=fam.h)).status_code == 204
+    assert await listed(fam, child, fam.ho) == [second]
+    # Brought back before anyone changed the list: it's in its place again.
+    revision = await restore(fam, entry, first)
+    assert await listed(fam, child, fam.ho) == [first, second]
+    # Deleted again, and this time a change stores the list without it first: brought back after that, it stays off.
+    assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision={revision}", headers=fam.h)).status_code == 204
+    assert (await change(fam, child, fam.ho, add=[third])).json()["today_photos"] == [third, second]
+    await restore(fam, entry, first)
+    assert await listed(fam, child, fam.h) == [third, second]
+    assert (await kept(fam, child))[0] == [third, second]
+
+
+async def test_a_parent_who_leaves_keeps_no_copy_and_exports_none(fam):
+    """Her old-build copy of a family baby's Today goes when she leaves, and her export reads Today as bootstrap does."""
+    child = await baby(fam)
+    photo, _ = await moment(fam, child)
+    assert (await change(fam, child, add=[photo])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.ho)).status_code == 200
+    assert await copy(fam, "other") == [photo]
+    assert (await fam.c.delete(f"{API}/family/{fam.family}/members/other", headers=fam.h)).status_code == 200
+    async with fam.api.sessions() as db:
+        profile = (await db.get(BabyMembership, "other")).profile
+    assert profile["today_photos"] == [] and child not in json.dumps(profile.get("today_seen", {}))
+    # Even a copy left from before this change isn't in her export: it lists only what she can read now.
+    async with fam.api.sessions() as db:
+        member = await db.get(BabyMembership, "other")
+        member.profile = {**member.profile, "today_photos": [{"id": photo, "child": child}]}
+        await db.commit()
+    own = str(await invites.personal(fam.api, "other"))
+    for client in ("3", "2"):
+        export = await fam.c.get(API + "/export", headers={"X-Test-Owner": "other", "X-Baby-Client": client,
+                                                           **({"X-Baby-Space": own} if client == "3" else {})})
+        assert export.status_code == 200, export.text
+        assert photo not in export.text and export.json()["profile"]["today_photos"] == []
+
+
+async def test_an_older_client_never_rewrites_her_copy_or_the_list(fam):
+    """Below client 3 a phone sees only her own space: its bootstrap or save can't wipe her copy of the family's lists."""
+    child = await baby(fam)
+    photo, _ = await moment(fam, child)
+    assert (await change(fam, child, add=[photo])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    older = {"X-Test-Owner": "owner", "X-Baby-Client": "2", "X-Baby-Generation": "1"}
+    assert (await fam.c.post(API + "/bootstrap", headers={"X-Test-Owner": "owner", "X-Baby-Client": "2"})).status_code == 200
+    assert await copy(fam) == [photo]
+    saved = await fam.c.patch(API + "/profile", headers=older, json={"today_photos_by_child": {child: []}})
+    assert saved.status_code == 200, saved.text
+    assert await copy(fam) == [photo] and await listed(fam, child, fam.ho) == [photo]
+    saved = await fam.c.patch(API + "/profile", headers=older, json={"today_photos": []})
+    assert saved.status_code == 200, saved.text
+    assert await copy(fam) == [photo] and await listed(fam, child, fam.ho) == [photo]
+
+
+async def test_her_copy_changes_only_when_a_phone_reads_or_saves_the_list(fam):
+    """Another screen's save doesn't stand in for a read, so an older build's next save is still merged against what it
+    showed, and doesn't take off what the other parent added since."""
+    child = await baby(fam)
+    one, two, three = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await change(fam, child, add=[one, two])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=[three])).status_code == 200
+    named = await fam.c.patch(API + "/profile", headers=fam.h, json={"display_name": "Kami"})
+    assert named.status_code == 200 and [photo["id"] for photo in named.json()["today_photos"]] == [one, two]
+    assert await copy(fam) == [one, two]
+    # Her older build takes `two` off what it showed; the other parent's `three` stays.
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: [one]}})
+    assert saved.status_code == 200, saved.text
+    assert await listed(fam, child, fam.ho) == [three, one]
+    assert await copy(fam) == [three, one]
+
+
+async def test_her_second_older_phone_cant_put_back_what_came_off(fam):
+    """Two of her phones on builds 61 to 76: one read the list before the other parent took a photo off, the other after.
+    The first one's save doesn't put it back."""
+    child = await baby(fam)
+    one, two, three = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await change(fam, child, add=[one, two])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=[one])).status_code == 200
+    # Her second phone opens, reading the list without it.
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert await copy(fam) == [two]
+    # Her first phone still shows `one`, and adds `three`.
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: [three, one, two]}})
+    assert saved.status_code == 200, saved.text
+    assert await listed(fam, child, fam.ho) == [three, two]
+
+
+async def test_create_family_keeps_only_the_photos_that_go_with_the_baby(privacy_api):
+    """A baby's list from before the family, with the ids its photos have after Create family. One that stayed Just me
+    is dropped, so it can't come back if that entry is shared later."""
+    api = privacy_api
+    api.settings.baby_family_enabled = api.settings.baby_invites_enabled = api.settings.baby_new_kinds_enabled = True
+    await importlib.import_module("migrations.058_contract_baby_spaces").run_migration(
+        configured=api.settings, migration_engine=api.engine)
+    assert (await api.client.post(API + "/bootstrap", headers={"X-Test-Owner": "owner"})).status_code == 200
+    personal = await invites.personal(api, "owner")
+    own = {"X-Test-Owner": "owner", "X-Baby-Client": "3", "X-Baby-Space": str(personal), "X-Baby-Generation": "1"}
+    child = (await api.client.post(API + "/children", headers=own, json={"name": "Mia"})).json()["id"]
+    going, staying, both = [await recheck.upload(api, personal) for _ in range(3)]
+    for photos, data in (([going, both], {"moment": True}), ([staying, both], {"moment": True, "just_me": True})):
+        saved = await api.client.post(API + "/records", headers=own, json=shared.payload(
+            "journal", title="Walk", child_id=child, data={**data, "attachment_ids": photos}))
+        assert saved.status_code == 200, saved.text
+    added = await api.client.post(f"{API}/children/{child}/today-photos", headers=own, json={"add": [going, staying, both]})
+    assert added.status_code == 200 and added.json()["today_photos"] == [going, staying, both], added.text
+    await invites.create(api, personal)
+    async with api.engine.connect() as connection:
+        row = (await connection.execute(text("SELECT space_id, today_photos, today_revision FROM baby_children WHERE id = :id"),
+                                        {"id": child})).one()
+        files = dict((await connection.execute(text("SELECT id::text, space_id FROM baby_attachments"))).all())
+    copied = next(identifier for identifier, space in files.items() if identifier not in (going, staying, both))
+    assert row.space_id != personal and files[going] == files[copied] == row.space_id and files[staying] == personal
+    assert row.today_photos == [going, copied] and row.today_revision == 2
+
+
+async def test_only_an_image_on_an_entry_for_that_baby_or_no_baby_qualifies(fam):
+    child = await baby(fam)
+    leo = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "Leo"})).json()["id"]
+    hers, _ = await moment(fam, child)
+    unassigned, _ = await moment(fam, None)
+    his, _ = await moment(fam, leo)
+    paper, _ = await moment(fam, child)
+    async with fam.api.sessions() as db:
+        (await db.get(BabyAttachment, paper)).mime_type = "application/pdf"
+        await db.commit()
+    for refused in ([his], [paper]):
+        response = await change(fam, child, add=refused)
+        assert response.status_code == 422 and response.json()["detail"] == NOT_SHARED, response.text
+    # A photo on an entry for no baby is the one baby's when there's one (the app's `takesUnassigned`).
+    assert (await change(fam, child, add=[unassigned, hers])).json()["today_photos"] == [unassigned, hers]
+    assert (await change(fam, leo, add=[his])).json()["today_photos"] == [his]
