@@ -5,24 +5,34 @@ import { emptyState, type BabyRecord, type RecordData } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>, thumbs: [] as string[],
-  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0, tap: vi.fn(), deleted: new Set<string>() }));
+  alert: vi.fn(), share: vi.fn(async () => undefined), uuid: 0, tap: vi.fn(), deleted: new Set<string>(), reader: vi.fn(async () => false) }));
 vi.mock("react-native", () => {
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } interpolate() { return this; } }
   return { View: "View", Text: "Text", ScrollView: "ScrollView", FlatList: "FlatList", Modal: "Modal", StatusBar: "StatusBar", Pressable: "Pressable", Platform: { OS: "ios" }, Alert: { alert: mock.alert },
-    AccessibilityInfo: { isScreenReaderEnabled: async () => false }, Animated: { View: "AnimatedView", Value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) };
+    AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader() }, Animated: { View: "AnimatedView", Value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++mock.uuid}` }));
 vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
-vi.mock("../components/tab-stack", () => ({ HeaderIconButton: "HeaderIconButton" }));
+const tabStack = vi.hoisted(() => ({ HeaderIconButton: "HeaderIconButton", HeaderPill: "HeaderPill", CareActions: "CareActions", headerActions: () => null }));
+vi.mock("../components/tab-stack", () => tabStack);
+vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("expo-router", () => ({ router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
+// Delete moment too goes through the real delete with Undo.
+vi.mock("@/lib/outbox", () => import("./outbox"));
+vi.mock("@/components/category-picker", () => ({ CategoryPicker: "CategoryPicker" }));
 vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
 vi.mock("../lib/use-events", () => ({ allPages: async (read: (page: object) => Promise<{ items: unknown[] }>) => (await read({ limit: 100 })).items }));
 // One set, as the real hook keeps, so a memo built on it holds between draws.
-vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => mock.deleted }));
+// What's queued to delete is gone, as the real hook has it, in the same set each draw.
+vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => {
+  mock.deleted.clear();
+  for (const m of mock.baby?.state.outbox ?? []) if (m.type === "delete") mock.deleted.add(m.record.id);
+  return mock.deleted;
+} }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
@@ -235,6 +245,8 @@ describe("The album (Leon, Dec 9)", () => {
   const header = () => all("Screen")[0].props.action;
   const footer = () => all("Screen")[0].props.footer;
   const grid = (root: any) => root.findAll((n: any) => n.props.testID === "album")[0];
+  /** The album's own tiles: not the peek's picture, which stays drawn while its menu is closed. */
+  const inGrid = () => grid(renderer!.root).findAll((n: any) => String(n.type) === "SavedThumb").map((n: any) => n.props.id);
   const viewerButton = (title: string) => all("PressTarget").find((n) => n.props.accessibilityLabel === title);
 
   it("is a square grid, three across, newest first, with Add photos above it", async () => {
@@ -569,6 +581,172 @@ describe("The album (Leon, Dec 9)", () => {
     expect([words, undo.label]).toEqual(["Photo removed.", "Undo"]);
     await act(async () => { await undo.onPress(); });
     expect(mock.baby.state.outbox).toEqual([]);
+  });
+  describe("Remove photo only, or the whole moment (Kami, Dec 11)", () => {
+    const asked = () => { const [title, words, buttons] = mock.alert.mock.calls.at(-1)!; return { title, words, buttons: buttons.map((one: any) => one.text), preferred: buttons.find((one: any) => one.isPreferred)?.text, press: (text: string) => buttons.find((one: any) => one.text === text).onPress() }; };
+    const untitled = (id: string, files: string[]) => ({ ...row(id, "journal", { moment: true }), title: "Journal entry", data: { moment: true, attachment_ids: files } });
+    it("offers both from the viewer; photo only keeps the moment and its words, with Undo", async () => {
+      parent();
+      await mount();
+      await act(async () => { tile("moment-file").props.onPress(); });
+      await act(async () => { viewerButton("Remove photo")!.props.onPress(); });
+      expect(asked()).toMatchObject({ title: "Remove this photo?", buttons: ["Keep", "Remove photo only", "Delete moment too"], preferred: undefined,
+        words: "Remove photo only: the moment stays, with its words.\n\nDelete moment too: the whole moment is deleted." });
+      await act(async () => { asked().press("Remove photo only"); });
+      await act(async () => undefined);
+      expect(mock.baby.state.outbox).toEqual([expect.objectContaining({ type: "save", photo_removal: ["moment-file"] })]);
+      const [words, undo] = mock.toast.mock.calls.at(-1)!;
+      expect(words).toBe("Photo removed.");
+      await act(async () => { await undo.onPress(); });
+      expect(mock.baby.state.outbox).toEqual([]);
+    });
+    it("deletes the whole moment with Undo, through the delete every log uses, and it leaves the album at once", async () => {
+      parent();
+      await mount();
+      await hold("moment-file");
+      await choose("Remove photo");
+      expect(asked().buttons).toEqual(["Keep", "Remove photo only", "Delete moment too"]);
+      await act(async () => { asked().press("Delete moment too"); });
+      await act(async () => undefined);
+      const [held] = mock.baby.state.outbox;
+      expect(mock.baby.state.outbox).toHaveLength(1);
+      expect(held).toMatchObject({ type: "delete", label: "Moment", record: { id: "moment" } });
+      expect(new Date(held.hold_until).getTime()).toBeGreaterThan(Date.now());
+      await act(async () => { renderer!.update(<Photos />); });
+      expect(inGrid()).not.toContain("moment-file");
+      const [words, undo] = mock.toast.mock.calls.at(-1)!;
+      expect([words, undo.label]).toEqual(["Moment deleted.", "Undo"]);
+      await act(async () => { await undo.onPress(); });
+      expect(mock.toast).toHaveBeenLastCalledWith("Undone.");
+      expect(mock.baby.state.outbox).toEqual([]);
+      await act(async () => { renderer!.update(<Photos />); });
+      expect(inGrid()).toContain("moment-file");
+    });
+    it("counts the moments in Select, says their other photos go too, and deletes them all with one Undo", async () => {
+      const two = { ...row("two", "journal", { moment: true }), data: { moment: true, attachment_ids: ["two-a", "two-b", "two-c"] } };
+      parent("parent", [two, ...read]);
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("two-a").props.onPress(); tile("two-b").props.onPress(); tile("journal-file").props.onPress(); tile("moment-file").props.onPress(); });
+      await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+      expect(asked()).toMatchObject({ title: "Remove 4 photos?", buttons: ["Keep", "Remove photos only", "Delete 3 moments too"], preferred: undefined,
+        words: "Remove photos only: the moments stay, with their words.\n\nDelete 3 moments too: each whole moment is deleted. Their other photos go too." });
+      await act(async () => { asked().press("Delete 3 moments too"); });
+      await act(async () => undefined);
+      expect(mock.baby.state.outbox.map((m: any) => [m.type, m.record.id, m.batch_size])).toEqual([["delete", "two", 3], ["delete", "journal", 3], ["delete", "moment", 3]]);
+      await act(async () => { renderer!.update(<Photos />); });
+      expect(inGrid()).not.toContain("two-c");
+      expect(header().props.title).toBe("Select");
+      const [words, undo] = mock.toast.mock.calls.at(-1)!;
+      expect(words).toBe("3 moments deleted.");
+      await act(async () => { await undo.onPress(); });
+      expect(mock.baby.state.outbox).toEqual([]);
+    });
+    it("makes Delete moment too the highlighted choice when every moment would be left with nothing", async () => {
+      const bare = untitled("bare", ["bare-a", "bare-b"]), lone = untitled("lone", ["lone-a"]);
+      parent("parent", [bare, lone, ...read]);
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("bare-a").props.onPress(); tile("bare-b").props.onPress(); tile("lone-a").props.onPress(); });
+      await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+      expect(asked()).toMatchObject({ preferred: "Delete 2 moments too", words: expect.stringMatching(/each whole moment is deleted\. Nothing else is on them\.$/) });
+      // One with words, or another photo left on it, keeps Keep as the default.
+      await act(async () => { tile("moment-file").props.onPress(); });
+      await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+      expect(asked().preferred).toBeUndefined();
+      await act(async () => { header().props.onPress(); });
+      await hold("bare-a");
+      await choose("Remove photo");
+      expect(asked()).toMatchObject({ preferred: undefined, words: expect.stringMatching(/Its other photos go too\.$/) });
+      // A milestone is still a milestone without its photos.
+      await hold("milestone-file");
+      await choose("Remove photo");
+      expect(asked().preferred).toBeUndefined();
+      await hold("lone-a");
+      await choose("Remove photo");
+      expect(asked().preferred).toBe("Delete moment too");
+    });
+    it("never offers a caregiver Delete moment, even on their own milestone photo", async () => {
+      const mine = { ...row("first", "milestone", {}), own_attachment_ids: ["first-file"] };
+      parent("caregiver", [mine, ...read]);
+      await mount();
+      await hold("first-file");
+      await choose("Remove photo");
+      expect(asked()).toMatchObject({ title: "Remove this photo?", buttons: ["Keep", "Remove"] });
+      // A parent's moment shown to them has no Remove at all.
+      await hold("moment-file");
+      expect(menu()).not.toContain("Remove photo");
+    });
+    // A file not read yet counts as a paper here too (lib/album.test.ts).
+    it("never deletes a moment holding a paper, and a paper can't be removed", async () => {
+      const mixed = { ...row("mixed", "journal", {}), data: { attachment_ids: ["mixed-pic", "mixed-pdf"] } };
+      parent("parent", [mixed, ...read]);
+      rememberAttachmentType("mixed-pdf", "application/pdf");
+      await mount();
+      await hold("mixed-pic");
+      await choose("Remove photo");
+      expect(asked().buttons).toEqual(["Keep", "Remove"]);
+      // A paper itself can't be picked or removed here.
+      await hold("mixed-pdf");
+      expect(menu()).toEqual(["Open", "Cancel"]);
+    });
+    it("deletes nothing if the moment changed after she was asked, and says so", async () => {
+      parent();
+      await mount();
+      await hold("moment-file");
+      await choose("Remove photo");
+      // A partner adds a photo to it while the question is up: she wasn't told that one would go.
+      const moment = mock.baby.state.records.find((one: BabyRecord) => one.id === "moment");
+      mock.baby.state = { ...mock.baby.state, records: mock.baby.state.records.map((one: BabyRecord) => one === moment ? { ...one, data: { ...one.data, attachment_ids: ["moment-file", "new-file"] } } : one) };
+      await act(async () => { asked().press("Delete moment too"); });
+      await act(async () => undefined);
+      expect(mock.baby.state.outbox).toEqual([]);
+      expect(mock.toast).toHaveBeenLastCalledWith("This moment couldn’t be deleted here. Open it to change it.");
+      await act(async () => { renderer!.update(<Photos />); });
+      expect(inGrid()).toContain("moment-file");
+    });
+    it("deletes nothing if a partner edits the moment while the delete is being written, and every photo comes back", async () => {
+      const two = { ...row("two", "journal", { moment: true }), data: { moment: true, attachment_ids: ["two-a", "two-b"] } };
+      parent("parent", [two, ...read]);
+      await mount();
+      await hold("two-a");
+      await choose("Remove photo");
+      // Asked for the screen reader just before the deletes are written: a partner's edit lands while it answers.
+      let answer = (_: boolean) => undefined as void;
+      mock.reader.mockImplementationOnce(() => new Promise<boolean>((resolve) => { answer = resolve; }));
+      await act(async () => { asked().press("Delete moment too"); });
+      await act(async () => { renderer!.update(<Photos />); });
+      // While it goes, its other photo leaves the grid with the one she picked.
+      expect(inGrid()).not.toContain("two-a");
+      expect(inGrid()).not.toContain("two-b");
+      mock.baby.state = { ...mock.baby.state, records: mock.baby.state.records.map((one: BabyRecord) => one.id === "two" ? { ...one, body: "Their words", revision: 2 } : one) };
+      await act(async () => { answer(false); });
+      await act(async () => undefined);
+      expect(mock.baby.state.outbox).toEqual([]);
+      expect(mock.toast).toHaveBeenLastCalledWith("This moment couldn’t be deleted here. Open it to change it.");
+      await act(async () => { renderer!.update(<Photos />); });
+      expect(inGrid()).toEqual(expect.arrayContaining(["two-a", "two-b"]));
+    });
+    it("offers only photo only when the album read a partner's newer copy than this phone holds (Neon, Dec 11)", async () => {
+      const bare = { ...row("bare", "journal", { moment: true }), title: "Journal entry", body: "", data: { moment: true, attachment_ids: ["bare-a"] } };
+      // The API's copy has their words; this phone's is the one from before.
+      parent("parent", [{ ...bare, body: "Their words", revision: bare.revision + 1 }, ...read]);
+      mock.baby.state = { ...mock.baby.state, records: [bare, ...read] };
+      await mount();
+      await hold("bare-a");
+      await choose("Remove photo");
+      expect(asked().buttons).toEqual(["Keep", "Remove"]);
+      expect(asked().words).not.toMatch(/Nothing else is on it/);
+    });
+    it("offers only photo only for an older moment the album read from the API but this phone doesn't keep", async () => {
+      const older = { ...row("older", "journal", { moment: true }), data: { moment: true, attachment_ids: ["older-a"] } };
+      parent("parent", [older, ...read]);
+      mock.baby.state = { ...mock.baby.state, records: read };
+      await mount();
+      await hold("older-a");
+      await choose("Remove photo");
+      expect(asked().buttons).toEqual(["Keep", "Remove"]);
+    });
   });
   it("never offers Remove in the peek for a file whose type isn't known, and a paper only opens (Neon, #1038)", async () => {
     // Never read on this phone: offline, or before its thumbnail loads.
