@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { ApiError, type ProfileChange } from "./api";
-import type { DeviceState, Profile, TodayPhoto } from "./models";
-import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { ApiError, notSharedDetail, type ProfileChange } from "./api";
+import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
+import { chosenFor, chosenPhotos, notShared, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 
 type Baby = ReturnType<typeof useBaby>;
 
@@ -23,33 +23,62 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   }
   return changed;
 }
+/** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
+type Saved = { profile: Profile } | { children: Child[] };
+const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) ? e
+  : new ApiError(e.message === notShared || e.message === notSharedDetail ? notShared : todayFull, 422);
 /**
- * Saves only the babies she changed (#1021), which the API merges into her list, so another phone's save for a different
- * baby, made since this one last read it, isn't sent back over. Null when nothing changed, and nothing is sent. If that
- * other phone's choices leave too little room, the API keeps none of these (422), and she's told Today is full: a
- * failed save, so whatever was waiting to go on Today still waits.
+ * Saves only the babies she changed. With Today shared, each one's photos added and taken off, which the API applies to
+ * the list as it is now, so the other parent's change made meanwhile stays. Before that, each changed baby's list goes
+ * into her profile (#1021), so her other phone's save for a different baby isn't sent back over. Null when nothing
+ * changed, and nothing is sent. If what she adds no longer fits, the API keeps none of it (422) and she's told Today is
+ * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
-async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], generation: number) {
-  const changed = changedBabies(from, to);
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState): Promise<Saved | null> {
+  const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
   if (!Object.keys(changed).length) return null;
-  const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
-  try {
-    return await b.api.profile(change, generation);
-  } catch (e) {
-    throw e instanceof ApiError && e.status === 422 ? new ApiError(todayFull, 422) : e;
+  if (!sharedToday(state.bootstrap)) {
+    const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
+    try {
+      return { profile: await b.api.profile(change, generation) };
+    } catch (e) {
+      throw todayError(e);
+    }
   }
+  const children: Child[] = [];
+  try {
+    for (const [childId, ids] of Object.entries(changed)) {
+      const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id);
+      if (!child) continue;
+      children.push(await b.api.todayPhotos(child, { add: ids.filter((id) => !had.includes(id)), remove: had.filter((id) => !ids.includes(id)) }, generation));
+    }
+  } catch (e) {
+    // The babies already saved are kept: sending them again would change nothing more.
+    if (children.length) throw Object.assign(todayError(e) as Error, { saved: { children } });
+    throw todayError(e);
+  }
+  return { children };
 }
+/** The babies' shared lists from a save's answer, over what this phone has unless it already has a newer one. */
+export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceState {
+  if (!s.bootstrap || !saved.length) return s;
+  return { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((known) => {
+    const one = saved.find((child) => child.id === known.id);
+    return !one || (known.today_revision ?? 0) > (one.today_revision ?? 0) ? known : { ...known, today_photos: one.today_photos, today_revision: one.today_revision };
+  }) } };
+}
+const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children);
 
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
   constructor() { super("Today changed, but this phone couldn’t save that yet. It catches up the next time Håfa opens."); }
 }
 /** Per account: what the API answered to a save this phone couldn't keep, and the profile it was to replace. */
-const unkept = new WeakMap<object, { saved: Profile; over: Profile }>();
+const unkept = new WeakMap<object, { saved: Saved; over: Profile }>();
 /** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
-async function keep(b: Baby, result: Profile | null, over: Profile, change: (s: DeviceState) => DeviceState) {
+async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: DeviceState) => DeviceState) {
   try {
-    await b.commit((s) => change({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}) }));
+    await b.commit((s) => change(result ? install(s, result) : s));
   } catch (e) {
     if (!result) throw e;
     unkept.set(b.api, { saved: result, over });
@@ -64,15 +93,16 @@ async function reconcile(b: Baby) {
   const held = unkept.get(b.api);
   if (!held) return;
   // The very profile the save was to replace, not one that reads the same: a read since installs a new one, even when
-  // her other phone has put back what this save took off.
-  await b.commit((s) => s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved } } : s);
+  // her other phone has put back what this save took off. A shared list carries its own order, so it's kept unless newer.
+  await b.commit((s) => "children" in held.saved ? withTodayOf(s, held.saved.children)
+    : s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s);
   unkept.delete(b.api);
 }
 
 /**
- * Changes her list, kept in her own profile so each person chooses their own. `change` gets the list this phone holds the
- * moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write of
- * `today_photos` goes through here.
+ * Changes Today's photos: each baby's shared list, or before shared Today her own. `change` gets the list this phone holds
+ * the moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write
+ * of Today's photos goes through here.
  */
 export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean) {
   return serial(b, async () => {
@@ -80,11 +110,22 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
     await reconcile(b);
     const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(now, state);
     if (!next) return false;
-    const result = await saveChanged(b, now, next, state.bootstrap!.generation);
+    const result = await saved(b, saveChanged(b, now, next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
     await keep(b, result, state.bootstrap!.profile, (s) => decided ? { ...s, todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : s);
     return true;
   });
+}
+
+/** A save's answer, and if it failed after some babies were saved, those are kept on this phone before it's thrown. */
+async function saved(b: Baby, save: Promise<Saved | null>, state: DeviceState) {
+  try {
+    return await save;
+  } catch (e) {
+    const some = (e as { saved?: Saved }).saved;
+    if (some) await keep(b, some, state.bootstrap!.profile, (s) => s).catch(() => undefined);
+    throw e;
+  }
 }
 
 /** One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. */
@@ -105,7 +146,8 @@ export function useShowOnToday() {
   const b = useBaby();
   return async (record: string, child: string) => {
     const state = b.latest();
-    if (!roomOnToday(state)) return todayFull;
+    if (!pendingShares(state, { record, child })) return notShared;
+    if (!roomOnToday(state, child)) return todayFull;
     await b.commit((s) => ({ ...s, todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== record), { record, child }] }));
   };
 }
@@ -124,10 +166,11 @@ function settle(b: Baby) {
     const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
     for (const one of state.todayPending ?? []) {
       const now = pendingStatus(state, one);
-      if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop") ready.push({ child: one.child, ids: now.landed }); }
+      // One kept Just me since she asked can't go on a shared Today, and the API would turn the rest away with it.
+      if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop" && pendingShares(state, one)) ready.push({ child: one.child, ids: now.landed }); }
     }
     if (!done.length) return;
-    const now = chosenPhotos(state.bootstrap), result = await saveChanged(b, now, withLanded(now, ready), state.bootstrap!.generation);
+    const now = chosenPhotos(state.bootstrap), result = await saved(b, saveChanged(b, now, withLanded(now, ready, sharedToday(state.bootstrap)), state), state);
     await keep(b, result, state.bootstrap!.profile, (s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {
@@ -136,7 +179,7 @@ function settle(b: Baby) {
   });
 }
 /**
- * Once an entry she asked for has saved, its photos go into her list in one profile write, and it's done. One whose entry
+ * Once an entry she asked for has saved, its photos go into the list in one write, and it's done. One whose entry
  * has gone, left her family or been refused for good is let go. It waits for a fresh bootstrap, and runs again after
  * each sync, so a failure is retried.
  */
@@ -155,7 +198,7 @@ export function useSettleTodayPhotos() {
 export function useAddPhotos() {
   const b = useBaby();
   return (childId: string, today: boolean, toast: (message: string) => void) => {
-    if (today && !roomOnToday(b.latest())) return toast(todayFull);
+    if (today && !roomOnToday(b.latest(), childId)) return toast(todayFull);
     router.push({ pathname: "/edit", params: { kind: "journal", moment: "1", photo: "many", child: childId, ...(today ? { today: "1" } : {}) } });
   };
 }

@@ -3,14 +3,15 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Kind } from "../lib/models";
 import { entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
-import { canShow, chosenFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
+import { canShow, chosenFor, listWith, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
+import { pendingRecords } from "../lib/outbox";
 import { changeTodayPhotos } from "../lib/use-today-photos";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Grouped, Row, Screen, useToast } from "@/components/ui";
 
 /**
  * One item from Photos & papers, as its entry shows it, with the way to that entry. The API decides whether it opens. A
- * photo that can be on Today goes on or comes off from here, in her own list.
+ * photo that can be on Today goes on or comes off from here.
  */
 export default function Photo() {
   const b = useBaby(), toast = useToast(), { id, record, kind, source, child } = useLocalSearchParams<{ id?: string; record?: string; kind?: Kind; source?: GallerySource; child?: string }>(),
@@ -19,7 +20,9 @@ export default function Photo() {
     on = !!id && !!child && chosenFor(b.state.bootstrap, child).includes(id);
   async function toggle() {
     if (working.current || !id || !child) return;
-    if (!on && !roomOnToday(b.latest())) return toast(todayFull);
+    const latest = b.latest();
+    if (!on && !sharesToday(latest.bootstrap, child, pendingRecords(latest).find((row) => row.id === record)?.space_id)) return toast(notShared);
+    if (!on && !roomOnToday(latest, child)) return toast(todayFull);
     working.current = true;
     setBusy(true);
     try {

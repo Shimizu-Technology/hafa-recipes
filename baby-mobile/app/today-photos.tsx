@@ -9,7 +9,7 @@ import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { sourceWords } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, chosenPhotos, listWith, maxTodayPhotos, pendingStatus, waitingFor } from "../lib/today-photos";
+import { canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -17,8 +17,8 @@ import { Button, Copy, Loading, Notice, Row, Screen, useColors, useToast } from 
 
 /**
  * Choose photos for Today: the album (Photos & papers) opened to choose, with what's on Today ticked. Only the photos
- * saved for this baby that she can see (the same list as the album, so a caregiver never sees a parent's own), tapped on or off. Kept in her own profile, so each person chooses their own. A
- * parent can add new ones from here: they come back ticked, first, while they upload.
+ * saved for this baby that she can see (the same list as the album, so a caregiver never sees a parent's own), tapped on or off. Shared with
+ * the baby's other parent, so a Just me photo can't be ticked. A parent can add new ones from here: they come back ticked, first, while they upload.
  */
 /** As Photos & papers loads them: more only when she asks, so no tile below is fetched. */
 const pageSize = 24;
@@ -33,8 +33,10 @@ export default function TodayPhotos() {
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     keep = (list: string[]) => settled ? list.filter((id) => ids.has(id)) : list, kept = keep(picked),
-    // What the other babies hold, counting theirs on the way, is what this one can't have.
-    room = maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
+    // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
+    // way, is what this one can't have.
+    room = sharedToday(bootstrap) ? maxTodayPhotos
+      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
@@ -45,8 +47,13 @@ export default function TodayPhotos() {
     if (fresh.length) setPicked((now) => [...keep(fresh.filter((id) => !now.includes(id))).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
   }
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
-  const toggle = (id: string) => setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
-    : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
+  const toggle = (id: string) => {
+    const item = photos.find((one) => one.id === id);
+    // Said before anything is ticked, so it's clear why this one won't go on.
+    if (!picked.includes(id) && item && !canGoOnToday(bootstrap, childId ?? "", item)) return toast(notShared);
+    setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
+      : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
+  };
   async function save() {
     if (working.current || !childId) return;
     working.current = true;

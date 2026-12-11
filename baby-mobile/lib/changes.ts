@@ -129,9 +129,13 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         rows.set(row.id, row);
         changed = true;
       } else if (item.entity === "child") {
-        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id);
-        if (prior && prior.revision > child.revision) continue;
-        children = [child, ...children.filter((known) => known.id !== child.id)];
+        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id),
+          // Today's shared photos change apart from the baby (`today_revision`): the newer of each is kept.
+          newer = prior && prior.revision > child.revision ? prior : child,
+          today = prior && (prior.today_revision ?? 0) > (child.today_revision ?? 0) ? prior : child;
+        if (newer === prior && today === prior) continue;
+        children = [{ ...newer, ...(today.today_photos !== undefined ? { today_photos: today.today_photos, today_revision: today.today_revision } : {}) },
+          ...children.filter((known) => known.id !== child.id)];
         changed = true;
       }
     }

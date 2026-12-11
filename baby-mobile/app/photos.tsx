@@ -10,7 +10,7 @@ import { attachmentInfo } from "../lib/photo-cache";
 import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canShow, captionFor, chosenFor, detailFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
+import { canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding, listWith, notShared, roomOnToday, todayFull } from "../lib/today-photos";
 import { SavedNotKept, changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
@@ -81,7 +81,7 @@ function Album({ childId }: { childId?: string }) {
    * Why a Today change went back: full, as the API found it with another phone's choices (422), or the write failed. Or it
    * didn't go back: the API took it and this phone couldn't save it.
    */
-  const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? todayFull : `Today didn’t change. ${messageFor(e)}`;
+  const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? e.message === notShared ? notShared : todayFull : `Today didn’t change. ${messageFor(e)}`;
   /** Shows a Today change at once; the returned call lets it go once its write has landed or failed. */
   function flip(ids: readonly string[], on: boolean) {
     const mark = ++flipped.current;
@@ -103,8 +103,9 @@ function Album({ childId }: { childId?: string }) {
       kept = new Set(chosenFor(latest.bootstrap, child!.id)),
       pending = Object.entries(flips).reduce((n, [id, one]) => n + (one.on === kept.has(id) ? 0 : one.on ? 1 : -1), 0);
     if (!ids.length) { setPicking(null); return say("Already on Today."); }
-    // Full, she keeps her choice, to change it.
-    if (ids.length > roomOnToday(latest) - pending) return say(todayFull);
+    // Just me, or full, she keeps her choice, to change it.
+    if (list.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
+    if (ids.length > roomOnToday(latest, child!.id) - pending) return say(todayFull);
     setPicking(null);
     const settle = flip(ids, true);
     if (!open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
@@ -113,7 +114,7 @@ function Album({ childId }: { childId?: string }) {
       const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), ids = [...new Set(list.map((item) => item.id))].filter((id) => !mine.includes(id)),
         next = listWith(now, child!.id, [...ids, ...mine]);
       if (!ids.length) return null;
-      if (ids.length > roomOnToday({ ...state, bootstrap: { ...state.bootstrap!, profile: { ...state.bootstrap!.profile, today_photos: now } } })
+      if (ids.length > roomOnToday({ ...state, bootstrap: holding(state.bootstrap!, now) }, child!.id)
         || next.length !== now.length + ids.length) { answer = "full"; return null; }
       answer = "added";
       return next;
