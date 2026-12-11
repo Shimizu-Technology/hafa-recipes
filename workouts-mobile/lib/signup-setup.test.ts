@@ -16,6 +16,7 @@ vi.mock("./api", async (original) => ({ ...(await original<object>()), createWor
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Notice: "Notice", Screen: "Screen" }));
 vi.mock("./native-share-session", () => ({ clearNativeShareSession: gate.clear }));
 vi.mock("expo-secure-store", () => ({}));
+vi.mock("./signed-in-store", () => ({ forgetSignedIn: async () => undefined }));
 vi.mock("expo-crypto", () => ({}));
 vi.mock("react-native", () => ({ Platform: { OS: "web" } }));
 import { SignupGate } from "../components/signup-gate";

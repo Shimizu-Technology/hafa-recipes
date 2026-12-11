@@ -114,6 +114,51 @@ describe("durable actual training", () => {
     expect(restarted.snapshot().active?.actuals).toHaveLength(0);
     expect(restarted.snapshot().active?.cursor).toBe(0);
   });
+  // Offline mode settles the store before reloading sign-in (Dec 11): only a write that failed holds it back.
+  it("idle waits for the writes under way and isn't held back by a change it refused", async () => {
+    const store = createTrainingStore(memory(), "owner", 1);
+    await store.load();
+    await store.start(fixture(), { workout_id: "workout", workout_revision: 3 }, "client");
+    await expect(store.log({ ...next(store), reps: null })).rejects.toThrow("Record actual");
+    await expect(store.start(fixture(), { workout_id: "workout", workout_revision: 3 }, "other")).rejects.toThrow();
+    await expect(store.idle()).resolves.toBeUndefined();
+  });
+  it("idle rejects for a write in flight that fails, even when a later change saves", async () => {
+    const storage = memory(), setItem = storage.setItem;
+    const store = createTrainingStore(storage, "owner", 1);
+    await store.load();
+    await store.start(fixture(), { workout_id: "workout", workout_revision: 3 }, "client");
+    let fail!: (error: Error) => void;
+    storage.setItem = () => new Promise<void>((_, reject) => { fail = reject; });
+    const failing = store.input({ reps: "9" });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    storage.setItem = setItem;
+    const saved = store.input({ reps: "10" });
+    const idle = store.idle();
+    fail(Error("disk full"));
+    await expect(failing).rejects.toThrow("disk full");
+    await saved;
+    await expect(idle).rejects.toThrow("disk full");
+    // Nothing is under way afterwards.
+    await expect(store.idle()).resolves.toBeUndefined();
+  });
+  it("idle also waits for a change queued while it waits, and rejects when that one's write fails", async () => {
+    const storage = memory(), setItem = storage.setItem;
+    const store = createTrainingStore(storage, "owner", 1);
+    await store.load();
+    await store.start(fixture(), { workout_id: "workout", workout_revision: 3 }, "client");
+    let release!: () => void;
+    storage.setItem = (key, value) => new Promise<void>((resolve) => { release = () => void setItem(key, value).then(resolve); });
+    const first = store.input({ reps: "9" });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const idle = store.idle();
+    storage.setItem = () => Promise.reject(Error("disk full"));
+    const later = store.input({ reps: "10" }).catch((error: Error) => error);
+    release();
+    await first;
+    expect(await later).toEqual(Error("disk full"));
+    await expect(idle).rejects.toThrow("disk full");
+  });
   it("never marks a set complete from a timer and rejects empty actual completion", async () => {
     let time = 10000;
     const store = createTrainingStore(memory(), "owner", 1, () => time);

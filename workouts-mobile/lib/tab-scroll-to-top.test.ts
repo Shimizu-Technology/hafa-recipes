@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { light } from "../constants/theme";
 // Stands in for the tab navigator: useScrollToTop registers here, and a re-tap of the selected tab calls it.
-const f = vi.hoisted(() => ({ tab: true, registered: [] as { current: { scrollToTop(): void } }[] }));
+const f = vi.hoisted(() => ({ tab: true, top: 0, registered: [] as { current: { scrollToTop(): void } }[] }));
 vi.mock("react-native", () => ({ View: "View", Pressable: "Pressable", ScrollView: "ScrollView", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" }, RefreshControl: "RefreshControl", useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1 }),
   AccessibilityInfo: {}, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Animated: { View: "AnimatedView" } }));
@@ -14,16 +14,17 @@ vi.mock("../components/design/press", () => ({ animatedPressableComponent: () =>
 vi.mock("../components/brand-mark", () => ({ BrandLockup: "BrandLockup", BrandMark: "BrandMark" }));
 vi.mock("../components/native-tab-stack", () => ({ useNativeHeader: () => f.tab, headerActions: () => ({}), headerBack: () => ({}) }));
 vi.mock("@expo/vector-icons/Ionicons", () => ({ default: "Icon" }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34 }) }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: f.top, bottom: 34 }) }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-router", () => ({ router: { canGoBack: () => true }, useSegments: () => ["(tabs)", "train"], Stack: { Screen: "NativeHeader" },
   useScrollToTop: (ref: { current: { scrollToTop(): void } }) => { f.registered.push(ref); } }));
 import { Screen } from "../components/design/surfaces";
 import { TabScrollToTop, useScrollRest } from "../components/tab-scroll-to-top";
+import { BannerShown } from "./offline-account";
 
 let view: ReactTestRenderer | undefined;
 const retapSelectedTab = () => f.registered.forEach(ref => ref.current.scrollToTop());
-beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; f.tab = true; f.registered = []; });
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; f.tab = true; f.top = 0; f.registered = []; });
 afterEach(() => { act(() => view?.unmount()); view = undefined; });
 
 it.each([["Today", false], ["Discover", false], ["Progress", true]])("re-tapping the selected tab scrolls %s back to the top", (title, native) => {
@@ -64,4 +65,17 @@ it("scrolls a list root (Library) with scrollToOffset to its resting offset", ()
   act(() => rest.onScrollBeginDrag({ nativeEvent: { contentOffset: { y: -96 } } } as never));
   retapSelectedTab();
   expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: -96, animated: true });
+});
+
+it("under offline mode's banner a pushed page leaves the top inset to it, and a modal keeps its own", () => {
+  f.tab = false; f.top = 47;
+  const page = (props: { dismiss?: boolean }, banner: boolean) =>
+    createElement(BannerShown.Provider, { value: banner }, createElement(Screen, { title: "Coach", back: true, ...props }));
+  const paddingTop = () => view!.root.findByType("KeyboardAvoidingView" as never).props.style.paddingTop;
+  act(() => { view = create(page({}, true), { createNodeMock: () => ({ scrollTo: vi.fn() }) }); });
+  expect(paddingTop()).toBe(0);
+  act(() => { view!.update(page({ dismiss: true }, true)); });
+  expect(paddingTop()).toBe(47);
+  act(() => { view!.update(page({}, false)); });
+  expect(paddingTop()).toBe(47);
 });

@@ -28,6 +28,7 @@ vi.mock("@/components/ui", () => ({ Screen: "Screen", Card: "Card", Copy: "Copy"
   AccountButton: "AccountButton", Empty: "Empty", IconButton: "IconButton", ListGroup: "ListGroup", ListRow: "ListRow",
   Row: "Row", SectionHeader: "SectionHeader", Skeleton: "Skeleton", useColors: () => ({ muted: "gray" }) }));
 import Progress from "../app/history-progress";
+import { OfflineAccount } from "./offline-account";
 import RecoverResult from "../app/recover-result/[id]";
 let renderer: ReactTestRenderer | undefined, cache: QueryClient;
 const workout: Workout = { id: "workout", generation: 1, revision: 1, title: "Strength", kind: "session", provenance: "user",
@@ -116,6 +117,20 @@ it("one device-only queued correction still counts while offline without unneces
   expect(text()).toContain("1 session ·");
   expect(fixture.session).not.toHaveBeenCalled();
   expect(renderer!.root.findAll((node) => String(node.type) === "Button").some((node) => node.props.title === "Retry sync")).toBe(true);
+});
+
+it("while sign-in can't be reached, saved sessions say they're waiting for it instead of offering a sync", async () => {
+  fixture.history = [local(saved("B"), "queued")];
+  const session = { account: { instance: "development:key", userId: "subject", sessionId: "session" }, settles: () => () => {} };
+  await act(async () => {
+    renderer = create(createElement(OfflineAccount.Provider, { value: session }, tree()));
+  }); await settle();
+  const buttons = renderer!.root.findAll((node) => String(node.type) === "Button");
+  expect(buttons.some((node) => ["Sync saved sessions", "Retry sync"].includes(node.props.title))).toBe(false);
+  const waiting = buttons.filter((node) => node.props.title === "Waiting for sign-in");
+  expect(waiting).toHaveLength(2);
+  expect(waiting.every((node) => node.props.disabled === true)).toBe(true);
+  expect(fixture.store.sync).not.toHaveBeenCalled();
 });
 
 it("S05 queued 8/6 correction of synced 8/7 is one workout immediately on opening Progress", async () => {

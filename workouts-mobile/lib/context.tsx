@@ -15,7 +15,10 @@ import {
   useSyncExternalStore,
   type PropsWithChildren,
 } from "react";
-import { useAuth, useClerk } from "@clerk/expo";
+import { useClerk } from "@clerk/expo";
+import { useAccount } from "./use-account";
+import { useOfflineAccount } from "./offline-account";
+import { forgetSignedIn } from "./signed-in-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { onlineManager, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { AppState } from "react-native";
@@ -74,10 +77,15 @@ function OfflineProvider({
   storage: ReturnType<typeof privateRegistry.capture>;
 }>) {
   const training = useContext(Context)!;
-  const store = useMemo(
-    () => (generation == null ? null : createTrainingStore(storage, owner, generation, Date.now, training.api.saveWorkout)),
-    [owner, generation, storage, training.api]
-  );
+  // Open offline: nothing is sent (there's no token), so class saves and results simply wait, unmarked, until Clerk
+  // loads. A sync asked for meanwhile (Finish, a saved edit, Sync saved sessions) does nothing; Clerk's load sends them.
+  const session = useOfflineAccount(), offline = !!session, offlineNow = useRef(offline);
+  offlineNow.current = offline;
+  const store = useMemo(() => {
+    if (generation == null) return null;
+    const created = createTrainingStore(storage, owner, generation, Date.now, training.api.saveWorkout);
+    return { ...created, sync: (send: Parameters<TrainingStore["sync"]>[0]) => offlineNow.current ? Promise.resolve() : created.sync(send) };
+  }, [owner, generation, storage, training.api]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -88,8 +96,11 @@ function OfflineProvider({
   const publishSaved = useRef(watchSync.publishSaved);
   publishSaved.current = watchSync.publishSaved;
   const { api, localDrafts, enrollment } = training;
+  // Before Clerk is reloaded under this account, the store's writes under way finish; a workout in progress holds it off.
+  useEffect(() => (store && session ? session.settles(() => store.idle(), () => store.snapshot().active != null) : undefined),
+    [store, session]);
   useEffect(() => {
-    if (!generation || !enrollment?.enrolled) return;
+    if (!generation || !enrollment?.enrolled || offline) return;
     let mounted = true;
     const current = () => mounted && currentTraining.current.enrollment?.generation === generation &&
       currentTraining.current.isCurrentAccount() && storage.isCurrent();
@@ -108,9 +119,9 @@ function OfflineProvider({
     const app = AppState.addEventListener("change", state => { if (state === "active") recover(); });
     const connection = onlineManager.subscribe(online => { if (online) recover(); });
     return () => { mounted = false; app.remove(); connection(); };
-  }, [api, cache, enrollment?.enrolled, generation, localDrafts, owner, storage]);
+  }, [api, cache, enrollment?.enrolled, generation, localDrafts, owner, storage, offline]);
   useEffect(() => {
-    if (!ready || !store) return;
+    if (!ready || !store || offline) return;
     const current = () => currentTraining.current.owner === owner &&
       currentTraining.current.enrollment?.enrolled === true && currentTraining.current.enrollment.generation === generation &&
       currentTraining.current.isCurrentAccount() && storage.isCurrent();
@@ -121,7 +132,7 @@ function OfflineProvider({
     const app = AppState.addEventListener("change", (status) => sync.foreground(status === "active"));
     const connection = onlineManager.subscribe((online) => sync.online(online));
     return () => { sync.dispose(); app.remove(); connection(); };
-  }, [ready, store, owner, generation, storage, training.api, cache]);
+  }, [ready, store, owner, generation, storage, training.api, cache, offline]);
   useEffect(() => {
     let active = true;
     setReady(false);
@@ -149,7 +160,7 @@ function OfflineProvider({
   );
 }
 export function TrainingProvider({ children }: PropsWithChildren) {
-  const { getToken, userId, sessionId } = useAuth();
+  const { getToken, userId, sessionId, offline } = useAccount();
   const clerk = useClerk();
   // Clerk may return a new function on each render. Keep owner-bound API state
   // stable while requests still retrieve the latest token; API binding guards
@@ -255,6 +266,7 @@ export function TrainingProvider({ children }: PropsWithChildren) {
     // Observe teardown now: an early return below must not leave its rejection unhandled.
     sharing.clear.catch(() => undefined);
     try {
+      await forgetSignedIn();
       await cache.cancelQueries({ predicate: scoped });
       if (currentAuth.current.binding !== binding || currentAuth.current.sessionId !== sessionId) return;
       await sharing.clear;
@@ -396,10 +408,11 @@ export function TrainingProvider({ children }: PropsWithChildren) {
     [owner, cache]
   );
   if (!userId) return null;
+  // Sign-out is Clerk's: while sign-in can't be reached it waits (the Try button above checks again).
   const recoveryControls = <>
     {!!recoveryError && <Notice error>{recoveryError}</Notice>}
-    <Button title="Sign out and choose account" secondary busy={recoveryBusy} disabled={!sessionId}
-      onPress={() => { void signOutForRecovery(); }} />
+    <Button title={offline ? "Waiting for sign-in" : "Sign out and choose account"} secondary busy={recoveryBusy}
+      disabled={!sessionId || offline} onPress={() => { void signOutForRecovery(); }} />
     <Copy kind="small">Your private drafts stay saved on this device for this account.</Copy>
   </>;
   if (!owner)
