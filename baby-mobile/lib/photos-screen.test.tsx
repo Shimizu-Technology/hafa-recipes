@@ -42,7 +42,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import Photos from "../app/photos";
 import { rememberAttachmentType } from "./concerns";
-import { changeTodayPhotos } from "./use-today-photos";
+import { SavedNotKept, changeTodayPhotos } from "./use-today-photos";
 import { attachmentInfo, fileToken } from "./photo-cache";
 import { listWith } from "./today-photos";
 import { ApiError } from "./api";
@@ -436,6 +436,16 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { writes[1].done(); });
     expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([]);
     expect(sunny("milestone-file")).toBe(false);
+  });
+  it("doesn't say Today didn't change when the API took the change and only this phone couldn't save it (review, Dec 11)", async () => {
+    parent();
+    mock.baby.state.bootstrap.profile.today_photos = [{ id: "milestone-file", child: "mia" }];
+    await mount();
+    mock.baby.commit.mockImplementationOnce(async () => { throw Error("The phone is full."); });
+    await act(async () => { tile("milestone-file").props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+    await act(async () => undefined);
+    expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
+    expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
   });
   it("takes a photo back off Today and says Today is full when the API finds another phone's choices filled it (422, #1021)", async () => {
     parent();

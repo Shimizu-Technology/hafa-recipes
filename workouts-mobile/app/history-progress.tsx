@@ -9,6 +9,7 @@ import { AccountButton, Button, ButtonRow, Card, Copy, Empty, ListGroup, ListRow
 import { useNativeHeader } from "@/components/native-tab-stack";
 import { ProgressRecords } from "@/components/progress-records";
 import { useTraining, useOfflineTraining } from "@/lib/context";
+import { useOfflineAccount } from "@/lib/offline-account";
 import { canRecoverResult } from "@/lib/result-recovery";
 import { ApiError } from "@/lib/api";
 import { isTransientSyncError, ranFormatTimer } from "@/lib/training";
@@ -58,6 +59,8 @@ function SessionSummary({ title, when, request, workout, ranTimer, onOpen }: {
 const openSession = (id: string) => router.push({ pathname: "/session/[id]", params: { id } });
 export default function Progress() {
   const inTab = useNativeHeader();
+  // Open offline there's no sign-in to send with: saved sessions wait until it's back, and sync by themselves then.
+  const signInWaiting = !!useOfflineAccount();
   const [focused, setFocused] = useState(false);
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   const { api, owner, enrollment, units } = useTraining();
@@ -148,8 +151,9 @@ export default function Progress() {
       </>}
       {!!offline.state.history.filter((h) => h.state === "queued").length && (
         <Button
-          title="Sync saved sessions"
+          title={signInWaiting ? "Waiting for sign-in" : "Sync saved sessions"}
           busy={busy}
+          disabled={signInWaiting}
           onPress={() => {
             void sync();
           }}
@@ -186,9 +190,10 @@ export default function Progress() {
             </Notice>}
             {h.state === "queued" && (
               <Button
-                title="Retry sync"
+                title={signInWaiting ? "Waiting for sign-in" : "Retry sync"}
                 secondary
                 busy={busy}
+                disabled={signInWaiting}
                 onPress={() => {
                   void sync();
                 }}

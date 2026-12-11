@@ -1,7 +1,7 @@
 import { Redirect } from "expo-router";
-import { useAuth } from "@clerk/expo";
+import { useAccount } from "@/lib/use-account";
 export default function RootDestination() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded, isSignedIn } = useAccount();
   if (!isLoaded) return null;
   return <Redirect href={isSignedIn ? "/(tabs)/train" : "/sign-in"} />;
 }

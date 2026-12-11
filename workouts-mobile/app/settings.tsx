@@ -3,7 +3,9 @@ import { useRef, useState } from "react";
 import { Alert, Linking, Text, View } from "react-native";
 import Constants from "expo-constants";
 import { Image } from "expo-image";
-import { useAuth, useClerk } from "@clerk/expo";
+import { useClerk } from "@clerk/expo";
+import { useAccount } from "@/lib/use-account";
+import { forgetSignedIn } from "@/lib/signed-in-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -51,7 +53,7 @@ function IdentityCard() {
 
 export default function Settings() {
   const clerk = useClerk();
-  const { sessionId, userId } = useAuth();
+  const { sessionId, userId, offline } = useAccount();
   const { owner } = useTraining();
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -75,6 +77,7 @@ export default function Settings() {
     setError("");
     const sharing = suspendNativeSharing({ unbind: true });
     try {
+      await forgetSignedIn();
       await sharing.clear;
       try { await clearWatchPlans(); } catch { /* Watch connectivity must not block sign-out. */ }
       await clerk.signOut({ sessionId: originalSession });
@@ -129,8 +132,9 @@ export default function Settings() {
       </ListGroup>
       {!!error && <Notice error>{error}</Notice>}
       <ListGroup>
-        <ListRow title={busy ? "Signing out…" : "Sign out"} icon="log-out-outline" destructive trailing="none"
-          disabled={busy} onPress={confirmSignOut} />
+        {/* Sign-out is Clerk's: while sign-in can't be reached it waits, rather than leave this phone half signed out. */}
+        <ListRow title={busy ? "Signing out…" : "Sign out"} detail={offline ? "Waiting for sign-in" : undefined} icon="log-out-outline"
+          destructive trailing="none" disabled={busy || offline} onPress={confirmSignOut} />
       </ListGroup>
       <Copy kind="small" tone="muted" align="center">
         Håfa Workouts {Constants.expoConfig?.version ?? ""}

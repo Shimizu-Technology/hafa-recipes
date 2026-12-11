@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useAuth } from "@clerk/expo";
+import { useAccount } from "@/lib/use-account";
 import { router, useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
@@ -14,7 +14,7 @@ import { dateInTimezone } from "@/lib/training";
 const read = publicShareReader(configuration.apiBase);
 export default function SharedPrescription() {
   const { token } = useLocalSearchParams<{ token: string }>();
-  const { isSignedIn } = useAuth();
+  const { isSignedIn } = useAccount();
   const q = useQuery({ queryKey: ["public-share", token], queryFn: () => read(token), retry: 1 });
   return (
     <Screen title="Shared workout" subtitle="An intentional snapshot, shared with you.">

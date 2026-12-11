@@ -7,6 +7,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { Linking } from "react-native";
 const clerk = vi.hoisted(() => ({ signOut: vi.fn() }));
+const forget = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/lib/signed-in-store", () => ({ forgetSignedIn: forget }));
 const revoke = vi.hoisted(() => vi.fn(async () => undefined));
 const resume = vi.hoisted(() => vi.fn());
 const suspend = vi.hoisted(() => vi.fn());
@@ -68,6 +70,8 @@ it("keeps cached account data after a failed sign-out and clears it only after s
   expect(revoke).toHaveBeenCalled();
   expect(revoke.mock.invocationCallOrder[0]).toBeLessThan(clerk.signOut.mock.invocationCallOrder[0]);
   expect(clearPlans.mock.invocationCallOrder[0]).toBeLessThan(clerk.signOut.mock.invocationCallOrder[0]);
+  // The account saved for offline is forgotten first: a sign-out left half done never opens offline.
+  expect(forget.mock.invocationCallOrder[0]).toBeLessThan(clerk.signOut.mock.invocationCallOrder[0]);
   expect(cache.getQueryData(["owner", "profile", 1])).toBe("PRIVATE");
   expect(resume).toHaveBeenCalledTimes(1);
   expect(watch.resume).toHaveBeenCalledOnce();

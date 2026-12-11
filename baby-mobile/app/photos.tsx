@@ -11,7 +11,7 @@ import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
 import { canShow, captionFor, chosenFor, detailFor, listWith, roomOnToday, todayFull } from "../lib/today-photos";
-import { changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
+import { SavedNotKept, changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
 import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
@@ -77,8 +77,11 @@ function Album({ childId }: { childId?: string }) {
   }
   // The viewer covers the page's toasts, so what it needs to say goes on the viewer.
   const say = (message: string) => open.current ? setNotice({ text: message, at: Date.now() }) : void toast(message);
-  /** Why a Today change went back: full, as the API found it with another phone's choices (422), or the write failed. */
-  const unchanged = (e: unknown) => e instanceof ApiError && e.status === 422 ? todayFull : `Today didn’t change. ${messageFor(e)}`;
+  /**
+   * Why a Today change went back: full, as the API found it with another phone's choices (422), or the write failed. Or it
+   * didn't go back: the API took it and this phone couldn't save it.
+   */
+  const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? todayFull : `Today didn’t change. ${messageFor(e)}`;
   /** Shows a Today change at once; the returned call lets it go once its write has landed or failed. */
   function flip(ids: readonly string[], on: boolean) {
     const mark = ++flipped.current;

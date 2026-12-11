@@ -28,6 +28,7 @@ vi.mock("@/lib/context", () => {
 vi.mock("@/components/ui", () => ({ Screen: "Screen", Card: "Card", Copy: "Copy", Notice: "Notice", Button: "Button", Choice: "Choice" }));
 vi.mock("@/components/reminders-provider", () => ({ useReminders: () => ({ controller: null }) }));
 vi.mock("@/lib/logout-recovery-native", () => ({ logoutRecovery: {} }));
+vi.mock("@/lib/signed-in-store", () => ({ forgetSignedIn: async () => {} }));
 vi.mock("@/lib/export-file", () => ({ savePrivateExport: f.save }));
 vi.mock("@/lib/watch-native", () => ({ nativeWatchBridge: async () => ({ purgeResults: f.purge }) }));
 import AccountData from "../app/account-data";
