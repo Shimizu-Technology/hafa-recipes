@@ -83,7 +83,7 @@ import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, today
 import { ApiError } from "./api";
 import { SavedNotKept, changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
-import { rememberAttachmentType } from "./concerns";
+import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
 let renderer: ReactTestRenderer | undefined;
@@ -104,7 +104,7 @@ function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRec
   const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, getToken: vi.fn(async () => "token"),
     online: true, syncing: false, changeTick: 0, bootstrapFresh: () => true,
     commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); }),
-    api: { records: vi.fn(), attachment: vi.fn(() => new Promise(() => undefined)), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
+    api: { records: vi.fn(), attachment: vi.fn(async (id: string) => ({ id, mime_type: id.endsWith("-pdf") ? "application/pdf" : "image/jpeg" })), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
       profile: vi.fn(async (change: any) => answered(account.state.bootstrap.profile, change)) } };
   mock.baby = account;
   return account;
@@ -130,7 +130,7 @@ const room = cardHeight(358, 844);
 const Today = ({ child = "mia" }: { child?: string }) => <View><TodayPhotoStrip childId={child} /><Below /></View>;
 const View = "View" as any, Below = "Below" as any;
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.focus?.(true); mock.params = { child: "mia" }; mock.reduced = false; mock.fontScale = 1; mock.width = 390;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); forgetAttachmentTypes(); mock.focus?.(true); mock.params = { child: "mia" }; mock.reduced = false; mock.fontScale = 1; mock.width = 390;
   mock.height = 844; mock.insets = { left: 0, right: 0 }; mock.mounts = 0; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -728,6 +728,26 @@ describe("Photos you can find", () => {
     expect(shown()).toEqual(["moment-file"]);
     expect(photosLink()).toBeDefined();
   });
+  it("never counts a PDF as a photo: no count until each file's metadata says what it is, and no pictures loaded for it (Neon, #1046)", async () => {
+    const scan = { ...row("scan", "journal", {}), data: { attachment_ids: ["scan-pdf"] } };
+    const account = setup("parent", [], [scan, rows[0]]);
+    let known!: () => void;
+    account.api.attachment.mockImplementation((id: string) => id === "scan-pdf"
+      ? new Promise((resolve) => { known = () => resolve({ id, mime_type: "application/pdf" }); }) : Promise.resolve({ id, mime_type: "image/jpeg" }));
+    await mount(<Today />);
+    // The journal's file could be a PDF: no count yet, on the same one line.
+    expect(photosRow()!.props.detail).toBe("Choose photos for Today");
+    await expectNothingAboveMoves(renderer!, below, async () => { known(); });
+    expect(photosRow()!.props.detail).toBe("1 photo · Choose it for Today");
+    expect(all("Image")).toHaveLength(0);
+    expect(all("SavedThumb")).toHaveLength(0);
+  });
+  it("leaves the count out while a file's type can't be read, as offline", async () => {
+    const account = setup("parent", []);
+    account.api.attachment.mockImplementation(async (id: string) => { if (id === "journal-file") throw new Error("No signal."); return { id, mime_type: "image/jpeg" }; });
+    await mount(<Today />);
+    expect(photosRow()!.props.detail).toBe("Choose photos for Today");
+  });
   it("drops a photo a partner moved to Just me from the count at once (Neon, #1046)", async () => {
     const account = setup("parent", []);
     await mount(<Today />);
@@ -942,6 +962,23 @@ describe("Photos you can find", () => {
   const synced = (account: any, list: TodayPhoto[]) => act(async () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: list } } };
     renderer!.update(<Today />);
+  });
+  it("shows a photo chosen after her last one's removal couldn't be kept on this phone, on her next return (CodeRabbit, #1076)", async () => {
+    const account = setup("parent", pick("moment"));
+    // The API takes her last one off, and this phone can't keep its answer.
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
+    expect(photosRow()).toBeDefined();
+    // Her other phone chooses the milestone, and a sync brings it in while she's here: the row holds.
+    await synced(account, pick("milestone"));
+    expect(photosRow()).toBeDefined();
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["milestone-file"]);
   });
   it("never swaps behind a sheet or a modal, and keeps the layout when it closes (re-review, Dec 11)", async () => {
     const account = setup("parent", []);
