@@ -143,7 +143,7 @@ async def own_picks(db, children):
     picks = {}
     for child in children:
         ids = [photo.id for space, profile in rows if space == child.space_id
-               for photo in own_list(profile) if photo.child == str(child.id)]
+               for photo in own_list(profile) if str(photo.child).lower() == str(child.id)]
         picks[child.id] = list(dict.fromkeys(ids))
     return picks
 
@@ -308,13 +308,13 @@ async def carried(db, access, children, before, file_map):
 
 def without_space(profile, babies):
     """Her profile's Today copies without these babies, whose lists she can no longer read."""
-    babies = {str(identifier) for identifier in babies}
+    babies = {str(identifier).lower() for identifier in babies}
     photos, seen = (profile or {}).get("today_photos"), (profile or {}).get("today_seen")
     result = dict(profile or {})
     if isinstance(photos, list):
-        result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and photo.get("child") in babies)]
+        result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and str(photo.get("child")).lower() in babies)]
     if isinstance(seen, dict):
-        result["today_seen"] = {child: ids for child, ids in seen.items() if child not in babies}
+        result["today_seen"] = {child: ids for child, ids in seen.items() if str(child).lower() not in babies}
     return result
 
 

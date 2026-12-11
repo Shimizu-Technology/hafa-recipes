@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyAttachment, BabyMembership
+from app.domains.baby.today import without_space
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_integration as shared
 from tests import test_baby_invites as invites
@@ -193,6 +194,21 @@ async def test_an_older_build_save_merges_and_never_wipes_the_shared_list(fam):
     # A baby the list doesn't know is left alone, and so is everything when she's on an older build of a full Today.
     assert (await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {"leo": ["x"]}})).status_code == 200
     assert await listed(fam, child, fam.ho) == [one]
+
+
+async def test_the_first_read_keeps_picks_saved_with_a_capital_baby_id(fam):
+    """A profile save before 073 kept the baby's id as sent: one in capitals still joins the merge, and a later exit drops it."""
+    child = await baby(fam)
+    photo, _ = await moment(fam, child)
+    async with fam.api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        member.profile = {**member.profile, "today_photos": [{"id": photo, "child": str(child).upper()}]}
+        await db.commit()
+        await db.execute(text("UPDATE baby_children SET today_photos = '[]', today_revision = 0 WHERE id = :id"), {"id": child})
+        await db.commit()
+    assert await listed(fam, child, fam.ho) == [photo]
+    assert without_space({"today_photos": [{"id": photo, "child": str(child).upper()}],
+                          "today_seen": {str(child).upper(): [photo]}}, [child]) == {"today_photos": [], "today_seen": {}}
 
 
 async def test_the_first_read_merges_both_parents_own_picks_newest_first(fam):
