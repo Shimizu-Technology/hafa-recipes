@@ -170,6 +170,8 @@ export interface Bootstrap {
   /** Only with the API's push flag on. Until it says so this phone asks for nothing and offers nothing. */
   /** `family_news`: the API can push "contractions started" and "baby is here" to the family members she picks. */
   reminders?: { push?: boolean; routines?: boolean; family_news?: boolean };
+  /** Only from an API that keeps deletions for 30 days (Recently Deleted, migration 072); none means it doesn't. */
+  recently_deleted?: { days: number };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
@@ -1014,4 +1016,19 @@ export function sourceEvidenceItems(value: unknown) {
 /** "1 pending change" / "3 pending changes". */
 export function pendingChanges(count: number) {
   return `${count} pending ${count === 1 ? "change" : "changes"}`;
+}
+
+/**
+ * One item in Recently Deleted: a whole entry, or a file taken off one. In a family both parents get what either deleted
+ * there; a caregiver only their own milestones and photos; a personal space's only its owner.
+ */
+export interface TrashItem {
+  id: string;
+  kind: "entry" | "file";
+  space_id: string;
+  record_id: string;
+  deleted_at: string;
+  purge_after: string;
+  entry: { kind: Kind; occurred_at: string | null; child_id: string | null; title?: string; body?: string; moment?: boolean; concern?: boolean };
+  files: { id: string; name: string; mime_type: string }[];
 }

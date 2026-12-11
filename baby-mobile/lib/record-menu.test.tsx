@@ -459,3 +459,57 @@ it("says Edit at the top right, in a word, not a \"⋯\", and folds to a pencil 
     expect(renderer!.root.findByType("HeaderIconButton" as React.ElementType).props).toMatchObject({ icon: "pencil-outline", label: "Edit", onPress: open });
   } finally { scope.fontScale = 1; }
 });
+
+describe("Recently Deleted (review, Dec 11)", () => {
+  /** An API that keeps deletes: bootstrap says how long. */
+  const keeping = (b: ReturnType<typeof setup>, days = 30) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days } } }; return b; };
+  it("deletes a moment from its editor with Undo, says it and its photos move there for the API's days, and says where it went", async () => {
+    ["p1", "p2"].forEach((id) => rememberAttachmentType(id, "image/jpeg"));
+    const moment = { ...row("journal", "moment"), data: { moment: true, attachment_ids: ["p1", "p2"] } } as BabyRecord;
+    const b = keeping(setup([moment]), 21);
+    await remove(moment);
+    expect(scope.alert).toHaveBeenCalledWith("Delete this moment and its 2 photos?",
+      "It and its 2 photos move to Recently Deleted for 21 days. You can undo this right after.", expect.any(Array));
+    expect(b.state.outbox[0]).toMatchObject({ type: "delete", label: "Moment", hold_until: expect.any(String) });
+    const [message, action] = scope.toast.mock.calls[0];
+    expect(message).toBe("Moment moved to Recently Deleted.");
+    expect(action).toMatchObject({ label: "Undo" });
+    await act(async () => { await action.onPress(); });
+    expect(pendingRecords(b.state)).toEqual([moment]);
+  });
+  it("does the same for a note, a question and a milestone, and a diaper still just says deleted", async () => {
+    for (const kind of ["journal", "question", "milestone"] as const) {
+      scope.toast.mockClear();
+      keeping(setup([row(kind)]));
+      await remove(row(kind));
+      expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry?", "It moves to Recently Deleted for 30 days. You can undo this right after.", expect.any(Array));
+      expect(scope.toast.mock.calls[0][0]).toMatch(/ moved to Recently Deleted\.$/);
+      await act(async () => renderer?.unmount());
+    }
+    scope.toast.mockClear();
+    keeping(setup([row("diaper")]));
+    await remove(row("diaper"));
+    expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
+    expect(scope.toast.mock.calls[0][0]).toBe("Diaper deleted.");
+  });
+  it("reads the bootstrap as it is now, not as it was when the screen drew", async () => {
+    const b = setup([row("milestone")]);
+    Object.assign(b, { latest: () => ({ ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days: 30 } } }) });
+    await remove(row("milestone"));
+    expect(scope.toast.mock.calls[0][0]).toBe("Milestone moved to Recently Deleted.");
+  });
+  it("after a relaunch, still says the held delete moved to Recently Deleted", async () => {
+    const b = keeping(setup([row("journal")]));
+    b.state = { ...b.state, outbox: [{ id: "note", generation: 2, type: "delete", record: row("journal"), label: "Note",
+      hold_until: new Date(start.getTime() + 4000).toISOString() } as Mutation] };
+    await act(async () => { renderer = create(<HeldDeletes />); });
+    expect(scope.toast.mock.calls[0][0]).toBe("Note moved to Recently Deleted.");
+  });
+  it("against an older API, everything is as before", async () => {
+    const b = setup([row("journal")]);
+    b.state = { ...b.state, outbox: [{ id: "note", generation: 2, type: "delete", record: row("journal"), label: "Note",
+      hold_until: new Date(start.getTime() + 4000).toISOString() } as Mutation] };
+    await act(async () => { renderer = create(<HeldDeletes />); });
+    expect(scope.toast.mock.calls[0][0]).toBe("Note deleted.");
+  });
+});

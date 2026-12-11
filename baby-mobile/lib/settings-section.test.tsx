@@ -285,3 +285,14 @@ it("fences the privacy export from the tap, reading the server inside it", async
   await f.exportFile.mock.calls[0][0]();
   expect(f.exported).toHaveBeenCalled();
 });
+
+it("offers Recently Deleted with no baby, only from an API that keeps deletes, and opens it", async () => {
+  await open();
+  expect(titles()).not.toContain("Recently Deleted");
+  f.bootstrap = { recently_deleted: { days: 21 }, children: [] };
+  await act(async () => { view.update(<Settings />); });
+  const row = rows().find((node) => node.props.title === "Recently Deleted")!;
+  expect(row.props.detail).toBe("Kept 21 days, then erased");
+  row.props.onPress();
+  expect(f.push).toHaveBeenCalledWith("/recently-deleted");
+});

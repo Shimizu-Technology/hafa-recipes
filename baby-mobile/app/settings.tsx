@@ -100,6 +100,9 @@ export default function Settings() {
         />}
         <Row title="About the health information" detail="Private family use · Sources & limits" icon="information-circle-outline" onPress={() => router.push("/health-information")} />
         <Row title="Privacy & data" detail={`AI is ${profile.ai_consent ? "on" : "off"} · Export · Recovery · Delete`} icon="shield-checkmark-outline" onPress={() => router.push("/privacy-data")} />
+        {/* Here too, so it's there with no baby yet: Photos & papers opens from a baby. Drawn from bootstrap, so it never arrives late. */}
+        {b.state.bootstrap?.recently_deleted && <Row title="Recently Deleted" detail={`Kept ${b.state.bootstrap.recently_deleted.days} days, then erased`}
+          icon="trash-outline" onPress={() => router.push("/recently-deleted")} />}
       </Grouped>
       {/* Sessions last a year now, so this only appears when sync actually needs it. */}
       {b.needsSignIn && <Button secondary title="Sign in again" busy={busy} onPress={() => void run(b.signInAgain)} />}
