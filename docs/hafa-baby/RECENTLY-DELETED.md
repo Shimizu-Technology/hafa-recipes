@@ -1,0 +1,206 @@
+# Håfa Baby: Recently Deleted
+
+Leon's decision (Dec 11, 2026): deleted photos and moments are recoverable for 30 days, then erased. Account deletion
+and Erase Baby data still wipe everything at once. This came after a test moment with 8 photos was deleted by mistake
+and lost: `DELETE /records/{id}` wiped the row, `retire_unreferenced_attachments` queued a cleanup job with no delay,
+the worker erased the files within seconds, and S3 versioning is off.
+
+## Scope
+
+- **Entries that go to Recently Deleted:** journal entries (notes, moments, health concerns), milestones and doctor
+  questions. These are the entries that hold her own words and photos.
+- **Files that go to Recently Deleted:** any file a save takes off an entry, whatever the entry's kind. This covers the
+  album's Remove photo (a held `save` that drops `attachment_ids`), a photo removed in the editor, and a caregiver taking
+  their own photo off a milestone.
+- **A caregiver deleting a milestone with the parents' photos on it:** the caregiver's own photos go with the milestone
+  into one item. The parents' photos go into a second item of their own, with their own 30-day cleanup job, that only
+  the family's parents see. Before this, the API skipped those photos: they stayed `ready` with nothing pointing at them,
+  still counted against the allowance and showed in export, and the uploader's next upload reclaimed and erased them
+  once they were more than seven days old.
+- **Unchanged (deleted at once, as today):** care logs (feeds, sleep, diapers, contractions, kicks, pumping, medicine,
+  temperature, growth, custom), events and visits, saved posts and categories, lists and routines, babies, chats. A
+  diaper or an event deleted with its photos or papers still loses them. Restoring those has side effects that a photo
+  doesn't: running feeds, visit links let go on delete, a series and its reminders, imports and categories.
+- `DELETE /attachments/{id}`, a draft upload's `release`, and the seven-day reclaim of unused uploads are unchanged.
+
+## Data model (migration 072, additive)
+
+One new table, `baby_trash`, not mapped into `BABY_TABLES`, so the startup schema check and older code ignore it:
+
+| Column | |
+|---|---|
+| `id` | UUID |
+| `space_id` | the space the entry or file was in; `ON DELETE CASCADE` |
+| `generation` | that space's generation at the delete |
+| `deleted_by` | who deleted it; `app_users ON DELETE SET NULL`, so a family keeps what a former member deleted there |
+| `kind` | `entry` or `file` |
+| `record_id` | the entry (for a file, the entry it was taken off); `baby_records ON DELETE CASCADE` |
+| `attachment_ids` | the files this delete put on hold |
+| `snapshot` | an entry's `title`, `body`, `data`, `child_id`, `occurred_at`; a file's entry's `kind`, `child_id`, `occurred_at`. The parents' photos a caregiver's delete took off also carry `parents: true` and `of`, the caregiver's entry item |
+| `cleanup_job_id` | the delayed cleanup job for its files; `ON DELETE SET NULL` |
+| `deleted_at`, `purge_after` | `purge_after` is `deleted_at` + 30 days |
+
+Indexes: `(space_id, deleted_at DESC)` for the list and erasing a space, `(deleted_by, space_id)`, `(purge_after)` for
+the sweep, and `(record_id)` for restore.
+
+The record row is wiped exactly as today (`deleted_at` set; title, body, data and baby cleared) and the files go to
+`state = "deleted"` exactly as today. Only the cleanup job is delayed: `cleanup_job(..., after=purge_after)`. The
+content lives on in `baby_trash` alone.
+
+This is the main privacy choice. Every existing read path (lists, search, `/changes`, export, Ask context and tools,
+Today, widgets, caregiver views, stats, reminders) already treats a deleted row and a `deleted` file as gone, and
+builds 61 to 75 see exactly what they see today. Nothing has to be re-audited, because no read path ever sees the kept
+content. The only code that reads `baby_trash` is the four Recently Deleted routes below.
+
+Code deployed before 072 runs keeps today's behavior (`to_regclass('public.baby_trash')` decides). A rollback of the
+code leaves the table unread, and the delayed jobs still erase the files on time.
+
+As a second guard, the seven-day reclaim of unused uploads (`reconcile_attachment_quota`) never takes a file that an
+unexpired `baby_trash` row holds, whatever its state.
+
+## Who sees it (Leon, Dec 11, 2026)
+
+- **A family:** both parents (every parent of that family) see and can restore what either of them deleted there, and
+  what a caregiver deleted there, including the parents' photos a caregiver's milestone delete took off.
+- **A personal space:** only its owner.
+- **A caregiver:** only their own deletions of kept kinds a caregiver may change, which is milestones
+  (`KEPT_KINDS & CAREGIVER_KINDS`), and only the files they uploaded themselves. They never see a parent's deletions, a
+  diaper's photos or an event's papers (a caregiver may change those, but they aren't kept), or the parents' photos
+  their own milestone delete took off. A photo item is theirs only if they uploaded every photo in it, so a parent made
+  caregiver never sees, restores or erases the other parent's photo they once removed: those routes answer 404, as for
+  anything else they can't see.
+- **Always** only while they're an active member of that space at the same generation. Losing parent access takes it
+  away at once, because every request reads the current role: a parent made caregiver sees only their own milestone
+  deletions; someone who leaves or is removed sees nothing of that family.
+- **Leaving a family, or being removed:** they stop seeing its Recently Deleted. What they deleted there stays for the
+  family's parents until its 30 days are up, as their entries stay ("shown as logged by them").
+- **Delete family:** the space is erased with everything in it, as today. Its trash rows go with it and their cleanup jobs
+  are made due now.
+- **Account deletion (any Håfa app):** what they deleted in their personal space is erased now (its rows go and their
+  cleanup jobs are made due now). What they deleted in a family stays for its parents with `deleted_by` null, as their
+  family entries stay as a former member's.
+- **Erase Baby data:** their personal space's trash is erased now. For a family they leave, or Delete family if they're
+  the last parent, as above.
+
+## Restore
+
+`POST /trash/{id}/restore`, client 3 only. The restorer must be someone who sees the item (above), and send its own
+space and generation. A restore never moves anything into a space, so it can't put something into a space the person has
+since lost.
+
+- **An entry:** its row gets back its title, body, data and baby, `deleted_at` is cleared, `revision` goes up and the row
+  is stamped with `touch()`, so every phone's `/changes` sends it again. Its baby is kept only if that baby is still
+  readable from the entry's space, by the usual journal rule; otherwise it comes back with no baby, as after a baby's
+  delete. A visit link (`event_id`) is kept only if that visit is still live in the same space and still fits the
+  entry's baby (`check_visit_link`); a question's `from_visit` only if that visit is still live. Each file comes back
+  only if its row is still there in the same space: a file held by this delete returns to `ready`; one another entry
+  kept is already `ready`; anything else is dropped from the list. Every file that goes back is stamped again. The
+  parents' photos a caregiver's delete took off come back with the entry, whoever restores it. The delayed cleanup jobs
+  are cancelled under their row locks, so the worker can't claim one mid-restore.
+- **A file:** it goes back on its entry if the entry is live in the same space at the same generation and the restorer
+  may change it (a caregiver only on a milestone). If the entry is in Recently Deleted and the restorer sees it, the
+  entry comes back with it. If the entry is full (8 files on a saved post, 20 on anything else), or gone, a kind that
+  isn't kept, or in another space or generation, a parent gets the file back as a new moment in the file's space, dated
+  as the entry was, with the entry's baby if that baby is still there, and with "Also show to caregivers" off. In a
+  personal space that moment is `just_me`, so Create family never takes it along. A caregiver gets 409 `entry_gone` or
+  `entry_full` instead.
+- Everything is checked before anything is saved: a refusal never leaves half a restore behind.
+- **Storage:** what's in Recently Deleted doesn't count toward the 250 MB file allowance (it's already `deleted`). A
+  restore that would take the space past the allowance answers 429 `no_room`, and the app says to delete something
+  first.
+
+### Answers
+
+| Status | `detail.code` | When | The app |
+|---|---|---|---|
+| 409 | `already_back` | the entry is already live; its held files' cleanup is made due now and the item goes | "This is already back." Removes the tile and syncs |
+| 409 | `entry_gone` | a caregiver's photo whose milestone they can't restore | "Its milestone was deleted, so this photo can't go back." |
+| 409 | `entry_full` | a caregiver's photo for a milestone with 20 photos | "That milestone is full. Remove a photo from it first." |
+| 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
+| 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
+| 403 | `not_yours` | a caregiver's Delete now on an item holding someone else's file | "Only a parent can erase this." |
+
+## Delete now and the purge
+
+- `DELETE /trash/{id}` removes the row at once and makes its cleanup job due now.
+- **Who may Delete now:** any parent of the family, for anything in its Recently Deleted, including what the other parent
+  or a caregiver deleted. A caregiver only for their own milestone items whose every held file they uploaded. A photo item
+  with someone else's photo is out of their sight (404); an entry they deleted as a parent that holds someone else's
+  photo answers 403 `not_yours`. The parents' photos a caregiver's delete took off are a separate item the caregiver never
+  sees, so a caregiver's Delete now never erases them. In a personal space, its owner.
+- The import worker's tick also runs `purge_due`: on its first tick, then at most every 10 minutes after a sweep that
+  succeeded, deleting rows past `purge_after` in batches. It touches no record or file: the files were already `deleted`, and their cleanup job came due at the same
+  time. A restore and the purge race only on the trash row's lock, so it's idempotent and safe with the existing
+  cleanup jobs, which still take each asset's lock before erasing.
+- The Recently Deleted list hides anything past `purge_after` even before the sweep runs.
+
+## Routes (client 3, family gate on, 404 otherwise)
+
+- `GET /trash`: `{items, days}`. Each item: `id, kind, space_id, record_id, deleted_at, purge_after`, the entry's
+  `kind, title, body, occurred_at, child_id` and its `moment` and `concern` flags, and `files: [{id, name, mime_type}]`
+  (only files the reader may see).
+- `GET /trash/{id}/files/{file_id}?size=thumb`: the file's bytes or 512px thumbnail, under the same media lock, while
+  its cleanup job is still waiting (not claimed, never tried, not yet due); 404 after. `Cache-Control: private, no-store`.
+- `POST /trash/{id}/restore` with the item's own `X-Baby-Space` and its `X-Baby-Generation`: `{record}`, the restored entry as `record_response` gives it to this reader.
+- `DELETE /trash/{id}`: 204.
+- Bootstrap carries `recently_deleted: {days: 30}` only when the table exists and the family gate is on, so a phone shows
+  the row only against an API that keeps deletions.
+
+## App
+
+- Photos & papers gets a **Recently Deleted** row at the very bottom of the grid, drawn from bootstrap, so it's there
+  from the first draw and nothing moves (UI-07). Settings has the same row, after Privacy & data, so it's reachable with
+  no baby. Both open `app/recently-deleted.tsx`: a 3-across grid, newest first, of each item's first photo (or a words tile
+  with the entry's title), with "N days left" under it. Tapping an item asks Restore or Delete now. Delete now is a
+  destructive confirm: "Delete now? This can't be undone."
+- The list is read on open and kept in memory only. Thumbnails go through the album's photo cache (`trashPhotoSource`,
+  scoped by account), so a sign-out or account switch clears them.
+- After a restore the list is read again, so a photo that went back with its entry leaves too.
+- Deleting a moment, note, concern, question or milestone from its editor says it moves to Recently Deleted for the
+  bootstrap's `days` ("and its N photos" when it has some), goes through `deleteWithUndo` with Undo, and toasts
+  "<Label> moved to Recently Deleted." A delete held when the app was closed keeps that toast when it comes back.
+- After a delete of a kept kind, or a Remove photo, the toast says "Moved to Recently Deleted." and keeps Undo. Undo is
+  unchanged: it takes back the held write before the API sees it.
+- Against an API without `recently_deleted` in bootstrap, nothing changes: no row, and deletes say what they said before.
+- Builds 61 to 75 never call these routes. Their deletes go to Recently Deleted too once this API is live, so a newer
+  build can restore them.
+
+## Release
+
+1. Merge and deploy the API. Without 072 it deletes as before and bootstrap has no `recently_deleted`.
+2. Take and verify a Neon restore point, then from `api/` against production:
+   `BABY_API_ENABLED=true MIGRATION_072_RESTORE_POINT=<restore point> uv run python -m migrations.072_add_baby_recently_deleted`.
+   It refuses in production without the restore point, and needs 069 applied first.
+3. Check that a client-3 bootstrap has `recently_deleted: {"days": 30}`. From then on, deletes from every build are kept.
+4. Ship the app build with the Recently Deleted screen.
+
+## Rollback
+
+1. A code rollback is enough on its own: older code never reads the table, and every held file is still erased on time
+   by its own cleanup job. Deletes made after the rollback go at once, as before.
+2. To drop the table as well, decide first what happens to what it holds, since nothing can be restored once it's gone.
+   To keep the 30-day promise, leave the jobs alone. To erase the held files now instead, run this before the drop; it
+   touches only jobs the worker hasn't started:
+
+   ```sql
+   UPDATE deletion_cleanup_jobs SET next_attempt_at = now(), updated_at = now()
+   WHERE status = 'queued' AND id IN (SELECT cleanup_job_id FROM baby_trash WHERE cleanup_job_id IS NOT NULL);
+   ```
+
+3. Then `DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72;` (what `revert_migration` does). No
+   other table refers to it.
+
+Tests: `api/tests/test_baby_recently_deleted.py`. The four routes are also in `test_baby_privacy_matrix.py` (every role
+and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and off), each against a real kept item.
+
+## Decisions
+
+1. **Settled by Leon (Dec 11):** both parents see and can restore family deletions, including a caregiver's; personal
+   items stay their owner's; caregivers see only their own milestone deletions and photos; diapers and events are not
+   kept for now.
+2. **Delete now (chosen here, per the recommendation):** any parent of the family; a caregiver only for their own
+   milestone items with only their own photos.
+3. **Leaving, removal and account deletion keep family deletions for the remaining parents (chosen here).** This follows
+   the existing rule that a former member's family entries stay with the family (ROADMAP, "Leaving, deleting,
+   un-sharing"). Before Leon's decision only the deleter could see an item, so the build purged it when they left.
+   Leon can reverse this: purge on leave would erase family moments the other parent can now restore.

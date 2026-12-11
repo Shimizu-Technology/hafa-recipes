@@ -92,11 +92,17 @@ async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: De
 async function reconcile(b: Baby) {
   const held = unkept.get(b.api);
   if (!held) return;
-  // The very profile the save was to replace, not one that reads the same: a read since installs a new one, even when
-  // her other phone has put back what this save took off. A shared list carries its own order, so it's kept unless newer.
-  await b.commit((s) => "children" in held.saved ? withTodayOf(s, held.saved.children)
-    : s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s);
+  await b.commit((s) => unkeptOver(s, held));
   unkept.delete(b.api);
+}
+/**
+ * `s` with a save the API took but this phone couldn't keep. Her profile only over the very profile the save was to
+ * replace, not one that reads the same: a read since installs a new one, even when her other phone has put back what this
+ * save took off. A shared list carries its own order, so it's kept unless this phone has a newer one.
+ */
+function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): DeviceState {
+  if ("children" in held.saved) return withTodayOf(s, held.saved.children);
+  return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
 
 /**
@@ -128,14 +134,20 @@ async function saved(b: Baby, save: Promise<Saved | null>, state: DeviceState) {
   }
 }
 
-/** One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. */
+/**
+ * One baby's photos as Today shows them: those she chose, then those on their way, by id once they've landed. A save the
+ * API took but this phone couldn't keep counts, as `reconcile` would keep it, so a photo she took off doesn't come back.
+ * `pending` is any she asked for that's on its way or has landed.
+ */
 export function useTodayPhotos(childId: string) {
-  const b = useBaby(), state = b.state, landed: string[] = [];
+  const b = useBaby(), state = b.state, landed: string[] = [], held = unkept.get(b.api);
   for (const one of state.todayPending ?? []) {
     const now = one.child === childId ? pendingStatus(state, one) : "drop";
     if (now !== "drop" && "landed" in now) landed.push(...now.landed);
   }
-  return { chosen: [...new Set([...landed, ...chosenFor(state.bootstrap, childId)])], waiting: waitingFor(state, childId) };
+  const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
+    waiting = waitingFor(state, childId);
+  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0 };
 }
 
 /**

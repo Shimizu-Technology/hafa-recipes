@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>,
   reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>), fontScale: 1, width: 390, scrollToOffset: vi.fn(), share: vi.fn(async () => undefined),
-  focus: null as null | ((on: boolean) => void), height: 844, insets: { left: 0, right: 0 }, mounts: 0, announce: vi.fn() }));
+  focus: null as null | ((on: boolean) => void), nav: null as null | { push: (name: string) => void; tab: (name: string) => void; back: () => void }, height: 844, insets: { left: 0, right: 0 }, mounts: 0, announce: vi.fn() }));
 vi.mock("react-native", async () => {
   const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } stopAnimation() {} interpolate() { return this; } }
@@ -26,10 +27,37 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-router", async () => {
   const { useEffect, useState } = await import("react");
-  // The screen leaves the front and comes back through mock.focus.
-  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useFocusEffect: (run: () => void) => {
-    const [on, set] = useState(true);
-    useEffect(() => { mock.focus = set; }, []);
+  // The app's navigators, as React Navigation keeps them: the root stack (the tabs, then any page, sheet or modal pushed
+  // over them), the tabs, and Today's own stack. Focus is read from their state, as `useIsFocused` reads it, and each
+  // navigator tells its screens' "state" listeners after it changes. Today's screen is "index" in "(today)" in "(tabs)".
+  const nav = { root: ["(tabs)"], tab: "(today)", sets: new Set<() => void>(), listening: new Set<{ level: number; run: () => void }>() };
+  const focused = () => nav.root.at(-1) === "(tabs)" && nav.tab === "(today)";
+  const states = [() => ({ index: 0, routes: [{ name: "index" }] }),
+    () => { const routes = ["(today)", "tracker", "library", "ask"].map((name) => ({ name })); return { index: routes.findIndex((one) => one.name === nav.tab), routes }; },
+    () => ({ index: nav.root.length - 1, routes: nav.root.map((name) => ({ name })) })];
+  const screen = (level: number): any => ({ isFocused: focused, getState: states[level], getParent: () => level < 2 ? screens[level + 1] : undefined,
+    addListener: (type: string, run: () => void) => {
+      if (type !== "state") return () => undefined;
+      const one = { level, run };
+      nav.listening.add(one);
+      return () => { nav.listening.delete(one); };
+    } });
+  const screens = [0, 1, 2].map(screen);
+  const go = (level: number, change: () => void) => {
+    change();
+    nav.sets.forEach((set) => set());
+    [...nav.listening].forEach((one) => { if (one.level === level) one.run(); });
+  };
+  mock.nav = { push: (name) => go(2, () => nav.root.push(name)), tab: (name) => go(1, () => { nav.tab = name; }), back: () => go(2, () => nav.root.pop()) };
+  // Away behind a page pushed over the tabs, and back to Today.
+  mock.focus = (on) => on ? go(2, () => { nav.root = ["(tabs)"]; nav.tab = "(today)"; }) : mock.nav!.push("photos");
+  const useIsFocused = () => {
+    const [, redraw] = useState(0);
+    useEffect(() => { const set = () => redraw((n) => n + 1); nav.sets.add(set); return () => { nav.sets.delete(set); }; }, []);
+    return focused();
+  };
+  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useIsFocused, useNavigation: () => screens[0], useFocusEffect: (run: () => void) => {
+    const on = useIsFocused();
     useEffect(() => on ? run() : undefined, [run, on]);
   } };
 });
@@ -49,13 +77,13 @@ const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loa
   useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight } from "../components/today-photos";
+import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
 import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { ApiError } from "./api";
 import { SavedNotKept, changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
-import { rememberAttachmentType } from "./concerns";
+import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
 
 let renderer: ReactTestRenderer | undefined;
@@ -76,7 +104,7 @@ function setup(role: "parent" | "caregiver", chosen: TodayPhoto[], read: BabyRec
   const account: any = { owner: "owner", state, records: [], current: () => true, latest: () => account.state, getToken: vi.fn(async () => "token"),
     online: true, syncing: false, changeTick: 0, bootstrapFresh: () => true,
     commit: vi.fn(async (change: (s: any) => any) => { account.state = change(account.state); }),
-    api: { records: vi.fn(), attachment: vi.fn(() => new Promise(() => undefined)), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
+    api: { records: vi.fn(), attachment: vi.fn(async (id: string) => ({ id, mime_type: id.endsWith("-pdf") ? "application/pdf" : "image/jpeg" })), lease: () => 1, assertLease: () => undefined, attachmentUrl: (id: string) => `https://api/${id}`, fileHeaders: () => ({}),
       profile: vi.fn(async (change: any) => answered(account.state.bootstrap.profile, change)) } };
   mock.baby = account;
   return account;
@@ -98,10 +126,11 @@ const swipeTo = (page: number) => act(async () => { pager().props.onMomentumScro
 const line = () => all("Text").find((n) => n.props.numberOfLines === 1)!.props.children;
 const badge = () => all("Text").find((n) => /^\d+ of \d+$/.test(String(n.props.children)))?.props.children;
 const room = cardHeight(358, 844);
-const Today = () => <View><TodayPhotoStrip childId="mia" /><Below /></View>;
+/** Today, with the strip for one baby; switching babies draws the same strip again, as Today does. */
+const Today = ({ child = "mia" }: { child?: string }) => <View><TodayPhotoStrip childId={child} /><Below /></View>;
 const View = "View" as any, Below = "Below" as any;
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); mock.params = { child: "mia" }; mock.reduced = false; mock.fontScale = 1; mock.width = 390;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); forgetAttachmentTypes(); mock.focus?.(true); mock.params = { child: "mia" }; mock.reduced = false; mock.fontScale = 1; mock.width = 390;
   mock.height = 844; mock.insets = { left: 0, right: 0 }; mock.mounts = 0; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -667,117 +696,453 @@ describe("Photos you can find", () => {
   const saving = (record: string, files: object[]) => ({ id: `save-${record}`, type: "save", generation: 1, record: { ...row(record, "journal", { moment: true }), data: { moment: true } }, files });
   const below = (root: any) => root.findAll((n: any) => String(n.type) === "Below")[0];
 
-  const door = () => all("PressTarget").find((n) => n.props.accessibilityHint === "Opens your album" && n.props.accessibilityLabel !== "Photos")!;
+  /** The Photos row, there only with none on Today, and the photo's room, there only with some. */
+  const photosRow = () => all("Row").find((n) => n.props.title === "Photos");
+  const pagerRoom = () => tile();
   const opened = () => mock.push.mock.calls.map(([to]) => to);
-  it("with photos in her album but none on Today, says how many with a few of them, and opens the album (Leon, Dec 10)", async () => {
+  const photosLink = () => all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos");
+  it("with none chosen, a parent gets one Photos row from the first draw, never the empty room, and its count fills in without moving anything (Leon, Dec 11)", async () => {
     setup("parent", []);
+    // The album has read their types before (Today never asks for them).
+    for (const id of ["moment-file", "milestone-file", "journal-file"]) rememberAttachmentType(id, "image/jpeg");
     let land!: (value: BabyRecord[]) => void;
     mock.read = () => new Promise((resolve) => { land = resolve; });
     act(() => { renderer = create(<Today />); });
-    expect(tile().props.style.height).toBe(room);
-    // While they're read it says nothing, so it never says "add some" and then counts them.
-    expect(all("Copy")).toHaveLength(0);
+    // Before her album is read: the row, saying what it's for, on its one line.
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()!.props).toMatchObject({ detail: "Choose photos for Today", detailLines: 1, icon: "image-outline", hint: "Opens your album" });
+    expect(photosLink()).toBeUndefined();
+    await expectNothingAboveMoves(renderer!, below, async () => { land(rows); });
+    expect(pagerRoom()).toBeUndefined();
+    // Photos only: the visit's paper isn't counted.
+    expect(photosRow()!.props.detail).toBe("3 photos · Choose some for Today");
+    // One button: the row. No second Photos › under it, and no thumbnails to load.
+    expect(all("PressTarget")).toHaveLength(0);
     expect(all("SavedThumb")).toHaveLength(0);
-    await expectNothingAboveMoves(renderer!, below, async () => { land(rows); }, { fixed: (n) => n.props.testID === "today-photos" });
-    expect(tile().props.style.height).toBe(room);
-    // Photos only: the visit's paper isn't counted or shown.
-    expect(all("Copy")[0].props.children).toBe("3 photos · Choose some for Today");
-    expect(all("SavedThumb").map((n) => n.props.id).sort()).toEqual(["journal-file", "milestone-file", "moment-file"]);
-    expect(all("PressTarget").map((n) => n.props.accessibilityLabel)).toEqual(["3 photos · Choose some for Today", "Hide the photo space on Today", "Photos"]);
-    await act(async () => { door().props.onPress(); });
+    await act(async () => { photosRow()!.props.onPress(); });
     expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }]);
   });
-  it("stops counting or showing a file once its thumbnail finds it's a PDF, not a photo (Neon, #1046)", async () => {
-    const scan = { ...row("scan", "journal", {}), data: { attachment_ids: ["scan-pdf"] } };
-    setup("parent", [], [scan, rows[0]]);
-    await mount(<Today />);
-    expect(all("Copy")[0].props.children).toBe("2 photos · Choose some for Today");
-    rememberAttachmentType("scan-pdf", "application/pdf");
-    await act(async () => { all("SavedThumb").find((n) => n.props.id === "scan-pdf")!.props.onKnown(); });
-    expect(all("Copy")[0].props.children).toBe("1 photo · Choose it for Today");
-    expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file"]);
+  it("with photos chosen, shows the photo's room with Photos › under it, and no row", async () => {
+    setup("parent", pick("moment"));
+    act(() => { renderer = create(<Today />); });
+    expect(pagerRoom().props.style.height).toBe(room);
+    expect(photosRow()).toBeUndefined();
+    await act(async () => undefined);
+    expect(shown()).toEqual(["moment-file"]);
+    expect(photosLink()).toBeDefined();
   });
-  it("drops a photo a partner moved to Just me from the card at once (Neon, #1046)", async () => {
-    const account = setup("parent", []);
+  it("never counts a PDF as a photo: no count until this phone knows each file's type, and Today asks for none (Neon, #1046)", async () => {
+    const scan = { ...row("scan", "journal", {}), data: { attachment_ids: ["scan-pdf"] } };
+    const account = setup("parent", [], [scan, rows[0]]);
+    rememberAttachmentType(rows[0].data.attachment_ids![0], "image/jpeg");
     await mount(<Today />);
-    expect(all("Copy")[0].props.children).toBe("3 photos · Choose some for Today");
+    // The journal's file could be a PDF: no count yet, on the same one line, and nothing fetched to find out.
+    expect(photosRow()!.props.detail).toBe("Choose photos for Today");
+    expect(account.api.attachment).not.toHaveBeenCalled();
+    // Once the album has read it (a PDF), the count fills in without moving anything below.
+    await expectNothingAboveMoves(renderer!, below, async () => { rememberAttachmentType("scan-pdf", "application/pdf"); renderer!.update(<Today />); });
+    expect(photosRow()!.props.detail).toBe("1 photo · Choose it for Today");
+    expect(all("Image")).toHaveLength(0);
+    expect(all("SavedThumb")).toHaveLength(0);
+  });
+  it("drops a photo a partner moved to Just me from the count at once (Neon, #1046)", async () => {
+    const account = setup("parent", []);
+    for (const id of ["moment-file", "milestone-file", "journal-file"]) rememberAttachmentType(id, "image/jpeg");
+    await mount(<Today />);
+    expect(photosRow()!.props.detail).toBe("3 photos · Choose some for Today");
     // The /changes pass says the moment left the family, with no new access version.
     account.state = { ...account.state, removed: ["fam:moment"] };
     await act(async () => { renderer!.update(<Today />); });
-    expect(all("SavedThumb").map((n) => n.props.id)).not.toContain("moment-file");
-    expect(all("Copy")[0].props.children).toBe("2 photos · Choose some for Today");
+    expect(photosRow()!.props.detail).toBe("2 photos · Choose some for Today");
   });
-  it("with an empty album, still asks her to add some, and opens the album, never the composer", async () => {
+  it("with an empty album, asks her to add some, and opens the album, never the composer", async () => {
     setup("parent", [], []);
     await mount(<Today />);
-    expect(all("Copy")[0].props.children).toBe("Add photos of Mia to show here");
-    expect(all("Icon").map((n) => n.props.name)).toContain("camera-outline");
-    await act(async () => { door().props.onPress(); });
-    await act(async () => { all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos")!.props.onPress(); });
-    expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }, { pathname: "/photos", params: { child: "mia" } }]);
+    expect(photosRow()!.props.detail).toBe("Add photos of Mia");
+    await act(async () => { photosRow()!.props.onPress(); });
+    expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }]);
     // While she's expecting, it's for the bump.
     await act(async () => { renderer!.update(<View><TodayPhotoStrip childId="mia" expecting /><Below /></View>); });
-    expect(all("Copy")[0].props.children).toBe("Add bump photos to show here");
+    expect(photosRow()!.props.detail).toBe("Add bump photos");
   });
-  it("words the card plainly, one photo or many, and offline without a count it can't be sure of", () => {
-    const empty = "Add photos of Mia to show here";
-    expect(doorWords({ read: false, failed: false, photos: 0, empty })).toBeNull();
+  it("words the row plainly, one photo or many, and without a count until it's read, or offline", () => {
+    const empty = "Add photos of Mia";
+    expect(doorWords({ read: false, failed: false, photos: 0, empty })).toBe("Choose photos for Today");
     expect(doorWords({ read: true, failed: false, photos: 0, empty })).toBe(empty);
     expect(doorWords({ read: true, failed: false, photos: 1, empty })).toBe("1 photo · Choose it for Today");
     expect(doorWords({ read: true, failed: false, photos: 27, empty })).toBe("27 photos · Choose some for Today");
     expect(doorWords({ read: false, failed: true, photos: 2, empty })).toBe("Choose photos for Today");
-    expect(doorWords({ read: false, failed: true, photos: 0, empty })).toBe("Your photos need a connection.");
+    expect(doorWords({ read: false, failed: true, photos: 0, empty })).toBe("Choose photos for Today");
   });
   it("opens the album even when Today is full, where she can swap one", async () => {
     setup("parent", Array.from({ length: maxTodayPhotos }, (_, n) => ({ id: `p${n}`, child: "leo" })));
     await mount(<Today />);
-    await act(async () => { door().props.onPress(); });
+    await act(async () => { photosRow()!.props.onPress(); });
     expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }]);
     expect(mock.toast).not.toHaveBeenCalled();
   });
-  it("hides for this person with Undo", async () => {
+  it("shows nothing once she's switched it off in Buttons & cards", async () => {
+    const account = setup("parent", []);
+    account.state = { ...account.state, hiddenToday: ["photos:mia"] };
+    await mount(<Today />);
+    expect(photosRow()).toBeUndefined();
+    expect(pagerRoom()).toBeUndefined();
+  });
+  it("with a photo for Today still uploading, shows it in the photo's room from the first draw, never the row", async () => {
+    const account = setup("parent", []);
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+    act(() => { renderer = create(<Today />); });
+    expect(photosRow()).toBeUndefined();
+    expect(pagerRoom().props.style.height).toBe(room);
+    expect(line()).toBe("New photo, uploading");
+  });
+  it("never swaps the row and the photo while she's looking, unless she did it (UI-07)", async () => {
     const account = setup("parent", []);
     await mount(<Today />);
-    await act(async () => { all("PressTarget").find((n) => n.props.accessibilityLabel === "Hide the photo space on Today")!.props.onPress(); });
+    // Her other phone chooses some, and a sync brings her list in while Today is in front: the row stays.
+    await expectNothingAboveMoves(renderer!, below, async () => {
+      account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: pick("moment") } } };
+      renderer!.update(<Today />);
+    });
+    expect(photosRow()).toBeDefined();
+    // Back on Today, they're there.
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["moment-file"]);
+    // Her other phone takes it off: the room stays, as when every one she chose has gone, until she comes back.
+    await expectNothingAboveMoves(renderer!, below, async () => {
+      account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: [] } } };
+      renderer!.update(<Today />);
+    }, { fixed: (n) => n.props.testID === "today-photos" });
+    expect(all("Copy").map((n) => n.props.children)).toEqual(["Choose photos for Today"]);
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+  });
+  it("brings the photo she's adding, in the album or here, with its upload, and keeps the room through a failed upload", async () => {
+    const account = setup("parent", []);
+    await mount(<Today />);
+    // She adds some in the album and comes back to Today while they upload.
+    await act(async () => { mock.focus!(false); });
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1"), file("f2")])] };
     await act(async () => { renderer!.update(<Today />); });
-    expect(account.state.hiddenToday).toEqual(["photos:mia"]);
-    expect(tile()).toBeUndefined();
-    const [, undo] = mock.toast.mock.calls.at(-1)!;
-    await act(async () => { undo.onPress(); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeUndefined();
+    expect(line()).toBe("Uploading 1 of 2");
+    // Its save is refused: the room stays while she's here.
+    account.state = { ...account.state, outbox: [{ ...saving("new", [file("f1"), file("f2")]), error: "Refused." }] };
     await act(async () => { renderer!.update(<Today />); });
-    expect(tile()).toBeDefined();
+    expect(photosRow()).toBeUndefined();
+    expect(pagerRoom().props.style.height).toBe(room);
+    // One saved while Today is in front (the save comes back here) shows at once, as it's hers.
+    await act(async () => { mock.focus!(false); });
+    account.state = { ...account.state, todayPending: [], outbox: [] };
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeDefined();
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1")])] };
+    await act(async () => { renderer!.update(<Today />); });
+    expect(photosRow()).toBeUndefined();
+    expect(line()).toBe("New photo, uploading");
+  });
+  it("swaps to the row the moment she takes her last one off from the peek, and back if the write fails", async () => {
+    const account = setup("parent", pick("moment"));
+    let answer!: (ok: boolean) => void;
+    account.api.profile.mockImplementation((change: any) => new Promise((resolve, reject) => {
+      answer = (ok) => ok ? resolve(answered(account.state.bootstrap.profile, change)) : reject(new Error("No signal."));
+    }));
+    await mount(<Today />);
+    const sheet = () => renderer!.root.find((n) => String(n.type) === "ActionSheet");
+    await act(async () => { current().props.onLongPress(); });
+    // In the same draw the room goes and the row is there, before the API answers: no empty room between.
+    await act(async () => { sheet().props.actions[0].onPress(); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    expect(mock.toast).toHaveBeenLastCalledWith("Removed from Today.");
+    await act(async () => { answer(false); });
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringMatching(/^Today didn’t change\./));
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["moment-file"]);
+    // Taken off for good, the row stays.
+    await act(async () => { current().props.onLongPress(); });
+    await act(async () => { sheet().props.actions[0].onPress(); });
+    await act(async () => { answer(true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.bootstrap.profile.today_photos).toEqual([]);
+    expect(photosRow()).toBeDefined();
+  });
+  it("swaps at once when she switches babies", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    await mount(<Today />);
+    expect(pagerRoom()).toBeDefined();
+    await act(async () => { renderer!.update(<View><TodayPhotoStrip childId="leo" /><Below /></View>); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+  });
+  /** Each write of her list waits for its own answer, in order. */
+  function answerEach(account: any) {
+    const answers: ((ok: boolean) => void)[] = [];
+    account.api.profile.mockImplementation((change: any) => new Promise((resolve, reject) => {
+      answers.push((ok) => ok ? resolve(answered(account.state.bootstrap.profile, change)) : reject(new Error("No signal.")));
+    }));
+    return answers;
+  }
+  const sheet = () => renderer!.root.find((n) => String(n.type) === "ActionSheet");
+  const takeOff = async () => {
+    await act(async () => { current().props.onLongPress(); });
+    await act(async () => { sheet().props.actions[0].onPress(); });
+  };
+  it("never lets a failed write for one baby swap the one she's switched to (review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    expect(photosRow()).toBeDefined();
+    await act(async () => { renderer!.update(<Today child="leo" />); });
+    expect(photosRow()).toBeDefined();
+    // Mia's write fails while Leo is in front: Leo keeps his row, not an empty room.
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    // Back on Mia, hers is back.
+    await act(async () => { renderer!.update(<Today />); });
+    expect(shown()).toEqual(["moment-file"]);
+  });
+  it("brings the photo back when an earlier one's write fails after the last has brought the row (review, Dec 11)", async () => {
+    const account = setup("parent", pick("milestone", "moment"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    expect(pagerRoom()).toBeDefined();
+    await takeOff();
+    expect(photosRow()).toBeDefined();
+    // The first fails, the last goes through: the first is still on Today, so its photo is back.
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(photosRow()).toBeUndefined();
+    await act(async () => { answers[1](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.bootstrap.profile.today_photos).toEqual(pick("milestone"));
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("brings the row with her last one off when another is off but this phone couldn't save that (review, Dec 11)", async () => {
+    const account = setup("parent", pick("milestone", "moment"));
+    // The first write: the API takes it, and this phone can't keep its answer. The second waits.
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
+    answerEach(account);
+    await takeOff();
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+  });
+  it("keeps a photo the API took off, but this phone couldn't save, off when the row is drawn again (review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
+    await act(async () => { renderer!.update(<Today child="leo" />); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+  });
+  /** A sync brings her list as her other phone left it. */
+  const synced = (account: any, list: TodayPhoto[]) => act(async () => {
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: list } } };
+    renderer!.update(<Today />);
+  });
+  it("shows a photo chosen after her last one's removal couldn't be kept on this phone, on her next return (CodeRabbit, #1076)", async () => {
+    const account = setup("parent", pick("moment"));
+    // The API takes her last one off, and this phone can't keep its answer.
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
+    expect(photosRow()).toBeDefined();
+    // Her other phone chooses the milestone, and a sync brings it in while she's here: the row holds.
+    await synced(account, pick("milestone"));
+    expect(photosRow()).toBeDefined();
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("never swaps behind a sheet or a modal, and keeps the layout when it closes (re-review, Dec 11)", async () => {
+    const account = setup("parent", []);
+    await mount(<Today />);
+    // A log sheet opens over Today, which is no longer focused but still shows round it: her other phone's choice waits.
+    await act(async () => { mock.nav!.push("log/[tracker]"); });
+    await synced(account, pick("moment"));
+    expect(photosRow()).toBeDefined();
+    // It closes: Today is focused again, and keeps the row she was looking at.
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+    // The same behind Add's modal.
+    await act(async () => { mock.nav!.push("add"); });
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+    // A page opened from a sheet covers Today, so coming back decides again.
+    await act(async () => { mock.nav!.push("log/[tracker]"); });
+    await act(async () => { mock.nav!.push("record/[id]"); });
+    await act(async () => { mock.nav!.back(); });
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["moment-file"]);
+  });
+  it("knows every sheet and modal the root stack shows over Today (re-review, Dec 11)", () => {
+    const layout = readFileSync(new URL("../app/_layout.tsx", import.meta.url), "utf8");
+    expect(new Set([...layout.matchAll(/name="([^"]+)" options=\{\{[^}]*\bpresentation:/g)].map((one) => one[1]))).toEqual(sheetsOverToday);
+  });
+  it("decides again on coming back from another tab, and only then (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    await mount(<Today />);
+    await act(async () => { mock.nav!.tab("tracker"); });
+    await synced(account, []);
+    expect(pagerRoom()).toBeDefined();
+    await act(async () => { mock.nav!.tab("(today)"); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+  });
+  it("decides again after a page she opened by a link, and after a swipe back she let go of (re-review, Dec 11)", async () => {
+    // Opened by a link: the album over the tabs from the start, with Today under it never shown.
+    await act(async () => { mock.nav!.push("photos"); });
+    const account = setup("parent", []);
+    await mount(<Today />);
+    await synced(account, pick("moment"));
+    await act(async () => { mock.nav!.back(); });
+    expect(shown()).toEqual(["moment-file"]);
+    // A swipe back she lets go of changes no state: Today stays out of sight, and its return decides again.
+    await act(async () => { mock.nav!.push("photos"); });
+    await synced(account, []);
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+  });
+  it("never sticks on the row when her last one's write saves another that landed meanwhile (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    // A write for Leo is on its way, so hers waits behind it, and reads her list when it goes.
+    void changeTodayPhotos(account, (now) => [...now, { id: "leo-file", child: "leo" }]);
+    await takeOff();
+    expect(photosRow()).toBeDefined();
+    // Her other phone's milestone lands first, so her write saves just that.
+    await synced(account, pick("moment", "milestone"));
+    await act(async () => { answers[0](true); });
+    await act(async () => { answers[1](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.bootstrap.profile.today_photos.filter((one: TodayPhoto) => one.child === "mia")).toEqual(pick("milestone"));
+    // While she's here, the row she chose stays; once she's been away, it's the photo.
+    expect(photosRow()).toBeDefined();
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("never sticks on an empty room when her write fails after a sync cleared her list (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await synced(account, []);
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringMatching(/^Today didn’t change\./));
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    // And it follows her list from then on.
+    await synced(account, pick("moment"));
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["moment-file"]);
+  });
+  it("keeps the photo's room when one of hers fails after a sync cleared her list, while she's here (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment", "milestone"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await synced(account, []);
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(photosRow()).toBeUndefined();
+    expect(pagerRoom().props.style.height).toBe(room);
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeDefined();
+  });
+  it("keeps the row when she taps it after taking her last one off, until the write lands (review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => { photosRow()!.props.onPress(); });
+    await act(async () => { mock.focus!(false); });
+    expect(pagerRoom()).toBeUndefined();
+    // Back before the write lands: her list still has it, but the row she chose stays, and stays once it has landed.
+    await act(async () => { mock.focus!(true); });
+    expect(pagerRoom()).toBeUndefined();
+    await act(async () => { answers[0](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.bootstrap.profile.today_photos).toEqual([]);
+    expect(photosRow()).toBeDefined();
+  });
+  it("decides again when her write lands while she's away, so coming back swaps nothing (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    void changeTodayPhotos(account, (now) => [...now, { id: "leo-file", child: "leo" }]);
+    await takeOff();
+    await act(async () => { mock.focus!(false); });
+    // Her other phone chose the milestone; her write goes after that and lands while she's in the album.
+    await synced(account, pick("moment", "milestone"));
+    await act(async () => { answers[0](true); });
+    await act(async () => { answers[1](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(shown()).toEqual(["milestone-file"]);
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("keeps the row she chose when she switches back to a baby whose removal is still on its way (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => { renderer!.update(<Today child="leo" />); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    await act(async () => { answers[0](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(photosRow()).toBeDefined();
+  });
+  it("brings the photo when she shows one on Today whose upload has already landed (review, Dec 11)", async () => {
+    const account = setup("parent", []);
+    account.bootstrapFresh = () => false;
+    await mount(<Today />);
+    expect(photosRow()!.props.numericDetail).toBe(true);
+    // Show on Today, from the toast after Add → Photo: nothing's left to upload.
+    account.state = { ...account.state, records: [rows[0]], todayPending: [{ record: "moment", child: "mia" }] };
+    await act(async () => { renderer!.update(<Today />); });
+    expect(photosRow()).toBeUndefined();
+    expect(shown()).toEqual(["moment-file"]);
   });
   it("says how far several uploads have got, and stays at the last while the entry saves", () => {
     expect(uploadingCaption([{}])).toBe("New photo, uploading");
     const eight = Array.from({ length: 8 }, (_, i) => ({ uploaded_id: i < 2 ? `server-${i}` : undefined }));
     expect(uploadingCaption(eight)).toBe("Uploading 3 of 8");
     expect(uploadingCaption(eight.map((_, i) => ({ uploaded_id: `server-${i}` })))).toBe("Uploading 8 of 8");
-  });
-  it("swaps the tile for the photo in the same room, with her new photos from this phone while they upload", async () => {
-    const account = setup("parent", []);
-    act(() => { renderer = create(<Today />); });
-    expect(tile().props.style.height).toBe(room);
-    // Inside a room of fixed height: the cards replace the tile's contents, and nothing outside it is added.
-    await expectNothingAboveMoves(renderer!, below, async () => {
-      account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], outbox: [saving("new", [file("f1"), file("f2")])] };
-      renderer!.update(<Today />);
-    // The peek's sheet covers the page without moving it.
-    }, { ignore: ["Image", "PressTarget", "Pressable", "Icon", "Copy", "FlatList", "Page", "View", "Text", "ActionSheet"] });
-    expect(tile().props.style.height).toBe(room);
-    expect(all("Image").map((n) => n.props.source)).toEqual([{ uri: "file:///kept/f1.jpg" }, { uri: "file:///kept/f2.jpg" }]);
-    expect(all("Image").every((n) => n.props.cachePolicy === "none")).toBe(true);
-    expect(current().props.accessibilityLabel).toBe("Uploading 1 of 2, photo 1 of 2");
-    expect(line()).toBe("Uploading 1 of 2");
-    // Nothing to share or open yet: no peek.
-    expect(current().props.onLongPress).toBeUndefined();
-    // As each lands on the server the line counts on, in the same one-line row, so the card never grows (UI-07).
-    await expectNothingAboveMoves(renderer!, below, async () => {
-      account.state = { ...account.state, outbox: [saving("new", [{ ...file("f1"), uploaded_id: "server-f1" }, file("f2")])] };
-      renderer!.update(<Today />);
-    }, { ignore: ["Image", "PressTarget", "Pressable", "Icon", "Copy", "FlatList", "Page", "View", "Text", "ActionSheet"] });
-    expect(line()).toBe("Uploading 2 of 2");
-    expect(all("Text").find((n) => n.props.numberOfLines === 1)!.props.maxFontSizeMultiplier).toBe(1.3);
-    expect(tile().props.style.height).toBe(room);
   });
   it("brings a photo she's just added into view, even when she was on another (review, Dec 11)", async () => {
     const account = setup("parent", pick("milestone", "moment"));
@@ -985,9 +1350,9 @@ describe("Today photos fix round: settling safely", () => {
     expect(roomOnToday(account.state, "mia")).toBe(maxTodayPhotos);
     await mount(<Today />);
     await flush();
-    // No stuck "uploading" photo: the tile is back.
+    // No stuck "uploading" photo: the Photos row is there.
     expect(all("Image")).toHaveLength(0);
-    expect(all("Copy")[0].props.children).toBe("Add photos of Mia to show here");
+    expect(all("Row")[0].props.detail).toBe("Add photos of Mia");
     expect(account.state.todayPending).toEqual([{ record: "stuck", child: "mia" }]);
   });
   it("doesn't count an edit queued behind a refused save as uploading", () => {

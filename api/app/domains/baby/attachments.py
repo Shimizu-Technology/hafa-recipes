@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
-from sqlalchemy import String, and_, cast, func, or_, select, text, update
+from sqlalchemy import String, Text, and_, cast, func, or_, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
@@ -171,12 +172,14 @@ def attachment_references(owner, generation, identifier):
     return or_(record, capture)
 
 
-async def retire_unreferenced_attachments(db, owner, generation, identifiers):
+async def retire_unreferenced_attachments(db, owner, generation, identifiers, *, held=None, others=None):
     """Release candidates without unlinking another record or a live import.
 
     Account-first locking serializes saves/import admission with this check.
     Asset locks also fence external cleanup and any already-admitted SDK write.
     The caller commits the tombstone and durable cleanup together with its edit.
+    With `held`, the retired rows are appended to it instead, for Recently Deleted to queue one delayed cleanup for them.
+    With `others` too, a caregiver also retires the other people's files into it, which they otherwise leave alone.
     """
     if not getattr(owner, "enabled", False):
         with db.no_autoflush:
@@ -212,9 +215,16 @@ async def retire_unreferenced_attachments(db, owner, generation, identifiers):
     retired = 0
     for row in rows:
         await acquire_asset_lock(db, row.id)
+        kept = held
         if getattr(owner, "enabled", False) and owner.target.role != "parent" and row.app_user_id != owner.actor:
-            continue
-        db.add(cleanup_job(actor_id(owner), [stored_prefix(row)]))
+            if others is None:
+                continue
+            kept = others
+        if kept is None:
+            db.add(cleanup_job(actor_id(owner), [stored_prefix(row)]))
+        else:
+            stored_prefix(row)
+            kept.append(row)
         row.state = "deleted"
         await touch(row, owner.grant(row) if getattr(owner, "enabled", False) else None)
         retired += 1
@@ -308,6 +318,15 @@ async def reconcile_attachment_quota(db, owner, generation, *, retaining=None):
             .limit(100)
         )
     )
+    if abandoned and await db.scalar(text("SELECT to_regclass('public.baby_trash') IS NOT NULL")):
+        from app.domains.baby.trash import BabyTrash
+
+        # A file Recently Deleted still holds is never unused, whatever its state: it may go back on its entry.
+        kept = set(await db.scalars(select(func.jsonb_array_elements_text(BabyTrash.attachment_ids)).where(
+            BabyTrash.space_id == owner.target.id if getattr(owner, "enabled", False) else True,
+            BabyTrash.purge_after > now(), BabyTrash.attachment_ids.op("?|")(
+                cast([str(value) for value in abandoned], ARRAY(Text))))))
+        abandoned = [value for value in abandoned if str(value) not in kept]
     if abandoned:
         reclaimed += await retire_unreferenced_attachments(db, owner, generation, abandoned)
     return reclaimed
