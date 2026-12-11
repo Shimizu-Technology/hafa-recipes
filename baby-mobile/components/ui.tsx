@@ -585,6 +585,7 @@ export function Button({
   icon,
   size,
   numeric = false,
+  lines,
   maxFontSizeMultiplier = 0,
 }: {
   title: string;
@@ -598,6 +599,8 @@ export function Button({
   icon?: IconName;
   size?: "lg";
   numeric?: boolean;
+  /** Caps how many lines the label may wrap to (1 keeps a button's height fixed when its label changes). */
+  lines?: number;
   /** Caps how far the label grows with the text size, for a lesser action beside a big one. Unlimited by default. */
   maxFontSizeMultiplier?: number;
 }) {
@@ -630,6 +633,7 @@ export function Button({
       {busy ? <ActivityIndicator color={ink} /> : icon && <Icon name={icon} size={19} color={ink} />}
       <Text
         key={fontScale}
+        numberOfLines={lines}
         maxFontSizeMultiplier={maxFontSizeMultiplier}
         style={{ fontFamily: fonts.semibold, fontVariant: numeric ? ["tabular-nums"] : [], fontSize: 17, lineHeight: 22, color: ink, textAlign: "center", flexShrink: 1 }}
       >

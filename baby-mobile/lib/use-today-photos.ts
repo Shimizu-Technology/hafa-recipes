@@ -155,8 +155,14 @@ export function useTodayPhotos(childId: string) {
     if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
   const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
-    waiting = waitingFor(state, childId);
-  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0 };
+    waiting = waitingFor(state, childId),
+    heldPending = !!held && ("children" in held.saved
+      ? held.saved.children.some((one) => {
+        const known = state.bootstrap?.children.find((child) => child.id === one.id);
+        return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
+      })
+      : state.bootstrap?.profile === held.over);
+  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**

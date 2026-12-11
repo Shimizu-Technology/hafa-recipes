@@ -6,7 +6,8 @@ import { emptyState, type BabyRecord, type RecordData, type TodayPhoto } from ".
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>,
-  reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>), fontScale: 1, width: 390, scrollToOffset: vi.fn(), share: vi.fn(async () => undefined),
+  reduced: false as boolean | null, reader: false, readerListeners: new Set<(on: boolean) => void>(), appState: "active" as string, appListeners: new Set<(state: string) => void>(),
+  read: null as null | (() => Promise<unknown[]>), fontScale: 1, width: 390, scrollToOffset: vi.fn(), share: vi.fn(async () => undefined),
   focus: null as null | ((on: boolean) => void), nav: null as null | { push: (name: string) => void; tab: (name: string) => void; back: () => void }, height: 844, insets: { left: 0, right: 0 }, mounts: 0, announce: vi.fn() }));
 vi.mock("react-native", async () => {
   const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
@@ -19,7 +20,21 @@ vi.mock("react-native", async () => {
     return createElement("FlatList", props, data.map((item: unknown, index: number) => createElement("Page", { key: keyExtractor(item) }, renderItem({ item, index }))));
   });
   return { View: "View", ScrollView: "ScrollView", Text: "Text", FlatList, Modal: "Modal", StatusBar: "StatusBar", Pressable: "Pressable", Platform: { OS: "ios" },
-    AccessibilityInfo: { announceForAccessibility: mock.announce },
+    AccessibilityInfo: {
+      announceForAccessibility: mock.announce,
+      isScreenReaderEnabled: vi.fn(() => Promise.resolve(mock.reader)),
+      addEventListener: vi.fn((event: string, cb: (on: boolean) => void) => {
+        if (event === "screenReaderChanged") mock.readerListeners.add(cb);
+        return { remove: () => { mock.readerListeners.delete(cb); } };
+      }),
+    },
+    AppState: {
+      get currentState() { return mock.appState; },
+      addEventListener: vi.fn((_event: string, cb: (state: string) => void) => {
+        mock.appListeners.add(cb);
+        return { remove: () => { mock.appListeners.delete(cb); } };
+      }),
+    },
     useWindowDimensions: () => ({ fontScale: mock.fontScale, width: mock.width, height: mock.height }),
     Animated: { View: "AnimatedView", Value } };
 });
@@ -68,7 +83,10 @@ vi.mock("./use-events", () => ({ allPages: async (read: (page: object) => unknow
 vi.mock("./use-care-summary", () => ({ useDeleted: () => new Set<string>() }));
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
-vi.mock("../components/motion", () => ({ useReducedMotion: () => mock.reduced }));
+vi.mock("../components/motion", async () => {
+  const actual = await vi.importActual<typeof import("../components/motion")>("../components/motion");
+  return { ...actual, useReducedMotion: () => mock.reduced };
+});
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Screen: "Screen", Row: "Row",
@@ -77,7 +95,7 @@ const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loa
   useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday } from "../components/today-photos";
+import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
 import { canChangeToday, listWith, maxTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
@@ -131,7 +149,7 @@ const room = cardHeight(358, 844);
 const Today = ({ child = "mia" }: { child?: string }) => <View><TodayPhotoStrip childId={child} /><Below /></View>;
 const View = "View" as any, Below = "Below" as any;
 async function mount(node: React.ReactElement) { await act(async () => { renderer = create(node); }); }
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); forgetAttachmentTypes(); mock.focus?.(true); mock.params = { child: "mia" }; mock.reduced = false; mock.fontScale = 1; mock.width = 390;
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); forgetAttachmentTypes(); mock.focus?.(true); mock.params = { child: "mia" }; mock.reduced = false; mock.reader = false; mock.readerListeners.clear(); mock.appState = "active"; mock.appListeners.clear(); mock.fontScale = 1; mock.width = 390;
   mock.height = 844; mock.insets = { left: 0, right: 0 }; mock.mounts = 0; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -224,13 +242,186 @@ it("swipes sideways through her photos in her order, with dots, a badge and each
   await swipeTo(4);
   expect(line()).toBe("Grandma's visit");
 });
-it("never turns by itself", async () => {
-  vi.useFakeTimers();
-  setup("parent", pick("milestone", "moment"));
-  await mount(<Today />);
-  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(current().props.accessibilityLabel).toBe("milestone, photo 1 of 2");
-  expect(mock.scrollToOffset).not.toHaveBeenCalled();
+describe("Gentle auto-turn on Today's big photo (Leon, Dec 11, after build 77)", () => {
+  const setApp = (state: string) => act(async () => { mock.appState = state; mock.appListeners.forEach((cb) => cb(state)); });
+  const setReader = (on: boolean) => act(async () => { mock.reader = on; mock.readerListeners.forEach((cb) => cb(on)); });
+
+  it("advances every 8 seconds with paging animation, keeps dots, badge and caption in sync, loops at the end, and never announces to VoiceOver", async () => {
+    vi.useFakeTimers();
+    setup("parent", pick("milestone", "moment", "journal"));
+    await mount(<Today />);
+    const side = pageWidth(390);
+    expect(turnMs).toBe(8000);
+    expect(badge()).toBe("1 of 3");
+    expect(line()).toBe("milestone");
+    // Before 8s: still on photo 1.
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs - 100); });
+    expect(badge()).toBe("1 of 3");
+    expect(mock.scrollToOffset).not.toHaveBeenCalled();
+    // At 8s: advances to photo 2 without moving anything below.
+    await expectNothingAboveMoves(renderer!, (root) => root.findAll((n) => String(n.type) === "Below")[0],
+      async () => { await vi.advanceTimersByTimeAsync(100); }, { fixed: (n) => n.props.testID === "today-photos" });
+    expect(mock.scrollToOffset).toHaveBeenLastCalledWith({ offset: side, animated: true });
+    expect(badge()).toBe("2 of 3");
+    expect(line()).toBe("moment");
+    expect(current().props.accessibilityLabel).toBe("moment, photo 2 of 3");
+    expect(mock.announce).not.toHaveBeenCalled();
+    // At 16s: photo 3; at 24s: loops back to photo 1.
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(mock.scrollToOffset).toHaveBeenLastCalledWith({ offset: side * 2, animated: true });
+    expect(badge()).toBe("3 of 3");
+    expect(line()).toBe("journal");
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(mock.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: true });
+    expect(badge()).toBe("1 of 3");
+    expect(line()).toBe("milestone");
+    expect(mock.announce).not.toHaveBeenCalled();
+  });
+
+  it("stops for the rest of the visit on any touch, scroll begin, tap or long press, and restarts on re-focus or returning to foreground", async () => {
+    vi.useFakeTimers();
+    setup("parent", pick("milestone", "moment", "journal"));
+    await mount(<Today />);
+    // Touch stops auto-turn for the rest of the visit.
+    await act(async () => { pager().props.onTouchStart(); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 3); });
+    expect(badge()).toBe("1 of 3");
+    expect(mock.scrollToOffset).not.toHaveBeenCalled();
+    // Leaving Today and returning restarts it.
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(badge()).toBe("2 of 3");
+    // Scroll begin stops it again.
+    await act(async () => { pager().props.onScrollBeginDrag(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("2 of 3");
+    // Backgrounding and returning to foreground restarts it.
+    await setApp("background");
+    expect(vi.getTimerCount()).toBe(0);
+    await setApp("active");
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(badge()).toBe("3 of 3");
+    // Tap stops it even after the viewer closes.
+    await act(async () => { current().props.onPress(); });
+    await act(async () => { renderer!.root.find((n) => n.props.accessibilityLabel === "Close").props.onPress(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("3 of 3");
+    // Long press also stops it even after peek closes.
+    await act(async () => { mock.focus!(false); mock.focus!(true); });
+    await act(async () => { current().props.onLongPress(); });
+    await act(async () => { renderer!.root.find((n) => String(n.type) === "ActionSheet").props.onClose(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("3 of 3");
+  });
+
+  it("is off when Reduce Motion or a screen reader is on, and stops immediately when a screen reader turns on", async () => {
+    vi.useFakeTimers();
+    mock.reduced = true;
+    setup("parent", pick("milestone", "moment"));
+    await mount(<Today />);
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 3); });
+    expect(badge()).toBe("1 of 2");
+    expect(mock.scrollToOffset).not.toHaveBeenCalled();
+    // Screen reader initially on.
+    await act(async () => renderer?.unmount());
+    mock.reduced = false;
+    mock.reader = true;
+    await mount(<Today />);
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 3); });
+    expect(badge()).toBe("1 of 2");
+    // Screen reader turns off -> resumes; turns back on mid-timer -> clears immediately.
+    await setReader(false);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await setReader(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("1 of 2");
+  });
+
+  it("is off with 1 photo, while uploading, while peek or viewer is open, and while removal or SavedNotKept is mid-change", async () => {
+    vi.useFakeTimers();
+    const account = setup("parent", pick("milestone"));
+    await mount(<Today />);
+    // 1 photo: never turns, no timer.
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 3); });
+    expect(mock.scrollToOffset).not.toHaveBeenCalled();
+    // 2 photos, viewer opened via accessibility action (not a touch): pauses while open, resumes when closed.
+    await act(async () => renderer?.unmount());
+    const account2 = setup("parent", pick("milestone", "moment", "journal"));
+    await mount(<Today />);
+    await act(async () => { current().props.onAccessibilityAction({ nativeEvent: { actionName: "open" } }); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("1 of 3");
+    await act(async () => { renderer!.root.find((n) => n.props.accessibilityLabel === "Close").props.onPress(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(badge()).toBe("2 of 3");
+    // Peek open pauses auto-turn too.
+    await act(async () => { current().props.onLongPress(); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("2 of 3");
+    await act(async () => { renderer!.root.find((n) => String(n.type) === "ActionSheet").props.onClose(); });
+    await act(async () => { mock.focus!(false); mock.focus!(true); });
+    // Uploading photo: off while waiting.length > 0.
+    account2.state = { ...account2.state, todayPending: [{ record: "new", child: "mia" }],
+      outbox: [{ id: "s1", type: "save", generation: 1, record: { ...row("new", "journal", { moment: true }), data: { moment: true } },
+        files: [{ id: "f1", uri: "file:///f1.jpg", name: "f1.jpg", mime_type: "image/jpeg" }] }] };
+    await act(async () => { renderer!.update(<Today />); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(badge()).toBe("1 of 4");
+    // Upload done -> back to saved photos; start a removal (mid-change) -> off while in flight and after SavedNotKept.
+    account2.state = { ...account2.state, todayPending: [], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    let finish!: () => void;
+    account2.api.profile = vi.fn((change: any) => new Promise((resolve) => { finish = () => resolve(answered(account2.state.bootstrap.profile, change)); }));
+    account2.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await act(async () => { current().props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(mock.scrollToOffset).toHaveBeenCalledTimes(1);
+    // API accepts, commit fails -> SavedNotKept -> stays off while unkept.
+    await act(async () => { finish(); });
+    await act(async () => undefined);
+    await act(async () => { renderer!.update(<Today />); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(mock.scrollToOffset).toHaveBeenCalledTimes(1);
+    void account;
+  });
+
+  it("clears timers on blur, AppState background, child switch and unmount with no leak", async () => {
+    vi.useFakeTimers();
+    const account = setup("parent", [...pick("milestone", "moment"), { id: "moment-file", child: "leo" }, { id: "journal-file", child: "leo" }]);
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    await mount(<Today />);
+    expect(vi.getTimerCount()).toBe(1);
+    // Blur clears timer.
+    await act(async () => { mock.focus!(false); });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs * 2); });
+    expect(mock.scrollToOffset).not.toHaveBeenCalled();
+    // Refocus starts exactly 1 timer.
+    await act(async () => { mock.focus!(true); });
+    expect(vi.getTimerCount()).toBe(1);
+    // AppState background clears timer.
+    await setApp("background");
+    expect(vi.getTimerCount()).toBe(0);
+    await setApp("active");
+    expect(vi.getTimerCount()).toBe(1);
+    // Switching child clears Mia's timer and leaves at most 1 timer for Leo (no duplicate/leak).
+    await act(async () => { renderer!.update(<Today child="leo" />); });
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(1);
+    // Unmount clears every timer.
+    await act(async () => { renderer!.unmount(); renderer = undefined; });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 it("gives VoiceOver each page's label and actions to open it and move on, without the slide under Reduce Motion", async () => {
   mock.reduced = true;

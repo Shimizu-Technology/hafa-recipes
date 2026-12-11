@@ -10,8 +10,8 @@ import { attachmentInfo } from "../lib/photo-cache";
 import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, roomOnToday, todayFull } from "../lib/today-photos";
-import { SavedNotKept, changeTodayPhotos, useAddPhotos } from "../lib/use-today-photos";
+import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, pendingShares, pendingStatus, roomOnToday, todayFull } from "../lib/today-photos";
+import { SavedNotKept, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
 import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
@@ -47,6 +47,7 @@ function Album({ childId }: { childId?: string }) {
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
+    [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
     [leaving, setLeaving] = useState<readonly string[]>([]), [flips, setFlips] = useState<Readonly<Record<string, { on: boolean; mark: number }>>>({}),
@@ -59,18 +60,24 @@ function Album({ childId }: { childId?: string }) {
     source = chosen === "all" || sources.includes(chosen) ? chosen : "all";
   // Sorted once per choice, and again only when a tile turns out to be a file, not as each one loads.
   const showing = useMemo(() => filterItems(items, type, source), [items, type, source, known]);
-  const onToday = new Set(childId ? chosenFor(bootstrap, childId) : []),
+  const today = useTodayPhotos(childId ?? ""),
+    onToday = new Set(childId ? today.chosen : []),
     // With Today shared, a caregiver has none to change: no Show on Today, Remove from Today or Choose for Today.
     todayOk = canChangeToday(bootstrap, child);
+  if (childId) for (const file of today.waiting) { onToday.add(file.id); if (file.uploaded_id) onToday.add(file.uploaded_id); }
   for (const [id, one] of Object.entries(flips)) if (one.on) onToday.add(id); else onToday.delete(id);
   const own = ownUploads(b.state, rows), byId = new Map(items.map((item) => [item.id, item])),
     // Papers open on their own page; the viewer swipes through the photos.
     photos = showing.filter((item) => !isPaper(item)),
     // Only those still here count, so one taken back while she's choosing drops out of the count and the actions.
-    picked = (picking ?? []).flatMap((id) => byId.get(id) ?? []), showable = picked.filter(canShow), removable = picked.filter((item) => canRemove(item, bootstrap, own));
+    picked = (picking ?? []).flatMap((id) => byId.get(id) ?? []), showable = picked.filter(canShow),
+    showableOnToday = showable.filter((item) => onToday.has(item.id)),
+    showableOffToday = showable.filter((item) => !onToday.has(item.id)),
+    removable = picked.filter((item) => canRemove(item, bootstrap, own));
   // A photo taken back or moved to Just me while its menu is open is let go, so if it's shared again the menu doesn't open by itself.
   const gone = !!peek && !byId.has(peek.id);
   useEffect(() => { if (gone) setPeek(undefined); }, [gone]);
+  useEffect(() => { if (!picking || (!showableOnToday.length && !removable.length)) setRemoveMenu(false); }, [picking, showableOnToday.length, removable.length]);
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
 
   /** One action at a time, however quick the taps. */
@@ -103,36 +110,62 @@ function Album({ childId }: { childId?: string }) {
    * is pushed off and none is quietly dropped. If that turn finds no room, or the write fails, they go back and she's told.
    */
   function showOnToday(list: readonly GalleryItem[]) {
-    const ids = [...new Set(list.map((item) => item.id))].filter((id) => !onToday.has(id)), latest = b.latest(),
+    const adding = list.filter((item) => !onToday.has(item.id)), ids = [...new Set(adding.map((item) => item.id))], latest = b.latest(),
       // What her changes still on their way will do to the list this phone holds now: one coming takes room, one going frees it.
-      kept = new Set(chosenFor(latest.bootstrap, child!.id)),
+      kept = new Set([...chosenFor(latest.bootstrap, child!.id), ...today.chosen, ...today.waiting.flatMap((file) => file.uploaded_id ? [file.id, file.uploaded_id] : [file.id])]),
       pending = Object.entries(flips).reduce((n, [id, one]) => n + (one.on === kept.has(id) ? 0 : one.on ? 1 : -1), 0);
     if (!ids.length) { setPicking(null); return say("Already on Today."); }
     // Just me, or full, she keeps her choice, to change it.
-    if (list.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
+    if (adding.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
     if (ids.length > roomOnToday(latest, child!.id) - pending) return say(todayFull);
     setPicking(null);
     const settle = flip(ids, true);
     if (!open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
     let answer = "none" as "added" | "none" | "full";
     return changeTodayPhotos(b, (now, state) => {
-      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), ids = [...new Set(list.map((item) => item.id))].filter((id) => !mine.includes(id)),
-        next = listWith(now, child!.id, [...ids, ...mine]);
-      if (!ids.length) return null;
-      if (ids.length > roomOnToday({ ...state, bootstrap: holdingList(state.bootstrap!, now) }, child!.id)
-        || next.length !== now.length + ids.length) { answer = "full"; return null; }
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), fresh = ids.filter((id) => !mine.includes(id)),
+        next = listWith(now, child!.id, [...fresh, ...mine]);
+      if (!fresh.length) return null;
+      if (fresh.length > roomOnToday({ ...state, bootstrap: holdingList(state.bootstrap!, now) }, child!.id)
+        || next.length !== now.length + fresh.length) { answer = "full"; return null; }
       answer = "added";
       return next;
     }).then(() => { settle(); if (answer === "full") say(todayFull); }, (e) => { settle(); say(unchanged(e)); });
   }
-  /** Off Today at once; back on, and she's told, if the write fails. */
-  function offToday(item: GalleryItem) {
-    const settle = flip([item.id], false);
+  /** Off Today in one write: off at once on screen, back on (with the reason) if the write fails. */
+  function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
+    const ids = [...new Set(list.map((item) => item.id))];
+    if (!ids.length) return;
+    const drop = new Set(ids);
+    if (exitPicking) setPicking(null);
+    const settle = flip(ids, false);
     // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
-    if (!open.current) toast("Removed from Today.");
-    return changeTodayPhotos(b, (now) => listWith(now, child!.id, now.filter((one) => one.child === child!.id && one.id !== item.id).map((one) => one.id)))
-      .then(settle, (e) => { settle(); say(unchanged(e)); });
+    if (!open.current) toast(words);
+    const pendingDrop = (state: ReturnType<typeof b.latest>) => {
+      const records = new Set<string>(), keep: string[] = [];
+      for (const one of state.todayPending ?? []) {
+        if (one.child !== child!.id) continue;
+        const status = pendingStatus(state, one);
+        if (status === "drop") continue;
+        if ("landed" in status && status.landed.some((id) => drop.has(id))) {
+          records.add(one.record);
+          if (pendingShares(state, one)) keep.push(...status.landed.filter((id) => !drop.has(id)));
+        } else if ("waiting" in status && status.waiting.length > 0
+          && status.waiting.every((file) => drop.has(file.id) || (!!file.uploaded_id && drop.has(file.uploaded_id)))) {
+          records.add(one.record);
+        }
+      }
+      return { records, keep };
+    };
+    return changeTodayPhotos(b, (now, state) => {
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id)),
+        { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
+      return listWith(now, child!.id, [...extra, ...mine]);
+    }, (one, state) => pendingDrop(state).records.has(one.record))
+      .then(() => { settle(); }, (e) => { settle(); say(unchanged(e)); });
   }
+  /** Off Today at once; back on, and she's told, if the write fails. */
+  const offToday = (item: GalleryItem) => takeOffToday([item], "Removed from Today.", false);
   /**
    * Asked first; then they're off their entries at once, held on this phone while Undo shows. Removing a photo only ever
    * removes the photo (Leon, Dec 11, after build 75): a parent is offered to delete the moment too only when nothing at
@@ -223,15 +256,31 @@ function Album({ childId }: { childId?: string }) {
     action: (id, name) => { const item = byId.get(id); if (item) actionsFor(item).find((one) => one.title === name)?.onPress(); },
     known: typeRead,
   };
-  const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking);
+  const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking),
+    allOnToday = showable.length > 0 && showableOffToday.length === 0,
+    someOnToday = showableOnToday.length > 0 && showableOffToday.length > 0,
+    todayTitle = allOnToday ? "Take off Today" : someOnToday ? "Show all on Today" : "Show on Today",
+    todayPress = () => allOnToday ? takeOffToday(showableOnToday) : showOnToday(showable),
+    removeActions: MenuAction[] = [
+      ...showableOnToday.length ? [{ title: `Take off Today (${showableOnToday.length})`, icon: "remove-circle-outline" as const, now: true, disabled: busy,
+        onPress: () => void takeOffToday(showableOnToday) }] : [],
+      ...removable.length ? [{ title: `Remove ${removable.length} ${removable.length === 1 ? "photo" : "photos"}`, icon: "trash-outline" as const, destructive: true, disabled: busy,
+        onPress: () => working.current ? toast("Still working on the last one. Try again in a moment.") : remove(removable) }] : [],
+    ];
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
     action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => setPicking(picking ? null : [])} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
-      <Copy kind="small" tone="muted" align="center">{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
+      <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
       <View style={{ flexDirection: "row", gap: 8 }}>
-        {todayOk && <View style={{ flex: 1 }}><Button secondary title="Show on Today" disabled={busy || !showable.length} onPress={() => showOnToday(showable)} /></View>}
-        <View style={{ flex: 1 }}><Button secondary title="Remove" disabled={busy || !removable.length} onPress={() => remove(removable)} /></View>
+        {todayOk && <View style={{ flex: 1, minWidth: 0 }}>
+          <Button secondary lines={1} maxFontSizeMultiplier={1.4} title={todayTitle} disabled={busy || !showable.length} onPress={todayPress} />
+        </View>}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Button secondary lines={1} maxFontSizeMultiplier={1.4} title={todayOk ? "Remove…" : "Remove"}
+            disabled={busy || (todayOk ? !removable.length && !showableOnToday.length : !removable.length)}
+            onPress={todayOk ? () => setRemoveMenu(true) : () => remove(removable)} />
+        </View>
       </View>
     </View>}>
     {/* Always here, so nothing above the grid arrives once photos load. A moment is a parent's to keep, so only they add. */}
@@ -285,6 +334,7 @@ function Album({ childId }: { childId?: string }) {
     <ActionSheet visible={!!peeking && peek.open} onClose={() => setPeek((now) => now && { ...now, open: false })} title={peeking && captionFor(peeking.record, timeZone)} actions={peeking ? actionsFor(peeking) : []}
       preview={peeking && { label: `Open ${isPaper(peeking) ? "this paper" : "this photo"}`, onPress: () => isPaper(peeking) ? openPaper(peeking) : (setNotice(undefined), setViewing(peeking.id)),
         content: <SavedThumb key={peeking.id} id={peeking.id} sharp onKnown={() => typeRead(peeking.id)} /> }} />
+    <ActionSheet visible={removeMenu && !!picking && removeActions.length > 0} onClose={() => setRemoveMenu(false)} actions={removeActions} />
   </Screen>;
 }
 
