@@ -62,12 +62,13 @@ function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useTo
  * Delete logs at once, held here while Undo shows: every one, or none if her place in their family changed since she
  * tapped. `deleted` runs before the toast shows, say to leave the deleted entry's page. False when nothing was deleted.
  */
-export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, records: readonly BabyRecord[], label: string, deleted?: () => void) {
+export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, records: readonly BabyRecord[], label: string, deleted?: () => void,
+  still?: (state: ReturnType<typeof useBaby>["state"]) => boolean) {
   // The family as it is when she taps. If her place there goes while the screen reader is asked, nothing's deleted, and there's no toast.
   const before = b.state.bootstrap?.spaces,
     reader = await AccessibilityInfo.isScreenReaderEnabled().catch(() => false),
     shown = undoShown(reader), ids = records.map(() => Crypto.randomUUID());
-  if (!(await removeCares(b, records, undoWindow(reader), label, ids, before))) return false;
+  if (!(await removeCares(b, records, undoWindow(reader), label, ids, before, still))) return false;
   // Undo's time starts once the deletes are written and held for it, however long that took. They're held a grace past
   // Undo, so a slow write eats into the grace, not into Undo, and Undo never outlasts the hold. If the longer hold can't
   // be written, they're still deleted, with the hold they were queued with, so it's still Undo, for as long as that lasts.

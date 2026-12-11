@@ -184,14 +184,16 @@ export function removeCare(b: Account, record: BabyRecord, hold: number, label?:
 /**
  * The same for logs deleted in one tap: in one write, all or none. Every row is read and checked against `before` in that
  * write, so a change to her place in their family between the tap and the write queues none, rather than some with an
- * Undo for only those. Together they carry one `batch`, so Undo after a relaunch takes them all back.
+ * Undo for only those. Together they carry one `batch`, so Undo after a relaunch takes them all back. A caller's own
+ * check (`still`) is asked in that write too, so nothing can change between it and the deletes.
  */
-export async function removeCares(b: Account, records: readonly BabyRecord[], hold: number, label?: string, ids = records.map(() => Crypto.randomUUID()), before = b.state.bootstrap?.spaces) {
+export async function removeCares(b: Account, records: readonly BabyRecord[], hold: number, label?: string, ids = records.map(() => Crypto.randomUUID()), before = b.state.bootstrap?.spaces,
+  still?: (state: DeviceState) => boolean) {
   let queued = false;
   const batch = records.length > 1 ? ids[0] : undefined;
   await b.commit((state) => {
     const rows = records.map((record) => pendingRecords(state).find((one) => one.id === record.id));
-    if (!rows.length || rows.some((row) => !row || !heldAsBefore(state, row, before))) return state;
+    if (!rows.length || rows.some((row) => !row || !heldAsBefore(state, row, before)) || (still && !still(state))) return state;
     const hold_until = new Date(Date.now() + hold).toISOString(),
       next = (rows as BabyRecord[]).reduce((built, row, at) => addMutation(built, { id: ids[at], generation: state.bootstrap!.generation, type: "delete", record: row, hold_until,
         ...(label ? { label } : {}), ...(batch ? { batch, batch_size: rows.length } : {}) }), state);

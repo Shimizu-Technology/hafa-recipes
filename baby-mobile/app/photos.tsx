@@ -131,7 +131,7 @@ function Album({ childId }: { childId?: string }) {
    */
   function remove(list: readonly GalleryItem[]) {
     // Her place in each family as it is when she taps: if it changes while she's asked, nothing is removed.
-    const many = list.length > 1, before = b.state.bootstrap?.spaces, whole = momentDeletion(list, bootstrap);
+    const many = list.length > 1, before = b.state.bootstrap?.spaces, whole = momentDeletion(list, b.latest());
     const photosOnly = () => void run(async () => {
       // Off the grid at once; back, and she's told, if they can't be removed. The viewer closes once it's done.
       const gone = list.map((item) => item.id);
@@ -154,13 +154,23 @@ function Album({ childId }: { childId?: string }) {
       { text: "Remove", style: "destructive", onPress: photosOnly },
     ]);
     const moments = whole.records.length, several = moments > 1;
-    /** The whole moments go, with their other photos, held here while Undo shows; as she was told, or not at all. */
+    /**
+     * The whole moments go, with their other photos, held here while Undo shows; as she was told, or not at all. That's
+     * asked again in the write that queues the deletes. Every photo on them leaves the grid at once, and comes back if not.
+     */
     const momentsToo = () => void run(async () => {
-      const gone = list.map((item) => item.id), rows = entriesToDelete(b.latest(), whole.records);
+      const cannot = () => say(several ? "Those moments couldn’t be deleted here. Open them to change them." : "This moment couldn’t be deleted here. Open it to change it.");
+      if (!entriesToDelete(b.latest(), whole.records)) return cannot();
+      const gone = [...new Set([...list.map((item) => item.id), ...whole.records.flatMap((record) => record.data.attachment_ids ?? [])])];
       setLeaving((now) => [...now, ...gone]);
-      const done = !!rows && await deleteWithUndo(b, toast, rows, several ? `${moments} moments` : "Moment", () => { setViewing(null); setPicking(null); })
-        .finally(() => setLeaving((now) => now.filter((id) => !gone.includes(id))));
-      if (!done) say(several ? "Those moments couldn’t be deleted here. Open them to change them." : "This moment couldn’t be deleted here. Open it to change it.");
+      let done = false;
+      try {
+        done = await deleteWithUndo(b, toast, whole.records, several ? `${moments} moments` : "Moment", () => { setViewing(null); setPicking(null); },
+          (state) => !!entriesToDelete(state, whole.records));
+      } finally {
+        setLeaving((now) => now.filter((id) => !gone.includes(id)));
+      }
+      if (!done) cannot();
     });
     Alert.alert(many ? `Remove ${list.length} photos?` : "Remove this photo?", [
       `${many ? "Remove photos only" : "Remove photo only"}: the ${several ? "moments stay, with their" : "moment stays, with its"} words.`,
