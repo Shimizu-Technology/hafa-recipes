@@ -369,6 +369,7 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { header().props.onPress(); });
     await act(async () => { tile("two-a").props.onPress(); tile("two-b").props.onPress(); tile("journal-file").props.onPress(); });
     await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+    await chooseFrom(removeSheet(), "Remove 3 photos");
     expect(mock.alert.mock.calls[0][0]).toBe("Remove 3 photos?");
     await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
     await act(async () => undefined);
@@ -510,6 +511,7 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { header().props.onPress(); });
     await act(async () => { tile("journal-file").props.onPress(); });
     await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+    await chooseFrom(removeSheet(), "Remove 1 photo");
     const commit = mock.baby.commit;
     let release!: () => void;
     mock.baby.commit = vi.fn((change: (s: any) => any) => new Promise<void>((done) => { release = () => done(commit(change)); }));
@@ -545,12 +547,16 @@ describe("The album (Leon, Dec 9)", () => {
   });
   /** The long-press menu, once open. */
   const sheet = () => all("Modal").find((n) => n.props.onDismiss)!;
-  const menu = () => sheet().findAll((n) => String(n.type) === "PressTarget" && n.props.accessibilityRole === "button").map((n) => n.props.accessibilityLabel);
+  /** The Select footer's Remove… sheet. */
+  const removeSheet = () => all("Modal").filter((n) => n.props.onDismiss)[1]!;
+  const menuOf = (target: any) => target.findAll((n: any) => String(n.type) === "PressTarget" && n.props.accessibilityRole === "button").map((n: any) => n.props.accessibilityLabel);
+  const menu = () => menuOf(sheet());
   /** A menu choice runs once the menu has gone, as on the phone. */
-  async function choose(title: string) {
-    await act(async () => { sheet().findAll((n) => n.props.accessibilityLabel === title)[0].props.onPress(); });
-    await act(async () => { sheet().props.onDismiss(); });
+  async function chooseFrom(target: any, title: string) {
+    await act(async () => { target.findAll((n: any) => n.props.accessibilityLabel === title)[0].props.onPress(); });
+    await act(async () => { target.props.onDismiss(); });
   }
+  const choose = (title: string) => chooseFrom(sheet(), title);
   const hold = (id: string) => act(async () => { tile(id).props.onLongPress(); });
 
   it("has Choose for Today at the top, which opens the album with Today's photos ticked (Leon, Dec 10)", async () => {
@@ -615,7 +621,10 @@ describe("The album (Leon, Dec 9)", () => {
   describe("Remove photo removes only the photo; an empty moment may go too (Kami, Dec 11; Leon, Dec 11, after build 75)", () => {
     const asked = () => { const [title, words, buttons] = mock.alert.mock.calls.at(-1)!; return { title, words, buttons: buttons.map((one: any) => one.text), preferred: buttons.find((one: any) => one.isPreferred)?.text, press: (text: string) => buttons.find((one: any) => one.text === text).onPress() }; };
     const untitled = (id: string, files: string[]) => ({ ...row(id, "journal", { moment: true }), title: "Journal entry", data: { moment: true, attachment_ids: files } });
-    const press = () => act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+    const press = async (count: number) => {
+      await act(async () => { footer().props.children[1].props.children[1].props.children.props.onPress(); });
+      await chooseFrom(removeSheet(), `Remove ${count} ${count === 1 ? "photo" : "photos"}`);
+    };
     it("offers only the photo for a moment with words, says where the whole moment is deleted, and keeps it, with Undo", async () => {
       parent();
       await mount();
@@ -672,16 +681,16 @@ describe("The album (Leon, Dec 9)", () => {
       await mount();
       await act(async () => { header().props.onPress(); });
       await act(async () => { tile("two-a").props.onPress(); tile("two-b").props.onPress(); tile("journal-file").props.onPress(); tile("moment-file").props.onPress(); });
-      await press();
+      await press(4);
       expect(asked()).toMatchObject({ title: "Remove 4 photos?", buttons: ["Keep", "Remove"],
         words: "They come off their entries. The entries stay, with their words.\n\nTo delete a whole moment, open it." });
       // Every photo on two empty moments, and one on a moment that keeps others: still the photos only.
       await act(async () => { tile("two-a").props.onPress(); tile("two-b").props.onPress(); tile("journal-file").props.onPress(); tile("moment-file").props.onPress(); });
       await act(async () => { tile("bare-a").props.onPress(); tile("bare-b").props.onPress(); tile("lone-a").props.onPress(); tile("two-c").props.onPress(); });
-      await press();
+      await press(4);
       expect(asked().buttons).toEqual(["Keep", "Remove"]);
       await act(async () => { tile("two-c").props.onPress(); });
-      await press();
+      await press(3);
       expect(asked()).toMatchObject({ title: "Remove 3 photos?", buttons: ["Keep", "Remove photos", "Delete the empty moments too"], preferred: "Remove photos",
         words: "Nothing else is on their moments: no words and no other photos." });
       await act(async () => { asked().press("Delete the empty moments too"); });
@@ -1030,7 +1039,207 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { header().props.onPress(); });
       await slide([[65, 195], [195, 195]]);
       await act(async () => { buttons()[1].props.children.props.onPress(); });
+      await chooseFrom(removeSheet(), "Remove 2 photos");
       expect(mock.alert.mock.calls.at(-1)![0]).toBe("Remove 2 photos?");
+    });
+  });
+  describe("Smart buttons in album Select (Leon, Dec 11, after build 77)", () => {
+    const leftBtn = () => footer().props.children[1].props.children[0].props.children;
+    const rightBtn = () => footer().props.children[1].props.children[1].props.children;
+    const sunny = (id: string) => tile(id).props.accessibilityLabel.endsWith(", on Today");
+
+    it("matches left label to none, all and mixed Today picks, counts waiting/landed photos as on Today, and keeps one-line buttons (UI-07)", async () => {
+      const landed = { ...row("landed", "journal", { moment: true }) };
+      parent("parent", [landed, ...read]);
+      mock.baby.state = { ...mock.baby.state,
+        bootstrap: { ...mock.baby.state.bootstrap, profile: { ...mock.baby.state.bootstrap.profile, today_photos: [{ id: "milestone-file", child: "mia" }] } },
+        todayPending: [{ record: "landed", child: "mia" }],
+      };
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      // Nothing picked: default labels, one line each, fixed footer.
+      expect(leftBtn().props).toMatchObject({ title: "Show on Today", disabled: true, lines: 1 });
+      expect(rightBtn().props).toMatchObject({ title: "Remove…", disabled: true, lines: 1 });
+      expect(footer().props.children[0].props.lines).toBe(1);
+      // None on Today -> "Show on Today"
+      await expectNothingAboveMoves(renderer!, grid, async () => { tile("moment-file").props.onPress(); });
+      expect(leftBtn().props).toMatchObject({ title: "Show on Today", disabled: false });
+      // Mix (moment off Today, milestone on Today) -> "Show all on Today"
+      await expectNothingAboveMoves(renderer!, grid, async () => { tile("milestone-file").props.onPress(); });
+      expect(leftBtn().props).toMatchObject({ title: "Show all on Today", disabled: false });
+      // Unpick moment -> all picked on Today (milestone) -> "Take off Today"
+      await expectNothingAboveMoves(renderer!, grid, async () => { tile("moment-file").props.onPress(); });
+      expect(leftBtn().props).toMatchObject({ title: "Take off Today", disabled: false });
+      // Add landed pending photo (on its way to Today): still all on Today -> "Take off Today"
+      await act(async () => { tile("landed-file").props.onPress(); });
+      expect(sunny("landed-file")).toBe(true);
+      expect(leftBtn().props).toMatchObject({ title: "Take off Today", disabled: false });
+      // Add journal (not on Today) -> mix again -> "Show all on Today"
+      await act(async () => { tile("journal-file").props.onPress(); });
+      expect(leftBtn().props).toMatchObject({ title: "Show all on Today", disabled: false });
+    });
+
+    it("Take off Today removes all picked photos in one write, updates optimistically, and toasts Taken off Today.", async () => {
+      parent();
+      mock.baby.state.bootstrap.profile.today_photos = [
+        { id: "moment-file", child: "mia" },
+        { id: "milestone-file", child: "mia" },
+        { id: "journal-file", child: "mia" },
+      ];
+      await mount();
+      const profile = mock.baby.api.profile;
+      let done!: () => void;
+      mock.baby.api.profile = vi.fn((change: any) => new Promise((resolve) => { done = () => resolve(profile(change)); }));
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Take off Today");
+      let write!: Promise<unknown>;
+      await act(async () => { write = leftBtn().props.onPress(); });
+      // Optimistically off Today immediately, Select closed, toast shown before API resolves.
+      expect(header().props.title).toBe("Select");
+      expect(sunny("moment-file")).toBe(false);
+      expect(sunny("milestone-file")).toBe(false);
+      expect(sunny("journal-file")).toBe(true);
+      expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
+      expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
+      expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["journal-file"] } }, 1);
+      await act(async () => { done(); await write; });
+      expect(mock.baby.state.bootstrap.profile.today_photos).toEqual([{ id: "journal-file", child: "mia" }]);
+      expect(sunny("moment-file")).toBe(false);
+      expect(sunny("milestone-file")).toBe(false);
+    });
+
+    it("Show all on Today adds only the missing photos and counts only the ones being added against the 12 limit", async () => {
+      parent();
+      // 11 on Today including moment-file: 1 slot left.
+      mock.baby.state.bootstrap.profile.today_photos = [
+        { id: "moment-file", child: "mia" },
+        ...Array.from({ length: 10 }, (_, n) => ({ id: `p${n}`, child: "leo" })),
+      ];
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      // Pick moment (on Today) + milestone & journal (2 off Today) -> needs 2 slots, only 1 free -> full, all or none.
+      await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); tile("journal-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Show all on Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+      expect(mock.baby.api.profile).not.toHaveBeenCalled();
+      expect(header().props.title).toBe("Done");
+      // Unpick journal -> now moment (on Today) + milestone (1 off Today) -> needs 1 slot, fits!
+      await act(async () => { tile("journal-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Show all on Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
+      expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["milestone-file", "moment-file"] } }, 1);
+      expect(mock.toast).toHaveBeenLastCalledWith("On Today.");
+      expect(header().props.title).toBe("Select");
+    });
+
+    it("Remove… opens ActionSheet with Take off Today (N) only when picked photos are on Today, plus Remove N photos and Cancel", async () => {
+      parent();
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, recently_deleted: { days: 30 },
+        profile: { ...mock.baby.state.bootstrap.profile, today_photos: [{ id: "moment-file", child: "mia" }] } } };
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      // Without Today items: no Take off Today option.
+      await act(async () => { tile("journal-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      await act(async () => { rightBtn().props.onPress(); });
+      expect(removeSheet().props.visible).toBe(true);
+      expect(menuOf(removeSheet())).toEqual(["Remove 2 photos", "Cancel"]);
+      // Cancel closes menu and keeps selection.
+      await act(async () => { removeSheet().findAll((n: any) => n.props.accessibilityLabel === "Cancel")[0].props.onPress(); });
+      expect(removeSheet().props.visible).toBe(false);
+      expect(header().props.title).toBe("Done");
+      // Add moment (on Today) -> menu shows Take off Today (1), Remove 3 photos, Cancel.
+      await act(async () => { tile("moment-file").props.onPress(); });
+      await act(async () => { rightBtn().props.onPress(); });
+      expect(menuOf(removeSheet())).toEqual(["Take off Today (1)", "Remove 3 photos", "Cancel"]);
+      // Choose Take off Today (1): takes only moment off Today in one write and toasts "Taken off Today."
+      await act(async () => { removeSheet().findAll((n: any) => n.props.accessibilityLabel === "Take off Today (1)")[0].props.onPress(); });
+      await act(async () => undefined);
+      expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: [] } }, 1);
+      expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
+      expect(header().props.title).toBe("Select");
+      // Pick again and choose Remove 2 photos -> uses existing #1072 confirmation + Undo + Recently Deleted.
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("journal-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      await act(async () => { rightBtn().props.onPress(); });
+      await chooseFrom(removeSheet(), "Remove 2 photos");
+      expect(mock.alert.mock.calls[0][0]).toBe("Remove 2 photos?");
+      await act(async () => { mock.alert.mock.calls[0][2][1].onPress(); });
+      await act(async () => undefined);
+      const [words, undo] = mock.toast.mock.calls.at(-1)!;
+      expect([words, undo.label]).toEqual(["2 photos moved to Recently Deleted.", "Undo"]);
+    });
+
+    it("keeps caregivers without Today buttons and with direct Remove in Select", async () => {
+      const mine = { ...row("first", "milestone", {}), own_attachment_ids: ["first-file"] };
+      parent("caregiver", [mine, ...read]);
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, shared_today: true,
+        children: [{ id: "mia", name: "Mia", space_id: "fam" }] } };
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("first-file").props.onPress(); });
+      expect(footer().props.children[1].props.children[0]).toBe(false);
+      expect(rightBtn().props.title).toBe("Remove");
+      await act(async () => { rightBtn().props.onPress(); });
+      // Opens confirmation directly, not the ActionSheet.
+      expect(removeSheet().props.visible).toBe(false);
+      expect(mock.alert.mock.calls[0][0]).toBe("Remove this photo?");
+    });
+
+    it("rolls back optimistic Take off Today and Show all on Today with the error reason on failure", async () => {
+      parent();
+      mock.baby.state.bootstrap.profile.today_photos = [{ id: "moment-file", child: "mia" }, { id: "milestone-file", child: "mia" }];
+      await mount();
+      const fails: ((e: unknown) => void)[] = [];
+      mock.baby.api.profile = vi.fn(() => new Promise((_, reject) => { fails.push(reject); }));
+      // Take off Today fails -> both roll back onto Today with reason.
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      let takeOff!: Promise<unknown>;
+      await act(async () => { takeOff = leftBtn().props.onPress(); });
+      expect(sunny("moment-file")).toBe(false);
+      expect(sunny("milestone-file")).toBe(false);
+      await act(async () => { fails[0](new Error("No signal.")); await takeOff; });
+      expect(sunny("moment-file")).toBe(true);
+      expect(sunny("milestone-file")).toBe(true);
+      expect(mock.toast.mock.calls.at(-1)![0]).toBe("Today didn’t change. No signal.");
+      // Show all on Today (mix: moment on Today, journal off Today) fails with 422 -> only journal rolls back, moment stays on Today.
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Show all on Today");
+      let showAll!: Promise<unknown>;
+      await act(async () => { showAll = leftBtn().props.onPress(); });
+      expect(sunny("journal-file")).toBe(true);
+      expect(sunny("moment-file")).toBe(true);
+      await act(async () => { fails[1](new ApiError("Too many", 422)); await showAll; });
+      expect(sunny("journal-file")).toBe(false);
+      expect(sunny("moment-file")).toBe(true);
+      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    });
+
+    it("uses the shared Today list for smart Select buttons when shared_today is enabled", async () => {
+      parent();
+      let server = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: ["moment-file", "milestone-file"], today_revision: 1 };
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, shared_today: true, children: [server] } };
+      mock.baby.api.todayPhotos = vi.fn(async (_child: any, { add = [], remove = [] }: { add?: string[]; remove?: string[] }) => {
+        server = { ...server, today_photos: [...add, ...server.today_photos.filter((id) => !remove.includes(id) && !add.includes(id))], today_revision: server.today_revision + 1 };
+        return server;
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Show all on Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.todayPhotos).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mia" }), { add: ["journal-file"], remove: [] }, 1);
+      await act(async () => { renderer!.update(<Photos />); });
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      expect(leftBtn().props.title).toBe("Take off Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.todayPhotos).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mia" }), { add: [], remove: ["moment-file", "milestone-file"] }, 1);
+      expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
     });
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {

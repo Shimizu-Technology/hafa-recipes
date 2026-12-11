@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
-import { router, useFocusEffect, useIsFocused, useNavigation } from "expo-router";
+import { router, useIsFocused, useNavigation } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type LocalFile } from "../lib/models";
 import { entryRoute, type GalleryItem } from "../lib/gallery";
@@ -13,11 +13,25 @@ import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday } from "../lib/this-week";
 import { openAttachment } from "../lib/files";
 import { knownPhoto } from "../lib/concerns";
-import { useReducedMotion } from "./motion";
+import { useAppActive, useReducedMotion } from "./motion";
 import { PhotoViewer, photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { SavedThumb } from "./saved-thumb";
 import { Copy, Icon, PressTarget, Row, fonts, radii, space, tap, typeScale, useColors, useToast } from "./ui";
+
+/** How long each photo stays in front before gently turning to the next (Leon, Dec 11, after build 77). */
+export const turnMs = 8000;
+/** Screen reader (VoiceOver / TalkBack), kept current while mounted; null until the system answers. */
+function useScreenReader() {
+  const [reader, setReader] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isScreenReaderEnabled?.().then((value) => { if (active) setReader(value); }).catch(() => { if (active) setReader(false); });
+    const subscription = AccessibilityInfo.addEventListener?.("screenReaderChanged", setReader);
+    return () => { active = false; subscription?.remove(); };
+  }, []);
+  return reader;
+}
 
 /** The page's width inside the safe area's sides and its gutters, as Screen lays it out. */
 export const pageWidth = (width: number, sides = 0) => Math.min(width - sides, 720) - space.gutter * 2;
@@ -67,11 +81,13 @@ function useAwayFromToday(focused: boolean) {
 /**
  * The photos she chose, one big photo at a time under the date on Today (Kami, Dec 11): she swipes sideways through
  * them, a tap opens one full screen, and a long press peeks with its actions as the album does. The room is fixed from
- * the first draw, so nothing under it moves as they load or go. Nothing moves by itself. With none chosen, a parent gets
- * one Photos row into her album instead of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
+ * the first draw, so nothing under it moves as they load or go. While Today is in front and the app is active, it gently
+ * turns to the next every 8 seconds and stops for the rest of the visit once she touches it; off under Reduce Motion or
+ * a screen reader (Leon, Dec 11, after build 77). With none chosen, a parent gets one Photos row into her album instead
+ * of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
-  const b = useBaby(), focused = useIsFocused(), away = useAwayFromToday(focused), { chosen, waiting, pending } = useTodayPhotos(childId),
+  const b = useBaby(), focused = useIsFocused(), away = useAwayFromToday(focused), { chosen, waiting, pending, unkept } = useTodayPhotos(childId),
     child = b.state.bootstrap?.children.find((one) => one.id === childId),
     // Her own removals still on their way, per baby.
     writes = useRef(new Map<string, number>());
@@ -111,7 +127,7 @@ export function TodayPhotoStrip({ childId, expecting = false }: { childId: strin
       setHeld((now) => now.childId === forChild ? { ...now, settled: true, failed: now.failed || failed } : now);
     },
   }), []);
-  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} />;
+  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} midChange={unkept || writes.current.has(childId)} />;
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
     ? <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} /> : null;
 }
@@ -158,9 +174,11 @@ type Shown = ViewerPhoto & { item?: GalleryItem; line: string };
 /** Her removals from the peek, per baby: `start` brings the row with her last one, and `settle` lets the strip decide again. */
 type Removal = { start: (forChild: string, last: boolean) => void; settle: (forChild: string, failed: boolean) => void };
 
-function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen: string[]; waiting: LocalFile[]; removal: Removal }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { side, tall, card } = useRoom(), reduced = useReducedMotion(),
-    { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
+function Pager({ childId, chosen, waiting, removal, midChange }: { childId: string; chosen: string[]; waiting: LocalFile[]; removal: Removal; midChange: boolean }) {
+  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { side, tall, card } = useRoom(),
+    reduced = useReducedMotion(), appActive = useAppActive(), reader = useScreenReader(), focused = useIsFocused(),
+    { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]),
+    [touched, setTouched] = useState(false),
     [key, setKey] = useState<string | null>(null), [at, setAt] = useState(0), [viewing, setViewing] = useState<string | null>(null),
     [peek, setPeek] = useState<{ id: string; open: boolean }>(), { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
     // Taken off Today from the peek: gone at once, and back if the write fails.
@@ -180,7 +198,9 @@ function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen:
     // She stays on the photo she was on when another comes or goes; if hers went, the next takes its place. One she's
     // just added comes into view.
     found = showing.findIndex((one) => one.key === (arrived ?? key)), index = found >= 0 ? found : Math.min(at, Math.max(0, count - 1)), current = showing[index];
-  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  // Leaving Today, backgrounding the app or switching babies starts a fresh visit so auto-turn can run again.
+  useEffect(() => { if (!focused || !appActive) setTouched(false); }, [focused, appActive]);
+  useEffect(() => { setTouched(false); }, [childId]);
   // Where she is follows the page shown, by its photo and by its place, so a photo that goes later counts from here.
   useEffect(() => { if (current && current.key !== key) setKey(current.key); if (index !== at) setAt(index); }, [current?.key, index]);
   useEffect(() => { seen.current = waiting.map((file) => file.id); }, [waiting.map((file) => file.id).join()]);
@@ -244,6 +264,22 @@ function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen:
       onPress: () => shareOut.current ? toast("Still working on the last one. Try again in a moment.") : share(item) },
     { title: "Open entry", icon: "document-text-outline" as const, onPress: () => router.push(entryRoute(item.record)) },
   ];
+  const stopAuto = () => setTouched(true);
+  // Gentle auto-turn: every 8s while Today is focused and active, unless she touched it or anything else asks it to stay still.
+  const canTurn = focused && appActive && !touched && reduced === false && reader === false
+    && count > 1 && !viewing && !peek?.open && !waiting.length && !leaving.length && !midChange;
+  const advance = useRef<() => void>(() => undefined);
+  advance.current = () => {
+    if (count < 2) return;
+    const next = (index + 1) % count;
+    list.current?.scrollToOffset({ offset: next * side, animated: true });
+    turnTo(next);
+  };
+  useEffect(() => {
+    if (!canTurn) return;
+    const timer = setTimeout(() => advance.current(), turnMs);
+    return () => clearTimeout(timer);
+  }, [canTurn, index, current?.key, count, side, childId]);
   // Drawn afresh (turned, or a photo came or went) mid-swipe, the list never ends that drag, so a long press works again.
   const pagerKey = `${side}:${showing.map((one) => one.key).join()}`;
   useEffect(() => { dragging.current = false; }, [pagerKey]);
@@ -254,8 +290,9 @@ function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen:
       {count ? <FlatList ref={list} key={pagerKey} testID="today-pager" data={showing} horizontal pagingEnabled
         scrollEnabled={count > 1} showsHorizontalScrollIndicator={false} initialScrollIndex={index} getItemLayout={(_, i) => ({ length: side, offset: side * i, index: i })}
         keyExtractor={(one) => one.key} windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2} extraData={`${index}:${token}:${count}`}
-        // A swipe isn't a long press: the peek waits until it has settled.
-        onScrollBeginDrag={() => { dragging.current = true; }}
+        // Any touch or swipe stops auto-turn for this visit; a swipe isn't a long press, so the peek waits until it settles.
+        onTouchStart={stopAuto}
+        onScrollBeginDrag={() => { stopAuto(); dragging.current = true; }}
         // Let go without a flick, Android settles there with no momentum to say so.
         onScrollEndDrag={(e) => { if (!e.nativeEvent.velocity?.x) { dragging.current = false; settled(e.nativeEvent.contentOffset.x); } }}
         onMomentumScrollBegin={() => { dragging.current = true; }}
@@ -277,8 +314,9 @@ function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen:
               else if (action) action.onPress();
               else setViewing(one.key);
             }}
-            onPress={() => setViewing(one.key)} delayLongPress={350}
-            onLongPress={one.item ? () => { if (dragging.current) return; tap("hold"); setPeek({ id: one.key, open: true }); } : undefined}
+            onPressIn={stopAuto}
+            onPress={() => { stopAuto(); setViewing(one.key); }} delayLongPress={350}
+            onLongPress={one.item ? () => { if (dragging.current) return; stopAuto(); tap("hold"); setPeek({ id: one.key, open: true }); } : undefined}
             style={({ pressed }) => ({ width: side, height: tall, backgroundColor: c.soft, opacity: pressed ? 0.88 : 1 })}>
             {small && <Image accessibilityIgnoresInvertColors cachePolicy={one.file ? "none" : "memory"} contentFit="cover" source={small} style={{ flex: 1 }}
               onError={breaks(one.key)} />}
