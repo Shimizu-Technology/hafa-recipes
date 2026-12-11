@@ -8,7 +8,7 @@ import { messageFor, type LocalFile } from "../lib/models";
 import { entryRoute, type GalleryItem } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
 import { canShow, captionFor, chosenFor, detailFor, listWith, momentLine, stripItems } from "../lib/today-photos";
-import { changeTodayPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { SavedNotKept, changeTodayPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday, withHidden } from "../lib/this-week";
 import { openAttachment } from "../lib/files";
@@ -122,6 +122,8 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
     [peek, setPeek] = useState<{ id: string; open: boolean }>(), { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
     // Taken off Today from the peek: gone at once, and back if the write fails.
     [leaving, setLeaving] = useState<string[]>([]), removing = useRef(new Set<string>()),
+    // A Share on its way, so a second (VoiceOver's, say) waits for it, as the album's do.
+    [sharing, setSharing] = useState(false), shareOut = useRef(false),
     // Those already on their way when she last saw the card, so one she's just added is the one she's shown.
     seen = useRef(waiting.map((file) => file.id)), dragging = useRef(false),
     list = useRef<FlatList<Shown>>(null),
@@ -138,6 +140,8 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
   // Where she is follows the page shown, by its photo and by its place, so a photo that goes later counts from here.
   useEffect(() => { if (current && current.key !== key) setKey(current.key); if (index !== at) setAt(index); }, [current?.key, index]);
   useEffect(() => { seen.current = waiting.map((file) => file.id); }, [waiting.map((file) => file.id).join()]);
+  // One the API took off but this phone couldn't save stays off here until this phone has caught up.
+  useEffect(() => setLeaving((now) => now.some((id) => !removing.current.has(id) && !chosen.includes(id)) ? now.filter((id) => removing.current.has(id) || chosen.includes(id)) : now), [chosen.join()]);
   // One that failed (offline, say) is tried again when Today comes back to the front, the phone is back online or a new
   // token comes (#1021). The room is fixed, so one that comes back only joins the others.
   useEffect(() => { if (focused && b.online) setBroken((now) => now.length ? [] : now); }, [focused, b.online, token]);
@@ -165,28 +169,42 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
   const breaks = (id: string) => () => setBroken((now) => now.includes(id) ? now : [...now, id]);
   /**
    * Off Today at once, and she's told, as the album's Remove from Today is. If the write fails it comes back, and she's
-   * told Today didn't change. A second tap while it goes does nothing.
+   * told Today didn't change. If the API took it but this phone couldn't save it, it stays off, and she's told that.
+   * A second tap while it goes does nothing.
    */
   const offToday = (item: GalleryItem) => {
     if (removing.current.has(item.id)) return;
     removing.current.add(item.id);
     setLeaving((now) => [...now, item.id]);
     toast("Removed from Today.");
+    let gone = false;
     return changeTodayPhotos(b, (now) => listWith(now, childId, now.filter((one) => one.child === childId && one.id !== item.id).map((one) => one.id)))
-      .catch((e) => toast(`Today didn’t change. ${messageFor(e)}`))
-      .finally(() => { removing.current.delete(item.id); setLeaving((now) => now.filter((id) => id !== item.id)); });
+      .catch((e) => { gone = e instanceof SavedNotKept; toast(gone ? e.message : `Today didn’t change. ${messageFor(e)}`); })
+      .finally(() => { removing.current.delete(item.id); if (!gone) setLeaving((now) => now.filter((id) => id !== item.id)); });
+  };
+  /** Shares one photo, one at a time however quick the taps; it's free again once the share has settled, either way. */
+  const share = (item: GalleryItem) => {
+    shareOut.current = true;
+    setSharing(true);
+    void openAttachment(b.api, item.id, b.getToken, b.owner, b.current).catch((e) => toast(messageFor(e)))
+      .finally(() => { shareOut.current = false; setSharing(false); });
   };
   /** The long press's actions, as the album's peek has them for a photo on Today. VoiceOver offers the same. */
   const actionsFor = (item: GalleryItem): MenuAction[] => [
     ...chosenFor(b.state.bootstrap, childId).includes(item.id) ? [{ title: "Remove from Today", icon: "remove-circle-outline" as const, now: true, onPress: () => void offToday(item) }] : [],
-    { title: "Share", icon: "share-outline" as const, onPress: () => void openAttachment(b.api, item.id, b.getToken, b.owner, b.current).catch((e) => toast(messageFor(e))) },
+    // Greyed while one is going, and one that gets through anyway says so, as in the album.
+    { title: "Share", icon: "share-outline" as const, disabled: sharing,
+      onPress: () => shareOut.current ? toast("Still working on the last one. Try again in a moment.") : share(item) },
     { title: "Open entry", icon: "document-text-outline" as const, onPress: () => router.push(entryRoute(item.record)) },
   ];
+  // Drawn afresh (turned, or a photo came or went) mid-swipe, the list never ends that drag, so a long press works again.
+  const pagerKey = `${side}:${showing.map((one) => one.key).join()}`;
+  useEffect(() => { dragging.current = false; }, [pagerKey]);
   function label(one: Shown, page: number) { return `${one.caption}${count > 1 ? `, photo ${page + 1} of ${count}` : ""}`; }
   return <View testID="today-photos" style={{ height: card }}>
     <View style={{ height: tall, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.soft }}>
       {/* Drawn again when the list or the page's width changes, so it opens on the photo she was on. Only it and its neighbours are drawn. */}
-      {count ? <FlatList ref={list} key={`${side}:${showing.map((one) => one.key).join()}`} testID="today-pager" data={showing} horizontal pagingEnabled
+      {count ? <FlatList ref={list} key={pagerKey} testID="today-pager" data={showing} horizontal pagingEnabled
         scrollEnabled={count > 1} showsHorizontalScrollIndicator={false} initialScrollIndex={index} getItemLayout={(_, i) => ({ length: side, offset: side * i, index: i })}
         keyExtractor={(one) => one.key} windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2} extraData={`${index}:${token}:${count}`}
         // A swipe isn't a long press: the peek waits until it has settled.

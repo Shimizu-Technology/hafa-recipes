@@ -53,7 +53,7 @@ import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight } from "
 import ChooseTodayPhotos from "../app/today-photos";
 import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, todayFull, waitingFor, withChosen, withLanded } from "./today-photos";
 import { ApiError } from "./api";
-import { changeTodayPhotos, changedBabies } from "./use-today-photos";
+import { SavedNotKept, changeTodayPhotos, changedBabies } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 import { rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
@@ -313,6 +313,64 @@ it("takes a photo off Today from the peek at once, puts it back if the write fai
   await act(async () => { answer(true); });
   await act(async () => { renderer!.update(<Today />); });
   expect(shown()).toEqual(["moment-file"]);
+});
+it("keeps a photo off Today when the API took it off but this phone couldn't save that, and sends no stale list after (review, Dec 11)", async () => {
+  const account = setup("parent", pick("milestone", "moment"));
+  let server = account.state.bootstrap.profile;
+  account.api.profile = vi.fn(async (change: any) => (server = answered(server, change)));
+  // The API saves it; this phone's own save of the answer fails.
+  account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+  await mount(<Today />);
+  const sheet = () => renderer!.root.find((n) => String(n.type) === "ActionSheet");
+  await act(async () => { current().props.onLongPress(); });
+  await act(async () => { sheet().props.actions[0].onPress(); });
+  await act(async () => undefined);
+  expect(server.today_photos).toEqual(pick("moment"));
+  expect(mock.toast).toHaveBeenLastCalledWith(new SavedNotKept().message);
+  expect(mock.toast).not.toHaveBeenCalledWith(expect.stringMatching(/^Today didn’t change/));
+  expect(shown()).toEqual(["moment-file"]);
+  // Her next change builds on what the API saved, never this phone's stale list with the first one back in it.
+  await act(async () => { current().props.onAccessibilityAction({ nativeEvent: { actionName: "Remove from Today" } }); });
+  await act(async () => { renderer!.update(<Today />); });
+  expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: [] } }, 1);
+  expect(account.state.bootstrap.profile.today_photos).toEqual([]);
+});
+it("shares one at a time, greyed and saying so while one is going, and free again once it settles, even if it failed (review, Dec 11)", async () => {
+  const account = setup("parent", pick("milestone", "moment"));
+  const answers: ((ok: boolean) => void)[] = [];
+  const later = () => new Promise<undefined>((resolve, reject) => { answers.push((ok) => ok ? resolve(undefined) : reject(new Error("No signal."))); });
+  mock.share.mockImplementationOnce(later).mockImplementationOnce(later);
+  await mount(<Today />);
+  const sheet = () => renderer!.root.find((n) => String(n.type) === "ActionSheet");
+  const shareRow = () => sheet().props.actions.find((one: { title: string }) => one.title === "Share");
+  const voShare = () => act(async () => { current().props.onAccessibilityAction({ nativeEvent: { actionName: "Share" } }); });
+  await voShare();
+  await voShare();
+  expect(mock.share).toHaveBeenCalledTimes(1);
+  expect(mock.toast).toHaveBeenLastCalledWith("Still working on the last one. Try again in a moment.");
+  await act(async () => { current().props.onLongPress(); });
+  expect(shareRow().disabled).toBe(true);
+  await act(async () => { answers[0](false); });
+  expect(mock.toast).toHaveBeenLastCalledWith("No signal.");
+  expect(shareRow().disabled).toBe(false);
+  await act(async () => { shareRow().onPress(); });
+  expect(mock.share).toHaveBeenCalledTimes(2);
+  await act(async () => { answers[1](true); });
+  expect(shareRow().disabled).toBe(false);
+  expect(mock.share).toHaveBeenLastCalledWith(account.api, "milestone-file", account.getToken, "owner", account.current);
+});
+it("peeks again after the pager is drawn afresh mid-swipe, as when a photo goes (review, Dec 11)", async () => {
+  const account = setup("parent", pick("milestone", "moment", "journal"));
+  await mount(<Today />);
+  const sheet = () => renderer!.root.find((n) => String(n.type) === "ActionSheet");
+  await act(async () => { pager().props.onScrollBeginDrag(); });
+  const before = mock.mounts;
+  // A photo goes while her finger is down: the list is drawn again and never ends that drag.
+  account.state = { ...account.state, removed: ["fam:moment"] };
+  await act(async () => { renderer!.update(<Today />); });
+  expect(mock.mounts).toBe(before + 1);
+  await act(async () => { current().props.onLongPress(); });
+  expect(sheet().props.visible).toBe(true);
 });
 it("doesn't peek while she's swiping, and settles on the page a slow drag ends on (review, Dec 11)", async () => {
   setup("parent", pick("milestone", "moment", "journal"));
@@ -851,6 +909,24 @@ describe("Today photos fix round: settling safely", () => {
     // Any other failure is left as it was.
     account.api.profile = vi.fn(async () => { throw new ApiError("offline", 0); });
     await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["a"]))).rejects.toThrow("offline");
+  });
+  it("lets a read since a save this phone couldn't keep stand, rather than the save's older answer (review, Dec 11)", async () => {
+    const account = setup("parent", pick("milestone", "moment"));
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toBeInstanceOf(SavedNotKept);
+    expect(account.state.bootstrap.profile.today_photos).toEqual(pick("milestone", "moment"));
+    // A fresh read lands first, with a choice her other phone made since.
+    const read = { ...account.state.bootstrap.profile, today_photos: pick("journal") };
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: read } };
+    await changeTodayPhotos(account, (list) => listWith(list, "mia", ["journal-file", "moment-file"]));
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["journal-file", "moment-file"] } }, 1);
+    expect(account.state.bootstrap.profile.today_photos).toEqual(pick("journal", "moment"));
+  });
+  it("says Today didn't change when the API refused, and holds nothing back for later", async () => {
+    const account = setup("parent", pick("milestone"));
+    account.api.profile = vi.fn(async () => { throw new ApiError("No signal.", 0); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", []))).rejects.not.toBeInstanceOf(SavedNotKept);
+    expect(account.commit).not.toHaveBeenCalled();
   });
   it("names each baby whose choices changed, in their new order, and one with none left as empty", () => {
     const from = [{ id: "a", child: "mia" }, { id: "b", child: "mia" }, { id: "c", child: "leo" }, { id: "d", child: "ana" }];
