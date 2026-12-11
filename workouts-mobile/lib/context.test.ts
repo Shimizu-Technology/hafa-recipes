@@ -38,6 +38,7 @@ vi.mock("react-native", () => ({
   } },
 }));
 vi.mock("@/components/ui", () => ({ Screen: "Screen", Notice: "Notice", Button: "Button", Copy: "Copy" }));
+vi.mock("./signed-in-store", () => ({ forgetSignedIn: async () => undefined }));
 vi.mock("./config", () => ({ configuration: {
   apiBase: "https://synthetic.invalid", clerkEnvironment: "development", clerkKey: "synthetic-key",
 } }));

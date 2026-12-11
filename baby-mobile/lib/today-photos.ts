@@ -39,11 +39,12 @@ const titleOf = (record: Pick<BabyRecord, "kind" | "title">) => { const title = 
 /** A photo's caption on its card: its entry's title, or the day it's from. */
 export const captionFor = (record: Pick<BabyRecord, "kind" | "title" | "occurred_at">, timeZone?: string | null) =>
   titleOf(record) || friendlyDate(recordDay(record.occurred_at, timeZone));
+/** The line under a photo on Today: its entry's title, or the first line of its words, or nothing. */
+export const momentLine = (record: Pick<BabyRecord, "kind" | "title" | "body">) =>
+  titleOf(record) || ((record.body ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "");
 /** The viewer's quieter line: where it's from, and the day when the caption is a title. */
 export const detailFor = (item: GalleryItem, timeZone?: string | null) =>
   [sourceWords[item.source], titleOf(item.record) && friendlyDate(recordDay(item.record.occurred_at, timeZone))].filter(Boolean).join(" · ");
-/** How far behind the top card one is, counting on from `turn`, so the stack goes round. */
-export const depthOf = (index: number, turn: number, count: number) => ((index - turn) % count + count) % count;
 
 /**
  * The whole list to save after she picks for one baby: the other babies' choices stay, this one's become `ids`. Nothing

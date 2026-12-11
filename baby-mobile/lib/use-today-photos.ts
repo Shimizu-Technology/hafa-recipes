@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, type ProfileChange } from "./api";
-import type { DeviceState, TodayPhoto } from "./models";
+import type { DeviceState, Profile, TodayPhoto } from "./models";
 import { chosenFor, chosenPhotos, pendingStatus, roomOnToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 
 type Baby = ReturnType<typeof useBaby>;
@@ -40,6 +40,35 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
   }
 }
 
+/** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
+export class SavedNotKept extends Error {
+  constructor() { super("Today changed, but this phone couldn’t save that yet. It catches up the next time Håfa opens."); }
+}
+/** Per account: what the API answered to a save this phone couldn't keep, and the profile it was to replace. */
+const unkept = new WeakMap<object, { saved: Profile; over: Profile }>();
+/** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
+async function keep(b: Baby, result: Profile | null, over: Profile, change: (s: DeviceState) => DeviceState) {
+  try {
+    await b.commit((s) => change({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}) }));
+  } catch (e) {
+    if (!result) throw e;
+    unkept.set(b.api, { saved: result, over });
+    throw new SavedNotKept();
+  }
+}
+/**
+ * Before her list is read for a write: a save the API took but this phone couldn't keep is kept now, unless a read since
+ * has already brought her profile in, so a stale list is never sent back. If it still can't be kept, nothing is sent.
+ */
+async function reconcile(b: Baby) {
+  const held = unkept.get(b.api);
+  if (!held) return;
+  // The very profile the save was to replace, not one that reads the same: a read since installs a new one, even when
+  // her other phone has put back what this save took off.
+  await b.commit((s) => s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved } } : s);
+  unkept.delete(b.api);
+}
+
 /**
  * Changes her list, kept in her own profile so each person chooses their own. `change` gets the list this phone holds the
  * moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write of
@@ -48,12 +77,12 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
 export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean) {
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
+    await reconcile(b);
     const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(now, state);
     if (!next) return false;
     const result = await saveChanged(b, now, next, state.bootstrap!.generation);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
-    await b.commit((s) => ({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}),
-      ...(decided ? { todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : {}) }));
+    await keep(b, result, state.bootstrap!.profile, (s) => decided ? { ...s, todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : s);
     return true;
   });
 }
@@ -91,6 +120,7 @@ function settle(b: Baby) {
   void serial(b, async () => {
     // Built on a bootstrap read since the app opened and since it was last offline, so another phone's choices are in it.
     if (!b.bootstrapFresh()) return;
+    await reconcile(b);
     const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
     for (const one of state.todayPending ?? []) {
       const now = pendingStatus(state, one);
@@ -98,8 +128,7 @@ function settle(b: Baby) {
     }
     if (!done.length) return;
     const now = chosenPhotos(state.bootstrap), result = await saveChanged(b, now, withLanded(now, ready), state.bootstrap!.generation);
-    await b.commit((s) => ({ ...s, ...(result ? { bootstrap: { ...s.bootstrap!, profile: result } } : {}),
-      todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+    await keep(b, result, state.bootstrap!.profile, (s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {
     mine.running = false;
