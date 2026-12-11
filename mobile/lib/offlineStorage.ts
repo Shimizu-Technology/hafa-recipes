@@ -248,6 +248,26 @@ export function getCachedGrocerySnapshot(
   });
 }
 
+/**
+ * Read-only, while sign-in can't be reached and nothing is bound: the list last cached for this Clerk user and stable
+ * owner, queued changes included (they're applied to it as they're made). Null for anyone else.
+ */
+export function peekCachedGrocerySnapshot(clerkUserId: string, owner: string): Promise<GrocerySnapshot | null> {
+  return serialized(async () => {
+    const identityHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, clerkUserId);
+    if ((await AsyncStorage.getItem(IDENTITY_KEY)) !== identityHash) return null;
+    try {
+      const scope = JSON.parse((await AsyncStorage.getItem(ACTIVE_SCOPE_KEY)) ?? 'null') as GroceryStorageScope | null;
+      if (!scope || scope.owner !== owner) return null;
+      const snapshot = JSON.parse((await AsyncStorage.getItem(snapshotKey(scope))) ?? 'null') as GrocerySnapshot | null;
+      return snapshot && snapshot.account_scope_id === scope.accountScopeId && snapshot.list?.id === scope.listId && Array.isArray(snapshot.items)
+        ? snapshot : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
 export function getLastSyncTime(lease: GroceryStorageLease): Promise<string | null> {
   return serialized(async () => {
     assertGroceryStorageLease(lease);

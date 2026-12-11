@@ -26,8 +26,8 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
   const revision = (id: string) => revisions.get(id) ?? 0;
   const run = <T,>(job: () => Promise<T>) => { const result = tail.then(job); tail = result.catch(() => undefined); return result; };
   const valid = (lease: Lease) => lease.epoch === epoch && authority?.owner === lease.owner && authority?.generation === lease.generation && subject === lease.subject;
-  const key = (lease: Lease) => `${PREFIX}${encodeURIComponent(lease.owner)}:${lease.generation}`;
-  const recordKey = (lease: Lease, id: string) => `${key(lease)}:recipe:${encodeURIComponent(id)}`;
+  const key = (scope: Authority) => `${PREFIX}${encodeURIComponent(scope.owner)}:${scope.generation}`;
+  const recordKey = (scope: Authority, id: string) => `${key(scope)}:recipe:${encodeURIComponent(id)}`;
   const readIndex = async (lease: Lease): Promise<string[]> => {
     if (!valid(lease)) return [];
     const raw = await storage.getItem(key(lease));
@@ -141,6 +141,15 @@ export function createOfflineRecipes(storage: typeof AsyncStorage) {
       return valid(lease) && raw ? JSON.parse(raw) as OfflineRecipe : null;
     }),
     list: (lease: Lease) => run(() => readAll(lease)),
+    /** Read-only, while sign-in can't be reached and nothing is bound: the copies kept for `currentSubject`, if any. */
+    peek: (currentSubject: string) => run(async () => {
+      const raw = await storage.getItem(META);
+      const prior: Authority | null = raw ? JSON.parse(raw) : null;
+      if (!prior || prior.subject !== currentSubject) return null;
+      const ids: string[] = JSON.parse((await storage.getItem(key(prior))) ?? '[]');
+      const values = await Promise.all(ids.map(id => storage.getItem(recordKey(prior, id))));
+      return { owner: prior.owner, recipes: values.flatMap(value => value ? [JSON.parse(value) as OfflineRecipe] : []) };
+    }),
     pin: (lease: Lease, id: string, pinned: boolean) => run(async () => {
       const rows = await readAll(lease);
       const row = rows.find(item => item.recipe.id === id);
