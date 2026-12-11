@@ -3,7 +3,7 @@ import { emptyState, type BabyRecord, type DeviceState, type RecordData } from "
 
 const ids = vi.hoisted(() => ({ n: 0 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++ids.n}` }));
-import { canRemove, releaseRemoval, removePhotos, undoRemoval } from "./album";
+import { canDeleteEntry, canRemove, entriesToDelete, momentDeletion, releaseRemoval, removePhotos, undoRemoval } from "./album";
 import { rememberAttachmentType } from "./concerns";
 import { pendingRecords } from "./outbox";
 
@@ -99,5 +99,93 @@ describe("Undo of Remove photo tells the truth (Neon, #1038)", () => {
     const saved = (await removePhotos(b, [item("a")], 8000, before()))!;
     b.state = { ...b.state, outbox: b.state.outbox.map((m: any) => ({ ...m, sent: true })) };
     expect(await undoRemoval(b, saved)).toBe(false);
+  });
+});
+
+describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () => {
+  const typed = (...list: string[]) => list.forEach((id) => rememberAttachmentType(id, id.startsWith("pdf") ? "application/pdf" : "image/jpeg"));
+  /** This phone holding `records`, as a parent or a caregiver in the family. */
+  const held = (role: "parent" | "caregiver", records: BabyRecord[], extra: Partial<DeviceState> = {}) => {
+    const b = phone(records);
+    b.state.bootstrap.spaces[1].role = role;
+    return { ...b.state, ...extra } as DeviceState;
+  };
+  it("only for a parent, on a whole entry holding nothing but photos this phone has read", () => {
+    typed("d1", "d2", "pdf-d");
+    const whole = row("whole", { moment: true, attachment_ids: ["d1", "d2"] });
+    expect(canDeleteEntry(whole, held("parent", [whole]))).toBe(true);
+    // A caregiver keeps what #1038 gave them, even on a milestone of their own.
+    expect(canDeleteEntry({ ...whole, kind: "milestone" }, held("caregiver", [whole]))).toBe(false);
+    // A paper would go with it, or a file not yet read might be one.
+    expect(canDeleteEntry(row("paper", { attachment_ids: ["d1", "pdf-d"] }), held("parent", []))).toBe(false);
+    expect(canDeleteEntry(row("unread", { attachment_ids: ["d1", "never-read"] }), held("parent", []))).toBe(false);
+    expect(canDeleteEntry({ ...whole, cache_partial: true }, held("parent", [whole]))).toBe(false);
+    expect(canDeleteEntry({ ...whole, kind: "event" }, held("parent", [whole]))).toBe(false);
+  });
+  it("never for a caregiver, or on a space this phone can't name as one she's a parent of", () => {
+    typed("p1");
+    const own = row("own", { moment: true, attachment_ids: ["p1"] }, { space_id: "mine" }), elsewhere = { ...own, space_id: "unknown" };
+    // Her own space, as a parent.
+    expect(canDeleteEntry(own, held("parent", [own]))).toBe(true);
+    // A caregiver isn't offered it anywhere, their own space included.
+    expect(canDeleteEntry(own, held("caregiver", [own]))).toBe(false);
+    // A space this phone doesn't list, or no spaces listed at all: whose it is isn't known, so it isn't offered.
+    expect(canDeleteEntry(elsewhere, held("parent", [elsewhere]))).toBe(false);
+    expect(canDeleteEntry(own, { ...held("parent", [own]), bootstrap: { ...held("parent", [own]).bootstrap!, spaces: [] } })).toBe(false);
+  });
+  it("never while a photo is still on its way to the entry from this phone", () => {
+    typed("q1");
+    const entry = row("queued", { moment: true, attachment_ids: ["q1"] }), file = { id: "local-1", uri: "file:///a.jpg", name: "a.jpg", mime_type: "image/jpeg" } as any,
+      save = { id: "s1", generation: 1, type: "save", record: entry, files: [file] } as any;
+    expect(canDeleteEntry(entry, held("parent", [entry]))).toBe(true);
+    expect(canDeleteEntry(entry, held("parent", [entry], { outbox: [save] }))).toBe(false);
+    // Uploaded, and already on the entry as this phone shows it, but the save that puts it there hasn't reached the API.
+    expect(canDeleteEntry(entry, held("parent", [entry], { outbox: [save], fileUploads: { "local-1": "q1" } }))).toBe(false);
+    const pick = (id: string) => ({ id, record: entry, source: "moment" as const });
+    expect(momentDeletion([pick("q1")], held("parent", [entry], { outbox: [save] }))).toBeNull();
+  });
+  it("counts the moments, notices photos she didn't pick, and knows when nothing would be left", () => {
+    typed("e1", "e2", "f1", "g1");
+    const empty = row("empty", { moment: true, attachment_ids: ["e1", "e2"] }, { title: "Journal entry", body: " " }),
+      worded = row("worded", { moment: true, attachment_ids: ["f1"] }), first = row("first", { attachment_ids: ["g1"] }, { kind: "milestone", title: "", body: "" });
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const }), parent = held("parent", [empty, worded, first]);
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty)], parent)).toEqual({ records: [empty], others: false, empty: true });
+    // Another photo on it that she didn't pick goes too, so it isn't empty.
+    expect(momentDeletion([pick("e1", empty)], parent)).toMatchObject({ others: true, empty: false });
+    expect(momentDeletion([pick("e1", empty), pick("e2", empty), pick("f1", worded)], parent)).toMatchObject({ records: [empty, worded], empty: false });
+    // A milestone is still a milestone without its photos.
+    expect(momentDeletion([pick("g1", first)], parent)).toMatchObject({ empty: false });
+    expect(momentDeletion([pick("e1", empty)], held("caregiver", [empty]))).toBeNull();
+  });
+  it("only for moments this phone holds whole: an older one the album read from the API keeps photo only", () => {
+    typed("o1", "n1");
+    const older = row("older", { moment: true, attachment_ids: ["o1"] }), newer = row("newer", { moment: true, attachment_ids: ["n1"] });
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const }), state = held("parent", [newer]);
+    expect(momentDeletion([pick("n1", newer)], state)).toMatchObject({ records: [newer] });
+    // Beyond the entries this phone keeps: the delete would have nothing to delete or undo, so it isn't offered.
+    expect(momentDeletion([pick("o1", older)], state)).toBeNull();
+    expect(momentDeletion([pick("n1", newer), pick("o1", older)], state)).toBeNull();
+    expect(momentDeletion([pick("n1", newer)], held("parent", [{ ...newer, cache_partial: true }]))).toBeNull();
+  });
+  it("keeps photo only when the album read a newer copy than this phone holds, as when a partner added to it (Neon, Dec 11)", () => {
+    typed("s1", "s2");
+    const cached = row("shared", { moment: true, attachment_ids: ["s1"] }, { title: "Journal entry", body: "" }), state = held("parent", [cached]);
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const });
+    expect(momentDeletion([pick("s1", cached)], state)).toMatchObject({ empty: true });
+    // The gallery's read is a revision ahead: a partner wrote on it, which this phone doesn't know yet.
+    expect(momentDeletion([pick("s1", { ...cached, body: "Their words", revision: cached.revision + 1 })], state)).toBeNull();
+    // Or the picked photo is one this phone's copy doesn't have on it at all.
+    const added = { ...cached, data: { ...cached.data, attachment_ids: ["s1", "s2"] } };
+    expect(momentDeletion([pick("s2", added)], state)).toBeNull();
+  });
+  it("deletes only what she was told about: never an entry that gained a photo, was edited, or is gone since she was asked", () => {
+    typed("h1", "h2");
+    const entry = row("entry", { moment: true, attachment_ids: ["h1"] }), b = phone([entry]);
+    expect(entriesToDelete(b.state, [entry])).toEqual([entry]);
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, data: { ...entry.data, attachment_ids: ["h1", "h2"] } }] }, [entry])).toBeNull();
+    // A partner changed its words: same photos, a later revision.
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, body: "Their words", revision: 2 }] }, [entry])).toBeNull();
+    expect(entriesToDelete({ ...b.state, records: [] }, [entry])).toBeNull();
+    expect(entriesToDelete({ ...b.state, records: [{ ...entry, cache_partial: true }] }, [entry])).toBeNull();
   });
 });
