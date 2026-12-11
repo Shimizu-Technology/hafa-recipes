@@ -21,6 +21,7 @@ import type {
   RecordPage,
   RecordWrite,
   Scope,
+  TrashItem,
   UpcomingReminder,
 } from "./models";
 import type { CareDay } from "./tracker";
@@ -97,11 +98,25 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly local = false,
-    readonly reason?: "related_space" | "parents_visit"
+    readonly reason?: "related_space" | "parents_visit",
+    /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
+    readonly code?: string
   ) {
     super(message);
   }
 }
+/**
+ * Recently Deleted's answers, by the API's code (docs/hafa-baby/RECENTLY-DELETED.md), each said plainly. Only these
+ * routes' codes are read, so nothing the API says elsewhere picks one.
+ */
+export const trashRefusals: Record<string, string> = {
+  no_room: "Not enough room to restore this. Delete something first.",
+  erased: "This was already erased.",
+  already_back: "This is already back.",
+  entry_gone: "Its milestone was deleted, so this photo can’t go back.",
+  entry_full: "That milestone is full. Remove a photo from it first.",
+  not_yours: "Only a parent can erase this.",
+};
 /** The row isn't in the space this write named. `moved` says where it went, so the write can follow it. */
 export class MovedError extends ApiError {
   constructor(readonly moved: Moved) {
@@ -239,7 +254,19 @@ export function createBabyApi(
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false, parentsVisit = false,
-          known = "", refusal = "";
+          known = "", refusal = "", code = "";
+        const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
+        if (trash) {
+          try {
+            const error = await response.json();
+            check();
+            assertLease(captured);
+            code = typeof error?.detail?.code === "string" && Object.hasOwn(trashRefusals, error.detail.code) ? error.detail.code : "";
+            refusal = trashRefusals[code] ?? "";
+          } catch (failure) {
+            if (failure instanceof ApiError) throw failure;
+          }
+        }
         if (response.status === 422) {
           try {
             const error = await response.json();
@@ -252,7 +279,7 @@ export function createBabyApi(
             if (failure instanceof ApiError) throw failure;
           }
         }
-        if (response.status === 403) {
+        if (response.status === 403 && !trash) {
           try {
             const error = await response.json();
             check();
@@ -263,7 +290,7 @@ export function createBabyApi(
             if (failure instanceof ApiError) throw failure;
           }
         }
-        if (response.status === 429) {
+        if (response.status === 429 && !trash) {
           try {
             const error = await response.json();
             check();
@@ -274,7 +301,7 @@ export function createBabyApi(
             if (failure instanceof ApiError) throw failure;
           }
         }
-        if (response.status === 409) {
+        if (response.status === 409 && !trash) {
           let detail: { code?: string; phones?: FamilyReadiness["phones"]; older_client_at?: string | null } & Partial<Moved> = {};
           try {
             // A move comes back as the body itself. Any other coded refusal is under `detail`.
@@ -317,7 +344,7 @@ export function createBabyApi(
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
                               : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined);
       }
       if (response.status === 204) {
         onSignInRequired(false);
@@ -565,6 +592,15 @@ export function createBabyApi(
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),
+    /** What she deleted in the last 30 days, newest first. Only at an API that sends `recently_deleted`. */
+    trash: () => request<{ items: TrashItem[]; days: number }>("/trash"),
+    trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
+    /** Back where it was, in its own space: the entry as it reads now. */
+    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", {}, g),
+    /** Gone for good, now. */
+    deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
+      request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),
   };
 }
 export type BabyApi = ReturnType<typeof createBabyApi>;

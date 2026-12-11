@@ -785,3 +785,39 @@ it("fences an account generation change during rollback verification", async () 
   await api.bootstrap();generation = 2;
   await expect(api.save(imported, 1)).rejects.toMatchObject({ status: 410, local: true });
 });
+
+describe("Recently Deleted's answers (review, Dec 11)", () => {
+  const answer = (status: number, detail: unknown) => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail }, { status }));
+    return createBabyApi("https://service.example", async () => "token", () => true, transport);
+  };
+  const fence = { generation: 1, space_id: "fam" }, item = { id: "t1", space_id: "fam" };
+  it.each([
+    [429, "no_room", "Not enough room to restore this. Delete something first."],
+    [410, "erased", "This was already erased."],
+    [409, "already_back", "This is already back."],
+    [409, "entry_gone", "Its milestone was deleted, so this photo can’t go back."],
+    [409, "entry_full", "That milestone is full. Remove a photo from it first."],
+  ])("a restore's %i %s says so plainly, with its code", async (status, code, words) => {
+    const failure = await answer(status, { code }).restoreTrash(item, fence).catch((error) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect([failure.status, failure.code, failure.message]).toEqual([status, code, words]);
+  });
+  it("says a caregiver's refused Delete now is a parent's to do", async () => {
+    const failure = await answer(403, { code: "not_yours" }).deleteTrash(item, fence).catch((error) => error);
+    expect([failure.code, failure.message]).toEqual(["not_yours", "Only a parent can erase this."]);
+  });
+  it("never reads a code it doesn't know, or one from another route", async () => {
+    const unknown = await answer(410, { code: "something_else" }).restoreTrash(item, fence).catch((error) => error);
+    expect(unknown.code).toBeUndefined();
+    // Nor a name every object has, which isn't one of its answers.
+    for (const inherited of ["constructor", "toString", "__proto__"]) {
+      const odd = await answer(409, { code: inherited }).restoreTrash(item, fence).catch((error) => error);
+      expect([odd.code, typeof odd.message]).toEqual([undefined, "string"]);
+    }
+    expect(unknown.message).toBe("Your Baby data was cleared. Older device drafts will not be uploaded.");
+    const elsewhere = await answer(429, { code: "no_room" }).records({}).catch((error) => error);
+    expect(elsewhere.code).toBeUndefined();
+    expect(elsewhere.message).not.toContain("restore");
+  });
+});

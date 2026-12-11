@@ -13,6 +13,7 @@ import { undoableDelete } from "../lib/quick-care";
 import { concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
+import { goesToRecentlyDeleted } from "../lib/recently-deleted";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { deleteWithUndo } from "./record-menu";
 
@@ -46,6 +47,19 @@ export function filesGoing(row: BabyRecord, waiting: readonly Pick<LocalFile, "m
 export function deleteQuestion(row: BabyRecord, waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   const going = filesGoing(row, waiting);
   return going ? `Delete this ${isMoment(row) ? "moment" : "entry"} and its ${going}?` : "Delete this entry?";
+}
+
+/**
+ * What the delete's question says under it. At an API that keeps them, a moment, note, concern, question or milestone
+ * moves to Recently Deleted for its days, photos and all; a log says Undo; anything else can't be undone once it syncs.
+ */
+export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted"> | null | undefined,
+  waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
+  if (goesToRecentlyDeleted(bootstrap ?? undefined, [row.kind])) {
+    const going = filesGoing(row, waiting), days = bootstrap!.recently_deleted!.days;
+    return `${going ? `It and its ${going} move` : "It moves"} to Recently Deleted for ${days} days. You can undo this right after.`;
+  }
+  return undoableDelete(row) ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.";
 }
 
 /**
@@ -85,9 +99,11 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
     try { await (guard ? guard.run(work) : work()); } finally { going.current = false; }
   }
   if (stored.kind !== "event") {
-    const log = undoableDelete(stored), name = entryName(stored);
+    // What Recently Deleted keeps goes with Undo too, as a log does, and its toast says where it went.
+    const bootstrap = (b.latest ? b.latest() : b.state).bootstrap,
+      log = undoableDelete(stored) || goesToRecentlyDeleted(bootstrap ?? undefined, [stored.kind]), name = entryName(stored);
     return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert(deleteQuestion(stored, waiting),
-      log ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.", [
+      deleteDetail(stored, bootstrap, waiting), [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log
           ? remove(() => deleteWithUndo(b, toast, [stored], name, leave))
