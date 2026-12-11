@@ -142,6 +142,23 @@ describe("durable actual training", () => {
     // Nothing is under way afterwards.
     await expect(store.idle()).resolves.toBeUndefined();
   });
+  it("idle also waits for a change queued while it waits, and rejects when that one's write fails", async () => {
+    const storage = memory(), setItem = storage.setItem;
+    const store = createTrainingStore(storage, "owner", 1);
+    await store.load();
+    await store.start(fixture(), { workout_id: "workout", workout_revision: 3 }, "client");
+    let release!: () => void;
+    storage.setItem = (key, value) => new Promise<void>((resolve) => { release = () => void setItem(key, value).then(resolve); });
+    const first = store.input({ reps: "9" });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const idle = store.idle();
+    storage.setItem = () => Promise.reject(Error("disk full"));
+    const later = store.input({ reps: "10" }).catch((error: Error) => error);
+    release();
+    await first;
+    expect(await later).toEqual(Error("disk full"));
+    await expect(idle).rejects.toThrow("disk full");
+  });
   it("never marks a set complete from a timer and rejects empty actual completion", async () => {
     let time = 10000;
     const store = createTrainingStore(memory(), "owner", 1, () => time);

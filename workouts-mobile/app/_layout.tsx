@@ -78,7 +78,7 @@ export function Routes({ retry, resume, pace }: Reload) {
   // waits until they're on a tab's own page (not a sheet or an editor), so nothing they're in the middle of is closed.
   const segments = useSegments() as string[],
     resting = segments[0] === "(tabs)" && segments.length <= 2,
-    deferred = useRef(false), restingNow = useRef(resting), wasResting = useRef(resting);
+    deferred = useRef(false), asked = useRef(false), restingNow = useRef(resting), wasResting = useRef(resting);
   restingNow.current = resting;
   // Open offline: when they come back to the app or to a tab, every so often while it's open (all paced), or when they
   // tap the banner, and sign-in answers, Clerk is reloaded. Not while its first load is still trying: that one may yet
@@ -92,14 +92,18 @@ export function Routes({ retry, resume, pace }: Reload) {
     const working = [...settlers].some(({ busy }) => busy?.());
     if (!working && (tapped || restingNow.current)) return false;
     deferred.current = true;
+    // A tap held for the workout is still theirs: it isn't put off by the pace once they're back on a tab.
+    if (working && tapped) asked.current = true;
     if (working && tapped) toast("Your workout is still open, so sign-in will reopen after you finish it. It’s saved on this phone.", "info");
     return true;
   };
   reconnect.current = async (tapped) => {
     if (putOff(tapped)) return;
-    if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!tapped && !pace.allows())) return;
+    const fromTap = tapped || asked.current;
+    if (reconnecting.current || (clerk as { status?: string }).status === "loading" || (!fromTap && !pace.allows())) return;
     deferred.current = false;
-    if (!tapped) pace.tried();
+    asked.current = false;
+    if (!fromTap) pace.tried();
     reconnecting.current = true;
     try {
       if (!(await signInReachable(configuration.clerkKey)) || !live.current || putOff(tapped)) return;
@@ -109,7 +113,7 @@ export function Routes({ retry, resume, pace }: Reload) {
       }
       if (!live.current || putOff(tapped)) return;
       // A reload it was asked for paces the next check by itself too.
-      if (tapped) pace.tried();
+      if (fromTap) pace.tried();
       retry(true);
     } finally {
       reconnecting.current = false;

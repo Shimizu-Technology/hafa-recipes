@@ -683,8 +683,11 @@ export function createTrainingStore(
     snapshot: () => state,
     /** Settles once the updates under way now have: rejects if one of their writes failed (not for a refused change). */
     async idle() {
-      const failed = (await Promise.allSettled([...writes])).find((write) => write.status === "rejected");
-      if (failed) throw failed.reason;
+      // Until none are left: an update queued while waiting is waited for too.
+      while (writes.size) {
+        const failed = (await Promise.allSettled([...writes])).find((write) => write.status === "rejected");
+        if (failed) throw failed.reason;
+      }
     },
     /** Countdown for timed starts on this device: 0 (off) to 10 seconds. */
     getLeadIn: () => leadInSeconds,

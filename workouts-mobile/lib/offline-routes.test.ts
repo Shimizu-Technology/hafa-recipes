@@ -294,6 +294,23 @@ it("never reloads under a workout in progress, even on a tab: a tap says it wait
   expect(f.loads).toBe(2);
 });
 
+it("keeps a tap held for a workout even when earlier checks put the next one off", async () => {
+  await signedInHereBefore();
+  await open();
+  await wait(offlineWaitMs);
+  // A check by itself fails: the next one by itself waits.
+  await act(async () => { f.appState("active"); await vi.advanceTimersByTimeAsync(1); });
+  expect(checks()).toBe(1);
+  f.reachable = true;
+  f.active = true;
+  await act(async () => { banner().props.onPress(); await vi.advanceTimersByTimeAsync(1); });
+  expect(f.toast).toHaveBeenCalledWith(expect.stringContaining("after you finish it"), "info");
+  await goTo("training");
+  f.active = false;
+  await goTo("(tabs)", "train");
+  expect(f.loads).toBe(2);
+});
+
 it("leaves a tap alone while Clerk's own load is still trying", async () => {
   await signedInHereBefore();
   f.reachable = true;
