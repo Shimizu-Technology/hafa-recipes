@@ -45,11 +45,11 @@ export default function WhatShows() {
     {children.length > 1 && <Chips label="Baby" value={child.id} options={children.map((one) => ({ label: babyLabel(one, bootstrap), value: one.id }))} onChange={setPicked} />}
     {group(`For ${babyLabel(child, bootstrap)}`, listed.filter((tracker) => listedFor(tracker) === "baby"))}
     {group("For you", listed.filter((tracker) => listedFor(tracker) === "her"))}
-    {/* Kept on this phone. Hiding one is on its own card; this is where it comes back. */}
+    {/* Kept on this phone. This week and First two weeks hide from their own card and come back here; the Photos row has no Hide, so it's switched off only here. */}
     <View style={{ gap: 8 }}>
       <Copy kind="small" tone="muted">On Today</Copy>
       <Grouped separatorInset={48}>{[...(stage === "expecting" ? [["this_week", "This week: what to expect and get ready"]] as const
-        : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "A place for photos, until you add some"] as const].map(([card, label]) =>
+        : [["day_of_life", "First two weeks: what most babies do"]] as const), [`photos:${child.id}`, "A Photos row, until you choose some"] as const].map(([card, label]) =>
         <Line key={card} tracker={{ label, icon: "sunny-outline" }} on={!hiddenOnToday(b.state.hiddenToday, card)}
           onChange={(on) => void b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, card, !on) }))} />)}</Grouped>
     </View>

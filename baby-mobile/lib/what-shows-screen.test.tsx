@@ -53,7 +53,7 @@ describe("Buttons & cards", () => {
     setup([newborn]);
     await mount();
     // Note is Add's now (D2), so it's here only while it's on. Custom stays.
-    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").filter((t) => t.id !== "note").map((t) => t.label), "First two weeks: what most babies do", "A place for photos, until you add some"].sort());
+    expect(switches().map((n) => n.props.accessibilityLabel).sort()).toEqual([...trackersFor("born").filter((t) => t.id !== "note").map((t) => t.label), "First two weeks: what most babies do", "A Photos row, until you choose some"].sort());
     expect(named("Custom").props.value).toBe(false);
     expect(named("Diaper").props.value).toBe(true);
     // Today's own cards come back here, kept on this phone.

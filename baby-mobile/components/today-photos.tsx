@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useIsFocused, useNavigation } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type LocalFile } from "../lib/models";
 import { entryRoute, type GalleryItem } from "../lib/gallery";
@@ -10,13 +10,14 @@ import { useGallery } from "../lib/use-gallery";
 import { canShow, captionFor, chosenFor, detailFor, listWith, momentLine, stripItems, uploadingCaption } from "../lib/today-photos";
 import { SavedNotKept, changeTodayPhotos, useSettleTodayPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
-import { hiddenOnToday, withHidden } from "../lib/this-week";
+import { hiddenOnToday } from "../lib/this-week";
 import { openAttachment } from "../lib/files";
+import { knownPhoto } from "../lib/concerns";
 import { useReducedMotion } from "./motion";
 import { PhotoViewer, photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { SavedThumb } from "./saved-thumb";
-import { Copy, Icon, PressTarget, fonts, radii, space, tap, typeScale, useColors, useToast } from "./ui";
+import { Copy, Icon, PressTarget, Row, fonts, radii, space, tap, typeScale, useColors, useToast } from "./ui";
 
 /** The page's width inside the safe area's sides and its gutters, as Screen lays it out. */
 export const pageWidth = (width: number, sides = 0) => Math.min(width - sides, 720) - space.gutter * 2;
@@ -35,31 +36,96 @@ function useRoom() {
   return { side, tall: photoHeight(side, height), card: cardHeight(side, height) };
 }
 
+/** Sheets and modals over Today in the root stack (`app/_layout.tsx`): Today still shows round them. */
+export const sheetsOverToday = new Set(["add", "log/[tracker]", "visit/[part]"]);
+
+/**
+ * Whether Today has been out of sight since it was last in front: a tab switch, or a page pushed over Today or over the
+ * tabs, at any point while it was away. A sheet or modal alone never counts. Read from the navigators' own state, which
+ * is what focus follows, so no transition's events (which a cancelled swipe or a deep link skips) can leave it wrong.
+ */
+function useAwayFromToday(focused: boolean) {
+  const navigation = useNavigation(), away = useRef(false);
+  useEffect(() => {
+    if (focused) { away.current = false; return; }
+    const check = () => {
+      if (navigation.isFocused()) return;
+      for (let one: typeof navigation | undefined = navigation; one; one = one.getParent()) {
+        const state = one.getState();
+        if (state && sheetsOverToday.has(state.routes[state.index]?.name)) return;
+      }
+      away.current = true;
+    };
+    check();
+    const offs: (() => void)[] = [];
+    for (let one: typeof navigation | undefined = navigation; one; one = one.getParent()) offs.push(one.addListener("state", check));
+    return () => offs.forEach((off) => off());
+  }, [focused, navigation]);
+  return away;
+}
+
 /**
  * The photos she chose, one big photo at a time under the date on Today (Kami, Dec 11): she swipes sideways through
  * them, a tap opens one full screen, and a long press peeks with its actions as the album does. The room is fixed from
  * the first draw, so nothing under it moves as they load or go. Nothing moves by itself. With none chosen, a parent gets
- * a quiet card in the same room that says what's in her album (Leon, Dec 10), until she hides it; anyone else gets nothing.
+ * one Photos row into her album instead of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
-  const b = useBaby(), { chosen, waiting } = useTodayPhotos(childId), child = b.state.bootstrap?.children.find((one) => one.id === childId);
+  const b = useBaby(), focused = useIsFocused(), away = useAwayFromToday(focused), { chosen, waiting, pending } = useTodayPhotos(childId),
+    child = b.state.bootstrap?.children.find((one) => one.id === childId),
+    // Her own removals still on their way, per baby.
+    writes = useRef(new Map<string, number>());
   useSettleTodayPhotos();
-  if (chosen.length || waiting.length) return <Pager childId={childId} chosen={chosen} waiting={waiting} />;
+  // Photo or row, from what this phone holds (her list and what's on its way), never from her album's read (UI-07). It
+  // follows `wants`, but while Today is in front, or behind a sheet, it holds, so a sync, her other phone or a failed upload
+  // never swaps it under her. It's decided again when Today comes back to the front from another tab or a page, before
+  // that first draw; a sheet's close keeps it. Her own actions swap it at once: a photo she adds for Today, the last one
+  // she takes off from the peek, and switching babies. While a removal of hers is on its way the row she chose stays; once
+  // it settles, it's decided again only if Today is out of sight, and a failure brings the photo back only if her list
+  // still has one. Nothing else holds it, so whatever happens, the next return to Today shows `wants`.
+  const wants = chosen.length > 0 || waiting.length > 0,
+    [held, setHeld] = useState({ childId, focused, pager: wants, settled: false, failed: false, left: {} as Record<string, boolean> });
+  let next = held;
+  if (held.childId !== childId) {
+    // Each baby she leaves keeps the layout her removals left it in, until they've settled.
+    const left = { ...held.left, [held.childId]: held.pager };
+    next = { ...held, childId, focused, pager: writes.current.has(childId) && childId in left ? left[childId] : wants, settled: false, failed: false, left };
+  } else {
+    const busy = writes.current.has(childId), shown = focused || !away.current;
+    if (pending && !next.pager) next = { ...next, pager: true };
+    else if (next.pager !== wants && ((held.failed && wants) || (!busy && (focused ? !held.focused && away.current : held.settled && !shown)))) next = { ...next, pager: wants };
+    if (held.settled || held.failed) next = { ...next, settled: false, failed: false };
+    if (held.focused !== focused) next = { ...next, focused };
+  }
+  if (next !== held) setHeld(next);
+  // For this baby only: a write for another she's since left never swaps the one in front.
+  const removal = useMemo(() => ({
+    start: (forChild: string, last: boolean) => {
+      writes.current.set(forChild, (writes.current.get(forChild) ?? 0) + 1);
+      if (last) setHeld((now) => now.childId === forChild ? { ...now, pager: false } : now);
+    },
+    settle: (forChild: string, failed: boolean) => {
+      const out = (writes.current.get(forChild) ?? 1) - 1;
+      if (out > 0) writes.current.set(forChild, out);
+      else writes.current.delete(forChild);
+      setHeld((now) => now.childId === forChild ? { ...now, settled: true, failed: now.failed || failed } : now);
+    },
+  }), []);
+  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} />;
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
-    ? <AlbumDoor childId={childId} empty={expecting ? "Add bump photos to show here" : `Add photos of ${child.name.trim() || "your baby"} to show here`} /> : null;
+    ? <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} /> : null;
 }
 
 /** Opens her album for this baby: Photos & papers, where every photo lives. */
 export const openAlbum = (childId: string) => router.push({ pathname: "/photos", params: { child: childId } });
 
 /**
- * What the card says with none on Today. Nothing until her photos are read, so it never says "add some" and then counts
- * them; offline, what this phone has without a count, since it may not be all.
+ * What the row says with none on Today: how many photos her album has, once they're read and each is known to be a photo.
+ * Until then, and offline, where this phone's copy may not be all of them, it says what the row is for without a count.
  */
 export function doorWords({ read, failed, photos, empty }: { read: boolean; failed: boolean; photos: number; empty: string }) {
-  if (!read && !failed) return null;
-  if (!photos) return failed ? "Your photos need a connection." : empty;
-  return failed ? "Choose photos for Today" : `${photos} ${photos === 1 ? "photo" : "photos"} · Choose ${photos === 1 ? "it" : "some"} for Today`;
+  if (!read || failed) return "Choose photos for Today";
+  return photos ? `${photos} ${photos === 1 ? "photo" : "photos"} · Choose ${photos === 1 ? "it" : "some"} for Today` : empty;
 }
 
 /** "Photos ›" at the end of the line under the photo, so the card reads as a way into her album. */
@@ -72,50 +138,27 @@ function PhotosLink({ childId }: { childId: string }) {
   </PressTarget>;
 }
 
-/** How many of her newest photos the card shows, small, above its words. */
-const doorThumbs = 3, thumbSide = 52;
-
 /**
- * The photo's room with nothing on Today: her album's count and a few of its newest photos, or a way to add the first
- * ones. One tap opens the album, never the composer, so it can't look as though her photos have gone. Hide (with Undo)
- * for someone who'd rather not. The picture row and the words each keep their height from the first draw.
+ * Nothing on Today: one row like the contraction timer's, and one tap opens her album, never the composer, so it can't
+ * look as though her photos have gone. Its one line is there from the first draw and only its words change once her
+ * photos are read, so nothing under it moves. Buttons & cards hides it. It counts her photos only once this phone knows
+ * each file is one (the album reads their types), so a PDF on a journal entry is never counted as one. Today asks for
+ * nothing to learn them: until the album has, the row says what it's for without a count.
  */
-function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { tall, card } = useRoom(), hidden = `photos:${childId}` as const,
-    { rows, failed, items } = useGallery(childId), [, setKnown] = useState(0), photos = items.filter(canShow),
-    words = doorWords({ read: !!rows, failed, photos: photos.length, empty }),
-    set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
-  const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and Buttons & cards brings this back.", { label: "Undo", onPress: () => void set(false) }));
-  return <View testID="today-photos" style={{ height: card }}>
-    <View style={{ height: tall, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.soft }}>
-      <PressTarget accessibilityRole="button" accessibilityLabel={words ?? "Your photos"} accessibilityHint="Opens your album" onPress={() => openAlbum(childId)}
-        style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 56 }}>
-        <View style={{ height: thumbSide, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {words && (photos.length && !failed ? photos.slice(0, doorThumbs).map((item) => <View key={item.id}
-            style={{ width: thumbSide, height: thumbSide, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface }}><SavedThumb id={item.id}
-              // A file on a journal entry or a milestone can turn out to be a PDF: then it's neither counted nor shown.
-              onKnown={() => setKnown((n) => n + 1)} /></View>)
-            : <Icon name="camera-outline" size={24} color={c.muted} />)}
-        </View>
-        <View style={{ minHeight: typeScale.footnote.lineHeight * Math.min(fontScale, 1.3) * 2, justifyContent: "center" }}>
-          {!!words && <Copy kind="small" tone="muted" align="center" lines={2} limit={1.3}>{words}</Copy>}
-        </View>
-      </PressTarget>
-      {/* In a corner of the same room, so it never moves anything. */}
-      <PressTarget accessibilityRole="button" accessibilityLabel="Hide the photo space on Today" hitSlop={8} onPress={hide}
-        style={{ position: "absolute", top: 0, right: 0, minWidth: 44, minHeight: 44, paddingHorizontal: 12, alignItems: "flex-end", justifyContent: "center" }}>
-        <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Hide</Text>
-      </PressTarget>
-    </View>
-    <View style={{ height: dotsRow + lineRow, flexDirection: "row", alignItems: "flex-end", justifyContent: "flex-end" }}><PhotosLink childId={childId} /></View>
-  </View>;
+function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
+  const { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
+    unknown = photos.some((item) => !knownPhoto(item.id)),
+    words = doorWords({ read: !!rows && !unknown, failed, photos: photos.length, empty });
+  return <Row title="Photos" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
-
 
 /** One photo on Today: a saved one, or one still on this phone on its way, with the line under it. */
 type Shown = ViewerPhoto & { item?: GalleryItem; line: string };
 
-function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]; waiting: LocalFile[] }) {
+/** Her removals from the peek, per baby: `start` brings the row with her last one, and `settle` lets the strip decide again. */
+type Removal = { start: (forChild: string, last: boolean) => void; settle: (forChild: string, failed: boolean) => void };
+
+function Pager({ childId, chosen, waiting, removal }: { childId: string; chosen: string[]; waiting: LocalFile[]; removal: Removal }) {
   const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { side, tall, card } = useRoom(), reduced = useReducedMotion(),
     { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
     [key, setKey] = useState<string | null>(null), [at, setAt] = useState(0), [viewing, setViewing] = useState<string | null>(null),
@@ -171,17 +214,20 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
   /**
    * Off Today at once, and she's told, as the album's Remove from Today is. If the write fails it comes back, and she's
    * told Today didn't change. If the API took it but this phone couldn't save it, it stays off, and she's told that.
-   * A second tap while it goes does nothing.
+   * A second tap while it goes does nothing. With her last one off (counting any already off but not yet caught up), the
+   * Photos row takes its place in the same moment. Any that fails brings the photo back, even after the row has come.
    */
   const offToday = (item: GalleryItem) => {
     if (removing.current.has(item.id)) return;
     removing.current.add(item.id);
+    const last = !waiting.length && chosen.every((id) => removing.current.has(id) || leaving.includes(id));
     setLeaving((now) => [...now, item.id]);
+    removal.start(childId, last);
     toast("Removed from Today.");
-    let gone = false;
+    let gone = false, failed = false;
     return changeTodayPhotos(b, (now) => listWith(now, childId, now.filter((one) => one.child === childId && one.id !== item.id).map((one) => one.id)))
-      .catch((e) => { gone = e instanceof SavedNotKept; toast(gone ? e.message : `Today didn’t change. ${messageFor(e)}`); })
-      .finally(() => { removing.current.delete(item.id); if (!gone) setLeaving((now) => now.filter((id) => id !== item.id)); });
+      .catch((e) => { gone = e instanceof SavedNotKept; failed = !gone; toast(gone ? e.message : `Today didn’t change. ${messageFor(e)}`); })
+      .finally(() => { removing.current.delete(item.id); if (!gone) setLeaving((now) => now.filter((id) => id !== item.id)); removal.settle(childId, failed); });
   };
   /** Shares one photo, one at a time however quick the taps; it's free again once the share has settled, either way. */
   const share = (item: GalleryItem) => {
