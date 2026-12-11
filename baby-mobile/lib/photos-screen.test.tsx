@@ -341,6 +341,27 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { renderer!.update(<Photos />); });
     expect(tiles()).toContain("moment-file");
   });
+  it("says a removed photo moved to Recently Deleted, and offers that row last, only from an API that keeps them (review, Dec 11)", async () => {
+    parent();
+    await mount();
+    // An older API: no row, and the toast says what it always said (the test above).
+    expect(all("Row").map((n) => n.props.title)).not.toContain("Recently Deleted");
+    await act(async () => { renderer!.unmount(); });
+    parent();
+    mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, recently_deleted: { days: 30 } } };
+    await mount();
+    const rowsNow = all("Row");
+    expect(rowsNow.at(-1)!.props).toMatchObject({ title: "Recently Deleted", detail: "Kept 30 days, then erased" });
+    rowsNow.at(-1)!.props.onPress();
+    expect(mock.push).toHaveBeenCalledWith("/recently-deleted");
+    await act(async () => { tile("moment-file").props.onPress(); });
+    await act(async () => { viewerButton("Remove photo")!.props.onPress(); });
+    await act(async () => { mock.alert.mock.calls.at(-1)![2][1].onPress(); });
+    await act(async () => undefined);
+    const [words, undo] = mock.toast.mock.calls.at(-1)!;
+    expect(words).toBe("Photo moved to Recently Deleted.");
+    expect(undo).toMatchObject({ label: "Undo" });
+  });
   it("removes several at once from Select, one save per entry", async () => {
     const two = { ...row("two", "journal", { moment: true }), data: { moment: true, attachment_ids: ["two-a", "two-b", "two-c"] } };
     parent("parent", [two, ...read]);

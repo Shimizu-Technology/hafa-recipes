@@ -82,6 +82,15 @@ export function savedPhotoSource(b: Pick<Account, "api">, id: string, size: Phot
     headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } };
 }
 
+/**
+ * A photo in Recently Deleted, always the small picture: drawn and kept the same way as the album's, keyed by this
+ * account, the item and the photo, never the token, so a sign-out or a switch drops it with the rest.
+ */
+export function trashPhotoSource(b: { api: Api & { trashFileUrl: (item: string, file: string) => string } }, item: string, id: string, token: string) {
+  return { uri: `${b.api.trashFileUrl(item, id)}?size=thumb`, cacheKey: `${scopeOf(b.api).key}:trash:${item}:${id}`,
+    headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } };
+}
+
 /** Signing out or switching account: every picture, type, token and uploaded photo's hash this phone holds in memory goes. */
 export function clearPhotoCaches() {
   scopes = new WeakMap();
