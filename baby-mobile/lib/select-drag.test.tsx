@@ -242,6 +242,15 @@ describe("Slide to select in the album (Leon, Dec 11)", () => {
     expect(page.scrollTo.mock.calls.length).toBe(scrolls);
     expect(holds.at(-1)).toBe(false);
   });
+  it("lets the page scroll again at once when Select ends with a finger held mid-grid", () => {
+    mount();
+    slide([[65, 65], [200, 200]]);
+    expect(holds).toEqual([true]);
+    on = false;
+    act(() => renderer!.update(draw()));
+    // No frame is queued mid-grid, and the gesture's own cancel hasn't arrived: Select ending lets go by itself.
+    expect(holds).toEqual([true, false]);
+  });
   it("leaves no scrolling running when the grid goes away mid-drag", () => {
     mount();
     slide([[65, 65], [65, 400]]);

@@ -60,6 +60,7 @@ export function SelectDrag({ on, ids, picked, choosable, onPick, onHold, scrolle
           follow(one);
         });
         if (content) grid.current?.measureLayout(content, (_left, inContent) => {
+          if (held.current !== one) return;
           one.base = y + inContent;
           locate(one);
           follow(one);
@@ -91,6 +92,8 @@ export function SelectDrag({ on, ids, picked, choosable, onPick, onHold, scrolle
   };
   // Gone mid-drag (Select's grid emptied, or the page closed): no scrolling left running behind it.
   useEffect(() => () => hands.current.end(), []);
+  // Select turned off with a finger still down: let go now, not when the gesture's own cancel arrives.
+  useEffect(() => { if (!on) hands.current.end(); }, [on]);
   /**
    * Where the page is scrolled to, from where the finger is on the screen and on the grid: exact, even resting under a
    * large title before anything has scrolled.
