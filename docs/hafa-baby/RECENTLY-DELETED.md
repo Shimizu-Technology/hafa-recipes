@@ -109,7 +109,7 @@ since lost.
 | Status | `detail.code` | When | The app |
 |---|---|---|---|
 | 409 | `already_back` | the entry is already live; its held files' cleanup is made due now and the item goes | "This is already back." Removes the tile and syncs |
-| 409 | `entry_gone` | a caregiver's photo whose milestone they can't restore | "Its milestone was deleted, so this can't go back." |
+| 409 | `entry_gone` | a caregiver's photo whose milestone they can't restore | "Its milestone was deleted, so this photo can't go back." |
 | 409 | `entry_full` | a caregiver's photo for a milestone with 20 photos | "That milestone is full. Remove a photo from it first." |
 | 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
 | 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
@@ -143,8 +143,8 @@ since lost.
 ## App
 
 - Photos & papers gets a **Recently Deleted** row at the very bottom of the grid, drawn from bootstrap, so it's there
-  from the first draw and nothing moves (UI-07). Settings has the same row under Your data, so it's reachable with no
-  baby. Both open `app/recently-deleted.tsx`: a 3-across grid, newest first, of each item's first photo (or a words tile
+  from the first draw and nothing moves (UI-07). Settings has the same row, after Privacy & data, so it's reachable with
+  no baby. Both open `app/recently-deleted.tsx`: a 3-across grid, newest first, of each item's first photo (or a words tile
   with the entry's title), with "N days left" under it. Tapping an item asks Restore or Delete now. Delete now is a
   destructive confirm: "Delete now? This can't be undone."
 - The list is read on open and kept in memory only. Thumbnails go through the album's photo cache (`trashPhotoSource`,
