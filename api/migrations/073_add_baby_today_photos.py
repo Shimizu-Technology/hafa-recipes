@@ -11,7 +11,8 @@ such list here and takes it out of `details`, so `details` never carries it.
 Needs 069 only, so it runs before or after 072 (Recently Deleted).
 
 `revert_migration` drops both columns again, and the code goes back to each person's profile list on its own. Every
-shared list is lost: each parent keeps the copy her profile was last sent (builds 61 to 76 read it), which is what the
+shared list is lost: each parent keeps the copy her profile last stored, from a client-3 bootstrap POST or an older
+build's Today save (a GET bootstrap doesn't store one, so it can be older than what she last saw), which is what the
 profile list holds from then on.
 """
 import asyncio

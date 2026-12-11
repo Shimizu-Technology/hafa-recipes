@@ -3,11 +3,13 @@ import asyncio
 import importlib
 import json
 from datetime import timedelta
+from uuid import uuid4
 
+import pytest
 from sqlalchemy import text
 
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyMembership, BabyRecord
+from app.domains.baby.models import BabyAttachment, BabyMembership
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_integration as shared
 from tests import test_baby_invites as invites
@@ -93,6 +95,8 @@ async def test_a_photo_one_parent_adds_reaches_the_other_through_changes(fam):
                                json={"revision": 1, "name": "Mia Rose", "details": {"today_photos": [], "today_revision": 9}})
     assert edited.status_code == 200, edited.text
     assert edited.json()["today_photos"] == [photo] and edited.json()["today_revision"] == 1
+    # Nor can a baby edit put them in its details (`kept` checks).
+    assert await kept(fam, child) == ([photo], 1)
     # Either parent takes it off.
     off = await change(fam, child, fam.ho, remove=[photo])
     assert off.status_code == 200 and off.json()["today_photos"] == []
@@ -291,16 +295,16 @@ async def test_two_parents_filling_the_last_places_at_once_never_pass_twelve(fam
     assert (await kept(fam, child)) == ([*winner, *photos[:10]], 2)
 
 
-async def restore(fam, entry, photo):
-    """As Recently Deleted (#1074) brings an entry back: the entry and its file as they were."""
-    async with fam.api.sessions() as db:
-        row = await db.get(BabyRecord, entry["id"])
-        row.deleted_at, row.data = None, entry["data"]
-        (await db.get(BabyAttachment, photo)).state = "ready"
-        await db.commit()
-        return row.revision
+async def restore(fam, entry):
+    """Recently Deleted (#1074) brings the entry and its photos back."""
+    items = (await fam.c.get(API + "/trash", headers={"X-Test-Owner": "owner", "X-Baby-Client": "3"})).json()["items"]
+    item = next(one for one in items if one["record_id"] == entry["id"])
+    restored = await fam.c.post(f"{API}/trash/{item['id']}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    return restored.json()["record"]
 
 
+@pytest.mark.parametrize("baby_api", [73], indirect=True)
 async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_doesnt(fam):
     child = await baby(fam)
     (first, entry), (second, _), (third, _) = [await moment(fam, child) for _ in range(3)]
@@ -308,12 +312,12 @@ async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_d
     assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision=1", headers=fam.h)).status_code == 204
     assert await listed(fam, child, fam.ho) == [second]
     # Brought back before anyone changed the list: it's in its place again.
-    revision = await restore(fam, entry, first)
+    entry = await restore(fam, entry)
     assert await listed(fam, child, fam.ho) == [first, second]
     # Deleted again, and this time a change stores the list without it first: brought back after that, it stays off.
-    assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision={revision}", headers=fam.h)).status_code == 204
+    assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision={entry['revision']}", headers=fam.h)).status_code == 204
     assert (await change(fam, child, fam.ho, add=[third])).json()["today_photos"] == [third, second]
-    await restore(fam, entry, first)
+    await restore(fam, entry)
     assert await listed(fam, child, fam.h) == [third, second]
     assert (await kept(fam, child))[0] == [third, second]
 
@@ -438,3 +442,54 @@ async def test_only_an_image_on_an_entry_for_that_baby_or_no_baby_qualifies(fam)
     # A photo on an entry for no baby is the one baby's when there's one (the app's `takesUnassigned`).
     assert (await change(fam, child, add=[unassigned, hers])).json()["today_photos"] == [unassigned, hers]
     assert (await change(fam, leo, add=[his])).json()["today_photos"] == [his]
+
+
+async def test_a_null_list_from_an_older_build_is_refused_and_never_clears_today(fam):
+    """Profile has always refused `today_photos: null`. Read as an empty whole list, it would clear what she'd read."""
+    child = await baby(fam)
+    photo, _ = await moment(fam, child)
+    assert (await change(fam, child, add=[photo])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    refused = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos": None})
+    assert refused.status_code == 422, refused.text
+    assert await listed(fam, child, fam.ho) == [photo] and await copy(fam) == [photo]
+
+
+async def test_a_long_history_never_lets_a_stale_phone_put_back_an_old_photo(fam):
+    """CodeRabbit on #1079: `today_seen` keeps every photo still saved, however many came after, so a phone that read
+    the list long ago still can't put back one the other parent took off. Only a file that's gone for good is let go."""
+    child = await baby(fam)
+    old, kept_one = [(await moment(fam, child))[0] for _ in range(2)]
+    assert (await change(fam, child, add=[kept_one, old])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=[old])).status_code == 200
+    # Forty more since, newer than `old`, and one of them a file that's gone.
+    async with fam.api.sessions() as db:
+        member = await db.get(BabyMembership, "owner")
+        later = [str(uuid4()) for _ in range(40)]
+        # Her other phone has read the list since `old` came off.
+        member.profile = {**member.profile, "today_photos": [{"id": kept_one, "child": child}],
+                          "today_seen": {child: [*later, kept_one, old]}}
+        await db.commit()
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyMembership, "owner")).profile["today_seen"] == {child: [kept_one, old]}
+    stale = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: [kept_one, old]}})
+    assert stale.status_code == 200, stale.text
+    assert await listed(fam, child, fam.ho) == [kept_one]
+
+
+async def test_an_older_build_may_spell_a_baby_in_capitals(fam):
+    """CodeRabbit on #1079: a baby's id in capitals is the same baby, and two spellings of it are one, in the order sent."""
+    child = await baby(fam)
+    one, two, three = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child.upper(): [one, two]}})
+    assert saved.status_code == 200, saved.text
+    assert await listed(fam, child, fam.ho) == [one, two]
+    both = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child.upper(): [three], child: [one, two]}})
+    assert both.status_code == 200, both.text
+    assert await listed(fam, child, fam.ho) == [three, one, two]
+    whole = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos": [{"id": two, "child": child.upper()}]})
+    assert whole.status_code == 200, whole.text
+    assert await listed(fam, child, fam.ho) == [two]

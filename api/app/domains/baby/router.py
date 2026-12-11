@@ -773,6 +773,9 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     member = access.member
     job_access = replace(access, spaces=access.member_spaces) if access.enabled else access
     sent_today = bool(body.model_fields_set & {"today_photos", "today_photos_by_child"})
+    if "today_photos" in body.model_fields_set and body.today_photos is None:
+        # Her list is a list, as Profile has it: refused before anything reads null as clearing it.
+        raise HTTPException(422, "Choose valid profile settings")
     shared_today = await shared(db, access)
     # Only builds 61 to 76 send these now, and with Today shared they change each baby's shared list. A build below
     # client 3 sees only her own space, and only sends them in the seconds before its next bootstrap: its save is left out.

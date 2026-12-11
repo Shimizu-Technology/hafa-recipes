@@ -14,12 +14,13 @@ baby is only hers, has a list only she sees. Caregivers never get it: not on the
 can't change it.
 
 Builds 61 to 76 keep reading and saving `profile.today_photos`. That field now carries the shared lists of the babies
-she parents, and the copy last sent to her is stored as hers, so a save from one of those builds is merged against what
-it last read: it adds what it added and removes what it removed, and nothing the other parent did since is undone.
-`today_seen` (never sent) also remembers every photo a copy sent to her held, so one of those builds on a second phone
-that read the list before a photo came off can't put it back. What's left: such a build can't put back a photo that
-came off since one of her phones read it, and a save from a phone that hasn't read the list since her other phone did
-can take off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
+she parents. The copy a client-3 bootstrap POST or one of those builds' Today saves sends is stored as hers (a GET
+bootstrap's isn't), so a save from one of those builds is merged against what it last read: it adds what it added and
+removes what it removed, and nothing the other parent did since is undone. `today_seen` (never sent) also remembers
+every photo a stored copy held, for as long as its file is saved, so one of those builds on a second phone that read
+the list before a photo came off can't put it back. What's left: such a build can't put back a photo that came off
+since one of her phones read it, and a save from a phone that hasn't read the list since her other phone did can take
+off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
 """
 
 from typing import NamedTuple
@@ -51,8 +52,6 @@ NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the fami
 # Migration 073's columns, read and written only here.
 LISTS = table("baby_children", column("id", PGUUID(as_uuid=True)), column("today_photos", JSONB),
               column("today_revision", Integer))
-# As many photos per baby as `today_seen` remembers.
-SEEN = 3 * MAX_TODAY_PHOTOS
 
 
 class Today(NamedTuple):
@@ -243,7 +242,12 @@ async def mirror_into(db, access, member, children):
     photos = mirrored(children, lists)
     seen = seen_lists(member.profile)
     for photo in photos:
-        seen[photo["child"]] = list(dict.fromkeys([photo["id"], *seen.get(photo["child"], [])]))[:SEEN]
+        seen[photo["child"]] = list(dict.fromkeys([photo["id"], *seen.get(photo["child"], [])]))
+    # Never cut to a size, which would let a stale phone put back the oldest: only a file that's gone for good, which
+    # can't go on Today again, is let go.
+    there = {str(identifier) for identifier in await db.scalars(select(BabyAttachment.id).where(
+        BabyAttachment.id.in_(as_uuids({identifier for ids in seen.values() for identifier in ids}))))}
+    seen = {child: kept for child, ids in seen.items() if (kept := [i for i in ids if i in there])}
     member.profile = {**member.profile, "today_photos": photos, "today_seen": seen}
     return lists
 
@@ -255,21 +259,33 @@ def grouped(photos):
     return result
 
 
+def by_baby(groups):
+    """Each baby's ids under its id as the API writes it (lowercase). Two spellings of one baby are one baby, its ids in
+    the order sent; a key that isn't a baby's id is left out."""
+    result = {}
+    for key, ids in groups.items():
+        try:
+            key = str(UUID(str(key)))
+        except ValueError:
+            continue
+        result[key] = list(dict.fromkeys([*result.get(key, []), *ids]))
+    return result
+
+
 async def older_save(db, access, member, body):
     """A save of `profile.today_photos` from builds 61 to 76, as a change to each baby's shared list: what it added
     since it last read the list goes on, and what it took off comes off. The whole list from builds before #1021 counts
     a baby it leaves out as cleared, as it always did. A baby she isn't a parent of is left alone, and so is a photo
     one of her phones was sent on the list before (`today_seen`), which another took off since."""
-    held, seen = grouped(own_list(member.profile)), seen_lists(member.profile)
+    held, seen = by_baby(grouped(own_list(member.profile))), by_baby(seen_lists(member.profile))
     if body.today_photos_by_child is not None:
-        sent = dict(body.today_photos_by_child)
+        sent = by_baby(body.today_photos_by_child)
     else:
-        sent = grouped(body.today_photos or [])
+        sent = by_baby(grouped(body.today_photos or []))
         for child in held:
             sent.setdefault(child, [])
-    named = set(as_uuids(sent))
     for child in await her_babies(db, access, lock=True):
-        if child.id not in named:
+        if str(child.id) not in sent:
             continue
         had, ids = held.get(str(child.id), []), sent[str(child.id)]
         await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
