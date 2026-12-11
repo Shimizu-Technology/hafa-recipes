@@ -118,6 +118,7 @@ import { rememberAttachmentType } from "./concerns";
 import { clearPhotoCaches } from "./photo-cache";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
+import { bootstrapChildren, withSavedChild } from "./child-today";
 import { parentsVisitLine, readParents } from "./visits";
 const familyWork = (state: DeviceState, space?: string) => familySpaces(state.bootstrap).some((known) => known.id === space);
 interface BabyContext {
@@ -386,7 +387,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // Whatever this says she's no longer an active parent of, same family id or not (a parent made a caregiver), its contacts go.
       return purgeEndedFamilies(withoutReturned(upgradedState({
         ...next,
-        bootstrap: { ...bootstrap, personal_space_id: bootstrap.personal_space_id ?? s.bootstrap?.personal_space_id },
+        bootstrap: { ...bootstrap, personal_space_id: bootstrap.personal_space_id ?? s.bootstrap?.personal_space_id, children: bootstrapChildren(s.bootstrap, bootstrap) },
         selectedChild: grew && familyBaby && !familySpaces(bootstrap).some((space) => space.id === bootstrap.children.find((child) => child.id === next.selectedChild)?.space_id)
           // Joining: what she logs next is for the family's baby. Her own stays, and queued work and drafts keep their destinations.
           ? familyBaby.id
@@ -701,8 +702,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }
               serverChildren = serverChildren.map((child) => (child.id === saved.id ? saved : child));
             }
-            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id),
-              bootstrap: s.bootstrap && { ...s.bootstrap, children: s.bootstrap.children.map((child) => (child.id === saved.id ? saved : child)) } }));
+            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), bootstrap: s.bootstrap && withSavedChild(s.bootstrap, saved) }));
             continue;
           } else if (next.type === "reminder_prefs") {
             // With the flag off there's nothing to send it to. It waits on this phone, and goes if the flag comes back.
@@ -740,8 +740,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               }
               serverChildren = serverChildren.map((child) => (child.id === saved.id ? saved : child));
             }
-            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id),
-              bootstrap: s.bootstrap && { ...s.bootstrap, children: s.bootstrap.children.map((child) => (child.id === saved.id ? saved : child)) } }));
+            await commit((s) => ({ ...s, outbox: s.outbox.filter((m) => m.id !== next.id), bootstrap: s.bootstrap && withSavedChild(s.bootstrap, saved) }));
             continue;
           } else if (next.type === "feed_action" || next.type === "session_action") {
             // Once the request begins the API may have it, whatever comes back. Undo sees this before it can take it back.

@@ -3,6 +3,7 @@ import { Text, View, useWindowDimensions } from "react-native";
 import { useBaby } from "@/lib/context";
 import { ApiError } from "../lib/api";
 import { messageFor, type Child } from "../lib/models";
+import { withSavedChild } from "../lib/child-today";
 import { canChangeBaby, rowFence } from "../lib/spaces";
 import { sameSpace } from "../lib/child-setup";
 import { activeRule, defaultApplies, defaultRule, matchAction, matchHeadline, matchedHeadline, readRule, ruleLimits, ruleLine, ruleName, ruleOf, ruleSaved, sameRule, type LaborRule } from "../lib/labor-rule";
@@ -43,7 +44,7 @@ export function WhenToGo({ child, week, voice = "mine" }: { child: Child; week?:
         const alreadyHere = !!held && held.revision === result.revision && (next ? sameRule(readRule(held.details?.labor_rule), next) : !readRule(held.details?.labor_rule));
         // Newer than what's held, or the very answer this phone already synced in: saved. A newer one by someone else is shown, and said so.
         applied = sameSpace(s, generation) && !!held && held.space_id === child.space_id && held.generation === child.generation && (result.revision > held.revision || alreadyHere);
-        return applied ? { ...s, bootstrap: { ...s.bootstrap!, children: s.bootstrap!.children.map((one) => one.id === result.id ? result : one) } } : s;
+        return applied ? { ...s, bootstrap: withSavedChild(s.bootstrap!, result) } : s;
       });
       tap("success");
       setDraft(null);

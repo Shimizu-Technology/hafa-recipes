@@ -5,6 +5,7 @@ import { ApiError } from "../lib/api";
 import type { FamilyMember } from "../lib/family";
 import { memberName } from "../lib/family-news";
 import { messageFor, type Child } from "../lib/models";
+import { withSavedChild } from "../lib/child-today";
 import { familySpaces, rowFence } from "../lib/spaces";
 import { Choice, Copy, useToast } from "./ui";
 
@@ -26,7 +27,7 @@ export function ExpectingAsk({ child, members, intro = true }: { child: Child; m
     try {
       const generation = b.state.bootstrap!.generation,
         saved = await b.api.child({ id: child.id, revision: child.revision, details: { expecting_member: id, expecting_confirmed: true } }, rowFence(child, generation));
-      await b.commit((s) => s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((one) => one.id === saved.id ? saved : one) } } : s);
+      await b.commit((s) => s.bootstrap ? { ...s, bootstrap: withSavedChild(s.bootstrap, saved) } : s);
     } catch (failure) {
       // Someone changed the profile since: read it again, and she can choose once more.
       if (failure instanceof ApiError && failure.status === 409) void Promise.resolve(b.refresh()).catch(() => undefined);

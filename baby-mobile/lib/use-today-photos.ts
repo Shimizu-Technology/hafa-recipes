@@ -3,7 +3,8 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, notSharedDetail, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { chosenFor, chosenPhotos, notShared, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { mergeChildToday, withToday } from "./child-today";
 
 type Baby = ReturnType<typeof useBaby>;
 
@@ -48,14 +49,21 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
   const children: Child[] = [];
   try {
     for (const [childId, ids] of Object.entries(changed)) {
-      const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id);
-      if (!child) continue;
-      children.push(await b.api.todayPhotos(child, { add: ids.filter((id) => !had.includes(id)), remove: had.filter((id) => !ids.includes(id)) }, generation));
+      const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id),
+        add = ids.filter((id) => !had.includes(id)), remove = had.filter((id) => !ids.includes(id));
+      // Only the order differs: the API keeps its own (newest first), so there's nothing to send.
+      if (!child || (!add.length && !remove.length)) continue;
+      try {
+        children.push(await b.api.todayPhotos(child, { add, remove }, generation));
+      } catch (e) {
+        // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
+        throw Object.assign(todayError(e) as Error, { child: childId });
+      }
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) throw Object.assign(todayError(e) as Error, { saved: { children } });
-    throw todayError(e);
+    if (children.length) Object.assign(e as Error, { saved: { children } });
+    throw e;
   }
   return { children };
 }
@@ -64,7 +72,7 @@ export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceStat
   if (!s.bootstrap || !saved.length) return s;
   return { ...s, bootstrap: { ...s.bootstrap, children: s.bootstrap.children.map((known) => {
     const one = saved.find((child) => child.id === known.id);
-    return !one || (known.today_revision ?? 0) > (one.today_revision ?? 0) ? known : { ...known, today_photos: one.today_photos, today_revision: one.today_revision };
+    return one ? withToday(known, mergeChildToday(known, one, sharedToday(s.bootstrap))) : known;
   }) } };
 }
 const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children);
@@ -143,7 +151,8 @@ export function useTodayPhotos(childId: string) {
   const b = useBaby(), state = b.state, landed: string[] = [], held = unkept.get(b.api);
   for (const one of state.todayPending ?? []) {
     const now = one.child === childId ? pendingStatus(state, one) : "drop";
-    if (now !== "drop" && "landed" in now) landed.push(...now.landed);
+    // One the next settle lets go (kept Just me since, or she's no longer its parent) isn't shown as on its way.
+    if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
   const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
     waiting = waitingFor(state, childId);
@@ -158,6 +167,7 @@ export function useShowOnToday() {
   const b = useBaby();
   return async (record: string, child: string) => {
     const state = b.latest();
+    if (!canChangeToday(state.bootstrap, state.bootstrap?.children.find((one) => one.id === child))) return onlyParent;
     if (!pendingShares(state, { record, child })) return notShared;
     if (!roomOnToday(state, child)) return todayFull;
     await b.commit((s) => ({ ...s, todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== record), { record, child }] }));
@@ -182,7 +192,19 @@ function settle(b: Baby) {
       if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop" && pendingShares(state, one)) ready.push({ child: one.child, ids: now.landed }); }
     }
     if (!done.length) return;
-    const now = chosenPhotos(state.bootstrap), result = await saved(b, saveChanged(b, now, withLanded(now, ready, sharedToday(state.bootstrap)), state), state);
+    const now = chosenPhotos(state.bootstrap);
+    let result: Saved | null;
+    try {
+      result = await saved(b, saveChanged(b, now, withLanded(now, ready, sharedToday(state.bootstrap)), state), state);
+    } catch (e) {
+      // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
+      // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.
+      const child = (e as { child?: string }).child;
+      if (e instanceof ApiError && e.status === 403 && child) {
+        await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !(one.child === child && done.includes(one.record))) }));
+      }
+      throw e;
+    }
     await keep(b, result, state.bootstrap!.profile, (s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {

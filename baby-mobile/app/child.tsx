@@ -7,6 +7,7 @@ import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { canAddBaby, canChangeBaby, rowFence, spaceFence, spaceForChild } from "../lib/spaces";
 import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/models";
+import { mergeChildToday, sharedToday } from "../lib/child-today";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { birthEntries } from "../lib/growth-chart";
 import { growthWords } from "../lib/care-format";
@@ -178,7 +179,8 @@ function ChildEditor() {
       finished.current = true;
       await b.commit((s) => sameSpace(s, generation) ? withChildDraft({
         ...s,
-        bootstrap: { ...s.bootstrap!, children: [result, ...s.bootstrap!.children.filter((c) => c.id !== result.id)] },
+        bootstrap: { ...s.bootstrap!, children: [mergeChildToday(s.bootstrap!.children.find((c) => c.id === result.id), result, sharedToday(s.bootstrap)),
+          ...s.bootstrap!.children.filter((c) => c.id !== result.id)] },
       }, slot, null, generation) : s);
       toast(!child?.birth_date && result.birth_date === dayKey(today) ? "Birth date set to today. You can change it in Settings." : "Profile saved.");
       router.back();

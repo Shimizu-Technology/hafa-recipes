@@ -1,4 +1,8 @@
-import type { BabyRecord, Bootstrap, DeviceState, LocalFile, TodayPhoto } from "./models";
+import type { BabyRecord, Bootstrap, Child, DeviceState, LocalFile, TodayPhoto } from "./models";
+import { canChangeBaby } from "./spaces";
+import { sharedToday } from "./child-today";
+
+export { sharedToday };
 import { isPaper, sourceWords, type GalleryItem } from "./gallery";
 import { friendlyDate } from "./care-format";
 import { recordDay } from "./tracker";
@@ -14,10 +18,10 @@ export const maxTodayPhotos = 12;
 export const todayFull = `Today shows up to ${maxTodayPhotos} photos. Take one off in Photos for Today first.`;
 /** What she's told when she picks a photo the other parent can't see (the API's `NOT_SHARED`), before anything is sent. */
 export const notShared = `${notSharedDetail}.`;
+/** What a caregiver is told if she reaches a way onto Today: with Today shared, it's the parents' (the API's 403). */
+export const onlyParent = "Only a parent can change Today’s photos.";
 
 type Chosen = Pick<Bootstrap, "profile"> & Partial<Pick<Bootstrap, "children" | "shared_today">>;
-/** Whether Today's photos are each baby's, shared by its parents (Dec 11), rather than her own in her profile. */
-export const sharedToday = (bootstrap?: Partial<Pick<Bootstrap, "shared_today">> | null) => bootstrap?.shared_today === true;
 /**
  * Every photo on Today, so it's known the moment Today draws: each baby's shared list from the babies this phone has,
  * or, from an API before shared Today, her own list in her profile.
@@ -36,16 +40,23 @@ export const chosenFor = (bootstrap: Chosen | null | undefined, childId: string)
 export const canShow = (item: Pick<GalleryItem, "id" | "source">) =>
   item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id);
 
+type Shared = Partial<Pick<Bootstrap, "children" | "shared_today" | "spaces">>;
 /**
- * Whether photos on an entry kept in `space` can go on this baby's Today: with Today shared, only those the baby's other
- * parent can see too, from an entry in the baby's own space, so one kept Just me can't go on a family baby's. Before
- * shared Today, any she can see. The API decides it again.
+ * Whether she can change this baby's Today: with Today shared, only a parent of the baby (a caregiver never gets its
+ * list, and the API turns her away). Before shared Today each person had her own, so anyone could.
  */
-export function sharesToday(bootstrap: Partial<Pick<Bootstrap, "children" | "shared_today">> | null | undefined, childId: string, space?: string | null) {
+export const canChangeToday = (bootstrap: Shared | null | undefined, child: Pick<Child, "space_id"> | null | undefined) =>
+  !sharedToday(bootstrap) || (!!child && canChangeBaby(bootstrap, child));
+/**
+ * Whether photos on an entry kept in `space` can go on this baby's Today: with Today shared, only for a parent of the
+ * baby, and only those its other parent can see too, from an entry in the baby's own space, so one kept Just me can't go
+ * on a family baby's. Before shared Today, any she can see. The API decides it again.
+ */
+export function sharesToday(bootstrap: Shared | null | undefined, childId: string, space?: string | null) {
   const child = bootstrap?.children?.find((one) => one.id === childId);
-  return !sharedToday(bootstrap) || !child?.space_id || !space || space === child.space_id;
+  return !sharedToday(bootstrap) || (canChangeToday(bootstrap, child) && (!child?.space_id || !space || space === child.space_id));
 }
-export const canGoOnToday = (bootstrap: Partial<Pick<Bootstrap, "children" | "shared_today">> | null | undefined, childId: string,
+export const canGoOnToday = (bootstrap: Shared | null | undefined, childId: string,
   item: Pick<GalleryItem, "record">) => sharesToday(bootstrap, childId, item.record.space_id);
 /** `bootstrap` holding `list` as Today's photos, where it keeps them: on each baby when shared, in her profile before. */
 export const holding = (bootstrap: Bootstrap, list: readonly TodayPhoto[]): Bootstrap => sharedToday(bootstrap)
@@ -122,12 +133,14 @@ export function uploadingCaption(waiting: readonly Pick<LocalFile, "uploaded_id"
 export const waitingFor = (state: Queue, childId?: string) => (state.todayPending ?? [])
   .filter((one) => !childId || one.child === childId).flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "waiting" in now ? now.waiting : []; });
 /** Landed photos not yet in her list, for one baby or all of them: the next settle adds them, so they already take their room. */
-const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">, childId?: string) => {
-  const chosen = new Set(chosenPhotos(state.bootstrap).map((one) => one.id));
-  return [...new Set((state.todayPending ?? []).filter((one) => !childId || one.child === childId)
-    .flatMap((one) => { const now = pendingStatus(state, one); return now !== "drop" && "landed" in now ? now.landed : []; }))]
-    .filter((id) => !chosen.has(id));
-};
+const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">, childId?: string) => [...new Set((state.todayPending ?? [])
+  .filter((one) => !childId || one.child === childId).flatMap((one) => {
+    const now = pendingStatus(state, one);
+    // Not one the next settle lets go, nor one already in that baby's list.
+    if (now === "drop" || !("landed" in now) || !pendingShares(state as DeviceState, one)) return [];
+    const chosen = chosenFor(state.bootstrap, one.child);
+    return now.landed.filter((id) => !chosen.includes(id));
+  }))];
 /**
  * How many more fit on this baby's Today, counting those on their way and those landed but not yet in the list. Before
  * shared Today the limit was across every baby, so it still is there.

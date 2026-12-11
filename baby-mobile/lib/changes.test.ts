@@ -60,16 +60,27 @@ describe("applying what the other phone did", () => {
     const baby = { id: "c", name: "Baby", revision: 2, space_id: family, today_photos: ["a"], today_revision: 1 };
     const theirs = { ...baby, today_photos: ["b", "a"], today_revision: 2 };
     // Their Today change leaves the baby's own revision as it was.
-    const took = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [baby] }) }), answer(page(family, [{ ...theirs, seq: 3, entity: "child" }])));
+    const took = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [baby], shared_today: true }) }), answer(page(family, [{ ...theirs, seq: 3, entity: "child" }])));
     expect(took.state.bootstrap?.children).toEqual([theirs]);
     expect(took.changed).toBe(true);
     // A page read before this phone's own save landed doesn't put the older list back, and a newer baby edit keeps its list.
     const mine = { ...baby, today_photos: ["c", "b", "a"], today_revision: 3 };
-    const stale = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [mine] }) }), answer(page(family, [{ ...theirs, seq: 3, entity: "child" }])));
+    const stale = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [mine], shared_today: true }) }), answer(page(family, [{ ...theirs, seq: 3, entity: "child" }])));
     expect(stale.state.bootstrap?.children).toEqual([mine]);
-    const renamed = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [mine] }) }),
+    const renamed = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [mine], shared_today: true }) }),
       answer(page(family, [{ ...theirs, name: "Mia", revision: 3, seq: 4, entity: "child" }])));
     expect(renamed.state.bootstrap?.children).toEqual([{ ...mine, name: "Mia", revision: 3 }]);
+    // Made a caregiver: her copy of the baby comes without a list, and the list goes, even under an older baby edit.
+    const { today_photos: _, today_revision: __, ...plain } = baby;
+    for (const revision of [2, 1]) {
+      const demoted = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [mine], shared_today: true }) }),
+        answer(page(family, [{ ...plain, revision, seq: 5, entity: "child" }])));
+      expect(demoted.state.bootstrap?.children).toEqual([{ ...plain, revision: 2 }]);
+    }
+    // In a new generation (the family started over) its count starts again: the answer's list is the one.
+    const restarted = applyChanges(start({ bootstrap: boot({ spaces: [...spaces], children: [{ ...mine, generation: 1 }], shared_today: true }) }),
+      answer(page(family, [{ ...theirs, generation: 2, revision: 3, today_photos: [], today_revision: 1, seq: 6, entity: "child" }])));
+    expect(restarted.state.bootstrap?.children).toEqual([{ ...theirs, generation: 2, revision: 3, today_photos: [], today_revision: 1 }]);
   });
   it("leaves routines to their own snapshot, which also sets their reminders", () => {
     const { state, changed } = applyChanges(start(), answer(page(personal, [{ ...row("r", 1, personal), kind: "routine", seq: 2, entity: "record" }])));

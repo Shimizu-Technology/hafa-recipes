@@ -9,7 +9,7 @@ import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { sourceWords } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -28,6 +28,9 @@ export default function TodayPhotos() {
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
     { rows, failed, items } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
+    // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
+    // parent made while it was open isn't undone.
+    [ever, setEver] = useState(onToday),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
@@ -43,6 +46,7 @@ export default function TodayPhotos() {
   if (had.join() !== onToday.join()) {
     const fresh = onToday.filter((id) => !had.includes(id));
     setHad(onToday);
+    setEver((now) => [...new Set([...now, ...onToday])]);
     // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room.
     if (fresh.length) setPicked((now) => [...keep(fresh.filter((id) => !now.includes(id))).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
   }
@@ -62,11 +66,19 @@ export default function TodayPhotos() {
       // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
       // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
       // Decided from what this page showed: one that lands while the save is out wasn't hers to untick, so it stays waiting.
-      const shown = b.state, decided = new Set((shown.todayPending ?? []).filter((one) => {
+      const shown = b.state, landed = (shown.todayPending ?? []).flatMap((one) => {
         const now = one.child === childId && pendingStatus(shown, one);
-        return !!now && now !== "drop" && "landed" in now;
-      }).map((one) => one.record));
-      await changeTodayPhotos(b, (list) => listWith(list, childId, kept), (one) => decided.has(one.record));
+        return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
+      }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
+        off = new Set(ever.filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
+      await changeTodayPhotos(b, (list) => {
+        // Before shared Today the list is hers alone: it's what she ticked, in her order.
+        if (!shared) return listWith(list, childId, kept);
+        // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
+        const mine = list.filter((one) => one.child === childId).map((one) => one.id),
+          on = kept.filter((id) => !mine.includes(id) && (!ever.includes(id) || arrived.has(id)));
+        return listWith(list, childId, [...on, ...mine.filter((id) => !off.has(id))]);
+      }, (one) => decided.has(one.record));
       router.back();
     } catch (e) {
       toast(messageFor(e));
@@ -76,6 +88,7 @@ export default function TodayPhotos() {
     }
   }
   if (!child) return <Screen title="Photos for Today" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
+  if (!canChangeToday(bootstrap, child)) return <Screen title="Photos for Today" back><Notice>Only a parent chooses Today’s photos.</Notice></Screen>;
   return <Screen title="Photos for Today" subtitle={child.name} back
     footer={<Button title="Save" busy={busy} onPress={() => void save()} />}>
     <Copy kind="small" tone="muted">The photos you choose take turns under the date on Today.</Copy>
