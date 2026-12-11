@@ -184,7 +184,8 @@ since lost.
 3. Then `DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72;` (what `revert_migration` does). No
    other table refers to it.
 
-Tests: `api/tests/test_baby_recently_deleted.py`; the four routes are also in `test_baby_privacy_matrix.py` (every role and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and off), each against a real kept item.
+Tests: `api/tests/test_baby_recently_deleted.py`. The four routes are also in `test_baby_privacy_matrix.py` (every role
+and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and off), each against a real kept item.
 
 ## Decisions
 
