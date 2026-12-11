@@ -1,9 +1,12 @@
-"""Recently Deleted: what someone deletes is theirs to take back for 30 days (docs/hafa-baby/RECENTLY-DELETED.md).
+"""Recently Deleted: a deleted entry or photo can be taken back for 30 days (docs/hafa-baby/RECENTLY-DELETED.md).
 
 A deleted entry and its files are left exactly as a delete always leaves them (the row wiped, the files `deleted`), so no
 other read path, and no older build, ever sees what's kept: only these routes read `baby_trash`. What changes is that
 the files' cleanup job waits until `purge_after`. A restore cancels it under its row lock, so the worker can't claim it
-mid-restore; Delete now, leaving a family and erasing make it due at once.
+mid-restore; Delete now, erasing a space and erasing a personal space make it due at once.
+
+Who sees an item (Leon, Dec 11): in a family, every parent sees what anyone deleted there; a caregiver sees only their
+own milestone deletions and their own photos. In a personal space, only its owner.
 """
 
 import asyncio
@@ -22,6 +25,7 @@ from sqlalchemy import (
     String,
     delete,
     func,
+    or_,
     select,
     text,
     update,
@@ -41,8 +45,8 @@ from app.domains.baby.attachments import (
     thumbnail_bytes,
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
-from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, Base
+from app.domains.baby.lifecycle import check_visit_link, now
+from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace, Base
 from app.domains.baby.security import BabyRoute
 from app.media_lifecycle import acquire_recipe_media_lock
 from app.models.deletion import DeletionCleanupJob
@@ -50,6 +54,10 @@ from app.models.deletion import DeletionCleanupJob
 TRASH_DAYS = 30
 # The entries that hold her own words and photos. Care logs, events, saved posts and lists are deleted at once, as before.
 KEPT_KINDS = frozenset({"journal", "milestone", "question"})
+# Of those, a caregiver changes only milestones, so that's all of theirs they see: never a diaper's or an event's files.
+CAREGIVER_KEPT = KEPT_KINDS & CAREGIVER_KINDS
+# The schemas' own limits on an entry's files: a saved post holds 8, everything else 20.
+MAX_FILES = {"source": 8}
 PURGE_EVERY = 600
 PURGE_BATCH = 500
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
@@ -62,7 +70,8 @@ class BabyTrash(Base):
     id = Column(PostgresUUID(as_uuid=True), primary_key=True, default=uuid4)
     space_id = Column(PostgresUUID(as_uuid=True), ForeignKey("baby_spaces.id", ondelete="CASCADE"), nullable=False)
     generation = Column(Integer, nullable=False)
-    deleted_by = Column(String(64), ForeignKey("app_users.id", ondelete="CASCADE"), nullable=False)
+    # A family keeps what a former member deleted there, as it keeps their entries ("former member").
+    deleted_by = Column(String(64), ForeignKey("app_users.id", ondelete="SET NULL"))
     kind = Column(String(8), nullable=False)
     record_id = Column(PostgresUUID(as_uuid=True), ForeignKey("baby_records.id", ondelete="CASCADE"), nullable=False)
     attachment_ids = Column(JSONB, nullable=False, default=list)
@@ -81,10 +90,19 @@ async def available(db):
     return family_enabled() and await table_exists(db)
 
 
+def gone(code, status=409):
+    return HTTPException(status, {"code": code})
+
+
 def entry_snapshot(row):
     """What a delete is about to wipe, taken before it does."""
     return {"kind": row.kind, "occurred_at": row.occurred_at.isoformat(), "title": row.title, "body": row.body,
             "data": row.data, "child_id": str(row.child_id) if row.child_id else None}
+
+
+def file_snapshot(row):
+    return {"kind": row.kind, "child_id": str(row.child_id) if row.child_id else None,
+            "occurred_at": row.occurred_at.isoformat()}
 
 
 async def hold(db, actor, files, at):
@@ -106,14 +124,19 @@ def trash_row(access, row, kind, files, snapshot, job, at):
 async def keep_entry(db, access, generation, row, snapshot, identifiers):
     """After `delete_record` wipes a journal entry, milestone or question: keep what it held, files and all.
 
+    A caregiver's delete takes the parents' photos off too, into an item of their own that only the parents see, so the
+    caregiver can never erase them, they stop counting against the allowance, and nothing reclaims them as unused.
     False when this delete isn't kept, and the caller retires the files at once as before.
     """
     if row.kind not in KEPT_KINDS or not getattr(access, "enabled", False) or not await available(db):
         return False
-    held, at = [], now()
-    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
-    job = await hold(db, access.actor, held, at)
-    db.add(trash_row(access, row, "entry", held, snapshot, job, at))
+    held, others, at = [], [], now()
+    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others)
+    item = trash_row(access, row, "entry", held, snapshot, await hold(db, access.actor, held, at), at)
+    db.add(item)
+    if others:
+        db.add(trash_row(access, row, "file", others, {**file_snapshot(row), "parents": True, "of": str(item.id)},
+                         await hold(db, access.actor, others, at), at))
     return True
 
 
@@ -125,9 +148,7 @@ async def keep_files(db, access, generation, row, identifiers):
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
     for file in held:
         job = await hold(db, access.actor, [file], at)
-        db.add(trash_row(access, row, "file", [file], {
-            "kind": row.kind, "child_id": str(row.child_id) if row.child_id else None,
-            "occurred_at": row.occurred_at.isoformat()}, job, at))
+        db.add(trash_row(access, row, "file", [file], file_snapshot(row), job, at))
     return True
 
 
@@ -143,14 +164,22 @@ async def release(db, items, at):
     await db.flush()
 
 
-async def purge_person(db, person, *, space_id=None):
-    """Everything this person deleted, or what they deleted in one space they're leaving, gone at once."""
+async def purge_person(db, person):
+    """What this person deleted in their own spaces, gone at once. A family keeps what they deleted there."""
     if not await table_exists(db):
         return 0
-    query = select(BabyTrash).where(BabyTrash.deleted_by == person)
-    if space_id is not None:
-        query = query.where(BabyTrash.space_id == space_id)
-    items = list(await db.scalars(query.with_for_update()))
+    items = list(await db.scalars(select(BabyTrash).join(BabySpace, BabySpace.id == BabyTrash.space_id).where(
+        BabyTrash.deleted_by == person, BabySpace.kind != "family").order_by(BabyTrash.id).with_for_update()))
+    await release(db, items, now())
+    return len(items)
+
+
+async def purge_space(db, space_id):
+    """Before a space is erased: everything kept from it goes with it, and now, not in 30 days."""
+    if not await table_exists(db):
+        return 0
+    items = list(await db.scalars(select(BabyTrash).where(BabyTrash.space_id == space_id)
+                                  .order_by(BabyTrash.id).with_for_update()))
     await release(db, items, now())
     return len(items)
 
@@ -165,34 +194,42 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     return result.rowcount or 0
 
 
-_last_purge = {"at": 0.0}
+_last_purge = {"at": None}
 
 
 async def purge_now_and_then(sessions):
-    """From the import worker's tick, at most every ten minutes per process."""
-    if time.monotonic() - _last_purge["at"] < PURGE_EVERY:
+    """From the import worker's tick: on its first, then at most every ten minutes per process once a sweep succeeds."""
+    if _last_purge["at"] is not None and time.monotonic() - _last_purge["at"] < PURGE_EVERY:
         return
-    _last_purge["at"] = time.monotonic()
     async with sessions() as db:
         while await purge_due(db) == PURGE_BATCH:
             await asyncio.sleep(0)
+    _last_purge["at"] = time.monotonic()
 
 
-def may_see(grant, item):
-    """A caregiver sees only what a caregiver may change: a milestone, or a photo they took off one."""
-    return grant.generation == item.generation and (grant.role == "parent" or item.snapshot.get("kind") in CAREGIVER_KINDS)
+def may_see(access, grant, item):
+    """Every parent of a family sees what anyone deleted there; a caregiver only their own milestone deletions, never
+    an item of the parents' photos. In a personal space, only its owner. Always at the space's same generation."""
+    if grant.generation != item.generation:
+        return False
+    if grant.space.kind != "family":
+        return item.deleted_by == access.actor
+    if grant.role == "parent":
+        return True
+    return (item.deleted_by == access.actor and not item.snapshot.get("parents")
+            and item.snapshot.get("kind") in CAREGIVER_KEPT)
 
 
 async def held_item(db, access, identifier, *, write=False, at=None):
-    """Her own kept item, in a space she's still in at the same generation, within its 30 days."""
+    """A kept item this reader may see, in a space they're still in at the same generation, within its 30 days."""
     if not getattr(access, "enabled", False) or access.client != "3" or not await available(db):
         raise HTTPException(404, "Not found")
-    query = select(BabyTrash).where(BabyTrash.id == identifier, BabyTrash.deleted_by == access.actor)
+    query = select(BabyTrash).where(BabyTrash.id == identifier)
     if write:
         query = query.with_for_update()
     item = await db.scalar(query.execution_options(populate_existing=True))
     grant = next((grant for grant in access.spaces if item is not None and grant.id == item.space_id), None)
-    if item is None or grant is None or not may_see(grant, item) or item.purge_after <= (at or now()):
+    if item is None or grant is None or not may_see(access, grant, item) or item.purge_after <= (at or now()):
         raise HTTPException(404, "Item unavailable")
     if write and grant.id != access.target.id:
         raise HTTPException(422, "Send this item's own space")
@@ -241,11 +278,19 @@ async def recently_deleted(user: User, db: Database, access: Access = None):
     if not getattr(access, "enabled", False) or access.client != "3" or not await available(db):
         raise HTTPException(404, "Not found")
     grants, at = {grant.id: grant for grant in access.spaces}, now()
+    parent_of = [grant.id for grant in access.spaces if grant.space.kind == "family" and grant.role == "parent"]
     items = await db.scalars(select(BabyTrash).where(
-        BabyTrash.deleted_by == access.actor, BabyTrash.space_id.in_(list(grants)), BabyTrash.purge_after > at,
+        BabyTrash.space_id.in_(list(grants)), BabyTrash.purge_after > at,
+        or_(BabyTrash.deleted_by == access.actor, BabyTrash.space_id.in_(parent_of)),
     ).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id).limit(500))
     return {"items": [await item_response(db, access, grants[item.space_id], item)
-                      for item in items if may_see(grants[item.space_id], item)], "days": TRASH_DAYS}
+                      for item in items if may_see(access, grants[item.space_id], item)], "days": TRASH_DAYS}
+
+
+def waiting(job, at):
+    """A cleanup the worker hasn't started and whose time isn't up: once it has, or is due, it's too late."""
+    return (job is not None and job.status == "queued" and not job.attempt_count
+            and job.next_attempt_at is not None and job.next_attempt_at > at)
 
 
 @router.get("/trash/{identifier}/files/{file_id}")
@@ -259,7 +304,7 @@ async def recently_deleted_file(identifier: UUID, file_id: UUID, user: User, db:
             raise HTTPException(404, "Attachment unavailable")
         if file.state == "deleted":
             job = await db.get(DeletionCleanupJob, item.cleanup_job_id, populate_existing=True) if item.cleanup_job_id else None
-            if job is None or job.status != "queued":
+            if not waiting(job, now()):
                 raise HTTPException(404, "Attachment unavailable")
         return file
 
@@ -283,30 +328,36 @@ async def cancel_cleanup(db, item, at):
         return
     job = await db.scalar(select(DeletionCleanupJob).where(DeletionCleanupJob.id == item.cleanup_job_id)
                           .with_for_update().execution_options(populate_existing=True))
-    if job is None or job.status != "queued":
-        raise HTTPException(410, "This was already erased")
+    if not waiting(job, at):
+        raise gone("erased", 410)
     # Done with nothing to erase, as an upload's receipt is once its file is in.
     job.status, job.storage_prefixes, job.next_attempt_at = "completed", [], None
     job.completed_at, job.updated_at, job.last_error = at, at, None
 
 
-async def put_back(db, access, item, identifiers, *, quota=True):
-    """The files that can go back on its entry: still there in its space, and either kept by this item or still in use."""
-    held, rows = set(item.attachment_ids), []
-    for value in identifiers:
-        row = await db.get(BabyAttachment, UUID(str(value)), populate_existing=True)
+async def returnable(db, item, identifiers, held):
+    """The files that can go back on its entry: still there in its space, and either held here or still in use.
+    Each is locked first, in order, and read under its lock."""
+    rows = {}
+    for value in sorted({str(value) for value in identifiers}):
+        await acquire_asset_lock(db, UUID(value))
+        row = await db.get(BabyAttachment, UUID(value), populate_existing=True)
         if row is None or row.space_id != item.space_id or row.generation != item.generation:
             continue
-        await acquire_asset_lock(db, row.id)
-        if row.state == "ready" or row.state == "deleted" and str(row.id) in held:
-            rows.append(row)
+        if row.state == "ready" or row.state == "deleted" and value in held:
+            rows[value] = row
+    return [rows[value] for value in dict.fromkeys(str(value) for value in identifiers) if value in rows]
+
+
+async def put_back(db, access, item, rows):
     returning = [row for row in rows if row.state == "deleted"]
-    if quota and returning:
+    if returning:
         total = await db.scalar(select(func.coalesce(func.sum(BabyAttachment.size), 0)).where(
             asset_scope(access, item.generation, BabyAttachment), BabyAttachment.state != "deleted"))
         if total + sum(row.size for row in returning) > MAX_TOTAL_BYTES:
-            raise HTTPException(429, "Not enough room to restore this; delete something first")
-    for row in returning:
+            raise gone("no_room", 429)
+    # Every one is stamped, so a phone that dropped a file with its entry reads it again.
+    for row in rows:
         row.state = "ready"
         await touch(row, access.target)
     return [str(row.id) for row in rows]
@@ -323,70 +374,111 @@ async def live_child(db, access, kind, child_id, space_id):
     return child.id
 
 
-async def live_event(db, space_id, generation, event_id):
-    return event_id is not None and await db.scalar(select(BabyRecord.id).where(
+async def live_event(db, space_id, generation, event_id, child_id):
+    """A visit it can sit on again: still live in the same space, and for the same baby, as a save would check."""
+    event = await db.scalar(select(BabyRecord).where(
         BabyRecord.id == UUID(str(event_id)), BabyRecord.space_id == space_id, BabyRecord.generation == generation,
-        BabyRecord.kind == "event", BabyRecord.deleted_at.is_(None))) is not None
+        BabyRecord.kind == "event", BabyRecord.deleted_at.is_(None)))
+    if event is None:
+        return False
+    try:
+        check_visit_link(event, child_id)
+    except HTTPException:
+        return False
+    return True
+
+
+async def parents_photos(db, item, at):
+    """The parents' photos a caregiver's delete took off with it, kept apart; they go back with the entry."""
+    return list(await db.scalars(select(BabyTrash).where(
+        BabyTrash.record_id == item.record_id, BabyTrash.space_id == item.space_id, BabyTrash.kind == "file",
+        BabyTrash.snapshot["of"].astext == str(item.id), BabyTrash.purge_after > at,
+    ).order_by(BabyTrash.id).with_for_update()))
 
 
 async def restore_entry(db, access, item, record, at):
+    """Its words, baby, visit and files back on its row. Returns the row and the items that went back with it."""
     if record.deleted_at is None:
-        await db.delete(item)
+        # Back already, without what this held: those files' cleanup is due now.
+        await release(db, [item], at)
         await db.commit()
-        raise HTTPException(409, {"code": "already_back"})
+        raise gone("already_back")
     snapshot = item.snapshot
     data = dict(snapshot.get("data") or {})
     await cancel_cleanup(db, item, at)
+    held, absorbed = set(item.attachment_ids), [item]
+    for extra in await parents_photos(db, item, at):
+        try:
+            await cancel_cleanup(db, extra, at)
+        except HTTPException:
+            continue
+        held.update(extra.attachment_ids)
+        absorbed.append(extra)
     if "attachment_ids" in data:
-        data["attachment_ids"] = await put_back(db, access, item, data["attachment_ids"])
-    if data.get("event_id") and not await live_event(db, item.space_id, item.generation, data["event_id"]):
-        data.pop("event_id")
+        data["attachment_ids"] = await put_back(db, access, item, await returnable(db, item, data["attachment_ids"], held))
     child_id = await live_child(db, access, record.kind, snapshot.get("child_id"), item.space_id)
+    for key in ("event_id", "from_visit"):
+        if data.get(key) and not await live_event(db, item.space_id, item.generation, data[key],
+                                                  child_id if key == "event_id" else None):
+            data.pop(key)
     record.title, record.body, record.data = snapshot.get("title") or "", snapshot.get("body") or "", data
     record.child_id = child_id
     record.deleted_at, record.revision, record.updated_at = None, record.revision + 1, at
     await touch(record, access.target)
-    await db.delete(item)
-    return record
+    for kept in absorbed:
+        await db.delete(kept)
+    return record, {kept.id for kept in absorbed}
 
 
-async def own_entry(db, access, item, at):
-    """Her own kept copy of the entry a file came off, if she deleted that too."""
-    return await db.scalar(select(BabyTrash).where(
-        BabyTrash.record_id == item.record_id, BabyTrash.kind == "entry", BabyTrash.deleted_by == access.actor,
-        BabyTrash.space_id == item.space_id, BabyTrash.generation == item.generation, BabyTrash.purge_after > at,
-    ).with_for_update())
+async def entry_item(db, access, grant, item, at):
+    """The entry a file came off, if it's in Recently Deleted too and this reader may take it back."""
+    entry = await db.scalar(select(BabyTrash).where(
+        BabyTrash.record_id == item.record_id, BabyTrash.kind == "entry", BabyTrash.space_id == item.space_id,
+        BabyTrash.generation == item.generation, BabyTrash.purge_after > at,
+    ).order_by(BabyTrash.deleted_at.desc()).limit(1).with_for_update())
+    return entry if entry is not None and may_see(access, grant, entry) else None
 
 
 async def restore_file(db, access, grant, item, record, at):
-    if record is not None and record.space_id == item.space_id and record.deleted_at is not None:
-        entry = await own_entry(db, access, item, at)
-        if entry is not None:
-            record = await restore_entry(db, access, entry, record, at)
-    live = record is not None and record.space_id == item.space_id and record.deleted_at is None
-    if live and grant.role != "parent" and record.kind != "milestone":
-        live = False
-    if not live and grant.role != "parent":
-        raise HTTPException(409, {"code": "entry_gone"})
-    await cancel_cleanup(db, item, at)
-    files = await put_back(db, access, item, item.attachment_ids)
-    if not files:
-        await db.delete(item)
+    rows = await returnable(db, item, item.attachment_ids, set(item.attachment_ids))
+    if not rows:
+        await release(db, [item], at)
         await db.commit()
-        raise HTTPException(410, "This was already erased")
+        raise gone("erased", 410)
+    parent = grant.role == "parent"
+    same = record is not None and record.space_id == item.space_id and record.generation == item.generation
+    if same and record.deleted_at is not None:
+        entry = await entry_item(db, access, grant, item, at)
+        if entry is not None:
+            record, absorbed = await restore_entry(db, access, entry, record, at)
+            if item.id in absorbed:
+                return record
+    live = same and record.deleted_at is None and (parent or record.kind == "milestone")
+    if not live and not parent:
+        raise gone("entry_gone")
+    await cancel_cleanup(db, item, at)
+    files = await put_back(db, access, item, rows)
     if live:
         kept = [str(value) for value in record.data.get("attachment_ids") or []]
-        record.data = {**record.data, "attachment_ids": kept + [value for value in files if value not in kept]}
-        record.revision, record.updated_at = record.revision + 1, at
-    else:
-        # Its entry is gone or in another space: back as a moment of its own in the same space, shown to nobody new.
-        snapshot = item.snapshot
-        occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
-        record = BabyRecord(
-            id=uuid4(), app_user_id=access.actor, space_id=item.space_id, generation=item.generation, kind="journal",
-            title="", body="", occurred_at=occurred, data={"moment": True, "attachment_ids": files},
-            child_id=await live_child(db, access, "journal", snapshot.get("child_id"), item.space_id),
-            creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
+        merged = kept + [value for value in files if value not in kept]
+        if len(merged) <= MAX_FILES.get(record.kind, 20):
+            record.data = {**record.data, "attachment_ids": merged}
+            record.revision, record.updated_at = record.revision + 1, at
+            await touch(record, access.target)
+            await db.delete(item)
+            return record
+        if not parent:
+            raise gone("entry_full")
+    # Its entry is gone, full, or elsewhere: back as a moment of its own in the same space, shown to nobody new, and in
+    # a personal space kept there, so Create family never takes it along.
+    snapshot = item.snapshot
+    occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
+    data = {"moment": True, "attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
+    record = BabyRecord(
+        id=uuid4(), app_user_id=access.actor, space_id=item.space_id, generation=item.generation, kind="journal",
+        title="", body="", occurred_at=occurred, data=data,
+        child_id=await live_child(db, access, "journal", snapshot.get("child_id"), item.space_id),
+        creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
     await touch(record, access.target)
     await db.delete(item)
     return record
@@ -403,8 +495,8 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
         if record is None or record.space_id != item.space_id or record.generation != item.generation:
             await release(db, [item], at)
             await db.commit()
-            raise HTTPException(410, "This was already erased")
-        record = await restore_entry(db, access, item, record, at)
+            raise gone("erased", 410)
+        record, _ = await restore_entry(db, access, item, record, at)
     else:
         record = await restore_file(db, access, grant, item, record, at)
     await db.commit()
@@ -416,8 +508,13 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
 
 @router.delete("/trash/{identifier}", status_code=204)
 async def delete_now(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None):
+    """Any parent of the family may erase what's kept there; a caregiver only their own milestone with their own photos."""
     access.check_generation(generation)
-    item, _ = await held_item(db, access, identifier, write=True)
+    item, grant = await held_item(db, access, identifier, write=True)
+    if grant.role != "parent" and item.attachment_ids and await db.scalar(select(BabyAttachment.id).where(
+            BabyAttachment.id.in_([UUID(value) for value in item.attachment_ids]),
+            BabyAttachment.app_user_id.is_distinct_from(access.actor)).limit(1)):
+        raise gone("not_yours", 403)
     await release(db, [item], now())
     await db.commit()
     return Response(status_code=204)

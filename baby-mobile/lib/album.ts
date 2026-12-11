@@ -39,18 +39,26 @@ export function canDeleteEntry(record: Pick<BabyRecord, "id" | "kind" | "space_i
   return !isCaregiver(state.bootstrap) && state.bootstrap?.spaces?.find((one) => one.id === record.space_id)?.role === "parent";
 }
 
-/** A title she gave it, or anything she wrote. An untitled journal entry stores `noTitle`, which isn't hers. */
-const hasWords = (record: Pick<BabyRecord, "kind" | "title" | "body">) => {
+/**
+ * A title she gave it, or anything she wrote, pasted words included (its page shows them as "Original words"). An untitled
+ * journal entry stores `noTitle`, which isn't hers.
+ */
+const hasWords = (record: Pick<BabyRecord, "kind" | "title" | "body" | "data">) => {
   const title = record.title?.trim();
-  return !!record.body?.trim() || (!!title && !(record.kind === "journal" && title === noTitle));
+  return !!record.body?.trim() || !!record.data.paste_origin?.text?.trim() || (!!title && !(record.kind === "journal" && title === noTitle));
 };
+/**
+ * What an entry keeps with no photos on it: words, or what it logs. Only a plain journal entry or moment logs nothing; a
+ * diaper, a milestone, a health concern and a birth-day step are still that without their photos.
+ */
+const keepsSomething = (record: BabyRecord) => hasWords(record) || record.kind !== "journal" || isConcern(record) || !!record.data.birth_step;
 
 /**
- * What "Delete moment too" would delete for these photos: their entries, as this phone holds them now, whether any holds
- * photos she didn't pick (they'd go too), and whether every entry would be left with nothing once they're off: no words,
- * no other photos, and nothing else it logs, as a milestone, a diaper or a health concern does. Null when any entry
- * isn't one this phone holds whole (an older one the album read from the API only), or can't be deleted here
- * (`canDeleteEntry`); then only the photos can go. Null too when the album read a newer copy than this phone holds (a
+ * The entries "Delete the empty moment too" would delete for these photos, as this phone holds them now: offered only
+ * when every one would be left with nothing once they're off (no words, no other photos, and nothing else it logs, as a
+ * milestone, a diaper or a health concern does). Removing a photo otherwise only ever removes the photo (Leon, Dec 11).
+ * Null when any entry would keep something, isn't one this phone holds whole (an older one the album read from the API
+ * only), or can't be deleted here (`canDeleteEntry`). Null too when the album read a newer copy than this phone holds (a
  * partner added words, a photo or a paper since): what this phone holds can't say what's on it now.
  */
 export function momentDeletion(items: readonly GalleryItem[], state: DeviceState) {
@@ -61,20 +69,23 @@ export function momentDeletion(items: readonly GalleryItem[], state: DeviceState
       return !!here && (here.revision < item.record.revision || !(here.data.attachment_ids ?? []).includes(item.id));
     });
   if (behind || !records.length || !records.every((record) => !!record && canDeleteEntry(record, state))) return null;
-  const others = (record: BabyRecord) => (record.data.attachment_ids ?? []).filter((id) => !picked.has(id)).length;
-  return { records: records as BabyRecord[], others: records.some((record) => others(record!) > 0),
-    empty: records.every((record) => !others(record!) && !hasWords(record!) && record!.kind === "journal" && !isConcern(record!)) };
+  const empty = (record: BabyRecord) => (record.data.attachment_ids ?? []).every((id) => picked.has(id)) && !keepsSomething(record);
+  return (records as BabyRecord[]).every(empty) ? records as BabyRecord[] : null;
 }
 
 /**
  * The entries to delete as this phone holds them now, if each is still one she may delete and still exactly what she was
- * told about: the same files, at the same revision, so a partner's edit since she was asked stops it too. Otherwise
+ * told about: the same files, at the same revision, so a partner's edit since she was asked stops it too, and still
+ * holding nothing but those files, so words she queued here since (which keep the revision) stop it as well. Otherwise
  * null, and nothing is deleted. Asked again inside the write that queues the deletes.
  */
 export function entriesToDelete(state: DeviceState, shown: readonly BabyRecord[]) {
-  const rows = pendingRecords(state), same = (a: readonly string[] = [], b: readonly string[] = []) => a.length === b.length && a.every((id) => b.includes(id)),
+  const rows = pendingRecords(state), same = (a: readonly string[] = [], b: readonly string[] = []) => {
+      const one = new Set(a), other = new Set(b);
+      return one.size === other.size && [...one].every((id) => other.has(id));
+    },
     now = shown.map((one) => rows.find((row) => row.id === one.id));
-  return now.every((row, at) => !!row && row.revision === shown[at].revision && canDeleteEntry(row, state)
+  return now.every((row, at) => !!row && row.revision === shown[at].revision && canDeleteEntry(row, state) && !keepsSomething(row)
     && same(row.data.attachment_ids, shown[at].data.attachment_ids)) ? now as BabyRecord[] : null;
 }
 

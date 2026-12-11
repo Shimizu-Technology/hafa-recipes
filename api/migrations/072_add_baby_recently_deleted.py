@@ -2,10 +2,19 @@
 
 One new table, not in BABY_TABLES, so running code is unaffected until it's here: code checks `to_regclass` and deletes
 the old way without it. A deleted row and file look exactly as before; only their content is kept here, and only the
-cleanup job that erases the files waits until `purge_after`.
-`revert_migration` drops the table. What's in it can then no longer be restored, but every held file is still erased on
-time by its own cleanup job, which doesn't depend on the table. To erase them at once instead, first run
-`UPDATE deletion_cleanup_jobs SET next_attempt_at = now() WHERE id IN (SELECT cleanup_job_id FROM baby_trash)`.
+cleanup job that erases the files waits until `purge_after`. `deleted_by` is SET NULL, so a family keeps what a former
+member deleted there, as it keeps their entries.
+
+Rollback is a code rollback; the table can stay, since older code never reads it, and every held file is still erased
+on time by its own cleanup job, which doesn't depend on the table. To remove it as well, after that code rollback:
+DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72. No other table refers to it.
+
+Before dropping it, decide what happens to what it holds: once the table is gone nothing can be restored. To keep the
+promise of 30 days, leave the jobs as they are. To erase the held files at once instead, run this first; it touches only
+jobs the worker hasn't started:
+UPDATE deletion_cleanup_jobs SET next_attempt_at = now(), updated_at = now()
+WHERE status = 'queued' AND id IN (SELECT cleanup_job_id FROM baby_trash WHERE cleanup_job_id IS NOT NULL);
+docs/hafa-baby/RECENTLY-DELETED.md, "Rollback", has the whole order.
 """
 import asyncio
 
@@ -20,7 +29,7 @@ DDL = (
         id UUID PRIMARY KEY,
         space_id UUID NOT NULL REFERENCES baby_spaces(id) ON DELETE CASCADE,
         generation INTEGER NOT NULL,
-        deleted_by VARCHAR(64) NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+        deleted_by VARCHAR(64) REFERENCES app_users(id) ON DELETE SET NULL,
         kind VARCHAR(8) NOT NULL,
         record_id UUID NOT NULL REFERENCES baby_records(id) ON DELETE CASCADE,
         attachment_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
