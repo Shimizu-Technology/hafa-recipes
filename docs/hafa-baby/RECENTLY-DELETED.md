@@ -40,6 +40,9 @@ One new table, `baby_trash`, not mapped into `BABY_TABLES`, so the startup schem
 | `cleanup_job_id` | the delayed cleanup job for its files; `ON DELETE SET NULL` |
 | `deleted_at`, `purge_after` | `purge_after` is `deleted_at` + 30 days |
 
+Indexes: `(space_id, deleted_at DESC)` for the list and erasing a space, `(deleted_by, space_id)`, `(purge_after)` for
+the sweep, and `(record_id)` for restore.
+
 The record row is wiped exactly as today (`deleted_at` set; title, body, data and baby cleared) and the files go to
 `state = "deleted"` exactly as today. Only the cleanup job is delayed: `cleanup_job(..., after=purge_after)`. The
 content lives on in `baby_trash` alone.
@@ -63,7 +66,9 @@ unexpired `baby_trash` row holds, whatever its state.
 - **A caregiver:** only their own deletions of kept kinds a caregiver may change, which is milestones
   (`KEPT_KINDS & CAREGIVER_KINDS`), and only the files they uploaded themselves. They never see a parent's deletions, a
   diaper's photos or an event's papers (a caregiver may change those, but they aren't kept), or the parents' photos
-  their own milestone delete took off.
+  their own milestone delete took off. A photo item is theirs only if they uploaded every photo in it, so a parent made
+  caregiver never sees, restores or erases the other parent's photo they once removed: those routes answer 404, as for
+  anything else they can't see.
 - **Always** only while they're an active member of that space at the same generation. Losing parent access takes it
   away at once, because every request reads the current role: a parent made caregiver sees only their own milestone
   deletions; someone who leaves or is removed sees nothing of that family.
@@ -119,8 +124,9 @@ since lost.
 
 - `DELETE /trash/{id}` removes the row at once and makes its cleanup job due now.
 - **Who may Delete now:** any parent of the family, for anything in its Recently Deleted, including what the other parent
-  or a caregiver deleted. A caregiver only for their own milestone items whose every held file they uploaded; anything
-  else answers 403 `not_yours`. The parents' photos a caregiver's delete took off are a separate item the caregiver never
+  or a caregiver deleted. A caregiver only for their own milestone items whose every held file they uploaded. A photo item
+  with someone else's photo is out of their sight (404); an entry they deleted as a parent that holds someone else's
+  photo answers 403 `not_yours`. The parents' photos a caregiver's delete took off are a separate item the caregiver never
   sees, so a caregiver's Delete now never erases them. In a personal space, its owner.
 - The import worker's tick also runs `purge_due`: on its first tick, then at most every 10 minutes after a sweep that
   succeeded, deleting rows past `purge_after` in batches. It touches no record or file: the files were already `deleted`, and their cleanup job came due at the same

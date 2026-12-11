@@ -5,9 +5,16 @@ the old way without it. A deleted row and file look exactly as before; only thei
 cleanup job that erases the files waits until `purge_after`. `deleted_by` is SET NULL, so a family keeps what a former
 member deleted there, as it keeps their entries.
 
+Indexes: `ix_baby_trash_space (space_id, deleted_at DESC)` serves the list (a parent reads every item in their families,
+newest first) and erasing a space; `ix_baby_trash_person` a person's own; `ix_baby_trash_purge` the 30-day sweep;
+`ix_baby_trash_record` restore's lookups by entry. All are created IF NOT EXISTS, and `ix_baby_trash_space` is created
+even where an earlier draft of 072 is already recorded, so running this again is safe.
+
 Rollback is a code rollback; the table can stay, since older code never reads it, and every held file is still erased
 on time by its own cleanup job, which doesn't depend on the table. To remove it as well, after that code rollback:
-DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72. No other table refers to it.
+DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72. No other table refers to it, and its indexes go
+with it. To drop only the space index: DROP INDEX IF EXISTS ix_baby_trash_space; the list and space erasure then read
+`ix_baby_trash_person` and the table as before.
 
 Before dropping it, decide what happens to what it holds: once the table is gone nothing can be restored. To keep the
 promise of 30 days, leave the jobs as they are. To erase the held files at once instead, run this first; it touches only
@@ -43,12 +50,13 @@ DDL = (
     "CREATE INDEX IF NOT EXISTS ix_baby_trash_purge ON baby_trash(purge_after)",
     "CREATE INDEX IF NOT EXISTS ix_baby_trash_record ON baby_trash(record_id)",
 )
+SPACE_INDEX = "CREATE INDEX IF NOT EXISTS ix_baby_trash_space ON baby_trash(space_id, deleted_at DESC)"
 COLUMNS = {"baby_trash": {
     "id": "uuid", "space_id": "uuid", "generation": "int4", "deleted_by": "varchar", "kind": "varchar",
     "record_id": "uuid", "attachment_ids": "jsonb", "snapshot": "jsonb", "cleanup_job_id": "uuid",
     "deleted_at": "timestamptz", "purge_after": "timestamptz"}}
 CONSTRAINTS = {"baby_trash": ("baby_trash_pkey", "ck_baby_trash_kind", "ck_baby_trash_window")}
-INDEXES = ("ix_baby_trash_person", "ix_baby_trash_purge", "ix_baby_trash_record")
+INDEXES = ("ix_baby_trash_person", "ix_baby_trash_purge", "ix_baby_trash_record", "ix_baby_trash_space")
 
 
 async def run_migration(*, configured=None, migration_engine=None):
@@ -60,6 +68,9 @@ async def run_migration(*, configured=None, migration_engine=None):
         if not recorded:
             for ddl in DDL:
                 await db.execute(text(ddl))
+        # Added after 072's first draft, so a database that recorded that draft gets it too.
+        if not await db.scalar(text("SELECT to_regclass('public.ix_baby_trash_space') IS NOT NULL")):
+            await db.execute(text(SPACE_INDEX))
         await verify(db, COLUMNS, CONSTRAINTS, INDEXES)
         await finish(db, 72, "Baby recently deleted")
 
