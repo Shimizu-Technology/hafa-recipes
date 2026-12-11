@@ -134,22 +134,33 @@ from app.domains.baby.stats import (
     session_stats,
 )
 from app.domains.baby.suggestions import router as suggestions_router
+from app.domains.baby.today import (
+    TODAY_FULL,
+    her_babies,
+    is_parent,
+    mirror_into,
+    mirrored,
+    older_save,
+    today_lists,
+    without_today,
+)
 
 router = APIRouter(prefix="/api/v1/baby", tags=["baby"], route_class=BabyRoute)
-# The app's own words for it (today-photos.ts `todayFull`), which it shows for this refusal.
-TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
 KindsFilter = Annotated[list[Kind] | None, Query(max_length=len(get_args(Kind)))]
 
 
-def child_response(row, access=None):
+def child_response(row, access=None, today=None):
     result = {
         "id": str(row.id),
         "name": row.name,
         "birth_date": row.birth_date,
         "due_date": row.due_date,
-        "details": row.details or {},
+        # Today's photos ride with the baby but aren't details: they go out on their own, and only to its parents.
+        "details": without_today(row.details),
         "revision": row.revision,
     }
+    if today is not None and row.id in today:
+        result.update(today_photos=today[row.id], today_revision=(row.details or {}).get("today_revision", 0))
     shown = caregiver_child_details(result["details"])
     if shown != result["details"] and parent_only_hidden(row, access):
         # What's copied from the hospital papers stays the parents', as the papers do, and so does the doctor's
@@ -160,6 +171,12 @@ def child_response(row, access=None):
         # Kept when the baby moves into a family. Members already see each other's names, so this adds nothing new.
         result.update(space_id=str(row.space_id), generation=row.generation, created_by=row.app_user_id)
     return result
+
+
+async def child_responses(db, access, rows):
+    rows = list(rows)
+    today = await today_lists(db, access, rows) if getattr(access, "enabled", False) else None
+    return [child_response(row, access, today) for row in rows]
 
 
 def parent_only_hidden(row, access):
@@ -585,9 +602,20 @@ async def bootstrap_state(user, db, *, create, request):
         if member.status == "active"
         else []
     )
+    children, today = list(children), None
+    if access and access.enabled:
+        # Each baby's shared list, and the copy builds 61 to 76 read as hers. Only the POST writes: it gives a baby its
+        # list from the parents' own picks the first time, and keeps the copy this answer sends.
+        babies = [row for row in children if is_parent(access, row)]
+        if create:
+            await mirror_into(db, access, member, babies)
+        today = await today_lists(db, access, babies)
     contacts = await contacts_for(db, member)
+    profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+    if today is not None:
+        profile["today_photos"] = mirrored(babies, today)
     result = {
-        "profile": Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS),
+        "profile": profile,
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
         # Her own profile copy, which is what a build before #875 shows and sends back (see patch_contacts).
         "contacts": own(member).older,
@@ -597,7 +625,7 @@ async def bootstrap_state(user, db, *, create, request):
         # there, so an older API turns its save down instead of dropping part of it.
         "care_contacts": contacts.body(),
         "visit_import_available": True,
-        "children": [child_response(row, access) for row in children],
+        "children": [child_response(row, access, today) for row in children],
         "generation": member.generation,
         "active": member.status == "active",
         "ai_available": BabyProvider().enabled,
@@ -619,6 +647,8 @@ async def bootstrap_state(user, db, *, create, request):
         # Each family's parents, so a caregiver's phone can say who changes a parent's own visit (Dec 10).
         parents = {space: sorted(actor for actor, _, held, role, status in people if held == space and role == "parent" and status == "active")
                    for space in families}
+        # Today's photos are the baby's, shared by its parents (today.py). An API rolled back from it never says so.
+        result["shared_today"] = True
         result.update(personal_space_id=str(member.personal_space_id), spaces=[{
             "id": str(g.id), "kind": g.space.kind, "role": g.role,
             "generation": g.generation, "access_version": g.access_version,
@@ -734,12 +764,16 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     access.check_generation(generation)
     member = access.member
     job_access = replace(access, spaces=access.member_spaces) if access.enabled else access
+    sent_today = bool(body.model_fields_set & {"today_photos", "today_photos_by_child"})
+    if access.enabled and sent_today:
+        # Only builds 61 to 76 send these now, and with the family flag on they change each baby's shared list.
+        await older_save(db, access, member, body)
     current_profile = Profile.model_validate(member.profile)
     values = {
         **current_profile.model_dump(),
         **body.model_dump(exclude_unset=True, exclude={"ai_consent_version", "acknowledge_ai_consent_version"}),
     }
-    if body.today_photos_by_child is not None:
+    if body.today_photos_by_child is not None and not access.enabled:
         # Merged into the stored list, which this write's lock on her account keeps from changing meanwhile. All or
         # nothing: if another phone's choices leave too little room, none of this one's are kept.
         values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
@@ -848,6 +882,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                 credential.revoked_at = now()
                 await touch(credential, families[credential.space_id])
     if access.enabled:
+        # What an older build reads back and keeps: the shared lists as they are now.
+        await mirror_into(db, access, member, await her_babies(db, access))
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
     await db.commit()
@@ -864,7 +900,7 @@ async def children(user: User, db: Database, access: Access = None):
         )
         .order_by(BabyChild.name)
     )
-    return {"items": [child_response(row, access) for row in rows]}
+    return {"items": await child_responses(db, access, rows)}
 
 
 @router.post("/children")
@@ -889,7 +925,7 @@ async def create_child(body: ChildCreate, user: User, db: Database, generation: 
             raise HTTPException(409, "This save identity was already used")
         if prior.deleted_at:
             raise HTTPException(410, "This child profile was removed; create a new profile")
-        return child_response(prior, access)
+        return (await child_responses(db, access, [prior]))[0]
     access.check_generation(generation)
     count = await db.scalar(
         select(func.count())
@@ -919,7 +955,7 @@ async def create_child(body: ChildCreate, user: User, db: Database, generation: 
     db.add(row)
     await touch(row, access.target)
     await db.commit()
-    return child_response(row, access)
+    return (await child_responses(db, access, [row]))[0]
 
 
 @router.patch("/children/{identifier}")
@@ -947,7 +983,7 @@ async def patch_child(
     row.revision += 1
     await touch(row, access.target)
     await db.commit()
-    return child_response(row, access)
+    return (await child_responses(db, access, [row]))[0]
 
 
 @router.delete("/children/{identifier}", status_code=204)
@@ -1822,7 +1858,7 @@ async def export(user: User, db: Database, client: Client = None):
         "contacts": kept(member.profile.get("contacts")),
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
-        "children": [child_response(row, access) for row in await rows(BabyChild) if row.deleted_at is None],
+        "children": await child_responses(db, access, [row for row in await rows(BabyChild) if row.deleted_at is None]),
         "records": [record_response(row, access, readable, links) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
@@ -1904,6 +1940,7 @@ from app.domains.baby.family_news import router as family_news_router  # noqa: E
 from app.domains.baby.family_router import router as family_router  # noqa: E402
 from app.domains.baby.invites import router as invites_router  # noqa: E402
 from app.domains.baby.push import router as push_router  # noqa: E402
+from app.domains.baby.today import router as today_router  # noqa: E402
 
 router.include_router(invites_router)
 router.include_router(changes_router)
@@ -1916,3 +1953,4 @@ router.include_router(suggestions_router)
 router.include_router(events_router)
 router.include_router(push_router)
 router.include_router(family_news_router)
+router.include_router(today_router)

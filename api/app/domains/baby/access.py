@@ -229,6 +229,10 @@ class BabyAccess:
                 "id", "kind", "title", "body", "child_id", "occurred_at", "data", "revision",
                 "created_at", "updated_at", "space_id", "generation", "name", "birth_date", "due_date", "details") if hasattr(row, key)})
             stored = details["record"].get("details")
+            if isinstance(stored, dict) and any(key in stored for key in ("today_photos", "today_revision")):
+                # Today's photos go out on their own, and only to a baby's parents (today.py).
+                stored = details["record"]["details"] = {key: value for key, value in stored.items()
+                                                         if key not in ("today_photos", "today_revision")}
             if isinstance(stored, dict) and (shown := caregiver_child_details(stored)) != stored:
                 # A baby's hospital papers and doctor's after-hours number stay the parents', in this answer as in every
                 # other (#986, #893).

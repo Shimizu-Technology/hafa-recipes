@@ -167,6 +167,9 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     await call("POST", API + "/chat", 422 if member else hidden, json={"message": "Summarize everything"})
     await call("POST", API + "/children", 200 if parent else hidden, json={"name": "New child"})
     await call("PATCH", f"{API}/children/{child}", 200 if parent else hidden, json={"revision": 1, "name": "Edited child"})
+    # Today's photos are the parents': a caregiver can't change them, and nobody else can reach them.
+    today = await call("POST", f"{API}/children/{child}/today-photos", 200 if parent else hidden, json={"add": [asset]})
+    assert (today.json()["today_photos"] == [asset]) if parent else "today_photos" not in today.text
     await call("POST", API + "/records", 200 if member else hidden, json=privacy.shared.payload("diaper", data={"type": "wet"}))
     await call("PATCH", f"{API}/records/{rows['care']['id']}", 200 if member else hidden, json={"revision": 1, "body": "Edited care"})
     for key, action in (("feed", "feed-action"), ("session", "session-action")):
