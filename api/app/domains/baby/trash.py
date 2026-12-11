@@ -207,9 +207,12 @@ async def purge_now_and_then(sessions):
     _last_purge["at"] = time.monotonic()
 
 
-def may_see(access, grant, item):
+def may_see(access, grant, item, files):
     """Every parent of a family sees what anyone deleted there; a caregiver only their own milestone deletions, never
-    an item of the parents' photos. In a personal space, only its owner. Always at the space's same generation."""
+    an item of the parents' photos. In a personal space, only its owner. Always at the space's same generation.
+
+    A caregiver's photo item is theirs only if they uploaded every file in it: a parent made a caregiver keeps the
+    photos they took off a milestone, never the other parent's. `files` is `attachments_of` for the item."""
     if grant.generation != item.generation:
         return False
     if grant.space.kind != "family":
@@ -217,7 +220,24 @@ def may_see(access, grant, item):
     if grant.role == "parent":
         return True
     return (item.deleted_by == access.actor and not item.snapshot.get("parents")
-            and item.snapshot.get("kind") in CAREGIVER_KEPT)
+            and item.snapshot.get("kind") in CAREGIVER_KEPT
+            and (item.kind != "file" or all(value in files and files[value].app_user_id == access.actor
+                                            for value in item.attachment_ids)))
+
+
+def named(item):
+    """Every file an item names: the ones it holds, and the ones its entry had."""
+    data = item.snapshot.get("data") if item.kind == "entry" else None
+    return [str(value) for value in (data or {}).get("attachment_ids") or []] + list(item.attachment_ids)
+
+
+async def attachments_of(db, items):
+    """The files these items name, read once for all of them."""
+    wanted = {UUID(value) for item in items for value in named(item)}
+    if not wanted:
+        return {}
+    return {str(row.id): row for row in await db.scalars(select(BabyAttachment).where(
+        BabyAttachment.id.in_(wanted)).execution_options(populate_existing=True))}
 
 
 async def held_item(db, access, identifier, *, write=False, at=None):
@@ -229,22 +249,20 @@ async def held_item(db, access, identifier, *, write=False, at=None):
         query = query.with_for_update()
     item = await db.scalar(query.execution_options(populate_existing=True))
     grant = next((grant for grant in access.spaces if item is not None and grant.id == item.space_id), None)
-    if item is None or grant is None or not may_see(access, grant, item) or item.purge_after <= (at or now()):
+    files = await attachments_of(db, [item]) if grant is not None else {}
+    if item is None or grant is None or not may_see(access, grant, item, files) or item.purge_after <= (at or now()):
         raise HTTPException(404, "Item unavailable")
     if write and grant.id != access.target.id:
         raise HTTPException(422, "Send this item's own space")
-    return item, grant
+    return item, grant, files
 
 
-async def files_for(db, access, grant, item):
+def files_for(access, grant, item, files):
     """The files she may see on it: ones it holds, and ones another entry still has. A caregiver's own uploads only."""
     data = item.snapshot.get("data") if item.kind == "entry" else None
     wanted = [str(value) for value in ((data or {}).get("attachment_ids") or item.attachment_ids)]
-    if not wanted:
-        return []
-    rows = {str(row.id): row for row in await db.scalars(select(BabyAttachment).where(
-        BabyAttachment.id.in_([UUID(value) for value in wanted]), BabyAttachment.space_id == item.space_id,
-        BabyAttachment.generation == item.generation))}
+    rows = {value: files[value] for value in wanted if value in files and files[value].space_id == item.space_id
+            and files[value].generation == item.generation}
     held = set(item.attachment_ids)
     return [rows[value] for value in wanted if value in rows
             and (rows[value].state == "ready" or rows[value].state == "deleted" and value in held)
@@ -259,12 +277,12 @@ async def readable_children(db, access, values):
         BabyChild.id.in_(ids), access.condition(BabyChild), BabyChild.deleted_at.is_(None)))}
 
 
-async def item_response(db, access, grant, item):
-    snapshot, files = item.snapshot, await files_for(db, access, grant, item)
+def item_response(access, grant, item, files, children):
+    snapshot, files = item.snapshot, files_for(access, grant, item, files)
     data = snapshot.get("data") or {}
     child = snapshot.get("child_id")
     entry = {"kind": snapshot.get("kind"), "occurred_at": snapshot.get("occurred_at"),
-             "child_id": child if child in await readable_children(db, access, [child]) else None}
+             "child_id": child if child in children else None}
     if item.kind == "entry":
         entry.update(title=snapshot.get("title") or "", body=(snapshot.get("body") or "")[:280],
                      moment=data.get("moment") is True, concern=data.get("concern") is True)
@@ -279,12 +297,16 @@ async def recently_deleted(user: User, db: Database, access: Access = None):
         raise HTTPException(404, "Not found")
     grants, at = {grant.id: grant for grant in access.spaces}, now()
     parent_of = [grant.id for grant in access.spaces if grant.space.kind == "family" and grant.role == "parent"]
-    items = await db.scalars(select(BabyTrash).where(
+    items = list(await db.scalars(select(BabyTrash).where(
         BabyTrash.space_id.in_(list(grants)), BabyTrash.purge_after > at,
         or_(BabyTrash.deleted_by == access.actor, BabyTrash.space_id.in_(parent_of)),
-    ).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id).limit(500))
-    return {"items": [await item_response(db, access, grants[item.space_id], item)
-                      for item in items if may_see(access, grants[item.space_id], item)], "days": TRASH_DAYS}
+    ).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id).limit(500)))
+    # Every item's files and babies in two reads, not two per item.
+    files = await attachments_of(db, items)
+    items = [item for item in items if may_see(access, grants[item.space_id], item, files)]
+    children = await readable_children(db, access, [item.snapshot.get("child_id") for item in items])
+    return {"items": [item_response(access, grants[item.space_id], item, files, children) for item in items],
+            "days": TRASH_DAYS}
 
 
 def waiting(job, at):
@@ -298,8 +320,8 @@ async def recently_deleted_file(identifier: UUID, file_id: UUID, user: User, db:
                                 size: str | None = None):
     """A kept file's bytes, or its small picture, while its cleanup hasn't run. Checked again under the file's lock."""
     async def check(access):
-        item, grant = await held_item(db, access, identifier)
-        file = next((row for row in await files_for(db, access, grant, item) if row.id == file_id), None)
+        item, grant, files = await held_item(db, access, identifier)
+        file = next((row for row in files_for(access, grant, item, files) if row.id == file_id), None)
         if file is None:
             raise HTTPException(404, "Attachment unavailable")
         if file.state == "deleted":
@@ -436,16 +458,19 @@ async def entry_item(db, access, grant, item, at):
         BabyTrash.record_id == item.record_id, BabyTrash.kind == "entry", BabyTrash.space_id == item.space_id,
         BabyTrash.generation == item.generation, BabyTrash.purge_after > at,
     ).order_by(BabyTrash.deleted_at.desc()).limit(1).with_for_update())
-    return entry if entry is not None and may_see(access, grant, entry) else None
+    return entry if entry is not None and may_see(access, grant, entry, {}) else None
 
 
 async def restore_file(db, access, grant, item, record, at):
     rows = await returnable(db, item, item.attachment_ids, set(item.attachment_ids))
+    parent = grant.role == "parent"
+    if not parent and any(row.app_user_id != access.actor for row in rows):
+        # Never another person's upload back for a caregiver, nor its cleanup made due by them.
+        raise HTTPException(404, "Item unavailable")
     if not rows:
         await release(db, [item], at)
         await db.commit()
         raise gone("erased", 410)
-    parent = grant.role == "parent"
     same = record is not None and record.space_id == item.space_id and record.generation == item.generation
     if same and record.deleted_at is not None:
         entry = await entry_item(db, access, grant, item, at)
@@ -487,7 +512,7 @@ async def restore_file(db, access, grant, item, record, at):
 @router.post("/trash/{identifier}/restore")
 async def restore(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None):
     access.check_generation(generation)
-    item, grant = await held_item(db, access, identifier, write=True)
+    item, grant, _ = await held_item(db, access, identifier, write=True)
     at = now()
     record = await db.scalar(select(BabyRecord).where(BabyRecord.id == item.record_id)
                              .with_for_update().execution_options(populate_existing=True))
@@ -510,10 +535,9 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
 async def delete_now(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None):
     """Any parent of the family may erase what's kept there; a caregiver only their own milestone with their own photos."""
     access.check_generation(generation)
-    item, grant = await held_item(db, access, identifier, write=True)
-    if grant.role != "parent" and item.attachment_ids and await db.scalar(select(BabyAttachment.id).where(
-            BabyAttachment.id.in_([UUID(value) for value in item.attachment_ids]),
-            BabyAttachment.app_user_id.is_distinct_from(access.actor)).limit(1)):
+    item, grant, files = await held_item(db, access, identifier, write=True)
+    if grant.role != "parent" and any(value not in files or files[value].app_user_id != access.actor
+                                      for value in item.attachment_ids):
         raise gone("not_yours", 403)
     await release(db, [item], now())
     await db.commit()

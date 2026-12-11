@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
-from sqlalchemy import String, and_, cast, func, or_, select, text, update
+from sqlalchemy import String, Text, and_, cast, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -323,8 +323,9 @@ async def reconcile_attachment_quota(db, owner, generation, *, retaining=None):
 
         # A file Recently Deleted still holds is never unused, whatever its state: it may go back on its entry.
         kept = set(await db.scalars(select(func.jsonb_array_elements_text(BabyTrash.attachment_ids)).where(
+            BabyTrash.space_id == owner.target.id if getattr(owner, "enabled", False) else True,
             BabyTrash.purge_after > now(), BabyTrash.attachment_ids.op("?|")(
-                cast([str(value) for value in abandoned], ARRAY(String))))))
+                cast([str(value) for value in abandoned], ARRAY(Text))))))
         abandoned = [value for value in abandoned if str(value) not in kept]
     if abandoned:
         reclaimed += await retire_unreferenced_attachments(db, owner, generation, abandoned)
