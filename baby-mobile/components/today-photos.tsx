@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FlatList, Text, View, useWindowDimensions } from "react-native";
+import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -17,14 +18,22 @@ import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { SavedThumb } from "./saved-thumb";
 import { Copy, Icon, PressTarget, fonts, radii, space, tap, typeScale, useColors, useToast } from "./ui";
 
-/** The page's width inside its gutters, as Screen lays it out. */
-export const pageWidth = (width: number) => Math.min(width, 720) - space.gutter * 2;
-/** One photo across the page, 4:3 (Kami, Dec 11). */
-export const photoHeight = (width: number) => Math.round(pageWidth(width) * 3 / 4);
+/** The page's width inside the safe area's sides and its gutters, as Screen lays it out. */
+export const pageWidth = (width: number, sides = 0) => Math.min(width - sides, 720) - space.gutter * 2;
+/**
+ * One photo across the page, 4:3 (Kami, Dec 11), but never more than about a third of the screen's height: whole on an
+ * iPhone 390×844 or larger, a little shorter on an SE, and never a card that fills the screen in landscape or on an iPad.
+ */
+export const photoHeight = (side: number, height: number) => Math.min(Math.round(side * 3 / 4), Math.round(height * 0.34));
 /** The dots under the photo, and the line under them with its moment and Photos ›. */
 const dotsRow = 14, lineRow = 44;
-/** The whole room, from the first draw: it follows the phone's width, never what loads. */
-export const cardHeight = (width: number) => photoHeight(width) + dotsRow + lineRow;
+/** The whole room, from the first draw: it follows the screen's size, never what loads. */
+export const cardHeight = (side: number, height: number) => photoHeight(side, height) + dotsRow + lineRow;
+/** The photo's width and height, and the card's, for this screen as it is now (rotated, or in Split View). */
+function useRoom() {
+  const { width, height } = useWindowDimensions(), { left, right } = useSafeAreaInsets(), side = pageWidth(width, left + right);
+  return { side, tall: photoHeight(side, height), card: cardHeight(side, height) };
+}
 
 /**
  * The photos she chose, one big photo at a time under the date on Today (Kami, Dec 11): she swipes sideways through
@@ -72,13 +81,13 @@ const doorThumbs = 3, thumbSide = 52;
  * for someone who'd rather not. The picture row and the words each keep their height from the first draw.
  */
 function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale, width } = useWindowDimensions(), hidden = `photos:${childId}` as const,
+  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { tall, card } = useRoom(), hidden = `photos:${childId}` as const,
     { rows, failed, items } = useGallery(childId), [, setKnown] = useState(0), photos = items.filter(canShow),
     words = doorWords({ read: !!rows, failed, photos: photos.length, empty }),
     set = (hide: boolean) => b.commit((s) => ({ ...s, hiddenToday: withHidden(s.hiddenToday, hidden, hide) }));
   const hide = () => void set(true).then(() => toast("Hidden. Photos & papers can still add them, and Buttons & cards brings this back.", { label: "Undo", onPress: () => void set(false) }));
-  return <View testID="today-photos" style={{ height: cardHeight(width) }}>
-    <View style={{ height: photoHeight(width), borderRadius: radii.card, overflow: "hidden", backgroundColor: c.soft }}>
+  return <View testID="today-photos" style={{ height: card }}>
+    <View style={{ height: tall, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.soft }}>
       <PressTarget accessibilityRole="button" accessibilityLabel={words ?? "Your photos"} accessibilityHint="Opens your album" onPress={() => openAlbum(childId)}
         style={{ ...absoluteFill, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 56 }}>
         <View style={{ height: thumbSide, flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -107,20 +116,28 @@ function AlbumDoor({ childId, empty }: { childId: string; empty: string }) {
 type Shown = ViewerPhoto & { item?: GalleryItem; line: string };
 
 function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]; waiting: LocalFile[] }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), { width } = useWindowDimensions(), reduced = useReducedMotion(),
+  const b = useBaby(), c = useColors(), toast = useToast(), { fontScale } = useWindowDimensions(), { side, tall, card } = useRoom(), reduced = useReducedMotion(),
     { rows, failed, items } = useGallery(childId), [broken, setBroken] = useState<string[]>([]), [focused, setFocused] = useState(true),
     [key, setKey] = useState<string | null>(null), [at, setAt] = useState(0), [viewing, setViewing] = useState<string | null>(null),
     [peek, setPeek] = useState<{ id: string; open: boolean }>(), { token, refresh } = useFileToken(focused), timeZone = b.state.bootstrap?.profile.timezone,
-    list = useRef<FlatList<Shown>>(null), side = pageWidth(width), tall = photoHeight(width),
+    // Taken off Today from the peek: gone at once, and back if the write fails.
+    [leaving, setLeaving] = useState<string[]>([]), removing = useRef(new Set<string>()),
+    // Those already on their way when she last saw the card, so one she's just added is the one she's shown.
+    seen = useRef(waiting.map((file) => file.id)), dragging = useRef(false),
+    list = useRef<FlatList<Shown>>(null),
     // Those on their way come first, as they'll be once they land, so a new one is what she sees on coming back.
     showing: Shown[] = [...waiting.map((file) => ({ key: file.id, file, caption: "New photo, uploading", line: "New photo, uploading" })),
       ...stripItems(items, chosen).map((item) => ({ key: item.id, item, caption: captionFor(item.record, timeZone), line: momentLine(item.record),
-        detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key)),
+        detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))].filter((one) => !broken.includes(one.key) && !leaving.includes(one.key)),
     count = showing.length,
-    // She stays on the photo she was on when another comes or goes; if hers went, the next takes its place.
-    found = key ? showing.findIndex((one) => one.key === key) : -1, index = found >= 0 ? found : Math.min(at, Math.max(0, count - 1)), current = showing[index];
+    arrived = waiting.find((file) => !seen.current.includes(file.id))?.id,
+    // She stays on the photo she was on when another comes or goes; if hers went, the next takes its place. One she's
+    // just added comes into view.
+    found = showing.findIndex((one) => one.key === (arrived ?? key)), index = found >= 0 ? found : Math.min(at, Math.max(0, count - 1)), current = showing[index];
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
-  useEffect(() => { if (current && current.key !== key) { setKey(current.key); setAt(index); } }, [current?.key]);
+  // Where she is follows the page shown, by its photo and by its place, so a photo that goes later counts from here.
+  useEffect(() => { if (current && current.key !== key) setKey(current.key); if (index !== at) setAt(index); }, [current?.key, index]);
+  useEffect(() => { seen.current = waiting.map((file) => file.id); }, [waiting.map((file) => file.id).join()]);
   // One that failed (offline, say) is tried again when Today comes back to the front, the phone is back online or a new
   // token comes (#1021). The room is fixed, so one that comes back only joins the others.
   useEffect(() => { if (focused && b.online) setBroken((now) => now.length ? [] : now); }, [focused, b.online, token]);
@@ -136,47 +153,72 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
     setAt(showing.indexOf(one));
     void refresh();
   };
-  // VoiceOver's Next and Previous turn the page for her, without the slide under Reduce Motion.
+  const settled = (x: number) => turnTo(Math.round(x / side));
+  // VoiceOver's Next and Previous turn the page for her, without the slide under Reduce Motion, and say where she is.
   const step = (by: number) => {
     const page = index + by;
     if (page < 0 || page >= count) return;
     list.current?.scrollToOffset({ offset: page * side, animated: reduced === false });
     turnTo(page);
+    AccessibilityInfo.announceForAccessibility(label(showing[page], page));
   };
   const breaks = (id: string) => () => setBroken((now) => now.includes(id) ? now : [...now, id]);
-  /** Off Today once its write lands, and she's told; if it fails nothing changes, and she's told why. */
-  const offToday = (item: GalleryItem) => changeTodayPhotos(b, (now) => listWith(now, childId, now.filter((one) => one.child === childId && one.id !== item.id).map((one) => one.id)))
-    .then(() => toast("Removed from Today."), (e) => toast(`Today didn’t change. ${messageFor(e)}`));
-  /** The long press's actions, as the album's peek has them for a photo on Today. */
+  /**
+   * Off Today at once, and she's told, as the album's Remove from Today is. If the write fails it comes back, and she's
+   * told Today didn't change. A second tap while it goes does nothing.
+   */
+  const offToday = (item: GalleryItem) => {
+    if (removing.current.has(item.id)) return;
+    removing.current.add(item.id);
+    setLeaving((now) => [...now, item.id]);
+    toast("Removed from Today.");
+    return changeTodayPhotos(b, (now) => listWith(now, childId, now.filter((one) => one.child === childId && one.id !== item.id).map((one) => one.id)))
+      .catch((e) => toast(`Today didn’t change. ${messageFor(e)}`))
+      .finally(() => { removing.current.delete(item.id); setLeaving((now) => now.filter((id) => id !== item.id)); });
+  };
+  /** The long press's actions, as the album's peek has them for a photo on Today. VoiceOver offers the same. */
   const actionsFor = (item: GalleryItem): MenuAction[] => [
     ...chosenFor(b.state.bootstrap, childId).includes(item.id) ? [{ title: "Remove from Today", icon: "remove-circle-outline" as const, now: true, onPress: () => void offToday(item) }] : [],
     { title: "Share", icon: "share-outline" as const, onPress: () => void openAttachment(b.api, item.id, b.getToken, b.owner, b.current).catch((e) => toast(messageFor(e))) },
     { title: "Open entry", icon: "document-text-outline" as const, onPress: () => router.push(entryRoute(item.record)) },
   ];
-  const label = (one: Shown, page: number) => `${one.caption}${count > 1 ? `, photo ${page + 1} of ${count}` : ""}`;
-  return <View testID="today-photos" style={{ height: cardHeight(width) }}>
+  function label(one: Shown, page: number) { return `${one.caption}${count > 1 ? `, photo ${page + 1} of ${count}` : ""}`; }
+  return <View testID="today-photos" style={{ height: card }}>
     <View style={{ height: tall, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.soft }}>
-      {/* Drawn again when the list changes, so it opens on the photo she was on. Only it and its neighbours are drawn. */}
-      {count ? <FlatList ref={list} key={showing.map((one) => one.key).join()} testID="today-pager" data={showing} horizontal pagingEnabled
-        showsHorizontalScrollIndicator={false} initialScrollIndex={index} getItemLayout={(_, i) => ({ length: side, offset: side * i, index: i })}
+      {/* Drawn again when the list or the page's width changes, so it opens on the photo she was on. Only it and its neighbours are drawn. */}
+      {count ? <FlatList ref={list} key={`${side}:${showing.map((one) => one.key).join()}`} testID="today-pager" data={showing} horizontal pagingEnabled
+        scrollEnabled={count > 1} showsHorizontalScrollIndicator={false} initialScrollIndex={index} getItemLayout={(_, i) => ({ length: side, offset: side * i, index: i })}
         keyExtractor={(one) => one.key} windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2} extraData={`${index}:${token}:${count}`}
-        onMomentumScrollEnd={(e) => turnTo(Math.round(e.nativeEvent.contentOffset.x / side))}
+        // A swipe isn't a long press: the peek waits until it has settled.
+        onScrollBeginDrag={() => { dragging.current = true; }}
+        // Let go without a flick, Android settles there with no momentum to say so.
+        onScrollEndDrag={(e) => { if (!e.nativeEvent.velocity?.x) { dragging.current = false; settled(e.nativeEvent.contentOffset.x); } }}
+        onMomentumScrollBegin={() => { dragging.current = true; }}
+        onMomentumScrollEnd={(e) => { dragging.current = false; settled(e.nativeEvent.contentOffset.x); }}
         renderItem={({ item: one, index: page }) => {
           // A small picture first, from memory once the album or Today has drawn it; the whole photo over it on the page
           // she's on and the next one, so a swipe finds it sharp.
-          const small = photoSource(b, one, token, "thumb"), whole = !one.file && (page === index || page === index + 1) ? photoSource(b, one, token) : null;
-          return <PressTarget accessibilityRole="button" accessibilityLabel={label(one, page)} accessibilityHint="Opens it full screen"
+          const small = photoSource(b, one, token, "thumb"), whole = !one.file && (page === index || page === index + 1) ? photoSource(b, one, token) : null,
+            more = one.item ? actionsFor(one.item) : [];
+          // Not PressTarget: a page that shrank under her finger would show its edges as she swipes.
+          return <Pressable accessibilityRole="button" accessibilityLabel={label(one, page)} accessibilityHint="Opens it full screen"
             accessibilityElementsHidden={page !== index} importantForAccessibility={page !== index ? "no-hide-descendants" : "auto"}
             accessibilityActions={[{ name: "activate" }, { name: "open", label: "Open photo" },
-              ...page < count - 1 ? [{ name: "next", label: "Next photo" }] : [], ...page > 0 ? [{ name: "previous", label: "Previous photo" }] : []]}
-            onAccessibilityAction={(e) => { const name = e.nativeEvent.actionName; if (name === "next" || name === "previous") step(name === "next" ? 1 : -1); else setViewing(one.key); }}
+              ...page < count - 1 ? [{ name: "next", label: "Next photo" }] : [], ...page > 0 ? [{ name: "previous", label: "Previous photo" }] : [],
+              ...more.map((action) => ({ name: action.title, label: action.title }))]}
+            onAccessibilityAction={(e) => {
+              const name = e.nativeEvent.actionName, action = more.find((one) => one.title === name);
+              if (name === "next" || name === "previous") step(name === "next" ? 1 : -1);
+              else if (action) action.onPress();
+              else setViewing(one.key);
+            }}
             onPress={() => setViewing(one.key)} delayLongPress={350}
-            onLongPress={one.item ? () => { tap("hold"); setPeek({ id: one.key, open: true }); } : undefined}
-            style={{ width: side, height: tall, backgroundColor: c.soft }}>
+            onLongPress={one.item ? () => { if (dragging.current) return; tap("hold"); setPeek({ id: one.key, open: true }); } : undefined}
+            style={({ pressed }) => ({ width: side, height: tall, backgroundColor: c.soft, opacity: pressed ? 0.88 : 1 })}>
             {small && <Image accessibilityIgnoresInvertColors cachePolicy={one.file ? "none" : "memory"} contentFit="cover" source={small} style={{ flex: 1 }}
               onError={breaks(one.key)} />}
             {whole && <Image accessibilityIgnoresInvertColors cachePolicy="memory" contentFit="cover" source={whole} style={absoluteFill} />}
-          </PressTarget>;
+          </Pressable>;
         }} />
         // Every one she chose is gone (deleted, or no longer hers to see): the same room, with her album to choose again.
         // Before her photos are read, the room holds its place, empty.
@@ -186,7 +228,7 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
         </PressTarget>
         : <View accessible accessibilityLabel="Your photos, loading" style={absoluteFill} />}
       {count > 1 && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
-        style={{ position: "absolute", top: 10, right: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 11, backgroundColor: "rgba(0,0,0,0.45)" }}>
+        style={{ position: "absolute", top: 10, right: 10, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 11, backgroundColor: "rgba(0,0,0,0.6)" }}>
         <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: "#fff", fontVariant: ["tabular-nums"] }}>{`${index + 1} of ${count}`}</Text>
       </View>}
     </View>
@@ -194,7 +236,9 @@ function Pager({ childId, chosen, waiting }: { childId: string; chosen: string[]
       {count > 1 && showing.map((one, page) => <View key={one.key} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: page === index ? c.accentText : c.border }} />)}
     </View>
     <View style={{ height: lineRow, flexDirection: "row", alignItems: "center" }}>
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ flex: 1, ...typeScale.subhead, color: c.muted }}>{current?.line ?? ""}</Text>
+      {/* Measured again when the text size changes. When it only repeats the photo's own label, VoiceOver doesn't read it twice. */}
+      <Text key={`line:${fontScale}`} numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ flex: 1, ...typeScale.subhead, color: c.muted }}
+        {...current?.line === current?.caption ? { accessibilityElementsHidden: true, importantForAccessibility: "no" as const } : {}}>{current?.line ?? ""}</Text>
       <PhotosLink childId={childId} />
     </View>
     {!!viewing && <PhotoViewer start={viewing} onClose={() => setViewing(null)} photos={showing} />}
