@@ -1647,6 +1647,26 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(mia().today_photos).toEqual(["journal-file"]);
   });
 
+  it("in a full chooser, never takes off a photo the other parent added that it had no room to tick (review, Dec 11)", async () => {
+    const many = Array.from({ length: 13 }, (_, n) => row(`p${n}`, "journal", { moment: true }));
+    const account = shared(many.slice(0, 12).map((one) => `${one.id}-file`), many);
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    // The other parent swaps p0 for p12 while it's open: twelve on Today, and this page has no room left to tick p12.
+    account.server = { ...mia(), today_photos: ["p12-file", ...many.slice(1, 12).map((one) => `${one.id}-file`)], today_revision: 2 };
+    await act(async () => {
+      await account.commit((s: any) => ({ ...s, bootstrap: { ...s.bootstrap, children: [account.server] } }));
+      renderer!.update(<ChooseTodayPhotos />);
+    });
+    const tile = (id: string) => renderer!.root.findAll((n) => n.props.id === id && typeof n.props.onPress === "function")[0];
+    // She unticks p1 and saves: only p1 comes off; p12, which she never saw ticked, stays.
+    await act(async () => { tile("p1-file").props.onPress(); });
+    await act(async () => { await all("Screen")[0].props.footer.props.onPress(); });
+    const sent = account.api.todayPhotos.mock.calls.at(-1)[1];
+    expect(sent.remove).toContain("p1-file");
+    expect(sent.remove).not.toContain("p12-file");
+  });
+
   it("sends nothing when only the order changed: the API keeps the list newest first (review, Dec 11)", async () => {
     const account = shared(["moment-file", "milestone-file"]);
     await changeTodayPhotos(account, (list) => listWith(list, "mia", ["milestone-file", "moment-file"]));

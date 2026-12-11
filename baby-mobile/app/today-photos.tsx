@@ -44,11 +44,14 @@ export default function TodayPhotos() {
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
   if (had.join() !== onToday.join()) {
-    const fresh = onToday.filter((id) => !had.includes(id));
+    // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room. Only those it
+    // ticks count as shown: one left off for want of room was never hers to untick, so her Save leaves it on Today.
+    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
     setHad(onToday);
-    setEver((now) => [...new Set([...now, ...onToday])]);
-    // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room.
-    if (fresh.length) setPicked((now) => [...keep(fresh.filter((id) => !now.includes(id))).slice(0, Math.max(0, room - keep(now).length - waiting.length)), ...now]);
+    if (joined.length) {
+      setEver((now) => [...new Set([...now, ...joined])]);
+      setPicked((now) => [...joined.filter((id) => !now.includes(id)), ...now]);
+    }
   }
   // Counted from the list as it is at the tap, so two quick taps can't pass the limit. One whose file won't open isn't offered.
   const toggle = (id: string) => {
