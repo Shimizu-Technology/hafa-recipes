@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./models";
+import { emptyState, type BabyRecord, type DeviceState, type LocalFile, type Mutation } from "./models";
 import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ account: null as any, reader: false, readerAnswer: undefined as Promise<boolean> | undefined, fontScale: 1, dismiss: vi.fn(), toast: vi.fn(), alert: vi.fn(), back: vi.fn(), push: vi.fn() }));
@@ -23,6 +23,7 @@ import { DeleteQuestions, HeldDeletes, RecordMenu, deleteWithUndo } from "../com
 import { deletable, screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { withDeleteQuestion } from "./outbox";
 import { undoableDelete } from "./quick-care";
+import { rememberAttachmentType } from "./concerns";
 
 const start = new Date("2026-11-04T17:00:00.000Z");
 let renderer: ReactTestRenderer | undefined;
@@ -98,6 +99,60 @@ it("still asks first before deleting a journal entry or a saved post", async () 
   expect(scope.back).toHaveBeenCalledOnce();
   expect(["feeding", "sleep", "diaper", "medicine", "temperature"].every((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(true);
   expect(["journal", "source", "question", "event"].some((kind) => undoableDelete({ kind: kind as BabyRecord["kind"] }))).toBe(false);
+});
+
+it("names the photos that go with a moment, so deleting it never surprises her (Leon, Dec 11, after build 75)", async () => {
+  const photos = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+  photos.forEach((id) => rememberAttachmentType(id, "image/jpeg"));
+  const moment = { ...row("journal", "moment"), data: { moment: true, attachment_ids: photos } } as BabyRecord;
+  const b = setup([moment, { ...row("milestone", "first"), data: { attachment_ids: ["p1"] } } as BabyRecord, { ...row("journal", "papers"), data: { attachment_ids: ["p1", "unread"] } } as BabyRecord]);
+  await tapDelete(moment);
+  expect(scope.alert).toHaveBeenLastCalledWith("Delete this moment and its 8 photos?", expect.stringContaining("cannot be undone after syncing"), expect.any(Array));
+  await act(async () => renderer?.unmount());
+  await tapDelete(b.state.records[1]);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this entry and its photo?");
+  // A file not read as a photo yet is counted, as a file.
+  await act(async () => renderer?.unmount());
+  await tapDelete(b.state.records[2]);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this entry and its 2 files?");
+});
+
+it("counts photos still on their way from this phone, by their own type, so an entry added offline never says it has none", async () => {
+  rememberAttachmentType("p1", "image/jpeg");
+  const file = (id: string, mime_type: string) => ({ id, uri: `file:///${id}`, name: id, mime_type }) as LocalFile;
+  const offline = { ...row("journal", "offline"), data: { moment: true } } as BabyRecord, mixed = { ...row("journal", "mixed"), data: { attachment_ids: ["p1"] } } as BabyRecord;
+  const b = setup([offline, mixed]);
+  b.state.outbox = [
+    { id: "s1", generation: 2, type: "save", record: offline, files: [file("l1", "image/jpeg"), file("l2", "image/heic")] },
+    { id: "s2", generation: 2, type: "save", record: mixed, files: [file("l3", "application/pdf")] },
+  ] as Mutation[];
+  await tapDelete(offline);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this moment and its 2 photos?");
+  // A saved photo and a waiting PDF: two files.
+  await act(async () => renderer?.unmount());
+  await tapDelete(mixed);
+  expect(scope.alert.mock.calls.at(-1)![0]).toBe("Delete this entry and its 2 files?");
+});
+
+it("names what goes with a visit that doesn't repeat, and still says its questions and notes stay", async () => {
+  ["v1", "v2", "v3"].forEach((id) => rememberAttachmentType(id, "image/jpeg"));
+  rememberAttachmentType("v-pdf", "application/pdf");
+  const visit = (id: string, attachment_ids: string[]) => ({ ...row("event", id), data: { category: "appointment", timezone: "Pacific/Guam", attachment_ids } }) as BabyRecord,
+    ask = async (record: BabyRecord) => {
+      await act(async () => renderer?.unmount());
+      await act(async () => { renderer = create(<Deleter id={record.id} />); });
+      await act(async () => { renderer!.root.findByType("Delete" as React.ElementType).props.onPress(); });
+      return scope.alert.mock.calls.at(-1)!.slice(0, 2);
+    };
+  const b = setup([visit("one", ["v1"]), visit("three", ["v1", "v2", "v3"]), visit("papers", ["v1", "v-pdf"]), visit("none", []), visit("waiting", [])]);
+  b.state.outbox = [{ id: "s1", generation: 2, type: "save", record: b.state.records[4], files: [{ id: "l1", uri: "file:///l1", name: "l1", mime_type: "application/pdf" }] }] as Mutation[];
+  const stay = "This removes it from your calendar. Its questions and notes stay in your Journal.";
+  expect(await ask(b.state.records[0])).toEqual(["Delete this event and its photo?", stay]);
+  expect(await ask(b.state.records[1])).toEqual(["Delete this event and its 3 photos?", stay]);
+  expect(await ask(b.state.records[2])).toEqual(["Delete this event and its 2 files?", stay]);
+  expect(await ask(b.state.records[3])).toEqual(["Delete this event?", stay]);
+  // A paper added offline, still on this phone.
+  expect(await ask(b.state.records[4])).toEqual(["Delete this event and its file?", stay]);
 });
 
 it("after a relaunch, offers Undo again for the rest of a held delete's time, and Undo puts the log back", async () => {
