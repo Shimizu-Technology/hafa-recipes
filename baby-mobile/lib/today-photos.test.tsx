@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 
 const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), back: vi.fn(), toast: vi.fn(), params: { child: "mia" } as Record<string, string>,
   reduced: false as boolean | null, read: null as null | (() => Promise<unknown[]>), fontScale: 1, width: 390, scrollToOffset: vi.fn(), share: vi.fn(async () => undefined),
-  focus: null as null | ((on: boolean) => void), transition: null as null | ((type: "transitionStart" | "transitionEnd", closing: boolean) => void), height: 844, insets: { left: 0, right: 0 }, mounts: 0, announce: vi.fn() }));
+  focus: null as null | ((on: boolean) => void), nav: null as null | { push: (name: string) => void; tab: (name: string) => void; back: () => void }, height: 844, insets: { left: 0, right: 0 }, mounts: 0, announce: vi.fn() }));
 vi.mock("react-native", async () => {
   const { createElement, forwardRef, useEffect, useImperativeHandle } = await import("react");
   class Value { constructor(public value: number) {} setValue(value: number) { this.value = value; } stopAnimation() {} interpolate() { return this; } }
@@ -26,21 +27,36 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-router", async () => {
   const { useEffect, useState } = await import("react");
-  // The screen leaves the front and comes back through mock.focus, for every part of it at once. A page pushed over the
-  // tabs slides in and out through mock.transition: the root stack tells the tabs' route, Today's grandparent.
-  const screen = { on: true, sets: new Set<(on: boolean) => void>() }, listening = new Set<{ to: object; type: string; run: (e: object) => void }>();
-  const navigator = (parent?: object): any => { const to = { getParent: () => parent,
-    addListener: (type: string, run: (e: object) => void) => { const one = { to, type, run }; listening.add(one); return () => { listening.delete(one); }; } }; return to; };
-  const tabs = navigator(), today = navigator(navigator(tabs));
-  const emit = (to: object, type: string, e: object) => [...listening].forEach((one) => { if (one.to === to && one.type === type) one.run(e); });
-  mock.focus = (on) => { screen.on = on; screen.sets.forEach((set) => set(on)); if (on) emit(today, "focus", {}); };
-  mock.transition = (type, closing) => emit(tabs, type, { data: { closing } });
-  const useIsFocused = () => {
-    const [on, set] = useState(screen.on);
-    useEffect(() => { screen.sets.add(set); return () => { screen.sets.delete(set); }; }, []);
-    return on;
+  // The app's navigators, as React Navigation keeps them: the root stack (the tabs, then any page, sheet or modal pushed
+  // over them), the tabs, and Today's own stack. Focus is read from their state, as `useIsFocused` reads it, and each
+  // navigator tells its screens' "state" listeners after it changes. Today's screen is "index" in "(today)" in "(tabs)".
+  const nav = { root: ["(tabs)"], tab: "(today)", sets: new Set<() => void>(), listening: new Set<{ level: number; run: () => void }>() };
+  const focused = () => nav.root.at(-1) === "(tabs)" && nav.tab === "(today)";
+  const states = [() => ({ index: 0, routes: [{ name: "index" }] }),
+    () => { const routes = ["(today)", "tracker", "library", "ask"].map((name) => ({ name })); return { index: routes.findIndex((one) => one.name === nav.tab), routes }; },
+    () => ({ index: nav.root.length - 1, routes: nav.root.map((name) => ({ name })) })];
+  const screen = (level: number): any => ({ isFocused: focused, getState: states[level], getParent: () => level < 2 ? screens[level + 1] : undefined,
+    addListener: (type: string, run: () => void) => {
+      if (type !== "state") return () => undefined;
+      const one = { level, run };
+      nav.listening.add(one);
+      return () => { nav.listening.delete(one); };
+    } });
+  const screens = [0, 1, 2].map(screen);
+  const go = (level: number, change: () => void) => {
+    change();
+    nav.sets.forEach((set) => set());
+    [...nav.listening].forEach((one) => { if (one.level === level) one.run(); });
   };
-  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useIsFocused, useNavigation: () => today, useFocusEffect: (run: () => void) => {
+  mock.nav = { push: (name) => go(2, () => nav.root.push(name)), tab: (name) => go(1, () => { nav.tab = name; }), back: () => go(2, () => nav.root.pop()) };
+  // Away behind a page pushed over the tabs, and back to Today.
+  mock.focus = (on) => on ? go(2, () => { nav.root = ["(tabs)"]; nav.tab = "(today)"; }) : mock.nav!.push("photos");
+  const useIsFocused = () => {
+    const [, redraw] = useState(0);
+    useEffect(() => { const set = () => redraw((n) => n + 1); nav.sets.add(set); return () => { nav.sets.delete(set); }; }, []);
+    return focused();
+  };
+  return { router: { push: mock.push, back: mock.back }, useLocalSearchParams: () => mock.params, useIsFocused, useNavigation: () => screens[0], useFocusEffect: (run: () => void) => {
     const on = useIsFocused();
     useEffect(() => on ? run() : undefined, [run, on]);
   } };
@@ -61,7 +77,7 @@ const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loa
   useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight } from "../components/today-photos";
+import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
 import { listWith, maxTodayPhotos, momentLine, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { ApiError } from "./api";
@@ -922,32 +938,114 @@ describe("Photos you can find", () => {
     expect(pagerRoom()).toBeUndefined();
     expect(photosRow()).toBeDefined();
   });
-  it("never swaps as Today leaves the front, as a sheet opens or a page slides over it (review, Dec 11)", async () => {
+  /** A sync brings her list as her other phone left it. */
+  const synced = (account: any, list: TodayPhoto[]) => act(async () => {
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: list } } };
+    renderer!.update(<Today />);
+  });
+  it("never swaps behind a sheet or a modal, and keeps the layout when it closes (re-review, Dec 11)", async () => {
     const account = setup("parent", []);
     await mount(<Today />);
-    // Her other phone chooses one while she's here; then a sheet opens over Today, which still shows round it.
-    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: pick("moment") } } };
-    await act(async () => { renderer!.update(<Today />); });
-    await act(async () => { mock.focus!(false); });
+    // A log sheet opens over Today, which is no longer focused but still shows round it: her other phone's choice waits.
+    await act(async () => { mock.nav!.push("log/[tracker]"); });
+    await synced(account, pick("moment"));
     expect(photosRow()).toBeDefined();
-    expect(pagerRoom()).toBeUndefined();
-    // The sheet closes: Today is in front again, and it's there.
-    await act(async () => { mock.focus!(true); });
+    // It closes: Today is focused again, and keeps the row she was looking at.
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+    // The same behind Add's modal.
+    await act(async () => { mock.nav!.push("add"); });
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+    // A page opened from a sheet covers Today, so coming back decides again.
+    await act(async () => { mock.nav!.push("log/[tracker]"); });
+    await act(async () => { mock.nav!.push("record/[id]"); });
+    await act(async () => { mock.nav!.back(); });
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeUndefined();
     expect(shown()).toEqual(["moment-file"]);
-    // A page slides over Today: nothing swaps until it's fully covered, and a change while it's out of sight shows then.
-    await act(async () => { mock.focus!(false); });
-    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: [] } } };
-    await act(async () => { renderer!.update(<Today />); });
+  });
+  it("knows every sheet and modal the root stack shows over Today (re-review, Dec 11)", () => {
+    const layout = readFileSync(new URL("../app/_layout.tsx", import.meta.url), "utf8");
+    expect(new Set([...layout.matchAll(/name="([^"]+)" options=\{\{ presentation: /g)].map((one) => one[1]))).toEqual(sheetsOverToday);
+  });
+  it("decides again on coming back from another tab, and only then (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    await mount(<Today />);
+    await act(async () => { mock.nav!.tab("tracker"); });
+    await synced(account, []);
     expect(pagerRoom()).toBeDefined();
-    await act(async () => { mock.transition!("transitionEnd", true); });
-    expect(photosRow()).toBeDefined();
-    // So she swipes back to the row already there. Once Today starts to show again, it holds.
-    await act(async () => { mock.transition!("transitionStart", false); });
-    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: pick("moment") } } };
-    await act(async () => { renderer!.update(<Today />); });
+    await act(async () => { mock.nav!.tab("(today)"); });
+    expect(pagerRoom()).toBeUndefined();
     expect(photosRow()).toBeDefined();
   });
-  it("keeps the row when she taps it after taking her last one off, before the write lands (review, Dec 11)", async () => {
+  it("decides again after a page she opened by a link, and after a swipe back she let go of (re-review, Dec 11)", async () => {
+    // Opened by a link: the album over the tabs from the start, with Today under it never shown.
+    await act(async () => { mock.nav!.push("photos"); });
+    const account = setup("parent", []);
+    await mount(<Today />);
+    await synced(account, pick("moment"));
+    await act(async () => { mock.nav!.back(); });
+    expect(shown()).toEqual(["moment-file"]);
+    // A swipe back she lets go of changes no state: Today stays out of sight, and its return decides again.
+    await act(async () => { mock.nav!.push("photos"); });
+    await synced(account, []);
+    await act(async () => { mock.nav!.back(); });
+    expect(photosRow()).toBeDefined();
+  });
+  it("never sticks on the row when her last one's write saves another that landed meanwhile (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    // A write for Leo is on its way, so hers waits behind it, and reads her list when it goes.
+    void changeTodayPhotos(account, (now) => [...now, { id: "leo-file", child: "leo" }]);
+    await takeOff();
+    expect(photosRow()).toBeDefined();
+    // Her other phone's milestone lands first, so her write saves just that.
+    await synced(account, pick("moment", "milestone"));
+    await act(async () => { answers[0](true); });
+    await act(async () => { answers[1](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(account.state.bootstrap.profile.today_photos.filter((one: TodayPhoto) => one.child === "mia")).toEqual(pick("milestone"));
+    // While she's here, the row she chose stays; once she's been away, it's the photo.
+    expect(photosRow()).toBeDefined();
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("never sticks on an empty room when her write fails after a sync cleared her list (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await synced(account, []);
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringMatching(/^Today didn’t change\./));
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    // And it follows her list from then on.
+    await synced(account, pick("moment"));
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["moment-file"]);
+  });
+  it("keeps the photo's room when one of hers fails after a sync cleared her list, while she's here (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment", "milestone"));
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await synced(account, []);
+    await act(async () => { answers[0](false); });
+    await act(async () => undefined);
+    expect(photosRow()).toBeUndefined();
+    expect(pagerRoom().props.style.height).toBe(room);
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(photosRow()).toBeDefined();
+  });
+  it("keeps the row when she taps it after taking her last one off, until the write lands (review, Dec 11)", async () => {
     const account = setup("parent", pick("moment"));
     const answers = answerEach(account);
     await mount(<Today />);
@@ -955,15 +1053,43 @@ describe("Photos you can find", () => {
     await act(async () => { photosRow()!.props.onPress(); });
     await act(async () => { mock.focus!(false); });
     expect(pagerRoom()).toBeUndefined();
-    await act(async () => { mock.transition!("transitionEnd", true); });
-    expect(pagerRoom()).toBeUndefined();
-    // Back before the write lands: still the row, and still the row once it has.
-    await act(async () => { mock.transition!("transitionStart", false); });
+    // Back before the write lands: her list still has it, but the row she chose stays, and stays once it has landed.
     await act(async () => { mock.focus!(true); });
     expect(pagerRoom()).toBeUndefined();
     await act(async () => { answers[0](true); });
     await act(async () => { renderer!.update(<Today />); });
     expect(account.state.bootstrap.profile.today_photos).toEqual([]);
+    expect(photosRow()).toBeDefined();
+  });
+  it("decides again when her write lands while she's away, so coming back swaps nothing (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    void changeTodayPhotos(account, (now) => [...now, { id: "leo-file", child: "leo" }]);
+    await takeOff();
+    await act(async () => { mock.focus!(false); });
+    // Her other phone chose the milestone; her write goes after that and lands while she's in the album.
+    await synced(account, pick("moment", "milestone"));
+    await act(async () => { answers[0](true); });
+    await act(async () => { answers[1](true); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(shown()).toEqual(["milestone-file"]);
+    await act(async () => { mock.focus!(true); });
+    expect(shown()).toEqual(["milestone-file"]);
+  });
+  it("keeps the row she chose when she switches back to a baby whose removal is still on its way (re-review, Dec 11)", async () => {
+    const account = setup("parent", pick("moment"));
+    account.state.bootstrap.children.push({ id: "leo", name: "Leo", space_id: "fam" });
+    const answers = answerEach(account);
+    await mount(<Today />);
+    await takeOff();
+    await act(async () => { renderer!.update(<Today child="leo" />); });
+    await act(async () => { renderer!.update(<Today />); });
+    expect(pagerRoom()).toBeUndefined();
+    expect(photosRow()).toBeDefined();
+    await act(async () => { answers[0](true); });
+    await act(async () => { renderer!.update(<Today />); });
     expect(photosRow()).toBeDefined();
   });
   it("brings the photo when she shows one on Today whose upload has already landed (review, Dec 11)", async () => {
