@@ -147,7 +147,8 @@ function Album({ childId }: { childId?: string }) {
       await holdLonger(b, ids, until + undoGrace);
       setViewing(null);
       setPicking(null);
-      toast(many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
+      // At an API that keeps them, a removed photo is in Recently Deleted for 30 days, and the toast says so.
+      toast(bootstrap?.recently_deleted ? `${many ? `${list.length} photos` : "Photo"} moved to Recently Deleted.` : many ? `${list.length} photos removed.` : "Photo removed.", { label: "Undo", until, held: true,
         onPress: async () => {
           try { toast(await undoRemoval(b, ids) ? "Undone." : "Too late to undo: it was already sent."); } catch (e) { toast(messageFor(e)); }
         } });
@@ -254,6 +255,11 @@ function Album({ childId }: { childId?: string }) {
             actions={picking ? "" : actionsFor(item).map((one) => one.title).join("\n")} on={hands} />)}
       </View>}
     {showing.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
+    {/* Last, as in Photos, and drawn from the bootstrap she opened with, so it never arrives late or moves what's above. */}
+    {bootstrap?.recently_deleted && <Grouped>
+      <Row title="Recently Deleted" detail={`Kept ${bootstrap.recently_deleted.days} days, then erased`} icon="trash-outline"
+        onPress={() => router.push("/recently-deleted")} />
+    </Grouped>}
     {!!viewing && <PhotoViewer start={viewing} onClose={() => setViewing(null)} notice={notice}
       photos={photos.map((item) => ({ key: item.id, caption: captionFor(item.record, timeZone), detail: detailFor(item, timeZone), entry: () => router.push(entryRoute(item.record)) }))}
       actions={(photo) => {

@@ -21,6 +21,7 @@ import type {
   RecordPage,
   RecordWrite,
   Scope,
+  TrashItem,
   UpcomingReminder,
 } from "./models";
 import type { CareDay } from "./tracker";
@@ -565,6 +566,15 @@ export function createBabyApi(
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),
+    /** What she deleted in the last 30 days, newest first. Only at an API that sends `recently_deleted`. */
+    trash: () => request<{ items: TrashItem[]; days: number }>("/trash"),
+    trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
+    /** Back where it was, in its own space: the entry as it reads now. */
+    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", {}, g),
+    /** Gone for good, now. */
+    deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
+      request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),
   };
 }
 export type BabyApi = ReturnType<typeof createBabyApi>;

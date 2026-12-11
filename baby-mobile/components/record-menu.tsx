@@ -14,6 +14,7 @@ import { Button, Card, Copy, useToast } from "@/components/ui";
 import { CareActions, HeaderIconButton, HeaderPill, headerActions } from "@/components/tab-stack";
 import { ActionSheet, MenuButton, type MenuAction } from "./detail-chrome";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
+import { goesToRecentlyDeleted } from "../lib/recently-deleted";
 
 /** A saved post's own link, when it's one that can be shared. */
 export function shareableLink(record: BabyRecord) {
@@ -45,14 +46,15 @@ export function recordMenuKeys(record: BabyRecord, readOnly = false): ("category
   ];
 }
 
+const deletedWords = (label: string, kept: boolean) => kept ? `${label} moved to Recently Deleted.` : `${label} deleted.`;
 /** The deletes whose toast is showing, and what takes that toast away. */
 let showing: { ids: string[]; dismiss?: () => void } | undefined;
 /**
  * What a deleted log's toast offers, now or after a relaunch: Undo, for as long as the deletes are held. It goes, label and
  * all, as soon as they aren't held here any more (`HeldDeletes`), say because her place in its family went.
  */
-function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, ids: string[], until: number) {
-  showing = { ids, dismiss: toast(`${label} deleted.`, { label: "Undo", until, held: true, onPress: async () => {
+function undoToast(b: ReturnType<typeof useBaby>, toast: ReturnType<typeof useToast>, label: string, ids: string[], until: number, kept = false) {
+  showing = { ids, dismiss: toast(deletedWords(label, kept), { label: "Undo", until, held: true, onPress: async () => {
     showing = undefined;
     try { await undoDelete(b, ids); toast("Undone."); } catch (e) { toast(messageFor(e)); }
   } }) };
@@ -77,9 +79,11 @@ export async function deleteWithUndo(b: ReturnType<typeof useBaby>, toast: Retur
   // toast just says it's deleted: an Undo that can only fail is worse than none.
   const now = Date.now(), outbox = (b.latest ? b.latest() : b.state).outbox, queued = ids.map((id) => outbox.find((m) => m.id === id)),
     held = queued.every((m) => takeable(m, now)) ? Math.min(...queued.map((m) => heldUntil(m!, now))) : 0;
+  // At an API that keeps them (Recently Deleted), the toast says where they went.
+  const kept = goesToRecentlyDeleted(b.state.bootstrap, records.map((record) => record.kind));
   deleted?.();
-  if (held <= now) toast(`${label} deleted.`);
-  else undoToast(b, toast, label, ids, Math.min(now + shown, held));
+  if (held <= now) toast(deletedWords(label, kept));
+  else undoToast(b, toast, label, ids, Math.min(now + shown, held), kept);
   return true;
 }
 /** Undo's own rule (`takeable`): a toast stays only while every delete it would take back still can be. */
