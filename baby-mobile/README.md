@@ -54,7 +54,7 @@ surface with memory-only state, not the supported release target.
 
 ## expo-image-manipulator 57.0.23 (2026-12-11)
 
-Added so photos are made the size they're sent (2048 px, JPEG) before they upload. The lock gains only `expo-image-manipulator` 57.0.23, the version Workouts already ships; its one dependency, `expo-image-loader`, was already in the tree. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. Reviewed lock SHA-256: `d7bb80e1d85d584e1912c381a07165956961e88145a677d79171cf789bb56d23`. It's a native module, so it ships in a new build; Baby has no over-the-air path.
+Added so photos are made the size they're sent (2000 px, the API's own size, as JPEG) before they upload. The lock gains only `expo-image-manipulator` 57.0.23, the version Workouts already ships; its one dependency, `expo-image-loader`, was already in the tree. A fresh `npm audit --omit=dev` reports the same 8 reviewed advisories and nothing new, zero critical. Reviewed lock SHA-256: `d7bb80e1d85d584e1912c381a07165956961e88145a677d79171cf789bb56d23`. It's a native module, so it ships in a new build; Baby has no over-the-air path.
 
 ## css-what:1252497, 1252498, 1252499 (2026-12-10)
 

@@ -3,7 +3,9 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type Mutation } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn(), removeLocal: vi.fn(async () => undefined) }));
+const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), ids: 0, camera: vi.fn(), library: vi.fn(), documents: vi.fn(), permission: vi.fn(), removeLocal: vi.fn(async () => undefined),
+  sendable: vi.fn(async <T,>(photo: T): Promise<T> => photo), drop: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined),
+  preserve: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string; size?: number }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType, size: f.size })) }));
 vi.mock("react-native", () => ({ View: "View", Alert: { alert: mock.alert } }));
 vi.mock("expo-image", () => ({ Image: "ExpoImage" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++mock.ids}` }));
@@ -12,8 +14,7 @@ vi.mock("expo-document-picker", () => ({ getDocumentAsync: mock.documents }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
-vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, sendablePhoto: async <T,>(photo: T) => photo,
-  preserveFile: vi.fn(async (_: string, f: { uri: string; name: string; mimeType: string; size?: number }) => ({ id: `local-${f.name}`, uri: f.uri, name: f.name, mime_type: f.mimeType, size: f.size })) }));
+vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, sendablePhoto: mock.sendable, dropTemporary: mock.drop, preserveFile: mock.preserve }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
@@ -195,6 +196,15 @@ describe("a paper that doesn't go on the visit (#995)", () => {
     expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
     expect(all("Notice")[0].props.children).toBe("Disk full");
   });
+});
+it("lets go the smaller copy of a photo that couldn't be kept", async () => {
+  await mount();
+  mock.library.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///picked.heic", fileName: "IMG_1.heic", mimeType: "image/heic", width: 4032, height: 3024 }] });
+  mock.sendable.mockImplementationOnce(async (photo: any) => ({ ...photo, uri: "file:///cache/ImageManipulator/made.jpg", mimeType: "image/jpeg", temporary: true }));
+  mock.preserve.mockRejectedValueOnce(Error("Disk full"));
+  await choose("Choose from photos");
+  expect(mock.drop).toHaveBeenCalledWith(expect.objectContaining({ uri: "file:///cache/ImageManipulator/made.jpg", temporary: true }));
+  expect(all("Notice")[0].props.children).toBe("Disk full");
 });
 it("takes off a paper that finished saving while Remove was being confirmed (#995)", async () => {
   const b = await mount();

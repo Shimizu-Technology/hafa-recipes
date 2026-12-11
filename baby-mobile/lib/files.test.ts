@@ -4,7 +4,7 @@ import type { DeviceState } from "./models";
 
 const native = vi.hoisted(() => ({ list: vi.fn(), makeDirectory: vi.fn(), write: vi.fn(), download: vi.fn(), size: 3, copy: vi.fn(), remove: vi.fn(), move: vi.fn(), print: vi.fn(), share: vi.fn(), bytes: vi.fn(async () => new Uint8Array([65, 66, 67])) }));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
-vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", makeDirectoryAsync: native.makeDirectory, writeAsStringAsync: native.write, copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
+vi.mock("expo-file-system/legacy", () => ({ documentDirectory: "file:///private/", cacheDirectory: "file:///cache/", makeDirectoryAsync: native.makeDirectory, writeAsStringAsync: native.write, copyAsync: native.copy, deleteAsync: native.remove, moveAsync: native.move, readDirectoryAsync: native.list, downloadAsync: native.download, FileSystemSessionType: { BACKGROUND: 0, FOREGROUND: 1 } }));
 vi.mock("expo-file-system", () => ({
   File: class {
     get size() { return native.size; }
@@ -23,7 +23,7 @@ vi.mock("expo-image-manipulator", () => ({
   ImageManipulator: { manipulate: (uri: string) => {
     let size = { width: 0, height: 0 };
     const context = {
-      resize: (to: { width?: number; height?: number }) => { drawing.resize(uri, to); size = { width: to.width ?? 1536, height: to.height ?? 1536 }; return context; },
+      resize: (to: { width?: number; height?: number }) => { drawing.resize(uri, to); size = { width: to.width ?? 1500, height: to.height ?? 1500 }; return context; },
       renderAsync: async () => {
         if (drawing.fail) throw Error("Can't read that image");
         return { saveAsync: async (options: unknown) => { drawing.save(options); return { uri: "file:///cache/ImageManipulator/made.jpg", ...size }; }, release: () => drawing.released.push("image") };
@@ -35,7 +35,7 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, sendablePhoto, uploadFile } from "./files";
+import { clearFiles, directory, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, sendablePhoto, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -228,9 +228,12 @@ describe("clearing what's retired", () => {
   beforeEach(() => { native.remove.mockReset().mockResolvedValue(undefined); native.list.mockReset(); });
   it("takes the whole directory when nothing is staying", async () => {
     await clearFiles("owner");
-    expect(native.remove).toHaveBeenCalledExactlyOnceWith(directory("owner"), { idempotent: true });
+    // Signed out or erased: a smaller photo made but never kept goes too.
+    expect(native.remove.mock.calls).toEqual([["file:///cache/ImageManipulator", { idempotent: true }], [directory("owner"), { idempotent: true }]]);
+    native.remove.mockClear();
+    // Only what's retired goes while she stays signed in, so a photo she's adding now isn't taken.
     await clearFiles("owner", () => new Set());
-    expect(native.remove).toHaveBeenLastCalledWith(directory("owner"), { idempotent: true });
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(directory("owner"), { idempotent: true });
   });
   it("keeps exactly what pending work still needs", async () => {
     native.list.mockResolvedValue(["family.jpg", "personal.jpg"]);
@@ -308,19 +311,19 @@ it("deletes a freshly picked photo when its held draft retires on a generation c
 
 describe("a photo made the size it's sent", () => {
   beforeEach(() => { drawing.resize.mockClear(); drawing.save.mockClear(); drawing.released = []; drawing.fail = false; });
-  it("brings a big library or camera photo's longest side to 2048 px, as a high-quality JPEG with nothing from the camera", async () => {
+  it("brings a big library or camera photo's longest side to 2000 px, as a high-quality JPEG with nothing from the camera", async () => {
     const heic = { uri: "file:///picker/IMG_1.heic", width: 4032, height: 3024, fileName: "IMG_1.heic", mimeType: "image/heic", fileSize: 2_700_000, assetId: "LIB/1" };
-    expect(await sendablePhoto(heic)).toEqual({ uri: "file:///cache/ImageManipulator/made.jpg", width: 2048, height: 1536, fileName: "IMG_1.jpg",
+    expect(await sendablePhoto(heic)).toEqual({ uri: "file:///cache/ImageManipulator/made.jpg", width: 2000, height: 1500, fileName: "IMG_1.jpg",
       mimeType: "image/jpeg", fileSize: undefined, assetId: "LIB/1", temporary: true });
     expect(drawing.save).toHaveBeenCalledWith({ format: "jpeg", compress: 0.9 });
     // A portrait photo is held to its height, as it shows.
     await sendablePhoto({ uri: "file:///camera/shot.jpg", width: 3024, height: 4032, mimeType: "image/jpeg" });
-    expect(drawing.resize.mock.calls).toEqual([["file:///picker/IMG_1.heic", { width: 2048 }], ["file:///camera/shot.jpg", { height: 2048 }]]);
+    expect(drawing.resize.mock.calls).toEqual([["file:///picker/IMG_1.heic", { width: 2000 }], ["file:///camera/shot.jpg", { height: 2000 }]]);
     // Its pixels are let go each time.
     expect(drawing.released.sort()).toEqual(["context", "context", "image", "image"]);
   });
   it("leaves a photo that's small enough, a screenshot or GIF, or one it can't read as it was", async () => {
-    const small = { uri: "file:///picker/small.jpg", width: 2048, height: 1365, mimeType: "image/jpeg" },
+    const small = { uri: "file:///picker/small.jpg", width: 2000, height: 1333, mimeType: "image/jpeg" },
       screenshot = { uri: "file:///picker/shot.png", width: 1179, height: 2556, mimeType: "image/png" },
       gif = { uri: "file:///picker/moving.gif", width: 3000, height: 3000, fileName: "moving.gif" },
       unknown = { uri: "file:///picker/what.jpg", mimeType: "image/jpeg" };
@@ -336,6 +339,27 @@ describe("a photo made the size it's sent", () => {
     const kept = await preserveFile("owner", { uri: "file:///cache/ImageManipulator/made.jpg", name: "IMG_1.jpg", mimeType: "image/jpeg", temporary: true });
     expect(native.move).toHaveBeenCalledWith({ from: "file:///cache/ImageManipulator/made.jpg", to: kept.uri });
     expect(native.copy).not.toHaveBeenCalled();
+  });
+  it("deletes the smaller copy when it can't be kept, and never a photo the picker gave", async () => {
+    native.remove.mockReset().mockResolvedValue(undefined);
+    native.move.mockReset().mockRejectedValueOnce(Error("Disk full"));
+    await expect(preserveFile("owner", { uri: "file:///cache/ImageManipulator/made.jpg", name: "IMG_1.jpg", mimeType: "image/jpeg", temporary: true })).rejects.toThrow("Disk full");
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/ImageManipulator/made.jpg", { idempotent: true });
+    // Refused before it's moved, it goes too.
+    native.remove.mockClear();
+    await expect(preserveFile("owner", { uri: "file:///cache/ImageManipulator/made.txt", name: "made.txt", mimeType: "text/plain", temporary: true })).rejects.toThrow("Choose an image");
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith("file:///cache/ImageManipulator/made.txt", { idempotent: true });
+    native.remove.mockClear();
+    native.copy.mockReset().mockRejectedValueOnce(Error("Disk full"));
+    await expect(preserveFile("owner", { uri: "file:///picker/IMG_1.jpg", name: "IMG_1.jpg", mimeType: "image/jpeg" })).rejects.toThrow("Disk full");
+    expect(native.remove).not.toHaveBeenCalledWith("file:///picker/IMG_1.jpg", expect.anything());
+  });
+  it("lets go a smaller copy that isn't kept, and leaves anything else", async () => {
+    native.remove.mockReset().mockResolvedValue(undefined);
+    await dropTemporary({ uri: "file:///picker/IMG_1.jpg" });
+    expect(native.remove).not.toHaveBeenCalled();
+    await dropTemporary({ uri: "file:///cache/ImageManipulator/made.jpg", temporary: true });
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith("file:///cache/ImageManipulator/made.jpg", { idempotent: true });
   });
 });
 

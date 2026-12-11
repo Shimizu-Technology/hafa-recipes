@@ -281,6 +281,24 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(sent()).toEqual([["kept", "server-a", "server-b", "server-c"]]);
     expect(baby.state.outbox).toEqual([]);
   });
+  it("sends one again when the API refuses it (429) after the one beside it already landed", async () => {
+    let landedA!: () => void, refusals = 0;
+    const aLanded = new Promise<void>((resolve) => { landedA = resolve; });
+    vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
+      if (f.id === "a") { landedA(); return { id: "server-a" } as never; }
+      // The refusal comes only once the first has landed and been kept.
+      await aLanded;
+      await settle();
+      if (!refusals++) throw new ApiError("Please wait a moment before trying again.", 429);
+      return { id: `server-${f.id}` } as never;
+    });
+    mock.saved = { ...emptyState(), bootstrap, records: [visit], outbox: [{ ...change, files: ["a", "b"].map(file) }] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(vi.mocked(uploadFile).mock.calls.map(([, f]: any[]) => f.id)).toEqual(["a", "b", "b"]);
+    expect(sent()).toEqual([["kept", "server-a", "server-b"]]);
+    expect(baby.state.outbox).toEqual([]);
+  });
   it("keeps each upload that landed when another fails, and sends only the rest next time", async () => {
     vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
       if (f.id === "a") throw new ApiError("Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later.", 503);

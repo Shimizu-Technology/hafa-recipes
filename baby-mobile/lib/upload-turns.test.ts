@@ -59,6 +59,29 @@ describe("sending a save's files a few at a time", () => {
     await expect(all).resolves.toBeUndefined();
     expect(q.started).toEqual(["a", "b", "b", "c"]);
   });
+  it("sends a refused one again when the one beside it landed before the refusal came", async () => {
+    const q = held(), all = inTurns(["a", "b"], q.send, { busy });
+    await tick();
+    q.land("a");
+    await tick();
+    q.fail("b", Object.assign(Error("Please wait a moment before trying again."), { status: 429 }));
+    await tick();
+    expect(q.going).toEqual(["b"]);
+    q.land("b");
+    await expect(all).resolves.toBeUndefined();
+    expect(q.started).toEqual(["a", "b", "b"]);
+  });
+  it("takes a refusal on its own as a failure once it's one at a time", async () => {
+    const q = held(), all = inTurns(["a", "b", "c"], q.send, { busy });
+    await tick();
+    q.fail("b", Object.assign(Error("Please wait a moment before trying again."), { status: 429 }));
+    q.land("a");
+    await tick();
+    expect(q.going).toEqual(["b"]);
+    q.fail("b", Object.assign(Error("Please wait a moment before trying again."), { status: 429 }));
+    await expect(all).rejects.toThrow("Please wait");
+    expect(q.started).toEqual(["a", "b", "b"]);
+  });
   it("takes a refusal with nothing else going as a failure, as before", async () => {
     const q = held(), all = inTurns(["a"], q.send, { busy });
     await tick();

@@ -5,7 +5,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
+import { dropTemporary, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { messageFor, type BabyRecord, type DeviceState, type LocalFile } from "@/lib/models";
 import { addMutation, pendingRecords } from "@/lib/outbox";
 import { paperChange, paperProblems, paperTooBig, stuckPaper, takeOffWaiting, visitPapers } from "../lib/visit-papers";
@@ -34,8 +34,13 @@ async function pickPapers(owner: string, kind: PaperKind, name?: string, quiet =
     // Each made the size it's sent, one at a time, then kept.
     if (!result.canceled) for (const picked of result.assets) {
       const asset = await sendablePhoto(picked);
-      files.push(await preserveFile(owner, { uri: asset.uri, name: name ?? asset.fileName ?? "photo.jpg", mimeType: asset.mimeType ?? "image/jpeg", size: asset.fileSize,
-        temporary: "temporary" in asset }));
+      try {
+        files.push(await preserveFile(owner, { uri: asset.uri, name: name ?? asset.fileName ?? "photo.jpg", mimeType: asset.mimeType ?? "image/jpeg", size: asset.fileSize,
+          temporary: "temporary" in asset }));
+      } finally {
+        // One that wasn't kept isn't left behind; one kept was moved, so this finds none.
+        await dropTemporary(asset);
+      }
     }
   }
   const problem = files.map(paperTooBig).find(Boolean);
