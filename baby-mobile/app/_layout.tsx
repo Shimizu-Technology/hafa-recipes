@@ -1,6 +1,7 @@
 import { ClerkProvider, useAuth, useClerk } from "@clerk/expo";
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme, useSegments } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, useColorScheme } from "react-native";
@@ -219,7 +220,10 @@ export default function Root() {
   );
   // A failed font load falls back to the system face rather than holding the splash.
   if (!ready) return null;
+  // Gestures (the album's slide to select) work from the app's root, so on Android a drag that starts one keeps it from
+  // the page's scroll view.
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <ThemeProvider value={navigationTheme(scheme)}>
     <SafeAreaProvider>
       <ToastProvider>
@@ -248,5 +252,6 @@ export default function Root() {
       </ToastProvider>
     </SafeAreaProvider>
     </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }

@@ -12,6 +12,15 @@ vi.mock("react-native", () => {
     AccessibilityInfo: { isScreenReaderEnabled: () => mock.reader() }, Animated: { View: "AnimatedView", Value }, useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+// Slide to select's gesture as built, so a test can play a finger through its callbacks (lib/select-drag.test.tsx has the rest).
+vi.mock("react-native-gesture-handler", () => {
+  const Pan = () => {
+    const gesture: any = { set: {} };
+    for (const name of ["runOnJS", "enabled", "activeOffsetX", "failOffsetY", "onBegin", "onStart", "onUpdate", "onFinalize"]) gesture[name] = (value: unknown) => { gesture.set[name] = value; return gesture; };
+    return gesture;
+  };
+  return { Gesture: { Pan }, GestureDetector: "GestureDetector", GestureHandlerRootView: "GestureHandlerRootView" };
+});
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `m${++mock.uuid}` }));
 vi.mock("../lib/files", () => ({ openAttachment: mock.share }));
@@ -36,7 +45,7 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => {
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
-  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
   tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -874,6 +883,98 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { header().props.onPress(); });
     expect(tile("moment-file").props.accessibilityActions).toBeUndefined();
     expect(tile("moment-file").props.onLongPress).toBeUndefined();
+  });
+  describe("Slide to select, as in Photos (Leon, Dec 11)", () => {
+    // Three across, 130 square: diaper, concern, journal / moment, milestone, visit (a paper) / birth (a paper).
+    const finger = (x: number, y: number, from = { x, y }) => ({ x, y, translationX: x - from.x, translationY: y - from.y, absoluteX: x, absoluteY: y });
+    const gesture = () => all("GestureDetector")[0].props.gesture;
+    async function slide(points: [number, number][]) {
+      const from = { x: points[0][0], y: points[0][1] };
+      await act(async () => { all("View").find((n) => n.props.testID === "album")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 390 } } }); });
+      // Down at the first point; the drag starts a slop along, its travel back at 0 (RNGH resets it then).
+      const started = { x: from.x + 14, y: from.y };
+      await act(async () => { gesture().set.onBegin(finger(from.x, from.y)); });
+      await act(async () => { gesture().set.onStart(finger(started.x, started.y)); });
+      for (const [x, y] of points.slice(1)) await act(async () => { gesture().set.onUpdate(finger(x, y, started)); });
+    }
+    const checked = () => all("PressTarget").filter((n) => n.props.accessibilityState?.checked).map((n) => n.findAllByType("SavedThumb" as any)[0].props.id);
+
+    it("does nothing outside Select: a tap still opens, a long press still peeks, and a slide picks nothing", async () => {
+      parent();
+      await mount();
+      expect(gesture().set.enabled).toBe(false);
+      await slide([[65, 65], [325, 65]]);
+      expect(footer()).toBeFalsy();
+      expect(checked()).toEqual([]);
+      expect(tile("moment-file").props.onLongPress).toBeDefined();
+      await act(async () => { tile("moment-file").props.onPress(); });
+      expect(all("FlatList")).toHaveLength(1);
+    });
+    it("picks every photo the finger passes, row by row, passing over papers, and redraws only the tiles that change", async () => {
+      parent();
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      expect(gesture().set).toMatchObject({ enabled: true, activeOffsetX: [-12, 12], failOffsetY: [-6, 6] });
+      mock.tap.mockClear();
+      await expectNothingAboveMoves(renderer!, grid, async () => { await slide([[65, 65], [325, 65], [65, 195], [195, 195], [325, 195], [65, 325]]); });
+      expect(checked()).toEqual(["diaper-file", "concern-file", "journal-file", "moment-file", "milestone-file"]);
+      expect(footer().props.children[0].props.children).toBe("5 selected");
+      // A light tap each time the count changed (a quick jump over two photos is one change); none for the papers.
+      expect(mock.tap).toHaveBeenCalledTimes(4);
+      expect(mock.tap).toHaveBeenCalledWith();
+      mock.thumbs = [];
+      await act(async () => { gesture().set.onUpdate(finger(65, 195, { x: 65, y: 65 })); });
+      expect(checked()).toEqual(["diaper-file", "concern-file", "journal-file", "moment-file"]);
+      expect(mock.thumbs).toEqual(["milestone-file"]);
+      await act(async () => { gesture().set.onFinalize(); });
+      // Starting on a picked photo lets go of what it passes; moving back picks them again.
+      await slide([[195, 65], [325, 65]]);
+      expect(checked()).toEqual(["diaper-file", "moment-file"]);
+      await act(async () => { gesture().set.onUpdate(finger(195, 65, { x: 195, y: 65 })); });
+      expect(checked()).toEqual(["diaper-file", "journal-file", "moment-file"]);
+      await act(async () => { gesture().set.onFinalize(); });
+      // A tap still picks and lets go, as before.
+      await act(async () => { tile("milestone-file").props.onPress(); });
+      expect(checked()).toEqual(["diaper-file", "journal-file", "moment-file", "milestone-file"]);
+    });
+    it("holds the page still while she slides, so it never takes the drag, and lets it scroll again after", async () => {
+      parent();
+      await mount();
+      const page = () => all("Screen")[0].props;
+      expect(page().scrollEnabled).toBe(true);
+      await act(async () => { header().props.onPress(); });
+      // Only while choosing does the page say where it's scrolled to, and so may go above 0 (under its large title).
+      expect(page().onScrollY).toBeDefined();
+      await slide([[65, 65], [325, 65]]);
+      expect(page().scrollEnabled).toBe(false);
+      await act(async () => { gesture().set.onFinalize(); });
+      expect(page().scrollEnabled).toBe(true);
+    });
+    it("leaves Today's limit to Show on Today, all or none, and Remove to its own question", async () => {
+      parent();
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      mock.baby.state.bootstrap.profile.today_photos = Array.from({ length: 11 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+      await act(async () => { renderer!.update(<Photos />); });
+      // Past the limit while she slides: nothing's said until she acts.
+      await slide([[65, 65], [195, 195]]);
+      expect(mock.toast).not.toHaveBeenCalled();
+      expect(footer().props.children[0].props.children).toBe("5 selected");
+      await act(async () => { gesture().set.onFinalize(); });
+      const buttons = () => footer().props.children[1].props.children;
+      await act(async () => { await buttons()[0].props.children.props.onPress(); });
+      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+      expect(mock.baby.api.profile).not.toHaveBeenCalled();
+      mock.baby.state.bootstrap.profile.today_photos = [];
+      await act(async () => { renderer!.update(<Photos />); });
+      await act(async () => { await buttons()[0].props.children.props.onPress(); });
+      // A diaper's and a concern's photos never go on Today.
+      expect(mock.baby.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["journal-file", "moment-file", "milestone-file"] } }, 1);
+      await act(async () => { header().props.onPress(); });
+      await slide([[65, 195], [195, 195]]);
+      await act(async () => { buttons()[1].props.children.props.onPress(); });
+      expect(mock.alert.mock.calls.at(-1)![0]).toBe("Remove 2 photos?");
+    });
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {
     parent();

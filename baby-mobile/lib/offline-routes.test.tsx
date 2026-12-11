@@ -54,6 +54,7 @@ vi.mock("react-native", () => {
     }) },
   };
 });
+vi.mock("react-native-gesture-handler", () => ({ GestureHandlerRootView: "GestureHandlerRootView" }));
 vi.mock("@react-native-community/netinfo", () => ({ default: { addEventListener: (changed: typeof f.network) => {
   f.network = changed;
   changed({ isConnected: true });
@@ -170,6 +171,16 @@ it("opens the signed-in app offline, under the banner, once sign-in hasn't loade
   expect(texts()).toContain("BabyProvider");
   expect(texts()).toContain(offlineBanner);
   expect(view!.root.findAll((node) => String(node.type) === "StackScreen").map((node) => node.props.name)).not.toContain("sign-in");
+});
+
+it("holds the app in one gesture root, so a drag that starts (the album's slide to select) keeps it from the page on Android", async () => {
+  await signedInHereBefore();
+  await open();
+  const roots = view!.root.findAll((node) => String(node.type) === "GestureHandlerRootView");
+  expect(roots).toHaveLength(1);
+  expect(roots[0].props.style).toEqual({ flex: 1 });
+  // Outermost, around everything the app draws: every screen, sheet and modal page sits in it.
+  expect((view!.toJSON() as { type: string }).type).toBe("GestureHandlerRootView");
 });
 
 it("shows the plain screen with Try again when no account was signed in on this phone", async () => {
