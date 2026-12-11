@@ -83,6 +83,11 @@ async def baby_api(monkeypatch, request):
             await connection.execute(text(
                 "ALTER TABLE baby_children ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb"
             ))
+            if not hasattr(request, "param"):
+                # Shared Today (073) is on wherever a test doesn't ask for an earlier schema. Its own tests are in
+                # test_baby_shared_today_migration.
+                for ddl in importlib.import_module("migrations.073_add_baby_today_photos").DDL:
+                    await connection.execute(text(ddl))
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         if settings.baby_push_enabled:
             # As with the flag on in production: the listeners live on every write, with no sending here.

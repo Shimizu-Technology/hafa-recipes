@@ -127,6 +127,8 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     assert {item["id"] for item in children["items"]} == {child_id}
     assert hidden_child["id"] not in str(children)
     await call("PATCH", f"/api/v1/baby/children/{child_id}", json={"revision": 1, "name": "Edited child"})
+    # Shared Today belongs to builds that read the family's changes; these keep their own list in the profile.
+    await call("POST", f"/api/v1/baby/children/{child_id}/today-photos", expected=404, json={"add": []})
     source = shared.payload("source", child_id=child_id, data={"source_text": "Legacy original",
         "relevance": {"stage": "pregnancy", "pregnancy_week_min": 20},
         "suggested_category": {"name": "Personal category", "confidence": 1}})

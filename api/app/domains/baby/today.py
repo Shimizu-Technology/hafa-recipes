@@ -1,0 +1,341 @@
+"""Today's photos: one list per baby, shared by the parents who can see that baby (Leon, Dec 11).
+
+The list is kept on the baby, in `baby_children.today_photos` with `today_revision` (migration 073), so it goes where the
+baby goes and reaches the other parent's phone through /changes like any change to the baby. No model maps those
+columns, so an API from before this never reads or sends them. It's ids only, newest first, at most 12 per baby.
+Changing it never bumps the baby's `revision`, so it can't turn an edit of the baby's profile into a conflict;
+`today_revision` orders the list's own changes instead. Until 073 has run, Today stays each person's own list in her
+profile, as before.
+
+A photo is on a baby's Today only while every parent of that baby can see it: a ready image on a live entry in the
+baby's own space, for that baby or for no baby. One moved to Just me, deleted or taken off its entry stops showing and
+counting at once, and the next change drops it. A baby in her personal space, before there's a family or because the
+baby is only hers, has a list only she sees. Caregivers never get it: not on the baby, not in the profile, and they
+can't change it.
+
+Builds 61 to 76 keep reading and saving `profile.today_photos`. That field now carries the shared lists of the babies
+she parents. The copy a client-3 bootstrap POST or one of those builds' Today saves sends is stored as hers (a GET
+bootstrap's isn't), so a save from one of those builds is merged against what it last read: it adds what it added and
+removes what it removed, and nothing the other parent did since is undone. `today_seen` (never sent) also remembers
+every photo a stored copy held, for as long as its file is saved, so one of those builds on a second phone that read
+the list before a photo came off can't put it back. What's left: such a build can't put back a photo that came off
+since one of her phones read it, and a save from a phone that hasn't read the list since her other phone did can take
+off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
+"""
+
+from typing import NamedTuple
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import Field, ValidationError
+from sqlalchemy import Integer, String, cast, column, func, select, table, text, update
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+
+from app.domains.baby.access import touch
+from app.domains.baby.dependencies import Access, Database, Generation, User
+from app.domains.baby.lifecycle import owned
+from app.domains.baby.models import (
+    BabyAttachment,
+    BabyChild,
+    BabyMembership,
+    BabyRecord,
+    BabySpaceMember,
+)
+from app.domains.baby.schemas import MAX_TODAY_PHOTOS, DomainModel, TodayPhoto, TodayPhotoKey
+from app.domains.baby.security import BabyRoute
+
+router = APIRouter(tags=["baby"], route_class=BabyRoute)
+# The app's own words for these refusals (today-photos.ts), which it shows for them.
+TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
+NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
+# Migration 073's columns, read and written only here.
+LISTS = table("baby_children", column("id", PGUUID(as_uuid=True)), column("today_photos", JSONB),
+              column("today_revision", Integer))
+
+
+class Today(NamedTuple):
+    photos: list
+    revision: int
+
+
+async def ready(db):
+    """Whether migration 073 has run, once per session."""
+    if "baby_today_ready" not in db.info:
+        db.info["baby_today_ready"] = bool(await db.scalar(text("""SELECT EXISTS(SELECT 1 FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='baby_children' AND column_name='today_revision')""")))
+    return db.info["baby_today_ready"]
+
+
+async def shared(db, access):
+    """Whether Today is each baby's, shared by its parents: with the family flag on and 073 run."""
+    return getattr(access, "enabled", False) and await ready(db)
+
+
+def is_parent(access, row):
+    """Whether this reader is a parent of the space the baby is in, which is who shares its Today."""
+    if not getattr(access, "enabled", False):
+        return False
+    try:
+        return access.grant(row, kinds=False).role == "parent"
+    except HTTPException:
+        return False
+
+
+def as_uuids(ids):
+    result = []
+    for value in ids:
+        try:
+            result.append(UUID(str(value)))
+        except ValueError:
+            continue
+    return result
+
+
+async def usable(db, ids):
+    """Of these ids, the ready images on a live entry in their own space: each with its space, when it was added, and the
+    babies those entries are for (None for an entry on no baby)."""
+    if not (wanted := as_uuids(ids)):
+        return {}
+    rows = await db.execute(select(BabyAttachment.id, BabyAttachment.space_id, BabyAttachment.generation,
+                                   BabyAttachment.created_at, BabyRecord.child_id)
+                            .join(BabyRecord, (BabyRecord.space_id == BabyAttachment.space_id)
+                                  & (BabyRecord.generation == BabyAttachment.generation)
+                                  & BabyRecord.deleted_at.is_(None)
+                                  & BabyRecord.data["attachment_ids"].contains(
+                                      func.jsonb_build_array(cast(BabyAttachment.id, String))))
+                            .where(BabyAttachment.id.in_(wanted), BabyAttachment.state == "ready",
+                                   BabyAttachment.mime_type.startswith("image/")))
+    found = {}
+    for row in rows:
+        found.setdefault(str(row.id), (row, set()))[1].add(row.child_id)
+    return found
+
+
+def fits(child, found, identifier):
+    """Whether this photo can be on this baby's Today: in the baby's own space, on an entry for it or for no baby."""
+    row, babies = found.get(identifier, (None, ()))
+    return (row is not None and row.space_id == child.space_id and row.generation == child.generation
+            and bool({child.id, None} & babies))
+
+
+def own_list(profile):
+    """A person's own list as stored, read loosely: one entry that doesn't read is skipped, never the read itself."""
+    photos = (profile or {}).get("today_photos")
+    result = []
+    for photo in photos if isinstance(photos, list) else []:
+        try:
+            result.append(TodayPhoto.model_validate(photo))
+        except ValidationError:
+            continue
+    return result
+
+
+async def own_picks(db, children):
+    """Each baby's photos from every one of its parents' own lists, from before Today was shared: the one-time merge."""
+    spaces = {child.space_id for child in children}
+    if not spaces:
+        return {}
+    rows = (await db.execute(select(BabySpaceMember.space_id, BabyMembership.profile)
+        .join(BabyMembership, BabyMembership.app_user_id == BabySpaceMember.app_user_id)
+        .where(BabySpaceMember.space_id.in_(spaces), BabySpaceMember.role == "parent",
+               BabySpaceMember.status == "active"))).all()
+    picks = {}
+    for child in children:
+        ids = [photo.id for space, profile in rows if space == child.space_id
+               for photo in own_list(profile) if str(photo.child).lower() == str(child.id)]
+        picks[child.id] = list(dict.fromkeys(ids))
+    return picks
+
+
+async def stored(db, children):
+    rows = await db.execute(select(LISTS).where(LISTS.c.id.in_([child.id for child in children])))
+    return {row.id: Today(row.today_photos if isinstance(row.today_photos, list) else [], row.today_revision)
+            for row in rows}
+
+
+async def today_lists(db, access, children):
+    """What each baby's Today shows, for the babies this reader is a parent of: its list less any photo that's left. A
+    baby not given a list yet shows its parents' own picks merged, newest first, as the first change will keep them.
+    None while Today isn't shared."""
+    if not await shared(db, access):
+        return None
+    mine = [child for child in children if is_parent(access, child)]
+    if not mine:
+        return {}
+    lists = await stored(db, mine)
+    picks = await own_picks(db, [child for child in mine if not lists[child.id].revision])
+    candidates = {child.id: lists[child.id].photos if lists[child.id].revision else picks[child.id] for child in mine}
+    found = await usable(db, {identifier for ids in candidates.values() for identifier in ids})
+    result = {}
+    for child in mine:
+        ids = [identifier for identifier in candidates[child.id] if fits(child, found, identifier)]
+        if not lists[child.id].revision:
+            ids.sort(key=lambda identifier: (found[identifier][0].created_at, identifier), reverse=True)
+        result[child.id] = Today(ids[:MAX_TODAY_PHOTOS], lists[child.id].revision)
+    return result
+
+
+async def keep(db, access, child, photos, current):
+    """Stores `photos` as this baby's list, if that's a change or it has none yet."""
+    if current.revision and photos == current.photos:
+        return current
+    revision = current.revision + 1
+    await db.execute(update(LISTS).where(LISTS.c.id == child.id).values(today_photos=photos, today_revision=revision))
+    await touch(child, access.grant(child, kinds=False))
+    return Today(photos, revision)
+
+
+async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=True):
+    """Takes `remove` off and puts `add` first, in its order, so two parents changing it at once keep each other's
+    changes. Every caller is a write, which holds the locks on the spaces it can reach (access_for) until commit, so a
+    second change to this baby's list waits and starts from this one's. A photo the other parent can't see is refused,
+    or for an older build left out quietly. All or nothing: if it leaves more than fit, nothing changes."""
+    current = (await today_lists(db, access, [child]))[child.id]
+    gone = set(remove)
+    kept = [identifier for identifier in current.photos if identifier not in gone]
+    fresh = [identifier for identifier in dict.fromkeys(add) if identifier not in kept]
+    if fresh:
+        found = await usable(db, fresh)
+        allowed = [identifier for identifier in fresh if fits(child, found, identifier)]
+        if refuse_hidden and len(allowed) != len(fresh):
+            raise HTTPException(422, NOT_SHARED)
+        fresh = allowed
+    photos = fresh + kept
+    if len(photos) > MAX_TODAY_PHOTOS:
+        raise HTTPException(422, TODAY_FULL)
+    return await keep(db, access, child, photos, (await stored(db, [child]))[child.id])
+
+
+async def her_babies(db, access, *, lock=False):
+    query = select(BabyChild).where(access.condition(BabyChild), BabyChild.deleted_at.is_(None))
+    rows = await db.scalars(query.order_by(BabyChild.id).with_for_update() if lock else query)
+    return sorted((row for row in rows if is_parent(access, row)), key=lambda row: row.name)
+
+
+def mirrored(children, lists):
+    """Her babies' lists as builds 61 to 76 read `profile.today_photos`: one list, at most 12 across every baby."""
+    return [{"id": identifier, "child": str(child.id)} for child in children
+            for identifier in (lists[child.id].photos if child.id in lists else [])][:MAX_TODAY_PHOTOS]
+
+
+def seen_lists(profile):
+    """`today_seen`, read loosely, with the copy she holds now, which is all a profile saved before it has."""
+    stored_seen = (profile or {}).get("today_seen")
+    result = {child: [i for i in ids if isinstance(i, str)] for child, ids in stored_seen.items()
+              if isinstance(ids, list)} if isinstance(stored_seen, dict) else {}
+    for child, ids in grouped(own_list(profile)).items():
+        result[child] = list(dict.fromkeys([*ids, *result.get(child, [])]))
+    return result
+
+
+async def mirror_into(db, access, member, children):
+    """Gives each of her babies without a list one, and keeps what an older build is about to read as hers. Returns
+    each baby's list, or None while Today isn't shared."""
+    lists = await today_lists(db, access, children)
+    if lists is None:
+        return None
+    current = await stored(db, [child for child in children if not lists[child.id].revision])
+    for child in children:
+        if not lists[child.id].revision:
+            lists[child.id] = await keep(db, access, child, lists[child.id].photos, current[child.id])
+    photos = mirrored(children, lists)
+    seen = seen_lists(member.profile)
+    for photo in photos:
+        seen[photo["child"]] = list(dict.fromkeys([photo["id"], *seen.get(photo["child"], [])]))
+    # Never cut to a size, which would let a stale phone put back the oldest: only a file that's gone for good, which
+    # can't go on Today again, is let go.
+    there = {str(identifier) for identifier in await db.scalars(select(BabyAttachment.id).where(
+        BabyAttachment.id.in_(as_uuids({identifier for ids in seen.values() for identifier in ids}))))}
+    seen = {child: kept for child, ids in seen.items() if (kept := [i for i in ids if i in there])}
+    member.profile = {**member.profile, "today_photos": photos, "today_seen": seen}
+    return lists
+
+
+def grouped(photos):
+    result = {}
+    for photo in photos:
+        result.setdefault(photo.child, []).append(photo.id)
+    return result
+
+
+def by_baby(groups):
+    """Each baby's ids under its id as the API writes it (lowercase). Two spellings of one baby are one baby, its ids in
+    the order sent; a key that isn't a baby's id is left out."""
+    result = {}
+    for key, ids in groups.items():
+        try:
+            key = str(UUID(str(key)))
+        except ValueError:
+            continue
+        result[key] = list(dict.fromkeys([*result.get(key, []), *ids]))
+    return result
+
+
+async def older_save(db, access, member, body):
+    """A save of `profile.today_photos` from builds 61 to 76, as a change to each baby's shared list: what it added
+    since it last read the list goes on, and what it took off comes off. The whole list from builds before #1021 counts
+    a baby it leaves out as cleared, as it always did. A baby she isn't a parent of is left alone, and so is a photo
+    one of her phones was sent on the list before (`today_seen`), which another took off since."""
+    held, seen = by_baby(grouped(own_list(member.profile))), by_baby(seen_lists(member.profile))
+    if body.today_photos_by_child is not None:
+        sent = by_baby(body.today_photos_by_child)
+    else:
+        sent = by_baby(grouped(body.today_photos or []))
+        for child in held:
+            sent.setdefault(child, [])
+    for child in await her_babies(db, access, lock=True):
+        if str(child.id) not in sent:
+            continue
+        had, ids = held.get(str(child.id), []), sent[str(child.id)]
+        await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
+                           remove=[i for i in had if i not in ids], refuse_hidden=False)
+
+
+async def carried(db, access, children, before, file_map):
+    """After Create family moves her babies: each list keeps the photos that went with it, under the ids they have now
+    (a file on an entry that stayed is copied for the one that went). One that stayed Just me is dropped, so it can't
+    come back if that entry is shared later."""
+    if before is None:
+        return
+    current = await stored(db, children)
+    ids = {child.id: [file_map.get(i, i) for i in before[child.id].photos] for child in children if child.id in before}
+    found = await usable(db, {identifier for photos in ids.values() for identifier in photos})
+    for child in children:
+        if child.id in ids:
+            await keep(db, access, child, [i for i in ids[child.id] if fits(child, found, i)], current[child.id])
+
+
+def without_space(profile, babies):
+    """Her profile's Today copies without these babies, whose lists she can no longer read."""
+    babies = {str(identifier).lower() for identifier in babies}
+    photos, seen = (profile or {}).get("today_photos"), (profile or {}).get("today_seen")
+    result = dict(profile or {})
+    if isinstance(photos, list):
+        result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and str(photo.get("child")).lower() in babies)]
+    if isinstance(seen, dict):
+        result["today_seen"] = {child: ids for child, ids in seen.items() if str(child).lower() not in babies}
+    return result
+
+
+class TodayPhotosChange(DomainModel):
+    add: list[TodayPhotoKey] = Field(default_factory=list, max_length=MAX_TODAY_PHOTOS)
+    remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=MAX_TODAY_PHOTOS)
+
+
+@router.post("/children/{identifier}/today-photos")
+async def change_today_photos(identifier: UUID, body: TodayPhotosChange, user: User, db: Database,
+                              generation: Generation, access: Access = None):
+    """Adds or removes photos on one baby's Today for every parent: only those named change, so two parents saving at
+    once both keep what they did. Sending it again changes nothing more."""
+    from app.domains.baby.router import child_response
+
+    if not access.enabled or access.client != "3" or not await ready(db):
+        raise HTTPException(404, "Not found")
+    access.check_generation(generation)
+    child = await owned(db, BabyChild, access, generation, identifier)
+    if not is_parent(access, child):
+        raise HTTPException(403, "Only a parent can change Today’s photos")
+    today = await change_today(db, access, child, add=body.add, remove=body.remove)
+    await db.commit()
+    return child_response(child, access, {child.id: today})

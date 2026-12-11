@@ -501,6 +501,13 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
     link = await db.get(BabySpaceMember, (grant.id, actor), populate_existing=True)
     if link is None:
         return []
+    if member := await db.get(BabyMembership, actor):
+        from app.domains.baby.today import without_space
+
+        # The copy of Today's photos an older build reads, and what's remembered of it, for babies she can't read now.
+        babies = set(await db.scalars(select(BabyChild.id).where(BabyChild.space_id == grant.id)))
+        if babies and (kept := without_space(member.profile, babies)) != member.profile:
+            member.profile = kept
     if link.status != "active":
         if removed:
             await db.execute(BabySpaceInvite.__table__.update().where(

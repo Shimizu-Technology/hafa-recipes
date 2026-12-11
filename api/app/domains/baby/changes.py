@@ -23,6 +23,7 @@ from app.domains.baby.models import (
 )
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
+from app.domains.baby.today import today_lists
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 ENTITIES = (("child", BabyChild), ("record", BabyRecord), ("attachment", BabyAttachment),
@@ -98,6 +99,8 @@ async def changes(db: Database, access: ChangesAccess,
         child_ids = {row.child_id for _, entity, row in selected if entity == "conversation" and row.child_id}
         readable_children = set(await db.scalars(select(BabyChild.id).where(BabyChild.id.in_(child_ids),
             access.condition(BabyChild), BabyChild.deleted_at.is_(None)))) if child_ids else set()
+        babies = [row for _, entity, row in selected if entity == "child" and row.deleted_at is None]
+        today = await today_lists(db, access, babies) if babies else {}
         items = []
         for seq, entity, row in selected:
             removed = entity == "removed" or getattr(row, "deleted_at", None) is not None or (
@@ -107,7 +110,7 @@ async def changes(db: Database, access: ChangesAccess,
             elif entity == "record":
                 payload = record_response(row, access, journal_children, visit_links)
             elif entity == "child":
-                payload = child_response(row, access)
+                payload = child_response(row, access, today)
             elif entity == "attachment":
                 payload = metadata(row, access)
             elif entity == "import":
