@@ -12,7 +12,6 @@ import { SavedNotKept, changeTodayPhotos, useSettleTodayPhotos, useTodayPhotos }
 import { canChangeBaby } from "../lib/spaces";
 import { hiddenOnToday } from "../lib/this-week";
 import { openAttachment } from "../lib/files";
-import { attachmentInfo } from "../lib/photo-cache";
 import { knownPhoto } from "../lib/concerns";
 import { useReducedMotion } from "./motion";
 import { PhotoViewer, photoSource, useFileToken, type ViewerPhoto } from "./photo-viewer";
@@ -142,25 +141,14 @@ function PhotosLink({ childId }: { childId: string }) {
 /**
  * Nothing on Today: one row like the contraction timer's, and one tap opens her album, never the composer, so it can't
  * look as though her photos have gone. Its one line is there from the first draw and only its words change once her
- * photos are read, so nothing under it moves. Buttons & cards hides it. It counts her photos only once each file's type
- * is known, so a PDF on a journal entry is never counted as one: types this phone hasn't read come from each file's
- * metadata alone (no picture), a few at a time, and until they have, the row says what it's for without a count.
+ * photos are read, so nothing under it moves. Buttons & cards hides it. It counts her photos only once this phone knows
+ * each file is one (the album reads their types), so a PDF on a journal entry is never counted as one. Today asks for
+ * nothing to learn them: until the album has, the row says what it's for without a count.
  */
 function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
-  const b = useBaby(), { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
-    unknown = photos.flatMap((item) => knownPhoto(item.id) ? [] : [item.id]), [, typed] = useState(0),
-    words = doorWords({ read: !!rows && !unknown.length, failed, photos: photos.length, empty });
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      for (let at = 0; active && at < unknown.length; at += 4) {
-        await Promise.all(unknown.slice(at, at + 4).map((id) => attachmentInfo(b, id)));
-        if (active) typed((n) => n + 1);
-      }
-    // One that can't be read (offline, say) leaves the row without a count; it's asked again when the row is drawn again.
-    })().catch(() => undefined);
-    return () => { active = false; };
-  }, [unknown.join()]);
+  const { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
+    unknown = photos.some((item) => !knownPhoto(item.id)),
+    words = doorWords({ read: !!rows && !unknown, failed, photos: photos.length, empty });
   return <Row title="Photos" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
 

@@ -702,6 +702,8 @@ describe("Photos you can find", () => {
   const photosLink = () => all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos");
   it("with none chosen, a parent gets one Photos row from the first draw, never the empty room, and its count fills in without moving anything (Leon, Dec 11)", async () => {
     setup("parent", []);
+    // The album has read their types before (Today never asks for them).
+    for (const id of ["moment-file", "milestone-file", "journal-file"]) rememberAttachmentType(id, "image/jpeg");
     let land!: (value: BabyRecord[]) => void;
     mock.read = () => new Promise((resolve) => { land = resolve; });
     act(() => { renderer = create(<Today />); });
@@ -728,28 +730,23 @@ describe("Photos you can find", () => {
     expect(shown()).toEqual(["moment-file"]);
     expect(photosLink()).toBeDefined();
   });
-  it("never counts a PDF as a photo: no count until each file's metadata says what it is, and no pictures loaded for it (Neon, #1046)", async () => {
+  it("never counts a PDF as a photo: no count until this phone knows each file's type, and Today asks for none (Neon, #1046)", async () => {
     const scan = { ...row("scan", "journal", {}), data: { attachment_ids: ["scan-pdf"] } };
     const account = setup("parent", [], [scan, rows[0]]);
-    let known!: () => void;
-    account.api.attachment.mockImplementation((id: string) => id === "scan-pdf"
-      ? new Promise((resolve) => { known = () => resolve({ id, mime_type: "application/pdf" }); }) : Promise.resolve({ id, mime_type: "image/jpeg" }));
+    rememberAttachmentType(rows[0].data.attachment_ids![0], "image/jpeg");
     await mount(<Today />);
-    // The journal's file could be a PDF: no count yet, on the same one line.
+    // The journal's file could be a PDF: no count yet, on the same one line, and nothing fetched to find out.
     expect(photosRow()!.props.detail).toBe("Choose photos for Today");
-    await expectNothingAboveMoves(renderer!, below, async () => { known(); });
+    expect(account.api.attachment).not.toHaveBeenCalled();
+    // Once the album has read it (a PDF), the count fills in without moving anything below.
+    await expectNothingAboveMoves(renderer!, below, async () => { rememberAttachmentType("scan-pdf", "application/pdf"); renderer!.update(<Today />); });
     expect(photosRow()!.props.detail).toBe("1 photo · Choose it for Today");
     expect(all("Image")).toHaveLength(0);
     expect(all("SavedThumb")).toHaveLength(0);
   });
-  it("leaves the count out while a file's type can't be read, as offline", async () => {
-    const account = setup("parent", []);
-    account.api.attachment.mockImplementation(async (id: string) => { if (id === "journal-file") throw new Error("No signal."); return { id, mime_type: "image/jpeg" }; });
-    await mount(<Today />);
-    expect(photosRow()!.props.detail).toBe("Choose photos for Today");
-  });
   it("drops a photo a partner moved to Just me from the count at once (Neon, #1046)", async () => {
     const account = setup("parent", []);
+    for (const id of ["moment-file", "milestone-file", "journal-file"]) rememberAttachmentType(id, "image/jpeg");
     await mount(<Today />);
     expect(photosRow()!.props.detail).toBe("3 photos · Choose some for Today");
     // The /changes pass says the moment left the family, with no new access version.
@@ -1004,7 +1001,7 @@ describe("Photos you can find", () => {
   });
   it("knows every sheet and modal the root stack shows over Today (re-review, Dec 11)", () => {
     const layout = readFileSync(new URL("../app/_layout.tsx", import.meta.url), "utf8");
-    expect(new Set([...layout.matchAll(/name="([^"]+)" options=\{\{ presentation: /g)].map((one) => one[1]))).toEqual(sheetsOverToday);
+    expect(new Set([...layout.matchAll(/name="([^"]+)" options=\{\{[^}]*\bpresentation:/g)].map((one) => one[1]))).toEqual(sheetsOverToday);
   });
   it("decides again on coming back from another tab, and only then (re-review, Dec 11)", async () => {
     const account = setup("parent", pick("moment"));
