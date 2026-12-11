@@ -16,7 +16,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("react-native-gesture-handler", () => {
   const Pan = () => {
     const gesture: any = { set: {} };
-    for (const name of ["runOnJS", "enabled", "activeOffsetX", "failOffsetY", "onStart", "onUpdate", "onFinalize"]) gesture[name] = (value: unknown) => { gesture.set[name] = value; return gesture; };
+    for (const name of ["runOnJS", "enabled", "activeOffsetX", "failOffsetY", "onBegin", "onStart", "onUpdate", "onFinalize"]) gesture[name] = (value: unknown) => { gesture.set[name] = value; return gesture; };
     return gesture;
   };
   return { Gesture: { Pan }, GestureDetector: "GestureDetector", GestureHandlerRootView: "GestureHandlerRootView" };
@@ -45,7 +45,7 @@ vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => {
 vi.mock("@/components/saved-thumb", () => ({ SavedThumb: (props: { id: string }) => { mock.thumbs.push(props.id); return React.createElement("SavedThumb", props); } }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", FilterChips: "FilterChips", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
-  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
+  Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", fonts: {}, radii: {}, FLOATING_HEIGHT: 52, FOOTER_TOP: 10, typeScale: { subhead: {}, headline: { lineHeight: 23 }, footnote: {} }, useToast: () => mock.toast, useColors: () => ({ surface: "#fff" }),
   tap: mock.tap }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -891,8 +891,11 @@ describe("The album (Leon, Dec 9)", () => {
     async function slide(points: [number, number][]) {
       const from = { x: points[0][0], y: points[0][1] };
       await act(async () => { all("View").find((n) => n.props.testID === "album")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 390 } } }); });
-      await act(async () => { gesture().set.onStart(finger(from.x + 12, from.y, from)); });
-      for (const [x, y] of points.slice(1)) await act(async () => { gesture().set.onUpdate(finger(x, y, from)); });
+      // Down at the first point; the drag starts a slop along, its travel back at 0 (RNGH resets it then).
+      const started = { x: from.x + 14, y: from.y };
+      await act(async () => { gesture().set.onBegin(finger(from.x, from.y)); });
+      await act(async () => { gesture().set.onStart(finger(started.x, started.y)); });
+      for (const [x, y] of points.slice(1)) await act(async () => { gesture().set.onUpdate(finger(x, y, started)); });
     }
     const checked = () => all("PressTarget").filter((n) => n.props.accessibilityState?.checked).map((n) => n.findAllByType("SavedThumb" as any)[0].props.id);
 
@@ -911,7 +914,7 @@ describe("The album (Leon, Dec 9)", () => {
       parent();
       await mount();
       await act(async () => { header().props.onPress(); });
-      expect(gesture().set).toMatchObject({ enabled: true, activeOffsetX: [-10, 10], failOffsetY: [-10, 10] });
+      expect(gesture().set).toMatchObject({ enabled: true, activeOffsetX: [-12, 12], failOffsetY: [-6, 6] });
       mock.tap.mockClear();
       await expectNothingAboveMoves(renderer!, grid, async () => { await slide([[65, 65], [325, 65], [65, 195], [195, 195], [325, 195], [65, 325]]); });
       expect(checked()).toEqual(["diaper-file", "concern-file", "journal-file", "moment-file", "milestone-file"]);
@@ -933,6 +936,19 @@ describe("The album (Leon, Dec 9)", () => {
       // A tap still picks and lets go, as before.
       await act(async () => { tile("milestone-file").props.onPress(); });
       expect(checked()).toEqual(["diaper-file", "journal-file", "moment-file", "milestone-file"]);
+    });
+    it("holds the page still while she slides, so it never takes the drag, and lets it scroll again after", async () => {
+      parent();
+      await mount();
+      const page = () => all("Screen")[0].props;
+      expect(page().scrollEnabled).toBe(true);
+      await act(async () => { header().props.onPress(); });
+      // Only while choosing does the page say where it's scrolled to, and so may go above 0 (under its large title).
+      expect(page().onScrollY).toBeDefined();
+      await slide([[65, 65], [325, 65]]);
+      expect(page().scrollEnabled).toBe(false);
+      await act(async () => { gesture().set.onFinalize(); });
+      expect(page().scrollEnabled).toBe(true);
     });
     it("leaves Today's limit to Show on Today, all or none, and Remove to its own question", async () => {
       parent();

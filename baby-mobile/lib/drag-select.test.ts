@@ -49,6 +49,10 @@ describe("Slide to select, as in Photos (Leon, Dec 11)", () => {
     // Starting on one, the drag picks (a paper is never picked).
     expect(startDrag(ids, 4, ["a"]).picks).toBe(true);
   });
+  it("keeps what was picked before when the finger is over no tile at all", () => {
+    expect(picks([], 7, -1)).toEqual([]);
+    expect(picks(["c"], 0, -1)).toEqual(["c"]);
+  });
   it("knows the same picks, so nothing is drawn again and no tap is felt", () => {
     expect(samePicks(["a", "b"], ["a", "b"])).toBe(true);
     expect(samePicks(["a", "b"], ["b", "a"])).toBe(false);
@@ -74,5 +78,13 @@ describe("Slide to select, as in Photos (Leon, Dec 11)", () => {
     expect(nextOffset(-96, -14)).toBe(-96);
     expect(nextOffset(-96, 14)).toBe(-82);
     expect(nextOffset(300, 14)).toBe(314);
+  });
+  it("scrolls down to the page's end and no further, and never pulls a page already past it back", () => {
+    expect(nextOffset(380, 14, 390)).toBe(390);
+    expect(nextOffset(390, 14, 390)).toBe(390);
+    expect(nextOffset(400, 14, 390)).toBe(400);
+    expect(nextOffset(395, -14, 390)).toBe(381);
+    // A fraction of a frame's speed (a 120-a-second screen) goes a fraction as far.
+    expect(nextOffset(100, 7.5, 390)).toBe(107.5);
   });
 });

@@ -52,7 +52,7 @@ function Album({ childId }: { childId?: string }) {
     [leaving, setLeaving] = useState<readonly string[]>([]), [flips, setFlips] = useState<Readonly<Record<string, { on: boolean; mark: number }>>>({}),
     flipped = useRef(0), open = useRef(viewing), hands = useRef<Hands>(null!),
     // For slide to select: the page, where it's scrolled to while she's choosing, and the footer docked over its bottom.
-    scroller = useRef<ScrollView>(null), scrolled = useRef(0), dock = useRef<View>(null);
+    scroller = useRef<ScrollView>(null), scrolled = useRef(0), dock = useRef<View>(null), [holding, setHolding] = useState(false);
   open.current = viewing;
   const sources = (Object.keys(sourceWords) as GallerySource[]).filter((one) => items.some((item) => item.source === one)),
     // A place that's gone (its last item deleted or taken back) shows everything again rather than an empty choice.
@@ -221,7 +221,7 @@ function Album({ childId }: { childId?: string }) {
   };
   const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking);
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
-  return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined}
+  return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!holding}
     action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => setPicking(picking ? null : [])} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
       <Copy kind="small" tone="muted" align="center">{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
@@ -252,7 +252,7 @@ function Album({ childId }: { childId?: string }) {
       : !showing.length ? <Copy tone="muted">{items.length ? "Nothing here with this choice." : "No photos or papers yet. Photos on moments, milestones, diapers, concerns and the journal show here, with visit and hospital papers."}</Copy>
       // In Select, a finger slid sideways across the grid picks what it passes, as in Photos; Show on Today and Remove check them as a tap's.
       : <SelectDrag testID="album" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }} on={!!picking} ids={tiles.map((item) => item.id)}
-        picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && !isPaper(item); }} onPick={setPicking}
+        picked={picking ?? []} choosable={(id) => { const item = byId.get(id); return !!item && !isPaper(item); }} onPick={setPicking} onHold={setHolding}
         scroller={scroller} offset={scrolled} cover={dock}>
         {tiles.map((item) =>
           <Tile key={item.id} id={item.id} label={label(item)} choosing={!!picking} paper={isPaper(item)} picked={chosenNow.has(item.id)} onToday={onToday.has(item.id)}

@@ -4,8 +4,11 @@
  * The math lives here, apart from the gesture, so it can be checked on its own.
  */
 
-/** How far a finger moves before the drag decides: sideways first starts choosing, up or down first scrolls. */
-export const slop = 10;
+/**
+ * How far a finger moves sideways before choosing starts, and up or down before the page scrolls instead. Up or down
+ * decides sooner, so a thumb that arcs a little as it scrolls never starts choosing.
+ */
+export const slop = 12, scrollSlop = 6;
 /** How deep the edges are where a held drag scrolls the album, and how far it goes each frame at the very edge. */
 export const edge = 64, fastest = 14;
 
@@ -36,6 +39,7 @@ export function startDrag(ids: readonly string[], start: number, picked: readonl
  * that can't be picked (a paper) is passed over.
  */
 export function dragPicks(drag: Drag, ids: readonly string[], at: number, choosable: (id: string) => boolean) {
+  if (at < 0) return [...drag.before];
   const from = Math.min(drag.start, at), to = Math.max(drag.start, at),
     range = ids.slice(from, to + 1).filter(choosable), passed = new Set(range);
   if (!drag.picks) return drag.before.filter((id) => !passed.has(id));
@@ -59,6 +63,8 @@ export function edgeSpeed(y: number, top: number, bottom: number) {
 
 /**
  * Where to scroll to next. Going up it stops at the content's top and never past where it already is, so a page resting
- * under a large title (below 0, where iOS keeps it) isn't pulled down to 0. Going down, iOS stops it at the end.
+ * under a large title (below 0, where iOS keeps it) isn't pulled down to 0. Going down it stops at `end`, the last
+ * offset the page has (iOS would scroll past it into nothing, since the album lets it go above 0).
  */
-export const nextOffset = (offset: number, speed: number) => speed < 0 ? Math.max(offset + speed, Math.min(offset, 0)) : offset + speed;
+export const nextOffset = (offset: number, speed: number, end = Infinity) =>
+  speed < 0 ? Math.max(offset + speed, Math.min(offset, 0)) : Math.min(offset + speed, Math.max(offset, end));

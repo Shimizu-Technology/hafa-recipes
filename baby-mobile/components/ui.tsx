@@ -110,6 +110,8 @@ const type = {
 };
 /** The floating button's height (components/detail-chrome's Ask pill), for the space Screen leaves under the content. */
 export const FLOATING_HEIGHT = 52;
+/** The docked footer's room above what's in it: its top edge is this far above the footer's own content. */
+export const FOOTER_TOP = 10;
 /** Tab roots supply their title and controls through a native stack. */
 export const NativeHeaderContext = createContext(false);
 /** Tab roots end at the top of the JS tab bar, so the home indicator inset is the bar's, not theirs. */
@@ -340,6 +342,7 @@ export function Screen({
   onRefresh,
   scrollRef,
   onScrollY,
+  scrollEnabled = true,
   onContentReady,
   lead,
   leadKey,
@@ -348,6 +351,8 @@ export function Screen({
   scrollRef?: RefObject<ScrollView | null>;
   /** Where the page is scrolled to, each frame it moves (the album's slide to select scrolls it at the edges). */
   onScrollY?: (y: number) => void;
+  /** Off while something on the page holds the finger (the album's slide to select), so the page doesn't take the drag. */
+  scrollEnabled?: boolean;
   onContentReady?: () => void;
   /** Above the title, for what can't wait below the fold: at the largest text sizes, a running sleep or what just saved. */
   lead?: React.ReactNode;
@@ -490,7 +495,9 @@ export function Screen({
               const y = event.nativeEvent.contentOffset.y;
               if (restingTop.current === null && y <= 0) restingTop.current = y;
             } : undefined}
-            scrollToOverflowEnabled={tracksRest}
+            // The album's slide to select scrolls a page resting under its large title (below 0) at the edges.
+            scrollToOverflowEnabled={tracksRest || !!onScrollY}
+            scrollEnabled={scrollEnabled}
             onScroll={leadApart || onScrollY ? (event) => {
               const y = event.nativeEvent.contentOffset.y;
               if (leadApart) scrolledTo.current = y;
@@ -524,7 +531,7 @@ export function Screen({
               position: "absolute", bottom: 0,
               backgroundColor: c.background,
               paddingHorizontal: 16,
-              paddingTop: 10,
+              paddingTop: FOOTER_TOP,
               paddingBottom: keyboardVisible ? 10 : Math.max(10, insets.bottom),
               width: "100%",
               maxWidth: 720,
