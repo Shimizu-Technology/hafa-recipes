@@ -717,6 +717,17 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { renderer!.update(<Photos />); });
       expect(inGrid()).toEqual(expect.arrayContaining(["two-a", "two-b"]));
     });
+    it("offers only photo only when the album read a partner's newer copy than this phone holds (Neon, Dec 11)", async () => {
+      const bare = { ...row("bare", "journal", { moment: true }), title: "Journal entry", body: "", data: { moment: true, attachment_ids: ["bare-a"] } };
+      // The API's copy has their words; this phone's is the one from before.
+      parent("parent", [{ ...bare, body: "Their words", revision: bare.revision + 1 }, ...read]);
+      mock.baby.state = { ...mock.baby.state, records: [bare, ...read] };
+      await mount();
+      await hold("bare-a");
+      await choose("Remove photo");
+      expect(asked().buttons).toEqual(["Keep", "Remove"]);
+      expect(asked().words).not.toMatch(/Nothing else is on it/);
+    });
     it("offers only photo only for an older moment the album read from the API but this phone doesn't keep", async () => {
       const older = { ...row("older", "journal", { moment: true }), data: { moment: true, attachment_ids: ["older-a"] } };
       parent("parent", [older, ...read]);

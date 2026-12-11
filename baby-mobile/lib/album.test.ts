@@ -167,6 +167,17 @@ describe("Delete moment too is offered only where it's safe (Kami, Dec 11)", () 
     expect(momentDeletion([pick("n1", newer), pick("o1", older)], state)).toBeNull();
     expect(momentDeletion([pick("n1", newer)], held("parent", [{ ...newer, cache_partial: true }]))).toBeNull();
   });
+  it("keeps photo only when the album read a newer copy than this phone holds, as when a partner added to it (Neon, Dec 11)", () => {
+    typed("s1", "s2");
+    const cached = row("shared", { moment: true, attachment_ids: ["s1"] }, { title: "Journal entry", body: "" }), state = held("parent", [cached]);
+    const pick = (id: string, record: BabyRecord) => ({ id, record, source: "moment" as const });
+    expect(momentDeletion([pick("s1", cached)], state)).toMatchObject({ empty: true });
+    // The gallery's read is a revision ahead: a partner wrote on it, which this phone doesn't know yet.
+    expect(momentDeletion([pick("s1", { ...cached, body: "Their words", revision: cached.revision + 1 })], state)).toBeNull();
+    // Or the picked photo is one this phone's copy doesn't have on it at all.
+    const added = { ...cached, data: { ...cached.data, attachment_ids: ["s1", "s2"] } };
+    expect(momentDeletion([pick("s2", added)], state)).toBeNull();
+  });
   it("deletes only what she was told about: never an entry that gained a photo, was edited, or is gone since she was asked", () => {
     typed("h1", "h2");
     const entry = row("entry", { moment: true, attachment_ids: ["h1"] }), b = phone([entry]);

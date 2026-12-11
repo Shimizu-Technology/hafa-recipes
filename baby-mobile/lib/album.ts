@@ -50,12 +50,17 @@ const hasWords = (record: Pick<BabyRecord, "kind" | "title" | "body">) => {
  * photos she didn't pick (they'd go too), and whether every entry would be left with nothing once they're off: no words,
  * no other photos, and nothing else it logs, as a milestone, a diaper or a health concern does. Null when any entry
  * isn't one this phone holds whole (an older one the album read from the API only), or can't be deleted here
- * (`canDeleteEntry`); then only the photos can go.
+ * (`canDeleteEntry`); then only the photos can go. Null too when the album read a newer copy than this phone holds (a
+ * partner added words, a photo or a paper since): what this phone holds can't say what's on it now.
  */
 export function momentDeletion(items: readonly GalleryItem[], state: DeviceState) {
   const picked = new Set(items.map((item) => item.id)), rows = pendingRecords(state),
-    records = [...new Set(items.map((item) => item.record.id))].map((id) => rows.find((row) => row.id === id));
-  if (!records.length || !records.every((record) => !!record && canDeleteEntry(record, state))) return null;
+    records = [...new Set(items.map((item) => item.record.id))].map((id) => rows.find((row) => row.id === id)),
+    behind = items.some((item) => {
+      const here = rows.find((row) => row.id === item.record.id);
+      return !!here && (here.revision < item.record.revision || !(here.data.attachment_ids ?? []).includes(item.id));
+    });
+  if (behind || !records.length || !records.every((record) => !!record && canDeleteEntry(record, state))) return null;
   const others = (record: BabyRecord) => (record.data.attachment_ids ?? []).filter((id) => !picked.has(id)).length;
   return { records: records as BabyRecord[], others: records.some((record) => others(record!) > 0),
     empty: records.every((record) => !others(record!) && !hasWords(record!) && record!.kind === "journal" && !isConcern(record!)) };
