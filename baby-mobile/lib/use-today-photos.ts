@@ -63,8 +63,9 @@ async function keep(b: Baby, result: Profile | null, over: Profile, change: (s: 
 async function reconcile(b: Baby) {
   const held = unkept.get(b.api);
   if (!held) return;
-  const same = (profile?: Profile) => JSON.stringify(profile) === JSON.stringify(held.over);
-  await b.commit((s) => same(s.bootstrap?.profile) ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved } } : s);
+  // The very profile the save was to replace, not one that reads the same: a read since installs a new one, even when
+  // her other phone has put back what this save took off.
+  await b.commit((s) => s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved } } : s);
   unkept.delete(b.api);
 }
 

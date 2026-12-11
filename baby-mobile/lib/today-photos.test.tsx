@@ -922,6 +922,17 @@ describe("Today photos fix round: settling safely", () => {
     expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["journal-file", "moment-file"] } }, 1);
     expect(account.state.bootstrap.profile.today_photos).toEqual(pick("journal", "moment"));
   });
+  it("lets a read since stand even when it reads the same as before the save, as when her other phone put it back", async () => {
+    const account = setup("parent", pick("milestone", "moment"));
+    account.commit.mockImplementationOnce(async () => { throw new Error("The phone is full."); });
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toBeInstanceOf(SavedNotKept);
+    // Her other phone put the milestone back: a fresh read, the same as this phone held before the save.
+    const read = { ...account.state.bootstrap.profile, today_photos: pick("milestone", "moment") };
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: read } };
+    // Adding one builds on the list this phone holds: the read, with the milestone back, not the save's older answer.
+    await changeTodayPhotos(account, (list) => [...list, ...pick("journal")]);
+    expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["milestone-file", "moment-file", "journal-file"] } }, 1);
+  });
   it("says Today didn't change when the API refused, and holds nothing back for later", async () => {
     const account = setup("parent", pick("milestone"));
     account.api.profile = vi.fn(async () => { throw new ApiError("No signal.", 0); });
