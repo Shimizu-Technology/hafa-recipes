@@ -370,8 +370,9 @@ function SessionCard({ title, weeks, stats: { count, averageSeconds, averageApar
       {!!weeks && <Copy numeric kind="small" tone="muted" limit={1.5}>{weeks}</Copy>}
     </View>
     {count > 0 && <View accessible accessibilityLabel={`This session: ${spoken.filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
-      {tiles.map((tile) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2 }}>
-        <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
+      {tiles.map((tile) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 6 }}>
+        {/* "~5 min" stays one line, shrinking to its third of the card at the largest sizes. */}
+        <Text key={fontScale} maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
         <Copy kind="small" tone="muted" align="center" limit={1.5}>{tile.label}</Copy>
       </View>)}
     </View>}
@@ -407,7 +408,7 @@ function FoldHeader({ heading, open, onToggle }: { heading: Heading; open: boole
 }
 
 /** The three columns, the same in the labels and every row, so they line up at any text size. */
-const columns = [{ flex: 1.15 }, { flex: 1 }, { flex: 1, alignItems: "flex-end" as const }];
+const columns = [{ flex: 1 }, { flex: 0.9 }, { flex: 1.35, alignItems: "flex-end" as const }];
 /** Said once per open hour, over its rows. Hidden from VoiceOver: each row says what it is. */
 function ColumnLabels() {
   const c = useColors();
@@ -518,7 +519,8 @@ const SessionRow = memo(function SessionRow({ gap: { record, seconds, apart }, a
   return <PressTarget accessibilityRole="button" accessibilityHint="Opens its times to fix" onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })}
     accessibilityLabel={[at, seconds !== undefined ? `${fullWords(seconds)} long` : length.toLowerCase(), strength && `marked ${strength.toLowerCase()}`, short ? "short, worth checking" : "", apart === undefined ? "" : `${fullWords(apart)} apart`].filter(Boolean).join(", ")}
     style={{ minHeight: 46, paddingVertical: 4, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: c.surface }}>
-    <View style={columns[0]}><Copy numeric limit={1.5}>{at}</Copy></View>
+    {/* A time stays whole ("10:57 PM", never "10:57 P / M"): at the largest sizes it shrinks to its column instead. */}
+    <View style={columns[0]}><Copy numeric limit={1.5} fit>{at}</Copy></View>
     <View style={columns[1]}><Copy numeric tone="muted" limit={1.5}>{apart === undefined ? "" : rowDuration(apart)}</Copy></View>
     <View style={[columns[2], { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 6 }]}>
       <Copy numeric kind={seconds !== undefined ? "label" : "small"} tone={seconds !== undefined ? undefined : "muted"} limit={1.5}>{length}</Copy>

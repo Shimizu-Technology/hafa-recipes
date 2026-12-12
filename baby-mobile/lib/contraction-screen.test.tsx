@@ -2646,6 +2646,9 @@ describe("By hour or One list (Leon on build 82)", () => {
     expect(words()).toContain("— Break of 50 minutes —");
     expect(words().split(" | ").filter((line) => line === "short")).toHaveLength(1);
     expect(rowIds()).toHaveLength(35);
+    // Each row's start time stays one line at any size: it shrinks to its column rather than breaking inside "PM".
+    const startedTimes = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix").map((row) => row.findAll((n) => String(n.type) === "Copy")[0]);
+    expect(startedTimes.every((copy) => copy.props.fit === true && copy.props.limit === 1.5)).toBe(true);
     await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix")[0].props.onPress(); });
     expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-34", kind: "contraction" } });
   });
