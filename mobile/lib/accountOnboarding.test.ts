@@ -14,7 +14,9 @@ import {
   beginAccountOnboarding,
   clearAccountOnboarding,
   clearVerifiedAccountOwner,
+  endVerifiedAccountSession,
   failAccountOnboarding,
+  getVerifiedAccountOwner,
   getAccountOnboardingState,
   hasVerifiedAccountOwner,
   rememberVerifiedAccountOwner,
@@ -102,6 +104,58 @@ describe('durable explicit account onboarding intent', () => {
 
     await clearVerifiedAccountOwner();
     await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
+  });
+
+  it('never writes a verified owner after a revoke, even when the write had already started', async () => {
+    let finishWrite!: () => void;
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(async (key: string, value: string) => {
+      await new Promise<void>((resolve) => { finishWrite = resolve; });
+      secureValues.set(key, value);
+    });
+    const remembered = rememberVerifiedAccountOwner('sess_verified', 'user_verified');
+    await vi.waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+    const revoked = clearVerifiedAccountOwner();
+    finishWrite();
+    await remembered;
+    await revoked;
+
+    expect(secureValues.has('hafa.account-access.verified-owner.v1')).toBe(false);
+    await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
+  });
+
+  it('skips a remember that was still waiting when the revoke landed', async () => {
+    const remembered = rememberVerifiedAccountOwner('sess_verified', 'user_verified');
+    const revoked = clearVerifiedAccountOwner();
+    await Promise.all([remembered, revoked]);
+
+    expect(secureValues.has('hafa.account-access.verified-owner.v1')).toBe(false);
+    await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
+  });
+
+  it('never verifies a signed-out session again, even when a check succeeds during the sign-out', async () => {
+    await rememberVerifiedAccountOwner('sess_out', 'user_a');
+    expect(getVerifiedAccountOwner()).toBe('sess_out:user_a');
+    await endVerifiedAccountSession('sess_out');
+    expect(getVerifiedAccountOwner()).toBeNull();
+
+    await rememberVerifiedAccountOwner('sess_out', 'user_a');
+    expect(getVerifiedAccountOwner()).toBeNull();
+    expect(secureValues.size).toBe(0);
+    await expect(hasVerifiedAccountOwner('sess_out', 'user_a')).resolves.toBe(false);
+
+    // The same person signing in again gets a new session, which can be verified.
+    await rememberVerifiedAccountOwner('sess_back', 'user_a');
+    expect(getVerifiedAccountOwner()).toBe('sess_back:user_a');
+    await clearVerifiedAccountOwner();
+  });
+
+  it('drops a remember already waiting when its session ends', async () => {
+    await rememberVerifiedAccountOwner('sess_keep', 'user_a');
+    const late = rememberVerifiedAccountOwner('sess_late', 'user_a');
+    const ended = endVerifiedAccountSession('sess_late');
+    await Promise.all([late, ended]);
+    expect(getVerifiedAccountOwner()).toBeNull();
+    expect(secureValues.size).toBe(0);
   });
 
   it('fails closed for corrupted offline-owner verification', async () => {

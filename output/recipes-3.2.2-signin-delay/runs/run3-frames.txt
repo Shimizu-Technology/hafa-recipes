@@ -1,0 +1,5 @@
+text   -0.00s →   2.05s  (2.05 s)  spread  36.1– 36.1
+blank   2.05s →   2.50s  (0.45 s)  spread   0.9–  0.9
+text    2.50s →   2.55s  (0.05 s)  spread  21.9– 21.9
+blank   2.55s →   2.90s  (0.35 s)  spread   0.6–  1.0
+text    2.90s →   6.50s  (3.60 s)  spread  17.6– 21.9

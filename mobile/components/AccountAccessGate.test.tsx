@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   markMigrationSignedOut: vi.fn(),
   clearAllOfflineGroceryData: vi.fn(),
   clearDrafts: vi.fn(),
+  clearVerifiedOwner: vi.fn(),
   signOut: vi.fn(),
 }));
 
@@ -98,13 +99,17 @@ vi.mock('@/lib/accountAccess', () => ({
 vi.mock('@/lib/accountOnboarding', () => ({
   beginAccountOnboarding: vi.fn(),
   clearAccountOnboarding: vi.fn(),
-  clearVerifiedAccountOwner: vi.fn(),
+  clearVerifiedAccountOwner: mocks.clearVerifiedOwner,
+  // Sign-out ends the session's offline access; the same mock keeps the order checks below.
+  endVerifiedAccountSession: mocks.clearVerifiedOwner,
   failAccountOnboarding: vi.fn(),
   getAccountOnboardingState: () => mocks.onboarding,
+  getVerifiedAccountOwner: () => null,
   hasVerifiedAccountOwner: vi.fn().mockResolvedValue(false),
   rememberVerifiedAccountOwner: mocks.rememberOwner,
   restoreAccountOnboarding: vi.fn().mockResolvedValue(undefined),
   subscribeToAccountOnboarding: () => () => undefined,
+  subscribeToVerifiedAccountOwner: () => () => undefined,
 }));
 vi.mock('@/lib/api', () => ({ api: { getRecipeCount: vi.fn(), setTokenGetter: vi.fn() } }));
 vi.mock('@/lib/clerkMigration', () => ({
@@ -132,7 +137,7 @@ describe('AccountAccessGate recovery security step', () => {
     mocks.updatePassword.mockReset();
     mocks.updatePassword.mockResolvedValue({ passwordEnabled: true });
     mocks.alert.mockReset();
-    for (const step of [mocks.forgetSignedIn, mocks.markMigrationSignedOut, mocks.clearAllOfflineGroceryData, mocks.clearDrafts, mocks.signOut]) {
+    for (const step of [mocks.clearVerifiedOwner, mocks.forgetSignedIn, mocks.markMigrationSignedOut, mocks.clearAllOfflineGroceryData, mocks.clearDrafts, mocks.signOut]) {
       step.mockReset().mockResolvedValue(undefined);
     }
   });
@@ -158,9 +163,11 @@ describe('AccountAccessGate recovery security step', () => {
   }
   const order = (step: { mock: { invocationCallOrder: number[] } }) => step.mock.invocationCallOrder[0];
 
-  it('forgets the saved account before clearing anything at sign-out, and signs out last', async () => {
+  it('ends offline access and forgets the saved account before clearing anything at sign-out, and signs out last', async () => {
     const renderer = await signOutFromSecurityStep();
     try {
+      expect(mocks.clearVerifiedOwner).toHaveBeenCalledWith('sess_recovered_owner');
+      expect(order(mocks.clearVerifiedOwner)).toBeLessThan(order(mocks.forgetSignedIn));
       expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
       expect(order(mocks.markMigrationSignedOut)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));
       expect(order(mocks.clearAllOfflineGroceryData)).toBeLessThan(order(mocks.signOut));

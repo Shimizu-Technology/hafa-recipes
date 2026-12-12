@@ -34,7 +34,7 @@ describe('account identity errors', () => {
     expect(canUseVerifiedAccountOffline(network, true)).toBe(true);
     expect(canUseVerifiedAccountOffline(network, false)).toBe(false);
 
-    for (const status of [401, 403, 409]) {
+    for (const status of [401, 403, 409, 410]) {
       const rejected = classifyAccountAccessError({ response: { status } });
       expect(canUseVerifiedAccountOffline(rejected, true)).toBe(false);
     }

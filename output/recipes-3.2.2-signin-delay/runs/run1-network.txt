@@ -1,0 +1,24 @@
+  1.32s C3   clerk    200
+  1.68s C3   clerk    200
+  1.69s C6   clerk    200
+  2.12s C3   clerk    200
+  2.12s C6   clerk    200
+  2.26s C5   api      200
+  2.26s C5   api      -
+  2.39s C5   api      200
+  2.39s C5   api      200
+  2.55s C4   api      200
+  2.64s C5   api      200
+  2.64s C5   api      200
+  2.66s C5   api      200
+  2.66s C5   api      200
+  2.66s C5   api      200
+  2.78s C5   api      200
+  2.80s C5   api      200
+  2.80s C5   api      200
+  2.83s C5   api      201
+  2.99s C5   api      201
+  6.00s C5   api      200
+  6.17s C5   api      200
+  6.17s C5   api      200
+api requests: 18 first 2.26s 10th 2.66s

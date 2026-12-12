@@ -1,0 +1,3 @@
+text   -0.00s →   2.20s  (2.20 s)  spread  36.1– 36.1
+blank   2.20s →   2.90s  (0.70 s)  spread   0.7–  0.9
+text    2.90s →   6.60s  (3.70 s)  spread  17.7– 21.9
