@@ -45,11 +45,8 @@ DISCOVER AND ORGANIZE
 AI can make mistakes. Review extracted ingredients, directions, allergens, temperatures, and food-safety guidance before cooking.
 
 Made in Guam by Shimizu Technology.`;
-const RELEASE_NOTES = `• Buttons stay put when you tap them. A message or status change no longer shifts what's around them.
-• Importing a TikTok or Reel whose caption links a recipe page? When an amount is missing, Håfa can suggest one from that page. Tap Use this amount to fill it in. Nothing changes unless you tap.
-• An even gap under every header, and Grocery's Collapse all is easier to tap with large text.
-• If Håfa can't reach its sign-in service, you'll see "Can't reach sign-in right now" with a Try again button instead of an endless loading screen. You can still read the grocery list and recipes saved on your phone, notes included.
-• Deleting your account now clears everything Håfa kept on your phone, and tells you if something couldn't be removed.`;
+const RELEASE_NOTES = `• Signing in is faster. Your recipe library now opens within a few seconds, instead of waiting on "Preparing your recipe library".
+• Deleting your account also clears the grocery list widget's unsent changes from your phone, and tells you if something couldn't be removed.`;
 
 function requiredEnvironmentValue(environment, name) {
   const value = String(environment[name] ?? '').trim();
