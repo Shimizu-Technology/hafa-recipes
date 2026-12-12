@@ -21,7 +21,7 @@ vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("./medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
-const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
+const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
   Section: "Section", tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black" }) }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
@@ -408,5 +408,76 @@ describe("the contraction screen's Water broke row (TACO, Kami Dec 12)", () => {
     expect(waterRow(renderer!.root)!.props.detail).toBe("Tap when it happens");
     await press(waterRow);
     expect(saves()).toHaveLength(1);
+  });
+});
+
+describe("a false alarm (Leon and Kami, Dec 12)", () => {
+  const chips = (label: string) => all("Chips").find((node) => node.props.label === label)!;
+  const mark = () => all("Choice").find((node) => node.props.label === "It was a false alarm")!;
+  const toggle = () => act(async () => { mark().props.onPress(); });
+  const call = () => renderer!.root.findAll((node) => String(node.type) === "View" && node.props.accessible)[0].findAll((node) => String(node.type) === "Copy").map((node) => [node.props.children, node.props.tone]);
+  const water = () => m.baby.records.find((one: BabyRecord) => one.title === "Water broke") as BabyRecord;
+
+  it("is marked and taken back in one tap each, offline, keeping her choices, and never moves Done or Delete (UI-07)", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await act(async () => { chips("Amount").props.onChange("trickle"); });
+    expect(mark().props.selected).toBe(false);
+    // Under the choices, over the call line and the buttons.
+    const text = JSON.stringify(renderer!.toJSON());
+    expect(text.indexOf("Odor")).toBeLessThan(text.indexOf("It was a false alarm"));
+    expect(text.indexOf("It was a false alarm")).toBeLessThan(text.indexOf("Done"));
+    await expectNothingAboveMoves(renderer!, button("Done"), () => mark().props.onPress());
+    expect(saves().at(-1)!.record.data).toEqual({ birth_step: "other", water: { amount: "trickle" }, false_alarm: true });
+    expect(mark().props.selected).toBe(true);
+    expect(call()).toEqual([["Marked as a false alarm", undefined], ["If anything changes or you aren’t sure, call the care team.", undefined]]);
+    // A choice after the mark keeps it, as build 79's whole-`water` edits do on the API.
+    await act(async () => { chips("Color").props.onChange("clear"); });
+    expect(water().data).toEqual({ birth_step: "other", water: { amount: "trickle", color: "clear" }, false_alarm: true });
+    await press(button("Done"));
+    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · False alarm · Trickle, clear or pale");
+    expect(button("Delete")).toBeDefined();
+    await press(row("Water broke"));
+    await expectNothingAboveMoves(renderer!, button("Delete"), () => mark().props.onPress());
+    // Taken back as false, so the API drops the mark rather than keeping it.
+    expect(saves().at(-1)!.record.data.false_alarm).toBe(false);
+    expect(call()![0]).toEqual(["Call the care team right away", undefined]);
+    await press(button("Done"));
+    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · Trickle, clear or pale");
+  });
+  it("keeps the call-now line before 37 weeks, and with a warning sign chosen", async () => {
+    setup("parent", { ...expecting, due_date: "2027-02-01" } as Child);
+    await mount();
+    await press(button("Water broke"));
+    await toggle();
+    expect(call()![0]).toEqual(["Call the care team now", "error"]);
+    expect(call()![1][0]).toMatch(/^Before 37 weeks, don’t wait\./);
+    await act(async () => renderer?.unmount());
+    setup();
+    await mount();
+    await press(button("Water broke"));
+    await toggle();
+    await act(async () => { chips("Color").props.onChange("pink"); });
+    expect(call()![0]).toEqual(["Call the care team now", "error"]);
+  });
+  it("reads as a false alarm on the birth record's timeline", async () => {
+    const born = { ...expecting, birth_date: "2026-11-02" } as unknown as Child;
+    setup("parent", born, [{ id: "s", kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: "2026-11-01T04:19:00Z", data: { birth_step: "other", water: { amount: "gush" }, false_alarm: true }, revision: 1, created_at: "", updated_at: "" } as BabyRecord]);
+    await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
+    expect(all("Copy")[0].props.children).toBe("Nov 1, 2:19 PM · Water broke · False alarm · Gush");
+  });
+  it("on the contraction screen's row, makes way for the real one, named in the row's one line, which then logs and opens", async () => {
+    await act(async () => { renderer = create(<Live>{() => <WaterRow child={expecting} week={38} voice="mine" />}</Live>); });
+    const waterRow = row("Water broke");
+    await press(waterRow);
+    await expectNothingAboveMoves(renderer!, waterRow, () => mark().props.onPress(), { ignore: ["Modal"] });
+    await press(button("Done"));
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "Tap when it happens · False alarm 10:30 PM", icon: "water-outline" });
+    await act(async () => { vi.setSystemTime(new Date(Date.parse(NOW) + 60 * 60_000)); });
+    await expectNothingAboveMoves(renderer!, waterRow, () => waterRow(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(new Set(saves().filter((one) => one.record.title === "Water broke").map((one) => one.record.id)).size).toBe(2);
+    expect(mark().props.selected).toBe(false);
+    await press(button("Done"));
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "11:30 PM · Tap to add details", icon: "checkmark-circle" });
   });
 });

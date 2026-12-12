@@ -11,7 +11,7 @@ import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/li
 import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
-import { savedDetails, waterLine } from "../lib/saved-details";
+import { falseAlarmLine, savedDetails, waterLine } from "../lib/saved-details";
 import { signInAgainNotice } from "../lib/auth-recovery";
 import { offlineBanner } from "../lib/offline-account";
 import { recordDay } from "@/lib/tracker";
@@ -185,6 +185,7 @@ export default function Sync() {
                   <Copy>{m.record.body || "Care details and attachments are saved with this change."}</Copy>
                   {/* Her choices for the water breaking, to set beside the saved version's before one replaces the other. */}
                   {!!m.record.data?.water && <Copy kind="small">{waterLine(m.record.data.water)}</Copy>}
+                  {m.record.data?.false_alarm === true && <Copy kind="small">{falseAlarmLine}</Copy>}
                 </>
               )}
               {m.error && <Notice error>{m.error}</Notice>}

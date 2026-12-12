@@ -2076,6 +2076,19 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     await act(async () => button("Copy")[0].props.onPress());
     expect(scope.copy.mock.lastCall![0]).toContain("Water broke: 12:05 PM, gush, clear or pale");
   });
+  it("says a false alarm as a possible water break, and the real one once there is one (Leon and Kami, Dec 12)", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("s", 3, { birth_step: "other", water: { amount: "trickle" }, false_alarm: true })] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).toContain("\nPossible water break (false alarm): 9:00 AM, trickle\n");
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+    b.state = { ...b.state, records: [...b.state.records, water("real", 1)] };
+    await refresh();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).toContain("\nWater broke: 11:00 AM, gush, clear or pale\n");
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Possible water break");
+  });
   it("leaves it off a caregiver's call sheet, as the step is the parents'", async () => {
     const b = setup();
     b.state = { ...b.state, records: [water("w", 1)], bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],

@@ -380,6 +380,8 @@ export interface RecordData {
    * picks one; the API keeps it only on a birth step (JournalData.water).
    */
   water?: WaterDetails;
+  /** That water step turned out a false alarm, kept for the doctor rather than deleted. Sent as false to take it back. */
+  false_alarm?: boolean;
   url?: string;
   topics?: string[];
   source_text?: string;

@@ -14,9 +14,11 @@ function shown(value: unknown) {
 }
 /** How the water broke, as the Birth day row says it, so a conflict review never hides the other parent's choices. */
 export const waterLine = (water: WaterDetails) => `Water: ${waterWords(water) || "nothing chosen yet"}`;
+export const falseAlarmLine = "Marked false alarm";
 export function savedDetails(data: Record<string, unknown> | undefined) {
   return Object.entries(data ?? {}).filter(([key]) => !hidden.has(key))
-    .map(([key, value]) => key === "water" && value && typeof value === "object" && !Array.isArray(value) ? { key: "", text: waterLine(value as WaterDetails) } : { key, text: shown(value) })
+    .map(([key, value]) => key === "water" && value && typeof value === "object" && !Array.isArray(value) ? { key: "", text: waterLine(value as WaterDetails) }
+      : key === "false_alarm" ? { key: "", text: value === true ? falseAlarmLine : "" } : { key, text: shown(value) })
     .filter(({ text }) => !!text)
     .map(({ key, text }) => (key ? `${label(key)}: ${text}` : text));
 }

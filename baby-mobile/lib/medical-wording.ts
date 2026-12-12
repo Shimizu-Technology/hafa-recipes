@@ -64,10 +64,22 @@ type WaterChosen = { color?: string; odor?: string } | undefined;
 export const waterCallNow = (water: WaterChosen, pregnancyWeek: number | undefined) =>
   water?.color === "pink" || water?.color === "green" || water?.odor === "strong" || pregnancyWeek === undefined || pregnancyWeek < 37;
 /** The line in whoever's words fit, as `contractionGuidance`: hers, her partner's (her by name), or everyday ones. */
-export function waterCall(water: WaterChosen, pregnancyWeek: number | undefined, voice: "mine" | "neutral" | { name: string } = "mine") {
+/**
+ * Marked a false alarm (Leon and Kami, Dec 12), sources rechecked live 2026-12-12:
+ * - Cleveland Clinic, "Water Breaking": "Contact your healthcare provider if you’re uncertain if your water is breaking."
+ *   "If you’re not sure if your water broke, they can help you."
+ * - ACOG, "How to tell when labor begins": "If you think you are in labor (or are not sure), call your ob-gyn or other
+ *   obstetric care provider."
+ * - ACOG, "Preterm labor and birth" (`pretermSourceUrl`), its signs: "A change in type of vaginal discharge—watery, bloody,
+ *   or with mucus". So before 37 weeks, or with the week not known, a scare keeps the call-now line; so do blood, green or
+ *   brown, or a strong smell, which the mark doesn't take back. Only otherwise is it the calm line, which never says
+ *   anything is fine: only to call if anything changes or she isn't sure.
+ */
+export function waterCall(water: WaterChosen, pregnancyWeek: number | undefined, voice: "mine" | "neutral" | { name: string } = "mine", falseAlarm = false) {
   const team = voice === "mine" ? "your care team" : voice === "neutral" ? "the care team" : `${voice.name}’s care team`,
     now = waterCallNow(water, pregnancyWeek), preterm = pregnancyWeek === undefined || pregnancyWeek < 37,
     tell = "Tell them when it happened, how much, the color and any smell, and follow their instructions.";
+  if (falseAlarm && !now) return { now, title: "Marked as a false alarm", line: `If anything changes or you aren’t sure, call ${team}.` };
   return {
     now,
     title: now ? `Call ${team} now` : `Call ${team} right away`,
@@ -76,8 +88,9 @@ export function waterCall(water: WaterChosen, pregnancyWeek: number | undefined,
 }
 /** The longest it says in this voice, so its room is kept from the start and it changing moves nothing (UI-07). */
 export function waterCallRoom(voice: "mine" | "neutral" | { name: string } = "mine") {
-  const calm = waterCall({}, 40, voice), preterm = waterCall({}, undefined, voice), longer = (a: string, b: string) => (a.length >= b.length ? a : b);
-  return { title: longer(calm.title, preterm.title), line: longer(calm.line, preterm.line) };
+  const said = [waterCall({}, 40, voice), waterCall({}, undefined, voice), waterCall({}, 40, voice, true)],
+    longest = (key: "title" | "line") => said.map((one) => one[key]).reduce((a, b) => (a.length >= b.length ? a : b));
+  return { title: longest("title"), line: longest("line") };
 }
 export const pretermSourceUrl = "https://www.acog.org/womens-health/faqs/preterm-labor-and-birth";
 export const medlinePretermSourceUrl = "https://medlineplus.gov/ency/patientinstructions/000486.htm";

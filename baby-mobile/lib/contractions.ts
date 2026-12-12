@@ -135,12 +135,13 @@ export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: reado
  * The same plain text for Copy and for Share. `water` is her water breaking from the last two days (`recentWater`), as
  * the care team asks it: when, then what she chose of amount, color and odor.
  */
-export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string }) {
+export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string; falseAlarm?: boolean }) {
   const { count, averageSeconds, averageApart } = sheet.stats;
   return [
     "Contraction timing",
     sheet.progress && `Pregnancy: ${sheet.progress.week} weeks${sheet.progress.day ? ` ${sheet.progress.day} day${sheet.progress.day === 1 ? "" : "s"}` : ""}`,
-    water && `Water broke: ${[water.at, water.words].filter(Boolean).join(", ")}`,
+    // A false alarm is said as one, and only when there's no real one to give (`recentWater`).
+    water && `${water.falseAlarm ? "Possible water break (false alarm)" : "Water broke"}: ${[water.at, water.words].filter(Boolean).join(", ")}`,
     sheet.began && `Timing began: ${sheet.began}`,
     sheet.partial ? coverage(count) : count ? `Since then: ${count} contraction${count === 1 ? "" : "s"}` : "No contractions timed yet",
     averageSeconds !== undefined && `Average length: ${secondsWords(averageSeconds)}`,
