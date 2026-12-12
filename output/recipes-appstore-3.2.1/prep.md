@@ -1,6 +1,6 @@
 # Håfa Recipes 3.2.1 App Store prep record
 
-Date: 2026-12-12. **Ready to submit. Not submitted, not released.** Submitting for App Review needs Leon's separate go-ahead (runbook, last line).
+Date: 2026-12-12. **Metadata prepared; build 132's physical device checks were not run.** Leon chose on Dec 12 to submit without them (runbook step waived by the owner), after approving new screenshots. Submission record: `output/recipes-appstore-3.2.1/submission.md` (PR #1092).
 
 ## Result
 
