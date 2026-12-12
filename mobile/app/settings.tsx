@@ -25,7 +25,7 @@ import { clearAllOfflineGroceryData } from '@/lib/offlineStorage';
 import { forgetSignedIn } from '@/lib/signInFallback';
 import { clearAccountChatStorage } from '@/lib/chatDrafts';
 import { CLERK_ENVIRONMENT, markMigrationSignedOut } from '@/lib/clerkMigration';
-import { clearGroceryWidgetSession } from '@/lib/groceryWidget';
+import { clearGroceryWidgetSession, eraseDeletedAccountGroceryWidget } from '@/lib/groceryWidget';
 import { hasDurableSignInMethod } from '@/lib/accountAccess';
 import { clearAccountOnboarding, clearVerifiedAccountOwner, endVerifiedAccountSession } from '@/lib/accountOnboarding';
 import { useTimerSoundPreference, TIMER_SOUNDS, TimerSoundOption, playTimerSoundPreview } from '@/hooks/useTimerSound';
@@ -324,8 +324,7 @@ export default function SettingsScreen() {
                       await erase('clearOnboardingOnAccountDelete', clearAccountOnboarding);
                       // Discarding marks the owner deleted on the device, so the later sign-out never archives its
                       // pending widget edits.
-                      await erase('clearGroceryWidgetOnAccountDelete', () =>
-                        clearGroceryWidgetSession(false, appUserId));
+                      await erase('clearGroceryWidgetOnAccountDelete', () => eraseDeletedAccountGroceryWidget(appUserId));
 
                       // Remove token getter FIRST
                       api.setTokenGetter(null);

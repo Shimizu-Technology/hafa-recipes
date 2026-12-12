@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   clearPendingPantry: vi.fn(),
   clearAccountChatStorage: vi.fn(),
   clearGroceryWidgetSession: vi.fn(),
+  eraseDeletedAccountGroceryWidget: vi.fn(),
   cancelQueries: vi.fn(),
   clearAllOfflineGroceryData: vi.fn(),
   clearDrafts: vi.fn(),
@@ -119,7 +120,8 @@ vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: mocks.clear
 vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: mocks.forgetSignedIn }));
 vi.mock('@/lib/chatDrafts', () => ({ clearAccountChatStorage: mocks.clearAccountChatStorage }));
 vi.mock('@/lib/clerkMigration', () => ({ CLERK_ENVIRONMENT: 'production', markMigrationSignedOut: mocks.markMigrationSignedOut }));
-vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: mocks.clearGroceryWidgetSession }));
+vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: mocks.clearGroceryWidgetSession,
+  eraseDeletedAccountGroceryWidget: mocks.eraseDeletedAccountGroceryWidget }));
 vi.mock('@/lib/pantryWrites', () => ({ clearPendingPantry: mocks.clearPendingPantry }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: mocks.clearDrafts } }));
 vi.mock('@/lib/accountAccess', () => ({ hasDurableSignInMethod: () => true }));
@@ -208,7 +210,7 @@ describe('SettingsScreen accessibility', () => {
     mocks.setTextSize.mockClear();
     mocks.refetchCount.mockClear();
     for (const step of [mocks.forgetSignedIn, mocks.markMigrationSignedOut, mocks.clearVerifiedAccountOwner, mocks.clearAccountOnboarding,
-      mocks.clearPendingPantry, mocks.clearAccountChatStorage, mocks.clearGroceryWidgetSession, mocks.cancelQueries,
+      mocks.clearPendingPantry, mocks.clearAccountChatStorage, mocks.clearGroceryWidgetSession, mocks.eraseDeletedAccountGroceryWidget, mocks.cancelQueries,
       mocks.clearAllOfflineGroceryData, mocks.clearDrafts, mocks.signOut]) step.mockReset().mockResolvedValue(undefined);
     mocks.setTokenGetter.mockReset();
   });
@@ -279,11 +281,13 @@ describe('SettingsScreen accessibility', () => {
 
   it('discards the widget’s pending edits before signing out, and says so when they can’t be removed', async () => {
     mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
-    mocks.clearGroceryWidgetSession.mockRejectedValue(new Error('app group unavailable'));
+    mocks.eraseDeletedAccountGroceryWidget.mockRejectedValue(new Error('app group unavailable'));
     await deleteAccount();
     // Discarding the deleted owner first is what stops the sign-out retirement from archiving its edits.
-    expect(mocks.clearGroceryWidgetSession).toHaveBeenCalledWith(false, 'owner-a');
-    expect(order(mocks.clearGroceryWidgetSession)).toBeLessThan(order(mocks.signOut));
+    expect(mocks.eraseDeletedAccountGroceryWidget).toHaveBeenCalledWith('owner-a');
+    expect(mocks.clearGroceryWidgetSession).not.toHaveBeenCalled();
+    expect(order(mocks.eraseDeletedAccountGroceryWidget)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));
+    expect(order(mocks.eraseDeletedAccountGroceryWidget)).toBeLessThan(order(mocks.signOut));
     expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
     expect(mocks.signOut).toHaveBeenCalled();
     expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);

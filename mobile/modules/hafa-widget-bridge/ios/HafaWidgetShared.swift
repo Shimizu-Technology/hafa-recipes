@@ -563,12 +563,20 @@ final class HafaWidgetStore {
 
   func discardPending(owner: String) throws {
     try withFileLock {
-      let marker = try discardedURL(owner)
-      if !FileManager.default.fileExists(atPath: marker.path) {
-        try Data().write(to: marker, options: [.atomic])
-      }
-      let url = try pendingURL(owner)
-      if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+      var firstError: Error?
+      // The edits go first: removing a file works even when the disk is too full for the marker.
+      do {
+        let url = try pendingURL(owner)
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+      } catch { firstError = error }
+      do {
+        let marker = try discardedURL(owner)
+        if !FileManager.default.fileExists(atPath: marker.path) {
+          try Data().write(to: marker, options: [.atomic])
+          try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: S_IRUSR | S_IWUSR), .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: marker.path)
+        }
+      } catch { if firstError == nil { firstError = error } }
+      if let firstError { throw firstError }
     }
   }
 
