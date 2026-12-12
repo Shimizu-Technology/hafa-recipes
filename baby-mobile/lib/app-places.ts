@@ -41,6 +41,9 @@ export const appPlaces: readonly AppPlace[] = [
   { title: "Settings", detail: "Your details, babies, family and privacy", href: "/settings", words: ["settings", "account", "profile", "privacy", "sign out", "log out"] },
 ];
 
+/** Lower case, letters and numbers only, one space between words. */
+const plain = (text: string) => text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+
 /** "bottles", "sleeping", "checkups": a known word with a plain ending still names its place. */
 const endings = ["s", "es", "ing", "ed"];
 
@@ -50,13 +53,13 @@ const endings = ["s", "es", "ing", "ed"];
  * typed as a whole, so "baby rash" or "how to burp" names nothing. One for a baby opens on `child`.
  */
 export function placesFor(query: string, bootstrap?: Bootstrap | null, child?: Child | null) {
-  const typed = query.toLocaleLowerCase().trim().replace(/\s+/g, " "),
-    words = typed.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
+  const typed = plain(query), words = typed.split(" ").filter((word) => word.length >= 3);
   if (!words.length) return [];
+  // Whole words only, so "design outfits" doesn't hold "sign out"; "sign o" is still on its way to it.
   const names = (known: string) => known.includes(" ")
-    ? typed.includes(known) || (typed.includes(" ") && known.startsWith(typed))
+    ? ` ${typed} `.includes(` ${known} `) || (typed.includes(" ") && known.startsWith(typed))
     : words.some((word) => known.startsWith(word) || endings.some((end) => word === known + end));
   return appPlaces.filter((place) => (!place.shown || place.shown(bootstrap, child))
-    && [...place.words, place.title.toLocaleLowerCase()].some(names))
+    && [...place.words, place.title].map(plain).some(names))
     .map((place) => ({ ...place, href: typeof place.href === "function" ? place.href(child!) : place.href }));
 }

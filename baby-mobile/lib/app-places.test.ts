@@ -36,6 +36,8 @@ describe("Search's places in the app (#909)", () => {
     expect(titles("log")).toEqual(["Care logs"]);
     expect(titles("log out")).toEqual(["Care logs", "Settings"]);
     expect(titles("sign o")).toEqual(["Settings"]);
+    expect(titles("design outfits")).toEqual([]);
+    expect(titles("Photos & papers")).toEqual(["Photos & papers"]);
   });
 
   it("finds a known word with a plain ending", () => {

@@ -22,7 +22,7 @@ const howTo = [
   { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
   { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },
   { title: "Give vitamin D or a medicine", steps: "The first time, tap Add, then Medicine. Type its name and dose, then Save. After that, tap Log again on its card on Today. Daily check shows whether it was given today." },
-  { title: "See what someone else logged", steps: "When you come back to the app, While you were away on Today says what others logged. Tracker lists every log, newest first." },
+  { title: "See what someone else logged", steps: "When you come back to the app, While you were away on Today says what others logged. On Tracker, tap Care logs for every log, newest first." },
   { title: "Add a photo", steps: "Tap Add, then Photo. Choose your photos, add a few words if you like, then tap Save." },
   { title: "Find a photo or a paper", steps: "On Today, scroll to the bottom and tap Photos & papers. Every photo and paper is there, newest first." },
   { title: "Write down a checkup", steps: "Open the visit from Next up on Today, or from Calendar in Tracker. Tap Measurements for weight and length, Shots, or What they said." },
