@@ -7,7 +7,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
 const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Modal: "Modal", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
+vi.mock("react-native", () => ({ View: "View", Modal: "Modal", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -19,12 +19,14 @@ vi.mock("expo-router", () => ({ router: { push: m.push, back: vi.fn() }, useLoca
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW) }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
-const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
+vi.mock("./medical-source", () => ({ MedicalSource: "MedicalSource" }));
+vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
+const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
   Section: "Section", tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black" }) }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
 import BirthDay from "../app/birth-day";
-import { BirthTimeline } from "../components/birth-day";
+import { BirthTimeline, WaterRow } from "../components/birth-day";
 
 const expecting = { id: "c", name: "Mia", space_id: "fam", birth_date: null, due_date: "2026-12-10", details: {} } as unknown as Child;
 let renderer: ReactTestRenderer | undefined;
@@ -188,6 +190,12 @@ describe("the birth day's step sheet (#1023)", () => {
 });
 
 describe("the timeline on the birth record", () => {
+  it("says how the water broke beside its step", async () => {
+    const born = { ...expecting, birth_date: "2026-11-02" } as unknown as Child;
+    setup("parent", born, [{ id: "w", kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: "2026-11-01T04:19:00Z", data: { birth_step: "other", water: { amount: "gush", color: "clear", odor: "none" } }, revision: 1, created_at: "", updated_at: "" } as BabyRecord]);
+    await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
+    expect(all("Copy")[0].props.children).toBe("Nov 1, 2:19 PM · Water broke · Gush, clear or pale, mild or no smell");
+  });
   it("is in order, with the birth, what the hospital measured, and how long it took", async () => {
     const step = (id: string, at: string, title: string, birth_step: string) => ({ id, kind: "journal", title, body: "", child_id: "c", occurred_at: at, data: { birth_step }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
     const born = { ...expecting, birth_date: "2026-11-02", details: { birth_time: "12:45" } } as unknown as Child,
@@ -205,5 +213,200 @@ describe("the timeline on the birth record", () => {
     setup("parent", born, [after]);
     await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
     expect(all("Copy").map((node) => node.props.children)).toEqual(["Nov 2, 12:45 PM · Mia was born", "Nov 2, 12:50 PM · Skin to skin"]);
+  });
+});
+
+describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
+  const chips = (label: string) => all("Chips").find((node) => node.props.label === label)!;
+  const choose = (label: string, value: string) => act(async () => { chips(label).props.onChange(value); });
+  /** What the call line says: the shown copy, not the unseen one keeping its room. */
+  const call = () => { const shown = renderer!.root.findAll((node) => String(node.type) === "View" && node.props.accessible)[0]; return shown && shown.findAll((node) => String(node.type) === "Copy").map((node) => [node.props.children, node.props.tone]); };
+  const water = () => m.baby.records.find((one: BabyRecord) => one.title === "Water broke") as BabyRecord;
+  const old = { id: "old", kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: "2026-12-09T11:00:00Z", data: { birth_step: "other" }, revision: 1, created_at: "", updated_at: "" } as BabyRecord;
+
+  it("logs at this minute with Undo, opens straight away, and moves nothing above the tap (UI-07)", async () => {
+    await mount();
+    await expectNothingAboveMoves(renderer!, button("Water broke"), () => button("Water broke")(renderer!.root)!.props.onPress());
+    expect(saves()[0].record).toMatchObject({ title: "Water broke", occurred_at: NOW, data: { birth_step: "other", water: {} } });
+    expect(m.toast.mock.calls[0][0]).toBe("Water broke · 10:30 PM");
+    expect(all("Modal")).toHaveLength(1);
+    expect(all("DateField")[0].props.value).toBe(NOW);
+    expect(all("Chips").map((node) => [node.props.label, node.props.value, node.props.options.map((one: { label: string }) => one.label)])).toEqual([
+      ["Amount", "", ["Gush", "Trickle", "Not sure"]], ["Color", "", ["Clear or pale", "Pink or bloody", "Green or brown", "Not sure"]], ["Odor", "", ["None or mild", "Strong or bad", "Not sure"]]]);
+    expect(button("Done")(renderer!.root)).toBeDefined();
+    expect(button("Delete")(renderer!.root)).toBeDefined();
+    await undo();
+    expect(water()).toBeUndefined();
+    expect(all("Modal")).toHaveLength(0);
+  });
+  it("saves each choice at once, offline, and changes or clears it again", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await choose("Amount", "gush");
+    expect(saves().at(-1)!.record.data).toEqual({ birth_step: "other", water: { amount: "gush" } });
+    await choose("Color", "clear");
+    await choose("Odor", "none");
+    expect(water().data.water).toEqual({ amount: "gush", color: "clear", odor: "none" });
+    expect(chips("Amount").props.value).toBe("gush");
+    await choose("Amount", "trickle");
+    expect(water().data.water).toEqual({ amount: "trickle", color: "clear", odor: "none" });
+    // A tap on the one chosen takes it off.
+    await choose("Odor", "none");
+    expect(water().data.water).toEqual({ amount: "trickle", color: "clear" });
+    expect(chips("Odor").props.value).toBe("");
+    expect(m.baby.state.outbox.every((one: { sent?: boolean }) => !one.sent)).toBe(true);
+    await press(button("Done"));
+    expect(all("Modal")).toHaveLength(0);
+    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · Trickle, clear or pale");
+  });
+  it("keeps the time to change, and reopens with its choices, Done and Delete", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await choose("Color", "green");
+    await act(async () => { all("DateField")[0].props.onChange("2026-12-09T12:00:00.000Z"); });
+    expect(water()).toMatchObject({ occurred_at: "2026-12-09T12:00:00.000Z", data: { water: { color: "green" } } });
+    await press(button("Done"));
+    await press(row("Water broke"));
+    expect(chips("Color").props.value).toBe("green");
+    await press(button("Delete"));
+    expect(water()).toBeUndefined();
+  });
+  it("says to call, and to call now for blood, green or brown, or a strong smell, never moving Done (UI-07)", async () => {
+    await mount();
+    await press(button("Water broke"));
+    // Due tomorrow: 39 weeks. Nobody's said who's expecting yet, so it's everyday words.
+    expect(call()).toEqual([["Call the care team right away", undefined], ["Tell them these details, and follow their instructions.", undefined]]);
+    for (const [label, value] of [["Color", "pink"], ["Color", "green"], ["Odor", "strong"]]) {
+      await expectNothingAboveMoves(renderer!, button("Done"), () => chips(label).props.onChange(value));
+      expect(call()![0]).toEqual(["Call the care team now", "error"]);
+      await choose(label, value);
+    }
+    await choose("Color", "clear");
+    await choose("Odor", "not_sure");
+    expect(call()![0]).toEqual(["Call the care team right away", undefined]);
+    expect(all("MedicalSource").map((node) => node.props.source)).toEqual(["Cleveland Clinic, water breaking", "MedlinePlus, early rupture of membranes", "ACOG, when labor begins"]);
+  });
+  it("says to call now before 37 weeks, and when the week isn't known", async () => {
+    for (const due_date of ["2027-02-01", null]) {
+      setup("parent", { ...expecting, due_date } as Child);
+      await mount();
+      await press(button("Water broke"));
+      expect(call()![0]).toEqual(["Call the care team now", "error"]);
+      expect(call()![1][0]).toMatch(/^Before 37 weeks, don’t wait\. Call right away or go to the hospital\./);
+      await act(async () => renderer?.unmount());
+    }
+  });
+  it("says 'your care team' on her phone, and her care team by name on her partner's", async () => {
+    for (const [owner, said] of [["kami", "Call your care team right away"], ["leon", "Call Kami’s care team right away"]]) {
+      setup("parent", { ...expecting, details: { expecting_member: "kami", expecting_confirmed: true } } as unknown as Child);
+      m.baby.owner = owner;
+      m.baby.state.bootstrap.people = { kami: "Kami", leon: "Leon" };
+      await mount();
+      await press(button("Water broke"));
+      expect(call()![0][0]).toBe(said);
+      await act(async () => renderer?.unmount());
+    }
+  });
+  it("opens a 'Water broke' typed before, with no details, and takes them now", async () => {
+    setup("parent", expecting, [old]);
+    await mount();
+    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("9:00 PM · Tap to change");
+    await press(row("Water broke"));
+    expect(chips("Amount").props.value).toBe("");
+    await choose("Amount", "not_sure");
+    expect(saves().at(-1)!.record).toMatchObject({ id: "old", data: { birth_step: "other", water: { amount: "not_sure" } } });
+    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("9:00 PM · Amount not sure");
+  });
+  it("after the birth, keeps its details to change and no call line", async () => {
+    setup("parent", { ...expecting, birth_date: "2026-12-09" } as Child, [{ ...old, data: { birth_step: "other", water: { amount: "gush" } } }]);
+    await mount();
+    await press(row("Water broke"));
+    expect(chips("Amount").props.value).toBe("gush");
+    expect(call()).toBeUndefined();
+    expect(all("MedicalSource")).toHaveLength(0);
+  });
+  it("says in the sheet it's saved, over the toast's Undo, from its first draw and only then", async () => {
+    await mount();
+    const saved = () => all("Copy").filter((node) => node.props.children === "Saved. Delete takes it back.");
+    await press(button("Water broke"));
+    expect(saved()).toHaveLength(1);
+    await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Amount").props.onChange("gush"));
+    expect(saved()).toHaveLength(1);
+    await press(button("Done"));
+    await press(row("Water broke"));
+    expect(saved()).toHaveLength(0);
+  });
+  it("brings its choices back with Undo after a Delete", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await choose("Amount", "gush");
+    await choose("Color", "pink");
+    await press(button("Delete"));
+    expect(water()).toBeUndefined();
+    await undo();
+    expect(water().data.water).toEqual({ amount: "gush", color: "pink" });
+    await press(row("Water broke"));
+    expect([chips("Amount").props.value, chips("Color").props.value]).toEqual(["gush", "pink"]);
+  });
+  it("opens when she types 'Water broke' herself", async () => {
+    await mount();
+    await act(async () => { all("Field")[0].props.onChange("water broke"); });
+    await press(button("Log it now"));
+    expect(saves()[0].record).toMatchObject({ title: "water broke", data: { birth_step: "other", water: {} } });
+    expect(all("Chips")).toHaveLength(3);
+  });
+  it("reads in her words when the family's parents, as last read, are her alone, as the contraction screen does", async () => {
+    setup();
+    m.baby.state.bootstrap.spaces[0].parents = ["kami"];
+    await mount();
+    await press(button("Water broke"));
+    expect(call()![0][0]).toBe("Call your care team right away");
+  });
+  it("leaves another step's sheet as it was", async () => {
+    await mount();
+    await press(button("Epidural"));
+    await press(row("Epidural"));
+    expect(all("Chips")).toHaveLength(0);
+    expect(call()).toBeUndefined();
+  });
+});
+
+describe("the contraction screen's Water broke row (TACO, Kami Dec 12)", () => {
+  const mountRow = (week?: number) => act(async () => { renderer = create(<Live>{() => <WaterRow child={expecting} week={week} voice={{ name: "Kami" }} />}</Live>); });
+  const waterRow = row("Water broke");
+  it("logs it in one tap at any week and opens its sheet in her partner's words; one from the last two days opens instead of logging again", async () => {
+    await mountRow(30);
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "Tap when it happens", icon: "water-outline" });
+    await expectNothingAboveMoves(renderer!, waterRow, () => waterRow(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]).toMatchObject({ space_id: "fam", record: { kind: "journal", title: "Water broke", occurred_at: NOW, data: { birth_step: "other", water: {} } } });
+    expect(all("Modal")).toHaveLength(1);
+    const shown = renderer!.root.findAll((node) => String(node.type) === "View" && node.props.accessible)[0];
+    expect(shown.findAll((node) => String(node.type) === "Copy")[0].props.children).toBe("Call Kami’s care team now");
+    await act(async () => { all("Chips")[0].props.onChange("gush"); });
+    await press(button("Done"));
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "10:30 PM · Gush", icon: "checkmark-circle" });
+    await press(waterRow);
+    expect(saves()).toHaveLength(2);
+    expect(all("Modal")).toHaveLength(1);
+    expect(all("Chips")[0].props.value).toBe("gush");
+  });
+  it("shows the one just logged when the minute clock is behind since the phone woke, so a second tap opens it (Neon, #1085)", async () => {
+    // The minute clock still says 10:30 PM; it's really three hours later.
+    vi.setSystemTime(new Date(Date.parse(NOW) + 3 * 3600_000));
+    await mountRow(36);
+    await press(waterRow);
+    await press(button("Done"));
+    expect(waterRow(renderer!.root)!.props.icon).toBe("checkmark-circle");
+    await press(waterRow);
+    expect(saves()).toHaveLength(1);
+    expect(all("Modal")).toHaveLength(1);
+  });
+  it("logs a new one when the last is from over two days ago", async () => {
+    setup("parent", expecting, [{ id: "before", kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: "2026-12-07T10:00:00Z", data: { birth_step: "other", water: {} }, revision: 1, created_at: "", updated_at: "" } as BabyRecord]);
+    await mountRow(36);
+    expect(waterRow(renderer!.root)!.props.detail).toBe("Tap when it happens");
+    await press(waterRow);
+    expect(saves()).toHaveLength(1);
   });
 });

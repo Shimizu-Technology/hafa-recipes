@@ -338,6 +338,11 @@ export interface EventOccurrence {
   changed: boolean;
   revision: number;
 }
+export interface WaterDetails {
+  amount?: "gush" | "trickle" | "not_sure";
+  color?: "clear" | "pink" | "green" | "not_sure";
+  odor?: "none" | "strong" | "not_sure";
+}
 export interface RecordData {
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
@@ -370,6 +375,11 @@ export interface RecordData {
   caregivers?: boolean;
   /** A journal entry timing a step of the birth day (lib/birth-day.ts). Its title says which; "other" is her own words. */
   birth_step?: "left_home" | "checked_in" | "labor" | "other";
+  /**
+   * How her water broke, on its "Water broke" step (TACO: the step's time, then amount, color and odor). `{}` until she
+   * picks one; the API keeps it only on a birth step (JournalData.water).
+   */
+  water?: WaterDetails;
   url?: string;
   topics?: string[];
   source_text?: string;

@@ -48,7 +48,7 @@ vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 /** The sheet over the page, drawn only while it's open, as a Modal is. */
 vi.mock("../components/sheet", () => ({ Sheet: ({ visible, children, ...props }: { visible: boolean; children?: React.ReactNode }) => visible ? React.createElement("Sheet", props, children) : null,
   SheetProblem: ({ children }: { children: string }) => children ? React.createElement("SheetProblem", null, children) : null }));
-vi.mock("@/components/birth-day", () => ({ BirthDaySteps: "BirthDaySteps" }));
+vi.mock("@/components/birth-day", () => ({ BirthDaySteps: "BirthDaySteps", WaterRow: "WaterRow" }));
 const effects = vi.hoisted(() => ({ buzz: vi.fn(), lockScreen: vi.fn(async (_owner: string, _child: string) => undefined), announce: vi.fn(), clearLockScreen: vi.fn(async (_owner: string, _child: string) => undefined), reconcile: vi.fn(async (_owner: string, _expecting: readonly string[]) => undefined) }));
 vi.mock("../lib/labor-alert-effects", () => ({ alertEffects: effects }));
 import Contractions from "../app/contractions";
@@ -2018,4 +2018,75 @@ it("from 37 weeks, offers the birth day's steps under this session, never above 
   expect(scope.push).toHaveBeenCalledWith({ pathname: "/birth-day", params: { child: "baby", edit: "left" } });
   await act(async () => renderer!.root.findAll((n) => String(n.type) === "QuietRow" && n.props.title === "Add another moment")[0].props.onPress());
   expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/birth-day", params: { child: "baby" } });
+});
+
+describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
+  const waterRow = () => renderer!.root.findAll((n) => String(n.type) === "WaterRow");
+  const water = (id: string, hoursAgo: number, data: BabyRecord["data"] = { birth_step: "other", water: { amount: "gush", color: "clear" } }): BabyRecord =>
+    ({ ...optimisticRecord({ id, kind: "journal", title: "Water broke", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - hoursAgo * 3600_000).toISOString(), data }), revision: 1 });
+  it("is offered before 37 weeks, under this session, with the week and her words for its sheet", async () => {
+    setup();
+    await mount();
+    // Due Dec 10, so 35 weeks: the birth day isn't offered yet, and this is.
+    expect(renderer!.root.findAll((n) => String(n.type) === "BirthDaySteps")).toHaveLength(0);
+    expect(waterRow()[0].props).toMatchObject({ child: { id: "baby" }, week: 35, voice: "mine" });
+    const text = json();
+    expect(text.indexOf("Spacing is measured")).toBeLessThan(text.indexOf("WaterRow"));
+    expect(text.indexOf("WaterRow")).toBeLessThan(text.indexOf("Hospital call sheet"));
+  });
+  it("on her partner's phone gives its sheet her name", async () => {
+    const b = setup();
+    Object.assign(b.state.bootstrap!, { people: { kami: "Kami", leon: "Leon" }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] });
+    Object.assign(b.state.bootstrap!.children[0], { details: { expecting_member: "kami", expecting_confirmed: true }, space_id: "fam" });
+    Object.assign(b, { owner: "leon", api: { ...b.api, familyMembers: vi.fn(async () => ({ items: [] })) } });
+    await mount();
+    expect(waterRow()[0].props.voice).toEqual({ name: "Kami" });
+  });
+  it("is the parents': never a caregiver's, and gone once the baby is here", async () => {
+    const b = setup();
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam" }] } as DeviceState["bootstrap"] };
+    await mount();
+    expect(waterRow()).toHaveLength(0);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1 } as any] } as DeviceState["bootstrap"] };
+    await refresh();
+    expect(waterRow()).toHaveLength(1);
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, children: [{ ...b.state.bootstrap!.children[0], birth_date: "2026-11-04" }] } as DeviceState["bootstrap"] };
+    await refresh();
+    expect(waterRow()).toHaveLength(0);
+  });
+  it("adds when the water broke and what she chose to the call sheet's Copy and Share, for two days", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("w", 3)] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).toContain("\nWater broke: 9:00 AM, gush, clear or pale\n");
+    await act(async () => button("Share")[0].props.onPress());
+    expect(scope.share.mock.lastCall![0].message).toContain("Water broke: 9:00 AM, gush, clear or pale");
+    // Older than two days, it's from before this labor.
+    b.state = { ...b.state, records: [water("w", 49)] };
+    await refresh();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+  });
+  it("keeps the line for one the other parent's phone, running ahead, logged 'in the future' (Neon, #1085)", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("ahead", -5 / 60)] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).toContain("Water broke: 12:05 PM, gush, clear or pale");
+  });
+  it("leaves it off a caregiver's call sheet, as the step is the parents'", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("w", 1)], bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam" }] } as DeviceState["bootstrap"] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+  });
+  it("moves nothing above it when one is logged (UI-07)", async () => {
+    const b = setup();
+    await mount();
+    await expectNothingAboveMoves(renderer!, () => waterRow()[0], () => { b.state = { ...b.state, records: [water("w", 0, { birth_step: "other", water: {} })] }; renderer!.update(<Both />); });
+  });
 });

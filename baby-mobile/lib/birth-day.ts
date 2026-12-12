@@ -1,5 +1,7 @@
 import * as Crypto from "expo-crypto";
 import type { BabyRecord, Child, RecordData, RecordWrite } from "./models";
+import { waterWords } from "./water";
+export { chooseWater, waterChoices, waterWords, type WaterKey } from "./water";
 import { birthInstant } from "./birth";
 import { friendlyTime, growthWords, weightText } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
@@ -20,6 +22,26 @@ export const fixedSteps = [
 ] as const;
 /** One tap each for the ones most families want. Anything else she types. */
 export const otherSuggestions = ["Water broke", "Epidural", "Pushing started", "Going home"];
+export const waterTitle = "Water broke";
+const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitle.toLowerCase();
+
+/** The water step: marked so, or one she typed "Water broke" before it was, which has no details yet and can take them now. */
+export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
+  row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
+
+/**
+ * How long the water breaking counts as this labor's: two days. Cleveland Clinic says most providers deliver within 24 to 48
+ * hours of the water breaking, so one older than that is from before, and the contraction screen offers a new one.
+ */
+export const waterRecent = 48 * 3600_000;
+/**
+ * This baby's latest water step from the last two days, or none. One "from the future" still counts: a clock that hasn't
+ * caught up since the phone woke, or the other parent's phone running ahead, must never hide it and invite a second.
+ */
+export function recentWater(records: readonly BabyRecord[], childId: string | null, now = new Date()) {
+  if (!childId) return undefined;
+  return birthSteps(records, childId).filter((row) => isWaterStep(row) && now.getTime() - Date.parse(row.occurred_at) <= waterRecent).at(-1);
+}
 
 /** From 37 weeks while she's expecting, and once there's a birth day to look back on. */
 export const birthDayDue = (child: Pick<Child, "birth_date"> | null | undefined, week: number | undefined) => !!child && (!!child.birth_date || (week ?? 0) >= 37);
@@ -39,7 +61,8 @@ export const repeatedSteps = (steps: readonly BabyRecord[]) =>
 /** A new step, in the baby's space: a family's reaches the other parent. */
 export function stepWrite(child: Pick<Child, "id" | "space_id">, step: BirthStep, at: Date, title: string): RecordWrite {
   return { id: Crypto.randomUUID(), kind: "journal", title: title.trim().slice(0, 80), body: "", child_id: child.id, occurred_at: at.toISOString(),
-    data: { birth_step: step }, ...(child.space_id ? { space_id: child.space_id } : {}) };
+    // The water breaking is marked as such at the tap, so its sheet opens and its details have somewhere to go.
+    data: { birth_step: step, ...(step === "other" && isWaterTitle(title) ? { water: {} } : {}) }, ...(child.space_id ? { space_id: child.space_id } : {}) };
 }
 
 /** When the baby was born, to the minute, on her profile's clock. Only when the time is known: a date alone has none to count from. */
@@ -93,5 +116,7 @@ export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, 
 /** Today's one line for the birth day: the latest step she logged, or what it's for. */
 export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined) {
   const last = steps[steps.length - 1];
-  return last ? `${last.title} · ${friendlyTime(last.occurred_at, now, timeZone)}` : "Log when you leave, check in and more";
+  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), isWaterStep(last) && waterWords(last.data.water)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
 }
+/** A step as the timeline says it: its title, with how the water broke when she said. */
+export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data">) => [row.title, isWaterStep(row) && waterWords(row.data.water)].filter(Boolean).join(" · ");

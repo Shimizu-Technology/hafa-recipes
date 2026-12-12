@@ -34,6 +34,51 @@ export function contractionGuidance(pregnancyWeek: number | undefined, voice: "m
     : "If you think you’re in labor or aren’t sure, call your care team. Go to the hospital if your water breaks without contractions, you bleed heavily, have constant severe pain, or your baby moves less.";
 }
 export const contractionSourceUrl = "https://www.acog.org/womens-health/faqs/how-to-tell-when-labor-begins";
+
+/**
+ * The line in the water broke sheet (TACO, Kami Dec 12). Family-only and agent-reviewed, not clinician-reviewed: a
+ * clinician review is required before any public release (docs/hafa-baby/DELIBERATE-EXCLUSIONS.md, "Safety lines").
+ * Every water break gets a call; nothing here says it's "normal" or "okay". Sources checked live 2026-12-12:
+ * - ACOG, "How to tell when labor begins" (`contractionSourceUrl`, last reviewed November 2025): "If your water breaks,
+ *   call the office of your obstetrician–gynecologist (ob-gyn) or other obstetric care provider and follow their instructions."
+ * - Cleveland Clinic, "Water Breaking" (updated 10/26/2022): "Call your healthcare provider immediately if you believe your
+ *   water broke." "You should contact your healthcare provider right away if you believe your water has broken, especially
+ *   if accompanied by fever, foul-smelling odors, blood or a change in the fetus's movements." What they may ask: "How much
+ *   fluid came out?" "What color was it?" "Did it have a smell?" "How long has it been since it happened?"
+ * - MedlinePlus, "Premature rupture of membranes" (reviewed 5/29/2026): "If you think your membranes have ruptured, contact
+ *   your health care provider right away." "If the water breaks before the 37th week of pregnancy, it is called preterm
+ *   premature rupture of membranes (PPROM)."
+ * - Lamaze, "What to know about your water breaking": gone (HTTP 410) on 2026-12-12, with no new home on lamaze.org, so
+ *   nothing here rests on it.
+ * Blood (pink) and a bad smell are Cleveland Clinic's "especially"; before 37 weeks, or a week not known, is the preterm
+ * rule `contractionGuidance` keeps. Green or brown has no action of its own in these pages, so its line says only to call
+ * now and tell them the color, never why.
+ */
+export const waterCallSources = [
+  { source: "Cleveland Clinic, water breaking", url: "https://my.clevelandclinic.org/health/symptoms/24382-water-breaking" },
+  { source: "MedlinePlus, early rupture of membranes", url: "https://medlineplus.gov/ency/patientinstructions/000512.htm" },
+  { source: "ACOG, when labor begins", url: contractionSourceUrl },
+] as const;
+type WaterChosen = { color?: string; odor?: string } | undefined;
+/** Call now: blood, green or brown, a strong or bad smell, or before 37 weeks or a week not known. */
+export const waterCallNow = (water: WaterChosen, pregnancyWeek: number | undefined) =>
+  water?.color === "pink" || water?.color === "green" || water?.odor === "strong" || pregnancyWeek === undefined || pregnancyWeek < 37;
+/** The line in whoever's words fit, as `contractionGuidance`: hers, her partner's (her by name), or everyday ones. */
+export function waterCall(water: WaterChosen, pregnancyWeek: number | undefined, voice: "mine" | "neutral" | { name: string } = "mine") {
+  const team = voice === "mine" ? "your care team" : voice === "neutral" ? "the care team" : `${voice.name}’s care team`,
+    now = waterCallNow(water, pregnancyWeek), preterm = pregnancyWeek === undefined || pregnancyWeek < 37,
+    tell = "Tell them when it happened, how much, the color and any smell, and follow their instructions.";
+  return {
+    now,
+    title: now ? `Call ${team} now` : `Call ${team} right away`,
+    line: preterm ? `Before 37 weeks, don’t wait. Call right away or go to the hospital. ${tell}` : now ? tell : "Tell them these details, and follow their instructions.",
+  };
+}
+/** The longest it says in this voice, so its room is kept from the start and it changing moves nothing (UI-07). */
+export function waterCallRoom(voice: "mine" | "neutral" | { name: string } = "mine") {
+  const calm = waterCall({}, 40, voice), preterm = waterCall({}, undefined, voice), longer = (a: string, b: string) => (a.length >= b.length ? a : b);
+  return { title: longer(calm.title, preterm.title), line: longer(calm.line, preterm.line) };
+}
 export const pretermSourceUrl = "https://www.acog.org/womens-health/faqs/preterm-labor-and-birth";
 export const medlinePretermSourceUrl = "https://medlineplus.gov/ency/patientinstructions/000486.htm";
 export const babyFeverUrl = "https://www.healthychildren.org/English/health-issues/conditions/fever/Pages/Fever-and-Your-Baby.aspx";
