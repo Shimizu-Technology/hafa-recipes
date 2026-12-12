@@ -7,7 +7,7 @@ Date: 2026-12-12. **Drafts only.** Nothing was uploaded to App Store Connect and
 | Slot | iPhone 6.9" (1320 × 2868) | iPad 13" (2048 × 2732) | Headline | Screen |
 | --- | --- | --- | --- | --- |
 | 1 | [01-library](iphone-6.9/01-library.png) | [01-library](ipad-13/01-library.png) | Every saved recipe in one place | Library: Latest card, recipe grid, Ask Håfa |
-| 2 | [02-share](iphone-6.9/02-share.png) | [02-share](ipad-13/02-share.png) | Share a cooking link. Get a recipe. | Håfa share card over our demo page in Safari |
+| 2 | [02-share](iphone-6.9/02-share.png) | [02-share](ipad-13/02-share.png) | Share a cooking link. Get a recipe. | Håfa share card over our demo page in Safari (iPhone: iOS 18.5, see below) |
 | 3 | [03-recipe](iphone-6.9/03-recipe.png) | [03-recipe](ipad-13/03-recipe.png) | Ingredients and servings, ready to cook | Chicken Kelaguen recipe page |
 | 4 | [04-plan](iphone-6.9/04-plan.png) | [04-plan](ipad-13/04-plan.png) | Plan your week. Shop from your plan. | Plan, week of Dec 7–13 |
 | 5 | [05-grocery](iphone-6.9/05-grocery.png) | [05-grocery](ipad-13/05-grocery.png) | One grocery list for the whole household | Shared grocery list, items added by Wren and Kestrel |
@@ -22,7 +22,8 @@ All 12 files were checked: exact pixel sizes above, 8-bit RGB (PNG color type 2)
 - **Build.** `main` at `88e28d8e6`, which contains `27d073aec` (build 132's source) with no `mobile/` changes since (`git diff 27d073aec 88e28d8e6 -- mobile/` is empty). Expo prebuild plus `xcodebuild -configuration Release -sdk iphonesimulator`, using the EAS `production` environment variables (production Clerk key) and `EXPO_PUBLIC_APP_ENV=production`, so there is no environment banner. The one difference from the shipped build is `EXPO_PUBLIC_API_BASE_URL=https://localhost:8443`, which pointed the app at a local API. The app reports 3.2.1; the simulator build number (128) is a local counter and is not shown on any screen. The `mobile/ios` prebuild folder and the build products were deleted afterwards.
 - **API and data.** The repo's own FastAPI (`api/`) ran locally over HTTPS (mkcert certificate trusted in the two simulators) against a scratch database, `hafa_recipes_appstore_shots_20261212`, created for this task on the Homebrew Postgres at `127.0.0.1:5432`. The schema came from `scripts/seed_development.py`'s `prepare_schema()` (create_all plus the migration chain). The data was seeded by [`tools/seed_screens.py`](tools/seed_screens.py). Recipe photos were served from a local HTTPS static server on port 8444. Workers, AI, S3 and Sentry were off; the OpenAI key was a dummy value.
 - **Account.** The app signed in as the App Review demo account (credentials pasted from the private file through the simulator pasteboard; never typed, printed or recorded). Because the API was local, everything the app showed came from the scratch database. The account's production library was not read or changed. See "What changed outside this machine" below.
-- **Devices.** iPhone 17 Pro Max, iOS 26.5 (`302F19CE-287F-4F1E-9C70-7BB9F3BA7AD5`), native 1320 × 2868 captures. iPad Pro 13-inch (M5), iOS 26.5, created for this task (`8012723E-946A-4238-B68C-F25890A6D697`) and deleted afterwards; native 2064 × 2752 captures, scaled into the 2048 × 2732 frame with the aspect ratio kept. Light appearance. Status bar overridden to 9:41, full Wi-Fi and cellular, battery 100% not charging. Every launch, tap and capture used T3's device tools.
+- **iPhone slot 2 (re-shot Dec 12, 19:58 ChST, after Leon's review).** On iOS 26.5 the share card always sat under a full gray backdrop that hid the Safari page: three times out of three, including once with the production build (`signin-check/ios265-share-gray.png`). So slot 2 was re-shot on an iPhone 16 Pro Max simulator with iOS 18.5 (also 6.9", native 1320 × 2868), created for this and deleted afterwards. It used a Release build of the same commit with the production EAS environment and the production API, the build from the [sign-in check](signin-check.md), signed in as the App Review account. Safari shows our demo page `hafa-recipes.com/demo/chicken-kelaguen/`, dimmed behind the share sheet and the Håfa card. Public is pre-selected, which is the account's production default. The card was closed with ✕ without saving. Same headline, frame and format as before.
+- **Devices.** iPhone 17 Pro Max, iOS 26.5 (`302F19CE-287F-4F1E-9C70-7BB9F3BA7AD5`), native 1320 × 2868 captures (all iPhone slots except 2). iPad Pro 13-inch (M5), iOS 26.5, created for this task (`8012723E-946A-4238-B68C-F25890A6D697`) and deleted afterwards; native 2064 × 2752 captures, scaled into the 2048 × 2732 frame with the aspect ratio kept. Light appearance. Status bar overridden to 9:41, full Wi-Fi and cellular, battery 100% not charging. Every launch, tap and capture used T3's device tools.
 - **Frames.** [`tools/compose.py`](tools/compose.py) puts each native capture in a device frame under its headline, renders it in headless Chrome at the exact canvas size, then flattens it to RGB with ImageMagick.
 
 ## Where every image came from
@@ -72,6 +73,7 @@ All demo data lived only in the scratch database `hafa_recipes_appstore_shots_20
 
 - **App Store Connect:** read-only. The 3.2.1 version, its 12 current screenshots and the localization were listed and downloaded. The key was read from EAS into process memory and never written to disk or printed.
 - **Clerk production:** one read-only Backend API lookup of the review account (to get its user ID and external ID for the local identity row). The app then signed in to that account twice (iPhone, iPad), which created two sessions and updated its last-sign-in time. Both sessions were signed out in the app. The account's password, profile and settings were not changed.
+- **Production API and Clerk, second round (sign-in check and slot 2 re-shoot):** a production-configured build signed in to the review account four times against the real API (three on iOS 26.5, one on iOS 18.5). It only made the app's normal sign-in and Library requests; nothing was created, edited or deleted. All four sessions were signed out in the app. The EAS production environment was read into a `0600` scratch file for the build and then deleted.
 - **Render:** read the production service's environment (read-only) for the current `CLERK_PRODUCTION_SECRET_KEY`; the copy in the main checkout's `api/.env` is stale and returned 401. Kept in a `0600` scratch file and deleted.
 
 ### How to remove it
@@ -80,13 +82,13 @@ Nothing is left to remove. The database was dropped (`dropdb -h 127.0.0.1 -p 543
 
 Left in place on the shared iPhone 17 Pro Max simulator: this task's Håfa Recipes build (signed out) and the mkcert local root CA in its keychain. Removing the CA means resetting that simulator's keychain, which would also clear other apps' saved sign-ins there, so it was left alone.
 
-## For Leon to decide
+## Leon's review (Dec 12)
 
-1. **iPhone share screen (slot 2).** On iOS 26.5 the share card sits under a large gray backdrop that covers the Safari page. The iPad version shows the page around the card. The 3.0 run hit the same thing and re-shot the iPhone on an iPhone 16 Pro Max with iOS 18.5. That can be repeated if you prefer the look; this brief asked for iOS 26.5.
-2. **Public is pre-selected on the share card.** That is 3.2's real default (new recipes start public). The old set showed Private.
-3. **Demo-data label.** The demo-data rules ask for a visible "Demo data · all names fictional" label next to public media. App Store Connect has no field beside the image. The contributor already reads "(demo)" in slots 2 and 6. A small label in the frames can be added if you want one.
-4. **iPad date.** The iPad status bar shows "Sat Dec 12" (capture date). The old set showed "Tue Nov 24".
+- **iPhone share screen (slot 2):** re-shoot without the gray backdrop. Done on iOS 18.5 (above).
+- **Public pre-selected on the share card:** keep. It's 3.2's real default (new recipes start public).
+- **Demo-data label:** none in the frames. The contributor already reads "(demo)" in slot 6.
+- **iPad date:** the iPad status bar shows "Sat Dec 12" (capture date); the old set showed "Tue Nov 24". Not changed.
 
-## Seen while capturing (not changed)
+## Password sign-in (checked against production)
 
-- On the iPhone, right after a password sign-in, the app stayed on "Preparing your recipe library" until it was relaunched; after relaunch it opened normally. It ran against a local API, so it may not happen against production, but App Review signs in with a password, so it is worth one check on TestFlight build 132 before submitting.
+During the first capture, the iPhone stayed on "Preparing your recipe library" after a password sign-in until the app was relaunched. Leon approved a check against the real service; results are in [signin-check.md](signin-check.md). In short: all four production sign-ins reached the Library without a relaunch, but two of them showed "Preparing" for about 41 and 48 seconds. The app was idle on the network until Clerk's next session request, about 50 seconds after sign-in. No code was changed.
