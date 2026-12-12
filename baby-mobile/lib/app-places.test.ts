@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("expo-router", () => ({ router: {}, useNavigationContainerRef: () => ({}) }));
 import { appPlaces, placesFor } from "./app-places";
-import type { Bootstrap } from "./models";
+import type { Bootstrap, Child } from "./models";
 
-const titles = (query: string, bootstrap?: Partial<Bootstrap>, child: string | null = "mia") => placesFor(query, bootstrap as Bootstrap, child).map((place) => place.title);
+const mia = { id: "mia" } as Child,
+  titles = (query: string, bootstrap?: Partial<Bootstrap>, child: Child | null = mia) => placesFor(query, bootstrap as Bootstrap, child).map((place) => place.title);
 
 describe("Search's places in the app (#909)", () => {
   it("finds a screen by the start of an everyday word, in any case", () => {
@@ -15,7 +17,7 @@ describe("Search's places in the app (#909)", () => {
   });
 
   it("opens a baby's album on that baby, and offers none without one", () => {
-    expect(placesFor("photos", null, "mia")[0].href).toEqual({ pathname: "/photos", params: { child: "mia" } });
+    expect(placesFor("photos", null, mia)[0].href).toEqual({ pathname: "/photos", params: { child: "mia" } });
     expect(titles("photos", undefined, null)).toEqual([]);
     expect(placesFor("911", null, null)[0].href).toBe("/help");
   });
@@ -24,6 +26,44 @@ describe("Search's places in the app (#909)", () => {
     expect(titles("")).toEqual([]);
     expect(titles("p")).toEqual([]);
     expect(titles("swaddle")).toEqual([]);
+  });
+
+  it("matches a phrase or a long title only as typed, so everyday questions don't name a place by one small word", () => {
+    expect(titles("baby rash")).toEqual([]);
+    expect(titles("baby hiccups")).toEqual([]);
+    expect(titles("how to burp")).toEqual([]);
+    expect(titles("spit out")).toEqual([]);
+    expect(titles("log")).toEqual(["Care logs"]);
+    expect(titles("log out")).toEqual(["Care logs", "Settings"]);
+    expect(titles("sign o")).toEqual(["Settings"]);
+  });
+
+  it("finds a known word with a plain ending", () => {
+    expect(titles("bottles")).toEqual(["Care logs"]);
+    expect(titles("sleeping")).toEqual(["Care logs"]);
+    expect(titles("breastfeeding")).toEqual(["Care logs"]);
+    expect(titles("checkups")).toEqual(["Doctor summary", "Well visits & shots"]);
+    expect(titles("poop")).toEqual(["Care logs"]);
+  });
+
+  it("sends vitamin and medicine to the logs, not to Buttons & cards", () => {
+    expect(titles("vitamin")).toEqual(["Care logs"]);
+    expect(titles("medicine")).toEqual(["Care logs"]);
+  });
+
+  it("opens Journal on all her writing, so her doctor questions are there", () => {
+    const href = placesFor("questions", null, null)[0].href as { pathname: string; params: { filter: string } };
+    expect(href.pathname).toBe("/journal");
+    expect(href.params.filter).toBe("all");
+  });
+
+  it("offers Buttons & cards to a parent of the baby, on that baby, and never to a caregiver", () => {
+    expect(placesFor("buttons", null, mia)[0].href).toEqual({ pathname: "/what-shows", params: { child: "mia" } });
+    expect(titles("buttons", undefined, null)).toEqual([]);
+    const helping = { spaces: [{ id: "f", kind: "family", role: "caregiver" }] } as Partial<Bootstrap>;
+    expect(titles("buttons", helping, { id: "mia", space_id: "f" } as Child)).toEqual([]);
+    const parent = { spaces: [{ id: "f", kind: "family", role: "parent" }] } as Partial<Bootstrap>;
+    expect(titles("buttons", parent, { id: "mia", space_id: "f" } as Child)).toEqual(["Buttons & cards"]);
   });
 
   it("shows a place only where this account has it", () => {

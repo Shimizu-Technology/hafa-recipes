@@ -26,7 +26,7 @@ const howTo = [
   { title: "Add a photo", steps: "Tap Add, then Photo. Choose your photos, add a few words if you like, then tap Save." },
   { title: "Find a photo or a paper", steps: "On Today, scroll to the bottom and tap Photos & papers. Every photo and paper is there, newest first." },
   { title: "Write down a checkup", steps: "Open the visit from Next up on Today, or from Calendar in Tracker. Tap Measurements for weight and length, Shots, or What they said." },
-  { title: "Find anything", steps: "Tap the magnifying glass at the top of Tracker and type a word, like photos, vitamin or doctor." },
+  { title: "Find anything", steps: "Tap the magnifying glass at the top of Tracker and type a word, like photos, weight or doctor." },
 ];
 
 /** At the largest text a name or a long word in a button broke in two on an SE. Twice the size keeps it whole (#909). */
@@ -55,7 +55,7 @@ export default function Help() {
       {(calls.length > 0 || editable) && <View style={{ gap: 12 }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
           <Copy kind="label" limit={helpTextLimit}>People to call</Copy>
-          {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" onPress={() => router.push("/people")} />}
+          {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" maxFontSizeMultiplier={helpTextLimit} onPress={() => router.push("/people")} />}
         </View>
         {calls.map((call) => <CallContact key={call.key} line={call} limit={helpTextLimit} />)}
         {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/people", params: { doctor: prompt.child } } : "/people")} />}

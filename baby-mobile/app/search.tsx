@@ -9,7 +9,7 @@ import { useDeleted } from "../lib/use-care-summary";
 import { byDay, readMatches, searchKinds, searchPage, searchRows } from "../lib/search";
 import { placesFor } from "../lib/app-places";
 import { dayKey, keyDate } from "../lib/tracker";
-import { careChild, profileToday } from "../lib/timing";
+import { profileToday, timingChild } from "../lib/timing";
 import { Button, Copy, Empty, Grouped, Loading, Row, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { RecordRow } from "@/components/record-row";
@@ -101,8 +101,8 @@ export default function Search() {
     days = byDay(rows, timezone),
     waiting = !!query && !onPhone && !answered,
     more = !onPhone && answered && found.more,
-    // The screens her words name, above her entries, so "photos" or "doctor" goes somewhere (#909). They're on the phone, so offline too.
-    places = query ? placesFor(query, bootstrap, careChild(b.state)?.id) : [],
+    // The screens her words name, above her entries, so "photos" or "doctor" goes somewhere (#909), for the baby Today shows. They're on the phone, so offline too.
+    places = query ? placesFor(query, bootstrap, timingChild(b.state, profileToday(new Date(), timezone))) : [],
     label = (day: string) => day.slice(0, 4) === today.slice(0, 4) ? dayTitle(day, today)
       : keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
