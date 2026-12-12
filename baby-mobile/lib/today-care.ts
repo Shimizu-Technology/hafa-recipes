@@ -42,6 +42,7 @@ export const glanceLimit = 100;
 /** How often Today looks for what the other phone logged, while it's on screen and the API can't say what changed. */
 export const carePollMs = 15_000;
 
+const noRows: BabyRecord[] = [];
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
 export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, skip = false }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
@@ -199,7 +200,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
   }, [key, timed, skip]));
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.
-    merged = todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
+    // Skipped, it reads and works out nothing: the timer's older-days read sits skipped on every render until she asks.
+    merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
     all = merged.slice(0, limit);
   return {
     rows: all.slice(0, 3),

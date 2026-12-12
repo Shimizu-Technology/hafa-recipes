@@ -142,9 +142,15 @@ describe("hours", () => {
 describe("her rule beside her numbers", () => {
   it("gives the rule and the same window of her timing in the same units, and nothing about whether one meets the other", () => {
     const words = ruleBeside(defaultRule, leonRows(), leonNow);
-    expect(words).toEqual({ rule: "Your rule: 5 minutes apart · 1 minute long · for 1 hour.", timing: "Last hour: about 3.5 minutes apart · about 39 seconds long · timed for 54 minutes." });
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).rule).toBe("Your rule: 3 minutes apart · 1 minute long · for 2 hours.");
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).timing).toMatch(/^Last 2 hours: about \d(\.\d)? minutes apart · about \d+ seconds long · timed for \d+ minutes\.$/);
+    // Exact minutes and seconds in short form, never "3.5 minutes"; VoiceOver hears the long form.
+    expect(words).toEqual({ rule: "Your rule: 5 min apart · 1 min long · for 1 hour.", timing: "Last hour: about 3 min 32 sec apart · about 39 sec long · timed for 54 min.",
+      spoken: "Your rule: 5 minutes apart, 1 minute long, for 1 hour. Last hour: about 3 minutes 32 seconds apart, about 39 seconds long, timed for 54 minutes." });
+    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).rule).toBe("Your rule: 3 min apart · 1 min long · for 2 hours.");
+    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).timing).toMatch(/^Last 2 hours: about \d+ min( \d+ sec)? apart · about \d+ sec long · timed for \d+ min\.$/);
+    // Whose rule, as the rest of the timer says it.
+    expect(ruleBeside(defaultRule, leonRows(), leonNow, { name: "Kami" }).rule).toBe("Kami’s rule: 5 min apart · 1 min long · for 1 hour.");
+    expect(ruleBeside(defaultRule, leonRows(), leonNow, "neutral").rule).toBe("The rule: 5 min apart · 1 min long · for 1 hour.");
+    expect(ruleBeside(defaultRule, leonRows(), leonNow, { name: "Kami" }).spoken).toMatch(/^Kami’s rule: 5 minutes apart/);
     expect(ruleBeside(defaultRule, [], leonNow).timing).toBe("Last hour: 0 contractions timed, too few to average.");
   });
 });
@@ -155,7 +161,7 @@ describe("the spacing chart", () => {
     // 6:23 PM is the edge, so 6:55 is the first in it, and the first point is 6:59:30, 4:30 after it.
     expect(points[0]).toMatchObject({ afterBreak: false, apart: 270 });
     expect(points.at(-1)).toMatchObject({ apart: 120 });
-    expect(spacingSummary(points)).toMatch(/^Spacing over the last 2 hours, getting closer: from about 4\.7 minutes to about 2\.5 minutes apart$/);
+    expect(spacingSummary(points)).toMatch(/^Spacing over the last 2 hours, getting closer: from about 4 minutes 43 seconds to about 2 minutes 31 seconds apart$/);
     expect(spacingSummary([])).toBe("Spacing over the last 2 hours: too few to show a pattern");
   });
 });
@@ -357,11 +363,14 @@ describe("each contraction once (Neon on #1095)", () => {
 
 describe("Neon's review of #1095", () => {
   it("counts and averages only stopped ones in a header, and still lists one that's timing", () => {
-    const rows = list([row("running", 0.5), row("a", 4, 40), row("b", 8, 40), row("c", 12, 40)]), [group] = hourGroups(rows, "UTC");
+    const rows = list([row("running", 0.5), row("a", 4, 40), row("b", 8, 40), row("c", 12, 40)]), [group] = hourGroups(rows, "UTC", now);
     expect(group.items.filter((item) => item.kind === "row")).toHaveLength(4);
     expect(group.header).toBe("9 AM · 3 · every ~4 min · ~40 sec each");
-    const [alone] = hourGroups(list([row("running", 0.5)]), "UTC");
+    const [alone] = hourGroups(list([row("running", 0.5)]), "UTC", now);
     expect(alone.header).toBe("9 AM · timing now");
+    // Left unended past the timing window, it's no longer timing (Neon on #1096).
+    const [expired] = hourGroups(list([row("forgotten", 45)]), "UTC", now);
+    expect(expired.header).toBe("9 AM · no end time");
     // A stretch with one never stopped counts the stopped ones.
     expect(stretchWords(list([row("a", 4, 40), row("open", 8), row("b", 12, 40), row("c", 16, 40)]), "UTC").summary).toMatch(/^9:44 AM · 3 · every /);
   });
@@ -390,10 +399,11 @@ describe("the list, simpler to scan (Leon on build 82)", () => {
     expect([179, 180, 209, 210, 291].map(roughMinutes)).toEqual(["~3 min", "~3 min", "~3 min", "~4 min", "~5 min"]);
     // Under 3 minutes: 2:45 and up is ~3; 2:15 to 2:44 is ~2½; and so on down to ~½.
     expect([165, 164, 150, 135, 134, 60, 45, 44, 10].map(roughMinutes)).toEqual(["~3 min", "~2½ min", "~2½ min", "~2½ min", "~2 min", "~1 min", "~1 min", "~½ min", "~½ min"]);
-    expect([39.4, 40, 65].map(roughSeconds)).toEqual(["~39 sec", "~40 sec", "~1 min 5"]);
+    expect([39.4, 40, 65].map(roughSeconds)).toEqual(["~39 sec", "~40 sec", "~1 min 5 sec"]);
   });
   it("keeps a row exact, in minutes and seconds that can't be read as a time of day", () => {
-    expect([236, 44, 68, 240, 0, 1199].map(rowDuration)).toEqual(["3 min 56", "44 sec", "1 min 8", "4 min", "0 sec", "19 min 59"]);
+    // Every number keeps its unit, so a narrow column that wraps never leaves a lone "3" (Neon on #1096).
+    expect([236, 44, 68, 240, 0, 1199, 423].map(rowDuration)).toEqual(["3 min 56 sec", "44 sec", "1 min 8 sec", "4 min", "0 sec", "19 min 59 sec", "7 min 3 sec"]);
   });
   it("gives a header a short label and a summary with its numbers bold, and VoiceOver the exact values", () => {
     const [eight] = hourGroups(leonRows(), leonTimeZone);
@@ -411,5 +421,14 @@ describe("the list, simpler to scan (Leon on build 82)", () => {
     // A break across an hour sits between that hour's last row and the next hour's divider.
     const across = oneListItems(hourGroups(list([row("a", 1, 40), row("b", 5, 40), row("c", 70, 40)]), "UTC"));
     expect(across.map((item) => item.kind)).toEqual(["hour", "row", "row", "break", "hour", "row"]);
+  });
+});
+
+describe("Neon's review of #1096", () => {
+  it("counts strong only on the points the chart draws", () => {
+    const at = (minutes: number) => base - minutes * minute;
+    const points = [{ at: at(30), apart: 1800, afterBreak: true, strong: true }, { at: at(25), apart: 300, afterBreak: false, strong: false },
+      { at: at(20), apart: 300, afterBreak: false, strong: true }, { at: at(15), apart: 300, afterBreak: false, strong: false }];
+    expect(spacingSummary(points)).toMatch(/, 1 marked strong$/);
   });
 });

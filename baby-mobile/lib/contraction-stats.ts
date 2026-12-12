@@ -1,6 +1,7 @@
 import type { BabyRecord } from "./models";
 import type { LaborRule } from "./labor-rule";
-import { fewestForAverage, fullWords, inWindow, isBreak, lasted, lengthWords, minutesWords, plural, sessions, trendShare, windowStats, withGaps, type Spread } from "./contractions";
+import type { Voice } from "./labor";
+import { fewestForAverage, fullWords, inWindow, isBreak, isContractionTiming, lasted, lengthWords, minutesWords, plural, sessions, trendShare, windowStats, withGaps, type Spread } from "./contractions";
 import { keyDate, recordDay, zoneParts } from "./tracker";
 
 /**
@@ -13,9 +14,14 @@ import { keyDate, recordDay, zoneParts } from "./tracker";
 const minute = 60_000, hour = 60 * minute;
 const time = (row: BabyRecord) => new Date(row.occurred_at).getTime();
 const mean = (values: readonly number[]) => values.reduce((total, value) => total + value, 0) / values.length;
-/** "about 3.5 minutes apart", "about 39 seconds long". */
-export const aboutApart = (seconds: number) => `about ${minutesWords(seconds)} apart`;
-export const aboutLong = (seconds: number) => `about ${lengthWords(seconds)} long`;
+/**
+ * "about 7 min 24 sec apart", "about 39 sec long": exact minutes and seconds in short form, never "7.4 minutes" (Leon,
+ * Dec 13). VoiceOver hears the long form (`aboutApartSpoken`, `aboutLongSpoken`).
+ */
+export const aboutApart = (seconds: number) => `about ${rowDuration(seconds)} apart`;
+export const aboutLong = (seconds: number) => `about ${rowDuration(seconds)} long`;
+export const aboutApartSpoken = (seconds: number) => `about ${fullWords(seconds)} apart`;
+export const aboutLongSpoken = (seconds: number) => `about ${fullWords(seconds)} long`;
 /**
  * A header's numbers: only the stopped ones count and average (one still timing has no length yet, and its start alone
  * would pull the spacing), each with its own gap back. Averages need `fewestForAverage` behind them.
@@ -35,15 +41,15 @@ export function roughMinutes(seconds: number) {
   const halves = Math.max(1, Math.round(minutes * 2)), whole = Math.floor(halves / 2);
   return `~${whole || ""}${halves % 2 ? "½" : ""} min`;
 }
-/** "~39 sec", a summary's length, to the nearest second; "~1 min 5" past a minute. */
+/** "~39 sec", a summary's length, to the nearest second; "~1 min 5 sec" past a minute. */
 export function roughSeconds(seconds: number) { return `~${rowDuration(seconds)}`; }
 /**
- * A row's exact spacing or length, short enough for its column: "44 sec", "3 min 56", "4 min". Minutes and seconds in
- * words, so "3:56" can't be read as a time of day.
+ * A row's exact spacing or length, short enough for its column: "44 sec", "3 min 56 sec", "4 min". Minutes and seconds in
+ * words, so "3:56" can't be read as a time of day, and each number keeps its unit when a narrow column wraps it.
  */
 export function rowDuration(seconds: number) {
   const whole = Math.max(0, Math.round(seconds)), m = Math.floor(whole / 60), r = whole % 60;
-  return !m ? `${r} sec` : r ? `${m} min ${r}` : `${m} min`;
+  return m ? (r ? `${m} min ${r} sec` : `${m} min`) : `${r} sec`;
 }
 /** A piece of a header's summary. Its numbers are `bold`, so they read first. */
 export interface Part { text: string; bold?: boolean }
@@ -86,14 +92,19 @@ export const lastWords = (hours: number) => hours === 1 ? "Last hour" : `Last ${
  * Her rule and the same window of her timing, side by side, in the same units: two lines, and nothing that says whether one
  * meets the other. Always shown with the line to call if she isn't sure.
  */
-export function ruleBeside(rule: LaborRule, newestFirst: readonly BabyRecord[], now: Date) {
-  const window = windowStats(newestFirst, now, rule.hours * hour);
-  const numbers = window.averageApart === undefined || window.averageSeconds === undefined
-    ? `${plural(window.count, "contraction")} timed, too few to average`
-    : `${aboutApart(window.averageApart)} · ${aboutLong(window.averageSeconds)} · timed for ${plural(Math.round(window.timedMinutes), "minute")}`;
+export function ruleBeside(rule: LaborRule, newestFirst: readonly BabyRecord[], now: Date, voice: Voice = "mine") {
+  const window = windowStats(newestFirst, now, rule.hours * hour), averaged = window.averageApart !== undefined && window.averageSeconds !== undefined,
+    // Whose rule it is, as the rest of the timer says it: hers, Kami's on her partner's phone, or the family's.
+    whose = typeof voice === "object" ? `${voice.name}’s rule` : voice === "neutral" ? "The rule" : "Your rule",
+    minutes = Math.round(window.timedMinutes),
+    numbers = !averaged ? `${plural(window.count, "contraction")} timed, too few to average`
+      : `${aboutApart(window.averageApart!)} · ${aboutLong(window.averageSeconds!)} · timed for ${minutes} min`,
+    numbersSpoken = !averaged ? numbers
+      : `${aboutApartSpoken(window.averageApart!)}, ${aboutLongSpoken(window.averageSeconds!)}, timed for ${plural(minutes, "minute")}`;
   return {
-    rule: `Your rule: ${plural(rule.apart_min, "minute")} apart · ${plural(rule.long_min, "minute")} long · for ${hoursWords(rule.hours)}.`,
+    rule: `${whose}: ${rule.apart_min} min apart · ${rule.long_min} min long · for ${hoursWords(rule.hours)}.`,
     timing: `${lastWords(rule.hours)}: ${numbers}.`,
+    spoken: `${whose}: ${plural(rule.apart_min, "minute")} apart, ${plural(rule.long_min, "minute")} long, for ${hoursWords(rule.hours)}. ${lastWords(rule.hours)}: ${numbersSpoken}.`,
   };
 }
 
@@ -156,7 +167,7 @@ export function hourLabel(h: number) {
  * where it fell: inside an hour, or between two. Each header gives the hour's count and averages (`spread`, with an
  * average only past `fewestForAverage`), spacing taken from each one's own gap back, so it matches the rows.
  */
-export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string | null): HourGroup[] {
+export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string | null, now = new Date()): HourGroup[] {
   const groups: (HourGroup & { gaps: number[]; rows: BabyRecord[]; lengths: number[]; timing: boolean; range: string })[] = [];
   newestFirst.forEach((record, index) => {
     const older = newestFirst[index + 1], broke = !!older && isBreak(record, older),
@@ -171,7 +182,8 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
     if (record.data.strength === "strong") group.strong++;
     // Its numbers are the stopped ones'. One still going (or never stopped) is listed, and counts for nothing yet.
     const seconds = lasted(record);
-    if (seconds === undefined) group.timing = true;
+    // "timing now" only for one still within the timing window; one left unended past it is "no end time".
+    if (seconds === undefined) { if (isContractionTiming(record, now)) group.timing = true; }
     else { group.lengths.push(seconds); if (apart !== undefined) group.gaps.push(apart); }
     if (index < keepShown) group.pinned = true;
     group.items.push({ kind: "row", key: record.id, row: { record, seconds: lasted(record), apart } });
@@ -223,8 +235,9 @@ export function spacingSummary(points: readonly SpacingPoint[]) {
   const third = Math.max(1, Math.floor(drawn.length / 3)), first = mean(drawn.slice(0, third).map((p) => p.apart)), last = mean(drawn.slice(-third).map((p) => p.apart)),
     change = (last - first) / first,
     way = change <= -trendShare ? "getting closer" : change >= trendShare ? "getting farther apart" : "about steady";
-  const strong = points.filter((point) => point.strong).length;
-  return `Spacing over the last 2 hours, ${way}: from about ${minutesWords(first)} to about ${minutesWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
+  // Only the points drawn: the first after a break isn't on the line, so it isn't counted either.
+  const strong = drawn.filter((point) => point.strong).length;
+  return `Spacing over the last 2 hours, ${way}: from about ${fullWords(first)} to about ${fullWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
 }
 
 /** Under Start and Stop's notice: what makes a length right. */

@@ -4,8 +4,8 @@ import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
-import { aboutApart, aboutLong, breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourOpen, oneListItems, roughMinutes, roughSeconds, rowDuration, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type ListItem, type Listed, type Part } from "../lib/contraction-stats";
+import { breaksLeftOut, callSheet, clockWords, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { aboutApart, aboutApartSpoken, aboutLong, aboutLongSpoken, breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourOpen, oneListItems, roughMinutes, roughSeconds, rowDuration, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type ListItem, type Listed, type Part } from "../lib/contraction-stats";
 import { SpacingChart } from "../components/contraction-chart";
 import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
@@ -22,6 +22,7 @@ import { LaborCard, useLaborFamily } from "../components/labor-card";
 import { DoctorNote } from "@/components/doctor-note";
 import { RuleBanner, RuleParked } from "../components/labor-rule";
 import { useLaborAlert } from "../lib/labor-alert";
+import type { Voice } from "../lib/labor";
 import { activeRule, matchPast, ruleLine, type LaborRule } from "../lib/labor-rule";
 import { doctorNoteLabel } from "../lib/voice-words";
 import { careTeamLine } from "../lib/voice-words";
@@ -50,7 +51,8 @@ const unseenBelow = (fontScale: number, clock: boolean, spacing: boolean) =>
   (clock ? 28 * Math.min(fontScale || 1, 1.4) + 4 : 0) + (spacing ? 2 * 20 * Math.min(fontScale || 1, 1.3) + 4 : 0);
 /** The same row as before, when nothing about it changed: a save still queued rebuilds every row on each read. */
 const sameRow = (a: BabyRecord, b: BabyRecord) => a === b || (a.id === b.id && a.revision === b.revision && a.occurred_at === b.occurred_at && a.created_by === b.created_by
-  && JSON.stringify(a.data) === JSON.stringify(b.data));
+  // A general one given to the baby offline keeps its revision: which baby it's for is part of the row too.
+  && a.child_id === b.child_id && JSON.stringify(a.data) === JSON.stringify(b.data));
 /** The rows read, kept as the same array while every row in it is the same, so what's worked out from them is worked out once. */
 function useStableRows(rows: readonly BabyRecord[]) {
   const kept = useRef(rows);
@@ -100,12 +102,15 @@ export default function Contractions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the records only matter once older pages are read
     history = useMemo(() => withHistory(rows, olderIds, b.records, childId), [rows, olderIds, childId, olderIds.length ? b.state : null]),
     // More than was read may be on the API: the newest 500 didn't reach the end, or the last older page didn't.
-    mayBeMore = olderBefore ? older.incomplete : care.incomplete,
+    // While an older page is on its way, or after it failed, there may still be more: the button stays, so it can't vanish.
+    mayBeMore = olderBefore ? (!older.read || older.incomplete) : care.incomplete,
     // The call sheet's slow parts by the minute; its now numbers by the second.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     sheetBase = useMemo(() => callSheet(session, progress, minute, timeZone, cutOff, history, mayBeMore), [session, progress?.week, progress?.day, minuteKey, timeZone, cutOff, history, mayBeMore]),
     sheet = { ...sheetBase, now: nowStats(session, now) },
     [daysShown, setDaysShown] = useState(daysPerPage),
+    // Which baby the earlier days' paging is for: another baby starts over, never reading with this one's cursor.
+    [pagedFor, setPagedFor] = useState(childId),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
@@ -128,6 +133,13 @@ export default function Contractions() {
     parentHere = unborn && canChangeBaby(b.state.bootstrap, child),
     water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined,
     hospital = parentHere ? hospitalCallSheetLines(b.records, childId, now, timeZone) : [];
+  // Reset during render, not after it, so the older days' read never runs once for the new baby with the old cursor.
+  if (pagedFor !== childId) {
+    setPagedFor(childId);
+    setOlderBefore(undefined);
+    setOlderIds([]);
+    setDaysShown(daysPerPage);
+  }
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -181,12 +193,16 @@ export default function Contractions() {
     // An earlier day's rows: the day is in its header, so each starts with its time alone.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     listedOnDay = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={clockIn(new Date(gap.record.occurred_at), timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
-    hours = useMemo(() => hourGroups(session, timeZone), [session, timeZone]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
+    hours = useMemo(() => hourGroups(session, timeZone, minute), [session, timeZone, minuteKey]),
     // By hour (the default) or one list, as she last chose on this phone. Only this session's list changes with it.
     listMode = b.state.contractionList ?? "hours",
     oneList = useMemo(() => listMode === "one" ? oneListItems(hours) : [], [hours, listMode]),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     points = useMemo(() => spacingPoints(session, minute), [session, minuteKey]),
+    chartSummary = useMemo(() => spacingSummary(points), [points]),
+    // The chart's "now" by the minute, the same Date all minute, so the memo'd chart isn't drawn again for a tick.
+    chartNow = useMemo(() => new Date(minuteKey * 60_000), [minuteKey]),
     toggleHour = useCallback((key: string) => setOpened((was) => ({ ...was, [key]: !was[key] })), []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     earlier = useMemo(() => earlierGroups(history, session, minute, timeZone), [history, session, minuteKey, timeZone]),
@@ -196,7 +212,7 @@ export default function Contractions() {
     // More days than show, or more on the API than was read: the button shows the next 7, reading the next page if it needs to.
     showEarlierDays = () => {
       if (daysShown >= earlier.days.length && mayBeMore && history.length) setOlderBefore(history[history.length - 1].occurred_at);
-      setDaysShown((shown) => shown + daysPerPage);
+      setDaysShown((shown) => Math.min(shown, earlier.days.length) + daysPerPage);
     };
   // Each page she's asked for stays, as its rows (kept fresh in this phone's records) by id.
   useEffect(() => {
@@ -244,14 +260,14 @@ export default function Contractions() {
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. Under every
           Stop, so one showing up never moves a button she's about to tap. */}
       <SyncStatus only="alerts" />
-      <NowCard now={sheet.now} rule={rule} rows={session} at={now} unsure={unsureLine(family.voice)} />
+      <NowCard now={sheet.now} rule={rule} rows={session} at={now} unsure={unsureLine(family.voice)} voice={family.voice} />
       {/* The whole session under it, in rounded numbers: the long view. The now card above keeps the exact ones. */}
       <SessionCard title={!session.length ? "This session" : cutOff ? coverage(session.length) : `This session · since ${sheet.began}`}
         weeks={progress ? progressWords(progress) : ""} stats={sheet.stats} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* Only once there's a pattern to draw, so it takes no room before. */}
-      <SpacingChart points={points} summary={spacingSummary(points)} now={minute} timeZone={timeZone} />
+      <SpacingChart points={points} summary={chartSummary} now={chartNow} timeZone={timeZone} />
       {/* Its room is fixed, and it sits under the cards: switching only changes the list below it (UI-07). */}
       {session.length > 0 && <ListMode mode={listMode} onChange={(mode) => void b.commit((state) => ({ ...state, contractionList: mode })).catch(() => undefined)} />}
       {session.length ? listMode === "one" ? <OneList items={oneList} render={listed} /> : <HourList hours={hours} opened={opened} onToggle={toggleHour} render={listed} />
@@ -263,9 +279,13 @@ export default function Contractions() {
     {earlier.today.length > 0 && <Section title="Earlier today">
       <FoldList folds={todayFolds} opened={opened} onToggle={toggleHour} render={listed} />
     </Section>}
-    {earlier.days.length > 0 && <Section title="Earlier days">
+    {/* Shown whenever there may be more, even before any earlier day is loaded: the newest 500 can all be this session. */}
+    {(earlier.days.length > 0 || mayBeMore) && <Section title="Earlier days">
       <FoldList folds={dayFolds} opened={opened} onToggle={toggleHour} render={listedOnDay} />
-      {(daysShown < earlier.days.length || mayBeMore) && <Button secondary title={older.loading ? "Loading…" : "Show earlier days"} disabled={older.loading} onPress={showEarlierDays} />}
+      {/* While loading it says so; after a failure it says that, and a tap tries the same page again. */}
+      {!!olderBefore && !!older.error && !older.loading && <Copy kind="small" tone="error" limit={1.5}>{`Earlier days couldn’t load. ${older.error}`}</Copy>}
+      {(daysShown < earlier.days.length || mayBeMore) && <Button secondary title={older.loading ? "Loading…" : olderBefore && older.error ? "Try again" : "Show earlier days"} disabled={older.loading}
+        onPress={() => olderBefore && older.error ? void older.refresh() : showEarlierDays()} />}
     </Section>}
     {/* The water breaking, at any week: under this session, so the timer and its numbers never move for it. Parents only. */}
     {!!child && unborn && canChangeBaby(b.state.bootstrap, child) && <WaterRow child={child} week={week} voice={family.voice} />}
@@ -292,9 +312,10 @@ export default function Contractions() {
 
 const nothing = "–";
 /** "10 contractions · about 2.8 minutes apart · about 40 seconds long", or that there are too few to average. */
-const compact = ({ count, averageApart, averageSeconds }: Spread) => !count ? "none timed"
+const compact = ({ count, averageApart, averageSeconds }: Spread, spoken = false) => !count ? "none timed"
   : averageApart === undefined && averageSeconds === undefined ? `${count} timed, too few to average`
-    : [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : aboutApart(averageApart), averageSeconds === undefined ? "" : aboutLong(averageSeconds)].filter(Boolean).join(" · ");
+    : [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : (spoken ? aboutApartSpoken : aboutApart)(averageApart),
+      averageSeconds === undefined ? "" : (spoken ? aboutLongSpoken : aboutLong)(averageSeconds)].filter(Boolean).join(spoken ? ", " : " · ");
 /** Said under the session card when it leaves breaks out. */
 const breaksNotCounted = `Breaks over ${stretchBreakMs / 60_000} min aren’t counted`;
 /** What "apart" means, in words, on the card. */
@@ -323,12 +344,13 @@ function GuidanceNotice({ guidance: { lead, listLead, items } }: { guidance: Ret
  * window of her timing beside it in the same words, and the line to call if she isn't sure. It reports them and never
  * says what they mean.
  */
-function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: NowStats; rule: LaborRule | null; rows: readonly BabyRecord[]; at: Date; unsure: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), beside = rule ? ruleBeside(rule, rows, at) : null,
+function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure, voice }: { now: NowStats; rule: LaborRule | null; rows: readonly BabyRecord[]; at: Date; unsure: string; voice: Voice }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(), beside = rule ? ruleBeside(rule, rows, at, voice) : null,
     few = hour.count > 0 && hour.averageApart === undefined && hour.averageSeconds === undefined,
     tiles = [
       { label: hour.count === 1 ? "contraction" : "contractions", value: String(hour.count), spoken: `${hour.count} timed` },
-      { label: "minutes apart", value: hour.averageApart === undefined ? nothing : minutesNumber(hour.averageApart), spoken: hour.averageApart === undefined ? "" : `about ${fullWords(hour.averageApart)} apart, start to start` },
+      // "4 min 36 sec" doesn't fit a third of an SE at this size; "4:36" does, and its label says what the two numbers are.
+      { label: "min:sec apart", value: hour.averageApart === undefined ? nothing : clockWords(hour.averageApart), spoken: hour.averageApart === undefined ? "" : `about ${fullWords(hour.averageApart)} apart, start to start` },
       { label: "seconds long", value: hour.averageSeconds === undefined ? nothing : String(Math.round(hour.averageSeconds)), spoken: hour.averageSeconds === undefined ? "" : `about ${fullWords(hour.averageSeconds)} long` },
     ];
   return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingVertical: 12, paddingHorizontal: 12, gap: 6 }}>
@@ -342,15 +364,18 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: 
     </View>
     {few && <Copy kind="small" align="center" limit={1.5}>{`Averages start at ${fewestForAverage} contractions`}</Copy>}
     {!!strongWords(hour) && <Copy numeric kind="small" align="center" limit={1.5}>{strongWords(hour)}</Copy>}
-    <Copy numeric kind="small" align="center" limit={1.5}>{`Last 30 minutes: ${compact(half)}`}</Copy>
+    {/* Short on screen ("about 4 min 10 sec apart"); VoiceOver hears it in full. */}
+    <View accessible accessibilityLabel={`Last 30 minutes: ${compact(half, true)}`}><Copy numeric kind="small" align="center" limit={1.5}>{`Last 30 minutes: ${compact(half)}`}</Copy></View>
     {!!trend && <Copy kind="small" align="center" limit={1.5}>{trendWords[trend]}</Copy>}
     <Copy kind="small" tone="muted" align="center" limit={1.5}>{apartMeans}</Copy>
     {/* What the timer checks her contractions against, always there so she knows, with her own numbers beside it in the
         same words: no tick, colour or "met". Changed in her doctor's note below. */}
     {!!rule && !!beside && <View style={{ gap: 2, borderTopWidth: 1, borderColor: c.border, paddingTop: 6 }}>
       <Copy numeric kind="small" align="center" limit={1.5}>{ruleLine(rule)}</Copy>
-      <Copy numeric kind="small" align="center" limit={1.5}>{beside.rule}</Copy>
-      <Copy numeric kind="small" align="center" limit={1.5}>{beside.timing}</Copy>
+      <View accessible accessibilityLabel={beside.spoken}>
+        <Copy numeric kind="small" align="center" limit={1.5}>{beside.rule}</Copy>
+        <Copy numeric kind="small" align="center" limit={1.5}>{beside.timing}</Copy>
+      </View>
       <Copy kind="small" align="center" limit={1.5}>{unsure}</Copy>
     </View>}
   </View>;
@@ -408,7 +433,7 @@ function FoldHeader({ heading, open, onToggle }: { heading: Heading; open: boole
 }
 
 /** The three columns, the same in the labels and every row, so they line up at any text size. */
-const columns = [{ flex: 1 }, { flex: 0.9 }, { flex: 1.35, alignItems: "flex-end" as const }];
+const columns = [{ flex: 0.95 }, { flex: 1.15 }, { flex: 1.3, alignItems: "flex-end" as const }];
 /** Said once per open hour, over its rows. Hidden from VoiceOver: each row says what it is. */
 function ColumnLabels() {
   const c = useColors();
@@ -457,7 +482,8 @@ function ListMode({ mode, onChange }: { mode: "hours" | "one"; onChange: (mode: 
   return <View accessibilityRole="radiogroup" accessibilityLabel="Show the list" style={{ height: 44, flexDirection: "row", borderRadius: 12, padding: 2, backgroundColor: c.tile }}>
     {options.map((option) => {
       const on = mode === option.value;
-      return <PressTarget key={option.value} accessibilityRole="radio" accessibilityLabel={option.label} accessibilityState={{ selected: on, checked: on }}
+      // 40 points drawn inside the 44-point control, and 2 more above and below to touch: a full 44-point target.
+      return <PressTarget key={option.value} accessibilityRole="radio" accessibilityLabel={option.label} accessibilityState={{ selected: on, checked: on }} hitSlop={{ top: 2, bottom: 2 }}
         onPress={() => { if (!on) { tap(); onChange(option.value); } }}
         style={{ flex: 1, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: on ? c.surface : "transparent" }}>
         {/* One line that never grows past its room, so the control's height never changes. */}

@@ -524,9 +524,12 @@ it("reads nothing while skipped, then a page before the time it's given, kept in
   const account = setup(transport);
   let before: string | undefined;
   function Older() { result = useTodayCare({ kinds: ["contraction"], child: "baby", limit: 500, pages: 5, poll: false, occurred_to: before, skip: !before }); return null; }
+  account.state.records = [old];
   await act(async () => { renderer = TestRenderer.create(React.createElement(Older)); });
   expect(transport).not.toHaveBeenCalled();
   expect(result.read).toBe(false);
+  // Skipped, it works out nothing, even with rows on this phone it could have shown (Neon on #1096).
+  expect(result.all).toEqual([]);
   before = "2026-12-01T00:00:00Z";
   await act(async () => renderer!.update(React.createElement(Older)));
   expect(transport).toHaveBeenCalledTimes(1);

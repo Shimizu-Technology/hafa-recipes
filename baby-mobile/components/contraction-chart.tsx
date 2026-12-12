@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
 import { chartMs, type SpacingPoint } from "../lib/contraction-stats";
@@ -11,9 +11,10 @@ const niceStep = (most: number) => most <= 4 ? 1 : most <= 10 ? 2 : most <= 25 ?
 /**
  * How far apart her contractions have been over the last 2 hours: one line, minutes apart up the side, start to start.
  * A break leaves a gap in the line rather than a spike. One quiet colour and no zones or targets: nothing here reads the
- * line, and VoiceOver hears the same summary in words.
+ * line, and VoiceOver hears the same summary in words. Memo'd: its points and summary change by the minute, so the
+ * timer's second clock never redraws it.
  */
-export function SpacingChart({ points, summary, now, timeZone }: { points: readonly SpacingPoint[]; summary: string; now: Date; timeZone?: string | null }) {
+export const SpacingChart = memo(function SpacingChart({ points, summary, now, timeZone }: { points: readonly SpacingPoint[]; summary: string; now: Date; timeZone?: string | null }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [width, setWidth] = useState(0),
     drawn = points.filter((point) => !point.afterBreak);
   if (drawn.length < fewestForAverage) return null;
@@ -46,4 +47,4 @@ export function SpacingChart({ points, summary, now, timeZone }: { points: reado
       </Svg>}
     </View>
   </View>;
-}
+});
