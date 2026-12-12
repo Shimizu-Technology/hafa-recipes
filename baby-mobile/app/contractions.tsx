@@ -189,11 +189,11 @@ export default function Contractions() {
   // A stopped row never needs the clock; one with no end reads the minute, for whether it's still timing. So a tick
   // redraws no row.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
-  const listed = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
-    // An earlier day's rows: the day is in its header, so each starts with its time alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
-    listedOnDay = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={clockIn(new Date(gap.record.occurred_at), timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
+  // Each row starts with its time alone ("11:47 PM"): its hour, stretch or day header says which hour and day it is, and
+  // "Yesterday 11:47 PM" would shrink to nothing in the Started column just after midnight.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
+  const listed = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={clockIn(new Date(gap.record.occurred_at), timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
+    listedOnDay = listed,
     hours = useMemo(() => hourGroups(session, timeZone, minute), [session, timeZone, minuteKey]),
     // By hour (the default) or one list, as she last chose on this phone. Only this session's list changes with it.
     listMode = b.state.contractionList ?? "hours",
@@ -357,7 +357,8 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure, voice }: 
     <Copy kind="label" align="center" limit={1.5}>Last hour</Copy>
     <View accessible accessibilityLabel={`Last hour: ${[...tiles.map((tile) => tile.spoken), few ? "too few to average" : ""].filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
       {tiles.map((tile, index) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 4, borderLeftWidth: index ? 1 : 0, borderColor: c.border }}>
-        <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 36, lineHeight: 42, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
+        {/* One line, never "4:3 / 3": at the largest sizes it shrinks to its third of the card instead. */}
+        <Text key={fontScale} maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={{ fontFamily: fonts.semibold, fontSize: 36, lineHeight: 42, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
         {/* One long word ("contractions") shrinks to its column rather than breaking mid-word at the largest sizes. */}
         <Copy kind="small" align="center" limit={1.5} fit={!tile.label.includes(" ")}>{tile.label}</Copy>
       </View>)}
@@ -432,6 +433,8 @@ function FoldHeader({ heading, open, onToggle }: { heading: Heading; open: boole
   </PressTarget>;
 }
 
+/** "7 min 3 sec" with each number tied to its unit, so a narrow column wraps between "7 min" and "3 sec", never inside. */
+const unitsKept = (text: string) => text.replace(/(\d) (min|sec)/g, "$1\u00A0$2");
 /** The three columns, the same in the labels and every row, so they line up at any text size. */
 const columns = [{ flex: 0.95 }, { flex: 1.15 }, { flex: 1.3, alignItems: "flex-end" as const }];
 /** Said once per open hour, over its rows. Hidden from VoiceOver: each row says what it is. */
@@ -540,14 +543,14 @@ function Tag({ children, filled }: { children: string; filled?: boolean }) {
  * is drawn once and never again for a tick.
  */
 const SessionRow = memo(function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: Listed; at: string; now?: Date }) {
-  const c = useColors(), length = seconds !== undefined ? rowDuration(seconds) : now && isContractionTiming(record, now) ? "Timing now" : "No end time",
+  const c = useColors(), length = seconds !== undefined ? unitsKept(rowDuration(seconds)) : now && isContractionTiming(record, now) ? "Timing now" : "No end time",
     short = seconds !== undefined && seconds < shortSeconds, strength = record.data.strength ? strengthWords[record.data.strength] : "";
   return <PressTarget accessibilityRole="button" accessibilityHint="Opens its times to fix" onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })}
     accessibilityLabel={[at, seconds !== undefined ? `${fullWords(seconds)} long` : length.toLowerCase(), strength && `marked ${strength.toLowerCase()}`, short ? "short, worth checking" : "", apart === undefined ? "" : `${fullWords(apart)} apart`].filter(Boolean).join(", ")}
     style={{ minHeight: 46, paddingVertical: 4, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: c.surface }}>
     {/* A time stays whole ("10:57 PM", never "10:57 P / M"): at the largest sizes it shrinks to its column instead. */}
     <View style={columns[0]}><Copy numeric limit={1.5} fit>{at}</Copy></View>
-    <View style={columns[1]}><Copy numeric tone="muted" limit={1.5}>{apart === undefined ? "" : rowDuration(apart)}</Copy></View>
+    <View style={columns[1]}><Copy numeric tone="muted" limit={1.5}>{apart === undefined ? "" : unitsKept(rowDuration(apart))}</Copy></View>
     <View style={[columns[2], { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 6 }]}>
       <Copy numeric kind={seconds !== undefined ? "label" : "small"} tone={seconds !== undefined ? undefined : "muted"} limit={1.5}>{length}</Copy>
       {!!strength && <Tag filled>{strength}</Tag>}

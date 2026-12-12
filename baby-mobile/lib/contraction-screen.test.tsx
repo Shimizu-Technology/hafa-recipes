@@ -92,7 +92,8 @@ function setup() {
 const mount = () => act(async () => { renderer = create(<Both />); });
 const refresh = () => act(async () => renderer!.update(<Both />));
 const target = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable").find((n) => String(n.props.accessibilityLabel).startsWith(label));
-const words = () => renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].includes(String(n.type))).map((n) => [n.props.children].flat().join("")).join(" | ");
+// A row ties each number to its unit with a no-break space ("7\u00A0min 3\u00A0sec"); read here as a plain space.
+const words = () => renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].includes(String(n.type))).map((n) => [n.props.children].flat().join("")).join(" | ").replace(/\u00A0/g, " ");
 const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>[];
 const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "session_action") as Extract<Mutation, { type: "session_action" }>[];
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
@@ -104,7 +105,7 @@ const strip = () => strips()[0];
 const now = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last hour:"))[0].props.accessibilityLabel;
 const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
 // The header's Help is an element, not text: left out so the tree can be read as words in order.
-const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
+const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value).replace(/\u00A0/g, " ");
 const help = () => renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.action;
 /** Every list header's plain text, "8 PM · 8 · every ~2½ min · ~40 sec each", in order: its summary is drawn with bold numbers. */
 const headings = () => renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "FoldHeader").map((n) => `${n.props.heading.label} · ${n.props.heading.parts.map((part: { text: string }) => part.text).join("")}`);
@@ -2581,6 +2582,8 @@ describe("Neon's review of #1095: speed, honesty and reading it at any age", () 
     // The spacing as "3:32" with its label "min:sec apart": "3 min 32 sec" doesn't fit a third of an SE at this size,
     // and no decimal minutes anywhere (Leon, Dec 13).
     expect(big.map((n) => n.props.children)).toEqual(["16", "3:32", "39"]);
+    // Each stays one line at any size, shrinking to its column ("4:3 / 3" on an SE at the largest text, before).
+    expect(big.map((n) => [n.props.numberOfLines, n.props.adjustsFontSizeToFit])).toEqual([[1, true], [1, true], [1, true]]);
     expect(card.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual(["contractions", "min:sec apart", "seconds long"]);
     // "contractions" is one word in a narrow column: it shrinks to fit rather than breaking mid-word; the two-word labels wrap.
     expect(card.findAll((n) => String(n.type) === "Copy").map((n) => !!n.props.fit)).toEqual([true, false, false]);
@@ -2593,7 +2596,7 @@ describe("Neon's review of #1095: speed, honesty and reading it at any age", () 
     const start = target("Start")!, inStart = new Set(start.findAll(() => true));
     // The now card's "3:32" is the one m:ss on screen, labelled "min:sec apart" right under it.
     const inTiles = new Set(card.findAll(() => true));
-    const lines = renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].includes(String(n.type)) && !inStart.has(n) && !inTiles.has(n)).map((n) => [n.props.children].flat().join(""));
+    const lines = renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].includes(String(n.type)) && !inStart.has(n) && !inTiles.has(n)).map((n) => [n.props.children].flat().join("").replace(/\u00A0/g, " "));
     expect(lines.filter((line) => /\d\.\d minutes?/.test(line))).toEqual([]);
     expect(lines.filter((line) => /^\d+:\d\d$|\b\d+:\d\d (apart|long)\b|\d+w \d+d/.test(line))).toEqual([]);
     // Every number keeps its unit: "7 min 3 sec", never "7 min 3", so a narrow column that wraps never leaves a lone "3".
@@ -2803,4 +2806,19 @@ describe("CodeRabbit on #1096", () => {
     await act(async () => { showMore().props.onPress(); }); await refresh();
     expect(scope.olderOptions).toMatchObject({ occurred_to: session.at(-1)!.occurred_at, skip: false });
   });
+});
+
+it("shows each row's time alone just after midnight, as its hour header says which hour it is", async () => {
+  // 12:05 AM in Guam: one at 11:58 PM last night and one at 12:02 AM.
+  vi.setSystemTime(new Date("2026-11-05T14:05:00.000Z"));
+  const b = setup(), row = (id: string, iso: string) => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: iso,
+    data: { end_at: new Date(Date.parse(iso) + 40_000).toISOString() } }), revision: 1 });
+  b.state = { ...b.state, records: [row("after", "2026-11-05T14:02:00.000Z"), row("before", "2026-11-05T13:58:00.000Z")] };
+  await mount();
+  const labels = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix").map((n) => String(n.props.accessibilityLabel));
+  expect(labels).toEqual([expect.stringMatching(/^12:02 AM, /), expect.stringMatching(/^11:58 PM, /)]);
+  expect(labels.join(" ")).not.toContain("Yesterday");
+  // Each number keeps its unit on screen: a wrap can fall between "7 min" and "3 sec", never inside either.
+  const shown = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix")[0].findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children));
+  expect(shown.slice(1).filter(Boolean).every((text) => !/\d (min|sec)/.test(text) && /\d\u00A0(min|sec)/.test(text))).toBe(true);
 });
