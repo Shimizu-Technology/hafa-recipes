@@ -19,6 +19,7 @@ import { babyLabel, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
+import { hospitalSummaryLines } from "../lib/hospital-visit";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
@@ -115,7 +116,8 @@ export default function DoctorSummary() {
         // What she ticked herself goes first, so a full page never drops it for a log note.
         notes: picked!.notes,
         // The full page only: the API has them all, and this phone may not.
-        logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers, birth: rows!.birth },
+        logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers, birth: rows!.birth,
+        hospitalSteps: rows!.hospitalSteps },
       result = await exportOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null), lastSummaryLevel, b.owner, summaryFileName(from, to, numbers ? undefined : "questions-and-notes"), check);
     if (!result.fits) setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
     else if (result.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
@@ -212,8 +214,8 @@ export default function DoctorSummary() {
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
         {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
-      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
-        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
+      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth) || (({ latestCheck, visits }) => !!latestCheck || visits.length > 0)(hospitalSummaryLines(rows.hospitalSteps, timezone))) && <Section title="Also on the page">
+        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), (({ latestCheck, visits }) => (latestCheck || visits.length ? "hospital visits & checks" : ""))(hospitalSummaryLines(rows.hospitalSteps, timezone)), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
       </Section>}
       {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
         <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>

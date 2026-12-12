@@ -362,7 +362,7 @@ SOURCE_ADDITIONS = ("relevance", "suggested_category", "just_me", "user_text", "
 PATCH_ADDITIONS = {
     "event": ("medical_visit", "just_me", "provider_default_at", "provider_default", "paste_origin", "clinician_age", "doctor", "due_date_snapshot", "results", "result_status", "follow_up", "for_member", "from_visit"),
     "diaper": ("color", *DIAPER_TEXTURE_FIELDS, "attachment_ids"),
-    "journal": ("event_id", "own_event_id", "just_me", "paste_origin", "concern", "moment", "caregivers", "birth_step", "water", "false_alarm"),
+    "journal": ("event_id", "own_event_id", "just_me", "paste_origin", "concern", "moment", "caregivers", "birth_step", "water", "false_alarm", "check", "sent_home"),
     "collection": ("just_me",),
     "question": ("event_id",),
     "growth": ("event_id",),

@@ -157,5 +157,177 @@ def test_an_older_entry_hashes_as_before():
 
     assert "birth_step" not in JournalData().model_dump(mode="json")
     assert "water" not in JournalData(birth_step="other").model_dump(mode="json")
+    assert "check" not in JournalData(birth_step="other").model_dump(mode="json")
+    assert "sent_home" not in JournalData(birth_step="other").model_dump(mode="json")
     assert JournalData(birth_step="other", water={}).model_dump(mode="json") == JournalData(birth_step="other", water={}, false_alarm=False).model_dump(mode="json")
     assert "false_alarm" not in JournalData(birth_step="other", water={"amount": "gush"}).model_dump(mode="json")
+
+
+async def test_a_check_keeps_dilation_range_effacement_station_and_weight_for_both_parents(baby_api, family):
+    """Hospital check (Leon, Dec 12): dilation (single or range), effacement, station, her weight and note, shared between parents."""
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    saved = await c.post(
+        f"{API}/records",
+        headers=mine,
+        json=shared.payload(
+            "journal",
+            title="Check",
+            body="Still about 2-3cm dilated",
+            data={
+                "birth_step": "check",
+                "check": {
+                    "dilation_cm": 2,
+                    "dilation_to_cm": 3,
+                    "effacement_pct": 60,
+                    "station": -1,
+                    "weight": 189,
+                    "weight_unit": "lb",
+                },
+            },
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    step = saved.json()
+    assert step["data"]["birth_step"] == "check"
+    assert step["data"]["check"] == {
+        "dilation_cm": 2.0,
+        "dilation_to_cm": 3.0,
+        "effacement_pct": 60,
+        "station": -1,
+        "weight": 189.0,
+        "weight_unit": "lb",
+    }
+    assert step["body"] == "Still about 2-3cm dilated"
+    # The other parent sees the check, including her weight, by record and through sync.
+    assert (await c.get(f"{API}/records/{step['id']}", headers=theirs)).json()["data"]["check"]["weight"] == 189.0
+    assert (await changes_for(c, "other"))[step["id"]]["data"]["check"]["dilation_to_cm"] == 3.0
+    # Half cm and kg work too.
+    updated = await c.patch(
+        f"{API}/records/{step['id']}",
+        headers=mine,
+        json={
+            "revision": 1,
+            "data": {
+                "birth_step": "check",
+                "check": {"dilation_cm": 2.5, "weight": 85.7, "weight_unit": "kg"},
+            },
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["check"] == {"dilation_cm": 2.5, "weight": 85.7, "weight_unit": "kg"}
+    # An older build's edit (new time, note, or empty data) keeps both birth_step and check.
+    older = await c.patch(
+        f"{API}/records/{step['id']}",
+        headers=theirs,
+        json={"revision": 2, "occurred_at": "2026-12-12T13:05:00Z", "body": "Nurse rechecked", "data": {}},
+    )
+    assert older.status_code == 200, older.text
+    assert older.json()["data"]["birth_step"] == "check"
+    assert older.json()["data"]["check"] == {"dilation_cm": 2.5, "weight": 85.7, "weight_unit": "kg"}
+    assert older.json()["body"] == "Nurse rechecked"
+    # Explicit null clears check details while keeping the step.
+    cleared = await c.patch(
+        f"{API}/records/{step['id']}",
+        headers=mine,
+        json={"revision": 3, "data": {"birth_step": "check", "check": None}},
+    )
+    assert cleared.status_code == 200 and "check" not in cleared.json()["data"] and cleared.json()["data"]["birth_step"] == "check"
+
+
+async def test_sent_home_and_admitted_keep_reasons_and_instructions_and_survive_older_edits(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    sent_home = await c.post(
+        f"{API}/records",
+        headers=mine,
+        json=shared.payload(
+            "journal",
+            title="Sent home",
+            body="Told to rest and hydrate",
+            data={
+                "birth_step": "sent_home",
+                "sent_home": {
+                    "reasons": ["not_dilated_enough", "contractions_slowed"],
+                    "instructions": "  Come back when 5-1-1 or water breaks  ",
+                },
+            },
+        ),
+    )
+    assert sent_home.status_code == 200, sent_home.text
+    step = sent_home.json()
+    assert step["data"]["birth_step"] == "sent_home"
+    assert step["data"]["sent_home"] == {
+        "reasons": ["not_dilated_enough", "contractions_slowed"],
+        "instructions": "Come back when 5-1-1 or water breaks",
+    }
+    assert (await c.get(f"{API}/records/{step['id']}", headers=theirs)).json()["data"]["sent_home"]["instructions"] == "Come back when 5-1-1 or water breaks"
+    # Older client omits sent_home and birth_step on edit: both are preserved.
+    older = await c.patch(
+        f"{API}/records/{step['id']}",
+        headers=theirs,
+        json={"revision": 1, "occurred_at": "2026-12-12T14:15:00Z", "data": {}},
+    )
+    assert older.status_code == 200, older.text
+    assert older.json()["data"]["birth_step"] == "sent_home"
+    assert older.json()["data"]["sent_home"]["reasons"] == ["not_dilated_enough", "contractions_slowed"]
+    # Staying (admitted) saves and survives older edits too.
+    admitted = await c.post(
+        f"{API}/records",
+        headers=mine,
+        json=shared.payload("journal", title="Staying (admitted)", body="Room 412", data={"birth_step": "admitted"}),
+    )
+    assert admitted.status_code == 200 and admitted.json()["data"]["birth_step"] == "admitted", admitted.text
+    admitted_old = await c.patch(
+        f"{API}/records/{admitted.json()['id']}",
+        headers=theirs,
+        json={"revision": 1, "body": "Moved to L&D room 412", "data": {}},
+    )
+    assert admitted_old.status_code == 200 and admitted_old.json()["data"]["birth_step"] == "admitted"
+
+
+async def test_a_caregiver_never_sees_checks_weight_or_visit_outcomes(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    created = []
+    for title, data in (
+        ("Check", {"birth_step": "check", "check": {"dilation_cm": 2, "dilation_to_cm": 3, "weight": 189, "weight_unit": "lb"}}),
+        ("Sent home", {"birth_step": "sent_home", "sent_home": {"reasons": ["not_dilated_enough"], "instructions": "Come back when 5-1-1"}}),
+        ("Staying (admitted)", {"birth_step": "admitted"}),
+    ):
+        res = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title=title, body="Private to parents", data=data))
+        assert res.status_code == 200, res.text
+        created.append(res.json()["id"])
+    await make_caregiver(baby_api, family)
+    listed = (await c.get(f"{API}/records", headers=theirs)).json()["items"]
+    listed_ids = {item["id"] for item in listed}
+    changed = await changes_for(c, "other")
+    for record_id in created:
+        assert (await c.get(f"{API}/records/{record_id}", headers=theirs)).status_code != 200
+        assert record_id not in listed_ids
+        assert record_id not in changed
+
+
+async def test_check_and_sent_home_validation(baby_api, family):
+    c, mine = baby_api.client, records.headers(family)
+    bad_cases = (
+        ({"birth_step": "check", "check": {"dilation_cm": 2.3}}, "whole or half"),
+        ({"birth_step": "check", "check": {"dilation_cm": 11}}, "dilation_cm"),
+        ({"birth_step": "check", "check": {"dilation_to_cm": 3}}, "lower dilation"),
+        ({"birth_step": "check", "check": {"dilation_cm": 3, "dilation_to_cm": 3}}, "higher"),
+        ({"birth_step": "check", "check": {"dilation_cm": 4, "dilation_to_cm": 2}}, "higher"),
+        ({"birth_step": "check", "check": {"dilation_cm": True}}, "Enter a number"),
+        ({"birth_step": "check", "check": {"effacement_pct": 110}}, "effacement_pct"),
+        ({"birth_step": "check", "check": {"station": 6}}, "station"),
+        ({"birth_step": "check", "check": {"weight": 189}}, "unit"),
+        ({"birth_step": "check", "check": {"weight": 0, "weight_unit": "lb"}}, "weight"),
+        ({"birth_step": "other", "check": {"dilation_cm": 2}}, "Only a check step"),
+        ({"check": {"dilation_cm": 2}}, "Only a check step"),
+        ({"birth_step": "sent_home", "sent_home": {"reasons": ["tired"]}}, "reasons"),
+        ({"birth_step": "sent_home", "sent_home": {"reasons": ["other", "other"]}}, "once"),
+        ({"birth_step": "other", "sent_home": {"reasons": ["other"]}}, "Only a sent-home step"),
+        ({"sent_home": {"reasons": ["other"]}}, "Only a sent-home step"),
+    )
+    for data, expected in bad_cases:
+        refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", data=data))
+        assert refused.status_code == 422 and expected in refused.text, (data, refused.text)
+    for data in ({"birth_step": "check", "check": {"dilation_cm": 2}}, {"birth_step": "sent_home", "sent_home": {"reasons": ["other"]}}):
+        refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("question", title="Ask", data=data))
+        assert refused.status_code == 422, (data, refused.text)

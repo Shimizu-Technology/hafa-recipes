@@ -15,6 +15,7 @@ import { onceEachShot } from "./well-visits";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
 import { holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
+import { birthSteps, hospitalSummaryLines } from "./hospital-visit";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -57,6 +58,8 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
     birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
+    // Birth-day checks and hospital visits in these dates: parents only (caregivers never receive journal steps).
+    hospitalSteps: childId ? birthSteps(all, childId).filter((row) => inRange(row) || (!!visitDay && recordDay(row.occurred_at, timezone) === visitDay)) : [],
   };
 }
 
@@ -194,6 +197,8 @@ export interface SummaryPage {
   waiting?: Readonly<Record<string, readonly Pick<LocalFile, "mime_type">[]>>;
   /** What she keeps about herself, as she typed it. After the birth the page is the baby's, so only if she's chosen to add it. */
   her?: BabyRecord[];
+  /** Birth-day checks and hospital visit steps for the doctor summary (neutral facts only). */
+  hospitalSteps?: BabyRecord[];
 }
 
 /** How much a page gives up, in turn, to stay one page: long notes first, then how many it lists. */
@@ -300,6 +305,16 @@ function birthSection(hospital: HospitalDetails | null | undefined, logs: BabyRe
   const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
   return listSection("Birth", hospitalLines(hospital, unit), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
 }
+/** Latest check and hospital visit history for the doctor summary. Neutral wording only, every word escaped. */
+function hospitalSection(steps: BabyRecord[], timezone: string, letters: number) {
+  if (!steps.length) return "";
+  const { latestCheck, visits } = hospitalSummaryLines(steps, timezone);
+  const lines = [
+    latestCheck && `<li><b>${escape(clipped(latestCheck, letters))}</b></li>`,
+    ...visits.map((line) => `<li>${escape(clipped(line, letters))}</li>`),
+  ].filter(Boolean) as string[];
+  return lines.length ? `<h2>Hospital visits &amp; checks</h2><ul>${lines.join("")}</ul>` : "";
+}
 /** Whether a full page will open its Growth section with the birth measurement, for the same line. */
 export const atBirthWords = (child: Pick<Child, "birth_date" | "details"> | null | undefined, logs: BabyRecord[], timezone?: string | null, birth: readonly BabyRecord[] = []) =>
   [child && birthWords(child, logs, timezone, birth).length && "measurements at birth", child?.birth_date && hospitalLines(child.details?.hospital).length && "birth record"].filter(Boolean).join(" · ");
@@ -334,7 +349,7 @@ export function newbornReferenceShown(child: Pick<Child, "birth_date"> | null | 
 const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
 
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
-export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {} }: SummaryPage, level = 0) {
+export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalSteps = [] }: SummaryPage, level = 0) {
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
     tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
@@ -355,6 +370,7 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
 ${atBirth && child?.birth_date ? birthSection(child.details?.hospital, logs, limit.letters) : ""}
+${hospitalSection(hospitalSteps, timezone, limit.letters)}
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}

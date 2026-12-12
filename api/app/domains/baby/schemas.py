@@ -705,6 +705,72 @@ class WaterDetails(DomainModel):
     odor: Literal["none", "strong", "not_sure"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class CheckDetails(DomainModel):
+    """A cervix or exam check during labor or a hospital visit. Every field is optional.
+
+    Dilation is in whole or half cm (0–10), optionally as a range (`dilation_cm` to `dilation_to_cm`, e.g. 2–3 cm).
+    Her weight is kept on the baby's family-space step so both parents see it; caregivers never read journal steps.
+    """
+    dilation_cm: float | None = Field(default=None, ge=0, le=10, exclude_if=lambda value: value is None)
+    dilation_to_cm: float | None = Field(default=None, ge=0, le=10, exclude_if=lambda value: value is None)
+    effacement_pct: Annotated[int, Field(strict=True, ge=0, le=100)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    station: Annotated[int, Field(strict=True, ge=-5, le=5)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    weight: float | None = Field(default=None, gt=0, le=1000, exclude_if=lambda value: value is None)
+    weight_unit: Literal["lb", "kg"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("dilation_cm", "dilation_to_cm", "weight", mode="before")
+    @classmethod
+    def no_bool_numbers(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Enter a number")
+        return value
+
+    @model_validator(mode="after")
+    def valid_check(self):
+        for value in (self.dilation_cm, self.dilation_to_cm):
+            if value is not None and (value * 2) % 1 != 0:
+                raise ValueError("Dilation must be in whole or half centimeters")
+        if self.dilation_to_cm is not None:
+            if self.dilation_cm is None:
+                raise ValueError("Choose the lower dilation first")
+            if self.dilation_to_cm <= self.dilation_cm:
+                raise ValueError("The upper dilation must be higher than the lower one")
+        if self.weight is not None and self.weight_unit is None:
+            raise ValueError("Choose a unit for the weight")
+        if self.weight is None:
+            self.weight_unit = None
+        return self
+
+
+SentHomeReason = Literal["not_dilated_enough", "contractions_slowed", "other"]
+
+
+class SentHomeDetails(DomainModel):
+    """Why they were sent home from the hospital and what the care team said to do next."""
+    reasons: list[SentHomeReason] = Field(
+        default_factory=list, max_length=3, exclude_if=lambda value: not value
+    )
+    instructions: str | None = Field(default=None, max_length=1000, exclude_if=lambda value: value is None)
+
+    @field_validator("reasons")
+    @classmethod
+    def unique_reasons(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Each reason can only be selected once")
+        return value
+
+    @field_validator("instructions", mode="before")
+    @classmethod
+    def clean_instructions(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
 class JournalData(DomainModel):
     paste_origin: PasteOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
     just_me: StrictBool = Field(default=False, exclude_if=lambda value: not value)
@@ -722,12 +788,18 @@ class JournalData(DomainModel):
     # Only her personal space holds one, and it's read only while she's an active member (parent or caregiver) of that visit's family.
     own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
-    birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    birth_step: Literal["left_home", "checked_in", "labor", "check", "admitted", "sent_home", "other"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # The water breaking, logged as a birth step: what she chose of amount, color and odor. {} until she picks one.
     water: WaterDetails | None = Field(default=None, exclude_if=lambda value: value is None)
     # The water breaking turned out a false alarm, kept for the doctor rather than deleted. Beside `water`, not in it: build
     # 79 sends the whole `water` on every choice, so a key inside it would be wiped by the other parent's tap.
     false_alarm: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    # A cervix or exam check during labor/hospital visit. Only on a "check" birth-day step.
+    check: CheckDetails | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Why they were sent home and what the care team said to do next. Only on a "sent_home" birth-day step.
+    sent_home: SentHomeDetails | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def moment_apart(self):
@@ -737,6 +809,10 @@ class JournalData(DomainModel):
             raise ValueError("A birth-day step is its own entry")
         if self.water is not None and not self.birth_step:
             raise ValueError("Only a birth-day step can say how the water broke")
+        if self.check is not None and self.birth_step != "check":
+            raise ValueError("Only a check step can hold check details")
+        if self.sent_home is not None and self.birth_step != "sent_home":
+            raise ValueError("Only a sent-home step can hold sent-home details")
         if self.caregivers and not self.moment:
             raise ValueError("Only a moment can be shown to caregivers")
         return self
