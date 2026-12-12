@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isBirthStep } from "./hospital-visit";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new" }));
 import type { BabyRecord, Child } from "./models";
 import {
@@ -20,7 +21,6 @@ import {
   groupBirthTimeline,
   hospitalCallSheetLines,
   hospitalSummaryLines,
-  isBirthStep,
   isSentHomeStep,
   laborSuggestion,
   latestCheck,
