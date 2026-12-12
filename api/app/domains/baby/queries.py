@@ -40,23 +40,31 @@ def row_scope(model, owner, generation):
     return and_(model.app_user_id == owner, model.generation == generation)
 
 
-# Birth day / labor payload keys kept out of Ask and other non-labor surfaces.
+# Birth day / labor payload keys on journal records kept out of Ask and other non-labor surfaces.
 LABOR_DATA_KEYS = ("birth_step", "water", "check", "sent_home")
 
 
 def is_labor_record(record) -> bool:
-    """True for Birth day / labor entries (existing birth_step records and their payloads)."""
+    """True for Birth day / labor journal entries (existing birth_step records and their payloads)."""
+    if getattr(record, "kind", None) != "journal":
+        return False
     data = getattr(record, "data", None)
     return isinstance(data, dict) and any(data.get(key) not in (None, "") for key in LABOR_DATA_KEYS)
 
 
 def not_labor_condition():
-    """SQL predicate excluding Birth day / labor records from BabyRecord queries."""
-    return and_(
-        or_(BabyRecord.data["birth_step"].astext.is_(None), BabyRecord.data["birth_step"].astext == ""),
-        BabyRecord.data["water"].astext.is_(None),
-        BabyRecord.data["check"].astext.is_(None),
-        BabyRecord.data["sent_home"].astext.is_(None),
+    """SQL predicate excluding Birth day / labor journal records from BabyRecord queries."""
+    return or_(
+        BabyRecord.kind != "journal",
+        and_(
+            *(
+                or_(
+                    BabyRecord.data[key].astext.is_(None),
+                    BabyRecord.data[key].astext == "",
+                )
+                for key in LABOR_DATA_KEYS
+            )
+        ),
     )
 
 

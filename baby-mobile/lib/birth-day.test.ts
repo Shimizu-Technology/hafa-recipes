@@ -20,6 +20,7 @@ import {
   groupBirthTimeline,
   hospitalCallSheetLines,
   hospitalSummaryLines,
+  isBirthStep,
   isSentHomeStep,
   laborSuggestion,
   latestCheck,
@@ -341,5 +342,21 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     expect(stepWrite(child(null), "check", new Date("2026-12-12T13:00:00Z"), "Check").data).toEqual({ birth_step: "check", check: {} });
     expect(stepWrite(child(null), "sent_home", new Date("2026-12-12T14:15:00Z"), "Sent home").data).toEqual({ birth_step: "sent_home", sent_home: {} });
     expect(stepWrite(child(null), "admitted", new Date("2026-12-12T20:15:00Z"), "Staying (admitted)").data).toEqual({ birth_step: "admitted" });
+  });
+
+  it("classifies birth_step, water, check, and sent_home uniformly for null, empty, and non-journal rows", () => {
+    for (const key of ["birth_step", "water", "check", "sent_home"] as const) {
+      expect(isBirthStep({ kind: "journal", data: { [key]: undefined } as any })).toBe(false);
+      expect(isBirthStep({ kind: "journal", data: { [key]: null } as any })).toBe(false);
+      expect(isBirthStep({ kind: "journal", data: { [key]: "" } as any })).toBe(false);
+    }
+    expect(isBirthStep({ kind: "journal", data: {} })).toBe(false);
+    expect(isBirthStep({ kind: "journal", data: { moment: true } })).toBe(false);
+    expect(isBirthStep({ kind: "journal", data: { birth_step: "left_home" } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { water: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { check: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { sent_home: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "source", data: { birth_step: "check", water: {}, check: {}, sent_home: {} } as any })).toBe(false);
+    expect(isBirthStep({ kind: "question", data: { check: {} } as any })).toBe(false);
   });
 });

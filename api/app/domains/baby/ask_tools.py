@@ -383,7 +383,7 @@ async def search_saved(tools, db, owner, arguments):
     from app.domains.baby.chat import ranked, term_matches
 
     terms = search_terms(arguments.query)
-    query = records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS), not_labor_condition())
+    query = records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS))
     matched = bool(terms)
     if terms:
         matches = term_matches(terms)
@@ -421,7 +421,7 @@ async def open_entry(tools, db, owner, arguments):
         # A category is its posts: what "Ask about this category" is asking about, and nothing more.
         members = list(await db.scalars(
             records_query(owner, tools.generation, record_ids=(row.data.get("record_ids") or [])[:CATEGORY_LIMIT])
-            .where(BabyRecord.kind.in_(SAVED_KINDS), not_labor_condition())
+            .where(BabyRecord.kind.in_(SAVED_KINDS))
             .order_by(BabyRecord.occurred_at.desc())
         ))
         item["members"] = await entries(tools, db, owner, members)
@@ -471,7 +471,6 @@ async def day_log(tools, db, owner, arguments):
         BabyRecord.occurred_at >= day_start(arguments.date, tools.zone),
         BabyRecord.occurred_at < day_start(arguments.date + timedelta(days=1), tools.zone),
         BabyRecord.kind.not_in(NOT_IN_DAY_LOG),
-        not_labor_condition(),
         BabyRecord.child_id == child if child else BabyRecord.child_id.is_(None),
     )
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
@@ -571,7 +570,6 @@ async def events_tool(tools, db, owner, arguments):
         BabyRecord.id.in_({item.row.id for item in shown}),
         row_scope(BabyRecord, owner, tools.generation),
         BabyRecord.deleted_at.is_(None),
-        not_labor_condition(),
     )))
     # Events are read as narrow columns, so what the recheck compares comes from the rows themselves.
     await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)

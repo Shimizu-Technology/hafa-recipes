@@ -716,3 +716,57 @@ async def test_ask_v2_excludes_birth_steps_from_tools_and_direct_chat_even_with_
     )
     assert response.status_code == 200, response.text
     assert "ORDINARY_V2_NOTE" in json.dumps(stub.sent)
+
+
+async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visible_history(baby_api, stub):  # noqa: F811
+    from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
+    from app.domains.baby.models import BabyConversation, BabyMembership, BabyMessage
+
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    convo_id = uuid4()
+    now_at = datetime.now(UTC)
+    async with baby_api.sessions() as db:
+        space = (await db.get(BabyMembership, "owner")).personal_space_id
+        db.add(BabyConversation(
+            id=convo_id, app_user_id="owner", space_id=space, generation=1,
+            title="Prior chat", scope="all", created_at=now_at, updated_at=now_at,
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="user", content={"message": "What happened earlier?"}, created_at=now_at - timedelta(minutes=4),
+        ))
+        # Pre-exclusion assistant reply quoting labor details with no citations and no server provenance.
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "Check showed 4 cm dilation: OLD_UNCITED_DB_SECRET", "citations": []},
+            created_at=now_at - timedelta(minutes=3),
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="user", content={"message": "How are feeds going?"}, created_at=now_at - timedelta(minutes=2),
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True},
+            created_at=now_at - timedelta(minutes=1),
+        ))
+        await db.commit()
+
+    # Local visible conversation history still shows the old reply and hides provenance.
+    visible = (await baby_api.client.get(f"/api/v1/baby/conversations/{convo_id}", headers=HEADERS)).json()
+    assert any("OLD_UNCITED_DB_SECRET" in m["content"] for m in visible["messages"])
+    assert all(LABOR_SAFE_HISTORY_KEY not in m for m in visible["messages"])
+
+    # Follow-up Ask v2 request excludes the old uncited reply from provider input while keeping safe history.
+    stub.replies = [answered("Follow-up answer.")]
+    reply = await baby_api.client.post(
+        "/api/v1/baby/chat",
+        headers=HEADERS,
+        json={"request_id": str(uuid4()), "conversation_id": str(convo_id), "message": "Any tips?", "ask_v2": True},
+    )
+    assert reply.status_code == 200, reply.text
+    assert LABOR_SAFE_HISTORY_KEY not in reply.json()
+    sent_dump = json.dumps(stub.sent)
+    assert "OLD_UNCITED_DB_SECRET" not in sent_dump
+    assert "SAFE_DB_FOLLOWUP_REPLY" in sent_dump
+    assert "How are feeds going?" in sent_dump

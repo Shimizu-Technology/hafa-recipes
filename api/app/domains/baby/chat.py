@@ -84,6 +84,36 @@ PACK_CHILDREN = 12
 BRIEF_EXCERPT = 1500  # So one long saved video cannot crowd out a day of care logs.
 
 
+# Server-only provenance marker on assistant replies generated under labor-record exclusion.
+# Older assistant replies without it may quote labor content (even without citations); they
+# stay visible in conversation history but are excluded from model and tool context.
+LABOR_SAFE_HISTORY_KEY = "labor_excluded"
+
+
+def is_trusted_history_message(item) -> bool:
+    """True for user turns and assistant replies generated with server-only labor-exclusion provenance."""
+    if item.role == "user":
+        return True
+    if item.role == "assistant":
+        content = getattr(item, "content", None)
+        return isinstance(content, dict) and content.get(LABOR_SAFE_HISTORY_KEY) is True
+    return False
+
+
+def model_history(history_rows) -> list[dict[str, str]]:
+    """Recent conversation turns safe to pass to Ask v1/v2 models and tools."""
+    return [
+        {"role": item.role, "message": (item.content or {}).get("message", "")[:3000]}
+        for item in reversed(history_rows)
+        if is_trusted_history_message(item)
+    ]
+
+
+def public_answer_content(content: dict) -> dict:
+    """Strip server-only provenance keys before returning stored assistant content."""
+    return {key: value for key, value in content.items() if key != LABOR_SAFE_HISTORY_KEY}
+
+
 def focus_date_of(messages):
     return next((row.content["focus_date"] for row in messages if row.role == "user" and row.content.get("focus_date")), None)
 
@@ -452,7 +482,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         terms = [*terms, "blood pressure"]
     if set(terms) & set(CARE_WORDS["medicine"]):
         terms = [*terms, "medicine"]
-    query = query.where(not_labor_condition())
+    if request.scope not in SCOPE_KINDS or "journal" in SCOPE_KINDS[request.scope]:
+        query = query.where(not_labor_condition())
     if legacy:
         query = query.where(BabyRecord.kind.in_(V1_KINDS))
     if request.scope in SCOPE_KINDS:
@@ -866,7 +897,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply):
         db.add(prior)
     answer = BabyMessage(
         id=answer_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
-        conversation_id=conversation.id, role="assistant", content=reply, created_at=now(),
+        conversation_id=conversation.id, role="assistant",
+        content={**reply, LABOR_SAFE_HISTORY_KEY: True}, created_at=now(),
     )
     db.add(answer)
     conversation.updated_at = now()
@@ -937,7 +969,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
                 raise HTTPException(404, "Conversation context is no longer available")
             return {
-                "conversation_id": answer.conversation_id, **answer.content,
+                "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
                 "citations": citations_for(
                     answer.content.get("citations", []), legacy=legacy_client(client)
                 ),
@@ -1062,10 +1094,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             .limit(12)
         )
     )
-    history = [
-        {"role": item.role, "message": item.content.get("message", "")[:3000]}
-        for item in reversed(history_rows)
-    ]
+    history = model_history(history_rows)
     epoch, conversation_id = member.consent_epoch, conversation.id
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
@@ -1232,7 +1261,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content=payload,
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )

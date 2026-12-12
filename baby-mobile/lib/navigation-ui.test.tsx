@@ -360,6 +360,18 @@ describe("Birth day step details and Ask", () => {
   });
   it("recovers cleanly when a birth step entry is unavailable and Retry reloads it without showing Ask", async () => {
     const missingId = "birth-step-missing";
+    mock.baby.state = {
+      ...mock.baby.state,
+      bootstrap: {
+        ...mock.baby.state.bootstrap,
+        profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
+        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+      },
+    };
+    mock.baby.commit = async (fn: (s: any) => any) => {
+      mock.baby.state = fn(mock.baby.state);
+      mock.baby.records = mock.baby.state.records;
+    };
     mock.baby.api.record = vi.fn(async () => {
       throw new Error("Offline");
     });
@@ -374,6 +386,13 @@ describe("Birth day step details and Ask", () => {
     }));
     await press("Try again");
     expect(mock.baby.api.record).toHaveBeenCalledWith(missingId);
+    await act(async () => renderer!.update(<RecordDetail />));
+    expect(said()).not.toContain("Entry unavailable");
+    expect(said()).toContain("Check");
+    expect(said()).toContain("Rested");
+    expect(said()).toContain("Edit");
+    expect(said()).not.toContain("Ask about this");
+    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
   });
 });
 it("pushes focused Ask from a saved entry and its real Back control returns to that entry", async () => {
