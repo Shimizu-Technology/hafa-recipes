@@ -1,17 +1,34 @@
 import type { BabyRecord } from "./models";
 import type { LaborRule } from "./labor-rule";
-import { clockWords, fewestForAverage, inWindow, isBreak, lasted, plural, secondsWords, sessions, spread, trendShare, windowStats, withGaps, type Spread } from "./contractions";
+import { fewestForAverage, fullWords, inWindow, isBreak, lasted, lengthWords, minutesWords, plural, sessions, trendShare, windowStats, withGaps, type Spread } from "./contractions";
 import { keyDate, recordDay, zoneParts } from "./tracker";
 
 /**
  * What the timer shows about right now, and how its list is grouped. Display only: the alert (`labor-rule.ts`) judges her
- * rule on its own and never reads any of this. Rows come in as the screen lists them, newest first: both parents' rows,
- * each one as it was saved. The screen doesn't merge two phones' timings of one contraction, so neither does this.
+ * rule on its own and never reads any of this. Rows come in as the screen lists them, newest first: each contraction
+ * once, even when both phones timed it (`onceEach`). Every number is said in whole words ("3.5 minutes apart", "39
+ * seconds long"), for anyone reading it tired, at any age.
  */
 
 const minute = 60_000, hour = 60 * minute;
 const time = (row: BabyRecord) => new Date(row.occurred_at).getTime();
 const mean = (values: readonly number[]) => values.reduce((total, value) => total + value, 0) / values.length;
+/** "about 3.5 minutes apart", "about 39 seconds long". */
+export const aboutApart = (seconds: number) => `about ${minutesWords(seconds)} apart`;
+export const aboutLong = (seconds: number) => `about ${lengthWords(seconds)} long`;
+/**
+ * A header's numbers: only the stopped ones count and average (one still timing has no length yet, and its start alone
+ * would pull the spacing), each with its own gap back. Averages need `fewestForAverage` behind them.
+ */
+function stoppedStats(stopped: number, lengths: readonly number[], gaps: readonly number[]): Spread {
+  const enough = stopped >= fewestForAverage;
+  return { count: stopped, averageSeconds: enough && lengths.length ? mean(lengths) : undefined, averageApart: enough && gaps.length >= fewestForAverage - 1 ? mean(gaps) : undefined };
+}
+/** A header's words after its label: "8 contractions · about 2.7 minutes apart · about 40 seconds long · 2 strong". */
+function headerWords(stats: Spread, strong: number, timing: boolean) {
+  const count = stats.count ? plural(stats.count, "contraction") : timing ? "timing now" : "no end time";
+  return [count, stats.averageApart === undefined ? "" : aboutApart(stats.averageApart), stats.averageSeconds === undefined ? "" : aboutLong(stats.averageSeconds), strong ? `${strong} strong` : ""].filter(Boolean);
+}
 /** A length under this gets a quiet "short?" so it can be checked. It still counts. */
 export const shortSeconds = 20;
 /** The chart's reach: the last 2 hours. */
@@ -29,9 +46,9 @@ export function ruleBeside(rule: LaborRule, newestFirst: readonly BabyRecord[], 
   const window = windowStats(newestFirst, now, rule.hours * hour);
   const numbers = window.averageApart === undefined || window.averageSeconds === undefined
     ? `${plural(window.count, "contraction")} timed, too few to average`
-    : `${clockWords(window.averageApart)} apart · ${clockWords(window.averageSeconds)} long · ${Math.round(window.timedMinutes)} min timed`;
+    : `${aboutApart(window.averageApart)} · ${aboutLong(window.averageSeconds)} · timed for ${plural(Math.round(window.timedMinutes), "minute")}`;
   return {
-    rule: `Your rule: ${rule.apart_min} min apart · ${rule.long_min} min long · for ${hoursWords(rule.hours)}.`,
+    rule: `Your rule: ${plural(rule.apart_min, "minute")} apart · ${plural(rule.long_min, "minute")} long · for ${hoursWords(rule.hours)}.`,
     timing: `${lastWords(rule.hours)}: ${numbers}.`,
   };
 }
@@ -40,10 +57,10 @@ export function ruleBeside(rule: LaborRule, newestFirst: readonly BabyRecord[], 
 export interface Listed { record: BabyRecord; seconds?: number; apart?: number }
 /** What sits between two contractions after a break. */
 export interface Break { key: string; minutes: number }
-/** "50 min break", "1 h 10 min break". */
-export const breakWords = (minutes: number) => `${secondsWords(Math.round(minutes) * 60)} break`;
-/** "50 min break" is said as "50 minute break". */
-export const breakSpoken = (minutes: number) => breakWords(minutes).replace(" min ", " minute ").replace(/^(\d+) h /, "$1 hour ");
+/** "Break of 50 minutes", "Break of 1 hour 10 minutes". */
+export const breakWords = (minutes: number) => `Break of ${fullWords(Math.round(minutes) * 60)}`;
+/** Already in words, so VoiceOver says it as written. */
+export const breakSpoken = breakWords;
 
 /** An item in an hour's list: a contraction, or a break inside the hour. */
 export type HourItem = { kind: "row"; key: string; row: Listed } | { kind: "break"; key: string; gap: Break };
@@ -91,19 +108,22 @@ export function hourLabel(h: number) {
  * average only past `fewestForAverage`), spacing taken from each one's own gap back, so it matches the rows.
  */
 export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string | null): HourGroup[] {
-  const groups: (HourGroup & { gaps: number[]; rows: BabyRecord[] })[] = [];
+  const groups: (HourGroup & { gaps: number[]; rows: BabyRecord[]; lengths: number[]; timing: boolean })[] = [];
   newestFirst.forEach((record, index) => {
     const older = newestFirst[index + 1], broke = !!older && isBreak(record, older),
       apart = older && !broke ? (time(record) - time(older)) / 1000 : undefined,
       { hour: h, key } = hourIn(time(record), timeZone);
     let group = groups[groups.length - 1];
     if (group?.key !== key) {
-      group = { key, label: hourLabel(h), header: "", spoken: "", stats: { count: 0 }, strong: 0, items: [], pinned: !groups.length, gaps: [], rows: [] };
+      group = { key, label: hourLabel(h), header: "", spoken: "", stats: { count: 0 }, strong: 0, items: [], pinned: !groups.length, gaps: [], rows: [], lengths: [], timing: false };
       groups.push(group);
     }
     group.rows.push(record);
     if (record.data.strength === "strong") group.strong++;
-    if (apart !== undefined) group.gaps.push(apart);
+    // Its numbers are the stopped ones'. One still going (or never stopped) is listed, and counts for nothing yet.
+    const seconds = lasted(record);
+    if (seconds === undefined) group.timing = true;
+    else { group.lengths.push(seconds); if (apart !== undefined) group.gaps.push(apart); }
     if (index < keepShown) group.pinned = true;
     group.items.push({ kind: "row", key: record.id, row: { record, seconds: lasted(record), apart } });
     if (broke) {
@@ -113,14 +133,9 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
       else group.breakAfter = gap;
     }
   });
-  return groups.map(({ gaps, rows, ...group }) => {
-    const lengths = spread(rows), count = rows.length,
-      stats = { count, averageSeconds: lengths.averageSeconds, averageApart: count >= fewestForAverage && gaps.length >= fewestForAverage - 1 ? mean(gaps) : undefined };
-    return {
-      ...group, stats,
-      header: [group.label, plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${clockWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${clockWords(stats.averageSeconds)} long`, group.strong ? `${group.strong} strong` : ""].filter(Boolean).join(" · "),
-      spoken: [group.label.replace("–", " to "), plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${secondsWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${secondsWords(stats.averageSeconds)} long`, group.strong ? `${group.strong} marked strong` : ""].filter(Boolean).join(", "),
-    };
+  return groups.map(({ gaps, rows: _, lengths, timing, ...group }) => {
+    const stats = stoppedStats(lengths.length, lengths, gaps), words = headerWords(stats, group.strong, timing);
+    return { ...group, stats, header: [group.label, ...words].join(" · "), spoken: [group.label.replace("–", " to "), ...words].join(", ").replace(/(\d+) strong$/, "$1 marked strong") };
   });
 }
 /** Whether an hour shows its contractions: a pinned one always; another as she left it on this visit, closed to start. */
@@ -147,7 +162,7 @@ export function spacingSummary(points: readonly SpacingPoint[]) {
     change = (last - first) / first,
     way = change <= -trendShare ? "getting closer" : change >= trendShare ? "getting farther apart" : "about steady";
   const strong = points.filter((point) => point.strong).length;
-  return `Spacing over the last 2 hours, ${way}: from about ${secondsWords(first)} to about ${secondsWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
+  return `Spacing over the last 2 hours, ${way}: from about ${minutesWords(first)} to about ${minutesWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
 }
 
 /** Under Start and Stop's notice: what makes a length right. */
@@ -170,7 +185,7 @@ export function spanLabel(from: number, to: number, timeZone?: string | null) {
 }
 
 /** An earlier stretch of timing: a session, newest first, its rows and breaks, and one line that sums it up. */
-export interface Stretch { key: string; day: string; rows: BabyRecord[]; items: HourItem[]; summary: string; spoken: string; pinned: boolean }
+export interface Stretch { key: string; day: string; rows: BabyRecord[]; items: HourItem[]; summary: string; spoken: string; pinned: boolean; count: number }
 /** An earlier day: its stretches, newest first, and one line that sums it up. */
 export interface Day { key: string; label: string; stretches: Stretch[]; count: number; summary: string; spoken: string; pinned: boolean }
 
@@ -182,14 +197,17 @@ export function stretchItems(newestFirst: readonly BabyRecord[]): HourItem[] {
 /** "4:21 AM · 1 contraction · 0:52 long", "1:10–2:05 PM · 8 contractions · about 6:02 apart · about 0:45 long · 2 strong". */
 export function stretchWords(newestFirst: readonly BabyRecord[], timeZone?: string | null) {
   const first = new Date(newestFirst[newestFirst.length - 1].occurred_at).getTime(), last = new Date(newestFirst[0].occurred_at).getTime(),
-    stats = spread(newestFirst), one = newestFirst.length === 1 ? lasted(newestFirst[0]) : undefined,
-    strong = newestFirst.filter((row) => row.data.strength === "strong").length, span = spanLabel(first, last, timeZone);
-  return {
-    summary: [span, plural(newestFirst.length, "contraction"), stats.averageApart === undefined ? "" : `about ${clockWords(stats.averageApart)} apart`,
-      one !== undefined ? `${clockWords(one)} long` : stats.averageSeconds === undefined ? "" : `about ${clockWords(stats.averageSeconds)} long`, strong ? `${strong} strong` : ""].filter(Boolean).join(" · "),
-    spoken: [span.replace("–", " to "), plural(newestFirst.length, "contraction"), stats.averageApart === undefined ? "" : `about ${secondsWords(stats.averageApart)} apart`,
-      one !== undefined ? `${secondsWords(one)} long` : stats.averageSeconds === undefined ? "" : `about ${secondsWords(stats.averageSeconds)} long`, strong ? `${strong} marked strong` : ""].filter(Boolean).join(", "),
-  };
+    lengths: number[] = [], gaps: number[] = [];
+  newestFirst.forEach((row, index) => {
+    const seconds = lasted(row), older = newestFirst[index + 1];
+    if (seconds === undefined) return;
+    lengths.push(seconds);
+    if (older && !isBreak(row, older)) gaps.push((time(row) - time(older)) / 1000);
+  });
+  const stats = stoppedStats(lengths.length, lengths, gaps), strong = newestFirst.filter((row) => row.data.strength === "strong").length, span = spanLabel(first, last, timeZone),
+    // One alone has its own length, not an average of one.
+    words = lengths.length === 1 && newestFirst.length === 1 ? [plural(1, "contraction"), `${lengthWords(lengths[0])} long`, strong ? `${strong} strong` : ""].filter(Boolean) : headerWords(stats, strong, false);
+  return { summary: [span, ...words].join(" · "), spoken: [span.replace("–", " to "), ...words].join(", ").replace(/(\d+) strong$/, "$1 marked strong"), count: stats.count };
 }
 /** "Thu, Dec 10". */
 export const dayLabel = (key: string) => keyDate(key).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -213,7 +231,7 @@ export function earlierGroups(newestFirst: readonly BabyRecord[], current: reado
     else days.push({ key: `d:${stretch.day}`, label: dayLabel(stretch.day), stretches: [stretch], count: 0, summary: "", spoken: "", pinned: false });
   }
   for (const day of days) {
-    day.count = day.stretches.reduce((total, one) => total + one.rows.length, 0);
+    day.count = day.stretches.reduce((total, one) => total + one.count, 0);
     day.pinned = day.stretches.some((one) => one.pinned);
     const strong = day.stretches.reduce((total, one) => total + one.rows.filter((row) => row.data.strength === "strong").length, 0);
     day.summary = [day.label, day.stretches.length === 1 ? "1 stretch" : `${day.stretches.length} stretches`, plural(day.count, "contraction"), strong ? `${strong} strong` : ""].filter(Boolean).join(" · ");

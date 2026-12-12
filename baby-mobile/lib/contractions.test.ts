@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { callSheet, callSheetText, clockWords, contractionDetail, contractionEndProblem, contractionLimit, currentSession, doctorNote, endFollowsStops, isContractionTiming, ownContractions, recentGapLimit, restBefore, runningContractions, runningGap, secondsWords, sessionCutOff, sessionGap, startLocked, stopTime, timedStartProblem, sessionStats, sessions, sinceLastContraction, weeksDays, withGaps } from "./contractions";
 import { withSessionAction } from "./session-actions";
-import { contractionGuidance } from "./medical-wording";
+import { contractionGuidance, contractionGuidanceList } from "./medical-wording";
 import { optimisticRecord, type BabyRecord } from "./models";
 
 const at = (minute: number, second = 0) => new Date(Date.UTC(2026, 10, 5, 2, minute, second)).toISOString();
@@ -108,18 +108,18 @@ describe("the hospital call sheet", () => {
     expect(callSheetText(sheet, " Some fluid, baby moving ")).toBe([
       "Contraction timing",
       "Pregnancy: 39 weeks 3 days",
-      "Last hour: 7 contractions, about 5 min apart, about 50 sec long",
-      "Last 30 minutes: 5 contractions, about 5 min apart, about 50 sec long",
+      "Last hour: 7 contractions, about 5 minutes apart, about 50 seconds long",
+      "Last 30 minutes: 5 contractions, about 5 minutes apart, about 50 seconds long",
       "Spacing is measured start to start.",
       "First contraction today: 2:00 AM",
       "Timed since 2:00 AM",
-      "Since then: 7 contractions, average apart 5 min, average length 50 sec",
+      "Since then: 7 contractions, average apart 5 minutes, average length 50 seconds",
       "Last 5, newest first:",
-      "2:30 AM, 50 sec long, 5 min apart",
-      "2:25 AM, 50 sec long, 5 min apart",
-      "2:20 AM, 50 sec long, 5 min apart",
-      "2:15 AM, 50 sec long, 5 min apart",
-      "2:10 AM, 50 sec long, 5 min apart",
+      "2:30 AM, 50 seconds long, 5 minutes apart",
+      "2:25 AM, 50 seconds long, 5 minutes apart",
+      "2:20 AM, 50 seconds long, 5 minutes apart",
+      "2:15 AM, 50 seconds long, 5 minutes apart",
+      "2:10 AM, 50 seconds long, 5 minutes apart",
       "Other symptoms: Some fluid, baby moving",
     ].join("\n"));
   });
@@ -236,4 +236,28 @@ it("finds her note by its label, the newest copy, and nothing else", () => {
   const sibling = { ...note("sister", at(9)), child_id: "sister" };
   expect(doctorNote([sibling], "baby")).toBeUndefined();
   expect(doctorNote([sibling, { ...note("mine", at(0)), child_id: "baby" }], "baby")?.id).toBe("mine");
+});
+it("lays the same guidance out as a short lead and a list of signs, keeping every word that matters (Neon on #1095)", () => {
+  const voices = ["mine" as const, "neutral" as const, { name: "Kami" }];
+  // Every clause of the sentence form, as the list says it: a list item is a clause, capitalised.
+  const clauses = (text: string) => text.replace(/^.*?(Signs include |Go to the hospital if )/, "").replace(/\.$/, "")
+    .split(/; or |; |, or |, /).map((clause) => clause.trim().toLowerCase()).filter(Boolean);
+  for (const week of [undefined, 30, 36, 37, 41]) for (const voice of voices) {
+    const sentence = contractionGuidance(week, voice), { lead, listLead, items } = contractionGuidanceList(week, voice), listed = [lead, listLead, ...items].join(" ").toLowerCase();
+    // The lead is the sentence form's first sentences, word for word.
+    expect(sentence.startsWith(lead)).toBe(true);
+    // Every sign and every reason to go in is in the list.
+    for (const clause of clauses(sentence)) expect(listed).toContain(clause.replace(/^(you |there’s |the |your |kami’s )?/, ""));
+    expect(items.length).toBeGreaterThanOrEqual(3);
+    expect(listed).not.toMatch(/okay|normal|wait an hour|not yet|5-1-1/);
+  }
+  expect(contractionGuidanceList(34)).toEqual({
+    lead: "Before 37 weeks, don’t wait if you have any signs of preterm labor. Call your care team right away or go to the hospital.",
+    listLead: "Signs include:",
+    items: ["Regular or frequent contractions or tightening, often painless", "Mild abdominal cramps with or without diarrhea", "Watery, bloody or mucus discharge, or more discharge",
+      "Pelvic or lower belly pressure", "A constant low, dull backache", "Your water breaking with a gush or trickle"],
+  });
+  expect(contractionGuidanceList(38)).toEqual({ lead: "If you think you’re in labor or aren’t sure, call your care team.", listLead: "Go to the hospital if:",
+    items: ["Your water breaks without contractions", "You bleed heavily", "You have constant severe pain", "Your baby moves less"] });
+  expect(contractionGuidanceList(38, { name: "Kami" }).items).toEqual(["Kami’s water breaks without contractions", "There’s heavy bleeding or constant severe pain", "The baby moves less"]);
 });

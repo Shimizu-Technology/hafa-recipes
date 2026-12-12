@@ -32,7 +32,7 @@ export function SpacingChart({ points, summary, now, timeZone }: { points: reado
     lifted = false;
   }
   return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingHorizontal: 12, paddingVertical: 10, gap: 4 }}>
-    <Copy kind="small" tone="muted" limit={1.5}>{drawn.some((point) => point.strong) ? "Minutes apart, last 2 hours · ringed: marked strong" : "Minutes apart, last 2 hours"}</Copy>
+    <Copy kind="small" tone="muted" limit={1.5}>{drawn.some((point) => point.strong) ? "Minutes apart, last 2 hours · circled: marked strong" : "Minutes apart, last 2 hours"}</Copy>
     <View accessible accessibilityRole="image" accessibilityLabel={summary} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height }}>
       {width > 0 && <Svg width={width} height={height}>
         {ticks.map((tick) => <Line key={tick} x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} stroke={c.outline} strokeWidth={0.5} />)}

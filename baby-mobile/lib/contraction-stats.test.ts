@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callSheet, callSheetText, clockWords, currentSession, fewestForAverage, firstToday, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
+import { callSheet, callSheetText, clockWords, currentSession, fewestForAverage, firstToday, firstTodayWords, fullWords, lengthWords, minutesNumber, minutesWords, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
 import { breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourLabel, hourOpen, spanLabel, stretchWords, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
 import { leonNow, leonRows, leonTimeZone } from "./contraction-fixtures";
 import { optimisticRecord, type BabyRecord } from "./models";
@@ -62,10 +62,10 @@ describe("breaks", () => {
     expect(withGaps(over).map((gap) => [gap.apart, gap.breakBefore])).toEqual([[undefined, 1230], [300, undefined], [undefined, undefined]]);
   });
   it("read as a divider", () => {
-    expect(breakWords(49 + 50 / 60)).toBe("50 min break");
-    expect(breakWords(70)).toBe("1 h 10 min break");
-    expect(breakSpoken(49 + 50 / 60)).toBe("50 minute break");
-    expect(breakSpoken(70)).toBe("1 hour 10 minute break");
+    expect(breakWords(49 + 50 / 60)).toBe("Break of 50 minutes");
+    expect(breakWords(70)).toBe("Break of 1 hour 10 minutes");
+    expect(breakSpoken(49 + 50 / 60)).toBe("Break of 50 minutes");
+    expect(breakSpoken(70)).toBe("Break of 1 hour 10 minutes");
   });
 });
 
@@ -95,19 +95,19 @@ describe("hours", () => {
     expect(groups.map((group) => group.label)).toEqual(["8–9 PM", "7–8 PM", "6–7 PM", "5–6 PM"]);
     expect(groups.map((group) => group.stats.count)).toEqual([8, 13, 4, 10]);
     // Each row's own gap back: five of 2:00, then three of 3:50 (the last back to 7:59:30, in the hour before).
-    expect(groups[0].header).toBe("8–9 PM · 8 contractions · about 2:41 apart · about 0:40 long");
-    expect(groups[1].header).toMatch(/^7–8 PM · 13 contractions · about 4:\d\d apart · about 0:\d\d long$/);
-    expect(groups[0].spoken).toMatch(/^8 to 9 PM, 8 contractions, about \d min \d+ sec apart, about 40 sec long$/);
+    expect(groups[0].header).toBe("8–9 PM · 8 contractions · about 2.7 minutes apart · about 40 seconds long");
+    expect(groups[1].header).toMatch(/^7–8 PM · 13 contractions · about 4(\.\d)? minutes apart · about \d+ seconds long$/);
+    expect(groups[0].spoken).toMatch(/^8 to 9 PM, 8 contractions, about 2\.7 minutes apart, about 40 seconds long$/);
   });
   it("gives no averages to an hour with fewer than 3", () => {
     const groups = hourGroups(list([row("a", 1, 40), row("b", 5, 40), row("c", 70, 40), row("d", 74, 40), row("e", 78, 40)]), "UTC");
-    expect(groups.map((group) => group.header)).toEqual(["9–10 AM · 2 contractions", "8–9 AM · 3 contractions · about 4:00 apart · about 0:40 long"]);
+    expect(groups.map((group) => group.header)).toEqual(["9–10 AM · 2 contractions", "8–9 AM · 3 contractions · about 4 minutes apart · about 40 seconds long"]);
   });
   it("puts a break inside its hour, or between two hours, never as spacing on a row", () => {
     const groups = hourGroups(leonRows(), leonTimeZone), six = groups[2];
     // 6:55 back to 6:05 is all inside 6–7 PM.
     expect(six.items.map((item) => item.kind === "row" ? item.row.apart === undefined ? "row" : `row ${clockWords(item.row.apart)}` : breakWords(item.gap.minutes)))
-      .toEqual(["row 4:30", "row", "50 min break", "row 4:30", "row 4:40"]);
+      .toEqual(["row 4:30", "row", "Break of 50 minutes", "row 4:30", "row 4:40"]);
     expect(groups.some((group) => group.breakAfter)).toBe(false);
     // 9:55 back to 8:50 crosses the hour: between them, so it shows whichever is open.
     const across = hourGroups(list([row("a", 1, 40), row("b", 5, 40), row("c", 70, 40)]), "UTC");
@@ -140,9 +140,9 @@ describe("hours", () => {
 describe("her rule beside her numbers", () => {
   it("gives the rule and the same window of her timing in the same units, and nothing about whether one meets the other", () => {
     const words = ruleBeside(defaultRule, leonRows(), leonNow);
-    expect(words).toEqual({ rule: "Your rule: 5 min apart · 1 min long · for 1 hour.", timing: "Last hour: 3:32 apart · 0:39 long · 54 min timed." });
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).rule).toBe("Your rule: 3 min apart · 1 min long · for 2 hours.");
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).timing).toMatch(/^Last 2 hours: \d:\d\d apart · 0:\d\d long · \d+ min timed\.$/);
+    expect(words).toEqual({ rule: "Your rule: 5 minutes apart · 1 minute long · for 1 hour.", timing: "Last hour: about 3.5 minutes apart · about 39 seconds long · timed for 54 minutes." });
+    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).rule).toBe("Your rule: 3 minutes apart · 1 minute long · for 2 hours.");
+    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).timing).toMatch(/^Last 2 hours: about \d(\.\d)? minutes apart · about \d+ seconds long · timed for \d+ minutes\.$/);
     expect(ruleBeside(defaultRule, [], leonNow).timing).toBe("Last hour: 0 contractions timed, too few to average.");
   });
 });
@@ -153,7 +153,7 @@ describe("the spacing chart", () => {
     // 6:23 PM is the edge, so 6:55 is the first in it, and the first point is 6:59:30, 4:30 after it.
     expect(points[0]).toMatchObject({ afterBreak: false, apart: 270 });
     expect(points.at(-1)).toMatchObject({ apart: 120 });
-    expect(spacingSummary(points)).toMatch(/^Spacing over the last 2 hours, getting closer: from about 4 min \d+ sec to about 2 min( \d+ sec)? apart$/);
+    expect(spacingSummary(points)).toMatch(/^Spacing over the last 2 hours, getting closer: from about 4\.7 minutes to about 2\.5 minutes apart$/);
     expect(spacingSummary([])).toBe("Spacing over the last 2 hours: too few to show a pattern");
   });
 });
@@ -183,27 +183,27 @@ describe("Leon's phone, Dec 12 at 8:23 PM", () => {
     expect(text).toBe([
       "Contraction timing",
       "Pregnancy: 40 weeks 2 days",
-      "Last hour: 16 contractions, about 3 min 32 sec apart, about 39 sec long",
-      "Last 30 minutes: 10 contractions, about 2 min 50 sec apart, about 40 sec long",
+      "Last hour: 16 contractions, about 3 minutes 32 seconds apart, about 39 seconds long",
+      "Last 30 minutes: 10 contractions, about 2 minutes 50 seconds apart, about 40 seconds long",
       "Closer together than the hour before",
       "Spacing is measured start to start.",
       "First contraction today: 5:15 PM",
       "Timed since 5:15 PM",
-      "Since then: 35 contractions, average apart 4 min 8 sec (1 break over 20 min left out), average length 39 sec",
+      "Since then: 35 contractions, average apart 4 minutes 8 seconds (1 break over 20 minutes left out), average length 39 seconds",
       "Last 5, newest first:",
-      "8:21 PM, 34 sec long, 2 min apart",
-      "8:19 PM, 41 sec long, 2 min apart",
-      "8:17 PM, 44 sec long, 2 min apart",
-      "8:15 PM, 36 sec long, 2 min apart",
-      "8:13 PM, 42 sec long, 2 min apart",
+      "8:21 PM, 34 seconds long, 2 minutes apart",
+      "8:19 PM, 41 seconds long, 2 minutes apart",
+      "8:17 PM, 44 seconds long, 2 minutes apart",
+      "8:15 PM, 36 seconds long, 2 minutes apart",
+      "8:13 PM, 42 seconds long, 2 minutes apart",
     ].join("\n"));
-    expect(text).not.toMatch(/5:28|5 min 28 sec/);
+    expect(text).not.toMatch(/5:28|5 min 28 sec|5 minutes 28 seconds/);
   });
   it("marks a row across the break with the break, not its gap", () => {
     // At 7 PM: 6:55, then the 12 before the break.
     const after = callSheet(rows.slice(-13), null, new Date("2026-12-12T09:00:00.000Z"), leonTimeZone);
     expect(after.recent.map((line) => line.breakBefore === undefined ? "" : "break")).toContain("break");
-    expect(callSheetText(after)).toContain("6:55 PM, 40 sec long, after a 50 min break");
+    expect(callSheetText(after)).toContain("6:55 PM, 40 seconds long, after a break of 50 minutes");
   });
 });
 
@@ -246,14 +246,14 @@ describe("her notes: how strong, and where she was (item 7)", () => {
   it("adds the strong count to its hour's header, rings them on the chart, and gives the call sheet her notes", async () => {
     const { leonLaterNow, leonLaterRows, leonTimeZone: zone } = await import("./contraction-fixtures");
     const rows = leonLaterRows(), groups = hourGroups(rows, zone);
-    expect(groups[0].header).toMatch(/^8–9 PM · 13 contractions · about \d:\d\d apart · about 0:\d\d long · 2 strong$/);
+    expect(groups[0].header).toMatch(/^8–9 PM · 13 contractions · about \d(\.\d)? minutes apart · about \d+ seconds long · 2 strong$/);
     expect(groups[0].spoken).toMatch(/, 2 marked strong$/);
     expect(groups[1].header).not.toContain("strong");
     const points = spacingPoints(rows, leonLaterNow);
     expect(points.filter((point) => point.strong).map((point) => point.apart)).toEqual([17 * 60 + 57, 5 * 60]);
     expect(spacingSummary(points)).toMatch(/, 2 marked strong$/);
     const text = callSheetText(callSheet(rows, { week: 40, day: 2 }, leonLaterNow, zone));
-    expect(text.split("\n").slice(2, 4)).toEqual([expect.stringMatching(/^Last hour: 13 contractions, about \d min \d+ sec apart, about \d+ sec long$/), "Last hour notes: 2 of 13 marked strong"]);
+    expect(text.split("\n").slice(2, 4)).toEqual([expect.stringMatching(/^Last hour: 13 contractions, about \d minutes( \d+ seconds)? apart, about \d+ seconds long$/), "Last hour notes: 2 of 13 marked strong"]);
     expect(text).not.toMatch(/not yet|\bmet\b|severe|worse|normal|fine|should/i);
   });
   it("starts the next one where she last said she was", () => {
@@ -275,8 +275,8 @@ describe("every contraction, earlier ones included (item 8)", () => {
     const { leonDayRows } = await import("./contraction-fixtures");
     const rows = leonDayRows(), session = currentSession(rows, leonNow), groups = earlierGroups(rows, session, leonNow, leonTimeZone);
     expect(session).toHaveLength(35);
-    expect(groups.today.map((one) => [one.summary, one.pinned, one.rows.length])).toEqual([["4:21 AM · 1 contraction · 0:52 long", false, 1]]);
-    expect(groups.today[0].spoken).toBe("4:21 AM, 1 contraction, 52 sec long");
+    expect(groups.today.map((one) => [one.summary, one.pinned, one.rows.length])).toEqual([["4:21 AM · 1 contraction · 52 seconds long", false, 1]]);
+    expect(groups.today[0].spoken).toBe("4:21 AM, 1 contraction, 52 seconds long");
     expect(groups.days).toEqual([]);
     // The last hour, the trend and the session are as before.
     expect(nowStats(session, leonNow)).toEqual(nowStats(leonRows(), leonNow));
@@ -286,14 +286,14 @@ describe("every contraction, earlier ones included (item 8)", () => {
     const { leonDayRows } = await import("./contraction-fixtures");
     const rows = leonDayRows(), session = currentSession(rows, leonNow), text = callSheetText(callSheet(session, { week: 40, day: 2 }, leonNow, leonTimeZone, false, rows));
     expect(text).toContain("\nFirst contraction today: 4:21 AM\nTimed since 5:15 PM\nSince then: 35 contractions");
-    expect(text).toContain("Last hour: 16 contractions, about 3 min 32 sec apart, about 39 sec long");
+    expect(text).toContain("Last hour: 16 contractions, about 3 minutes 32 seconds apart, about 39 seconds long");
     expect(firstToday(rows, leonNow, leonTimeZone)?.id).toBe("dec12-early");
     // In UTC the same instants fall on Dec 11 and Dec 12 differently: 4:21 AM Guam is 6:21 PM on Dec 11 there.
     expect(firstToday(rows, leonNow, "UTC")?.occurred_at).toBe("2026-12-12T07:15:00.000Z");
   });
   it("sums a stretch of several as its time span, count, spacing and length", () => {
     const rows = list([row("c", 0, 50), row("b", 6, 40), row("a", 12, 45)]);
-    expect(stretchWords(rows, "UTC").summary).toBe("9:48–10:00 AM · 3 contractions · about 6:00 apart · about 0:45 long");
+    expect(stretchWords(rows, "UTC").summary).toBe("9:48–10:00 AM · 3 contractions · about 6 minutes apart · about 45 seconds long");
     expect(spanLabel(Date.parse("2026-12-12T11:40:00Z"), Date.parse("2026-12-12T12:10:00Z"), "UTC")).toBe("11:40 AM–12:10 PM");
   });
   it("groups earlier days by the day each stretch started, newest first, a stretch past midnight under the day it began", async () => {
@@ -307,7 +307,7 @@ describe("every contraction, earlier ones included (item 8)", () => {
       "Wed, Dec 9 · 1 stretch · 3 contractions",
       "Tue, Dec 8 · 1 stretch · 3 contractions",
     ]);
-    expect(groups.days[1].stretches.map((one) => one.summary)).toEqual(["11:50 PM–12:02 AM · 3 contractions · about 6:00 apart · about 0:45 long", "1:10–1:22 PM · 3 contractions · about 6:00 apart · about 0:45 long"]);
+    expect(groups.days[1].stretches.map((one) => one.summary)).toEqual(["11:50 PM–12:02 AM · 3 contractions · about 6 minutes apart · about 45 seconds long", "1:10–1:22 PM · 3 contractions · about 6 minutes apart · about 45 seconds long"]);
     // With nothing going now, the newest stretch is open and stays open; the rest are closed.
     expect(groups.days.map((day) => day.pinned)).toEqual([true, false, false, false]);
     expect(groups.days[0].stretches[0].pinned).toBe(true);
@@ -347,5 +347,35 @@ describe("each contraction once (Neon on #1095)", () => {
     expect(onceEach([row("run", at(5, 30), undefined, "leon"), row("done", at(5), 45, "kami")]).map((r) => r.id)).toEqual(["done"]);
     // 50 s, then another 50 s: the third is over a minute from the one kept, so it's its own contraction.
     expect(onceEach([row("a", at(2, 40), 30, "kami"), row("b", at(1, 50), 30, "leon"), row("c", at(1), 30, "kami")]).map((r) => r.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("Neon's review of #1095", () => {
+  it("counts and averages only stopped ones in a header, and still lists one that's timing", () => {
+    const rows = list([row("running", 0.5), row("a", 4, 40), row("b", 8, 40), row("c", 12, 40)]), [group] = hourGroups(rows, "UTC");
+    expect(group.items.filter((item) => item.kind === "row")).toHaveLength(4);
+    expect(group.header).toBe("9–10 AM · 3 contractions · about 4 minutes apart · about 40 seconds long");
+    const [alone] = hourGroups(list([row("running", 0.5)]), "UTC");
+    expect(alone.header).toBe("9–10 AM · timing now");
+    // A stretch with one never stopped counts the stopped ones.
+    expect(stretchWords(list([row("a", 4, 40), row("open", 8), row("b", 12, 40), row("c", 16, 40)]), "UTC").summary).toMatch(/^9:44–9:56 AM · 3 contractions · /);
+  });
+  it("says the first one today only as definite when today's history is all here", async () => {
+    const { leonDayRows } = await import("./contraction-fixtures");
+    const rows = leonDayRows();
+    expect(firstTodayWords(rows, leonNow, leonTimeZone)).toBe("4:21 AM");
+    // The API had more, and the oldest read is from today: today may have begun before it.
+    expect(firstTodayWords(rows, leonNow, leonTimeZone, true)).toBe("4:21 AM or earlier");
+    // The API had more, but what was read already reaches back before today: today's first is known.
+    const withYesterday = [...rows, ...list([row("yesterday", 24 * 60, 40)])];
+    expect(firstTodayWords(withYesterday, leonNow, leonTimeZone, true)).toBe("4:21 AM");
+    expect(firstTodayWords([], leonNow, leonTimeZone, true)).toBe("");
+    const sheet = callSheet(rows.slice(0, 35), null, leonNow, leonTimeZone, false, rows, true);
+    expect(callSheetText(sheet)).toContain("\nFirst contraction today: 4:21 AM or earlier\n");
+  });
+  it("says every number in whole words", () => {
+    expect([fullWords(45), fullWords(60), fullWords(212), fullWords(3840), fullWords(3600)]).toEqual(["45 seconds", "1 minute", "3 minutes 32 seconds", "1 hour 4 minutes", "1 hour"]);
+    expect([minutesNumber(212), minutesNumber(240), minutesNumber(170), minutesWords(60), minutesWords(270)]).toEqual(["3.5", "4", "2.8", "1 minute", "4.5 minutes"]);
+    expect([lengthWords(39.4), lengthWords(1)]).toEqual(["39 seconds", "1 second"]);
   });
 });

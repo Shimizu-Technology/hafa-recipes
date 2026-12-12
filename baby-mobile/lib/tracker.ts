@@ -26,8 +26,19 @@ export function weekOf(key: string) {
   return Array.from({ length: 7 }, (_, index) => addDays(first, index));
 }
 
+/** One formatter per zone: making an Intl.DateTimeFormat costs far more than using one, and a long labor asks thousands of times. */
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+function zoneFormat(timeZone: string) {
+  let format = zoneFormats.get(timeZone);
+  if (!format) {
+    // A zone that can't be read throws here, as it did before, and isn't kept.
+    format = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    zoneFormats.set(timeZone, format);
+  }
+  return format;
+}
 export function zoneParts(instant: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(instant),
+  const parts = zoneFormat(timeZone).formatToParts(instant),
     part = (type: string) => Number(parts.find((value) => value.type === type)?.value);
   return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour"), minute: part("minute"), second: part("second") };
 }
@@ -77,10 +88,20 @@ export function recordDay(iso: string, timeZone?: string | null) {
 }
 
 /** A clock time on the family's clock, or the phone's if the zone can't be read. */
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+/** The same as `toLocaleTimeString(undefined, …)`, with one formatter kept per zone. */
+function clockFormat(timeZone?: string | null) {
+  const key = timeZone || "";
+  let format = clockFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", ...(timeZone ? { timeZone } : {}) });
+    clockFormats.set(key, format);
+  }
+  return format;
+}
 export function clockIn(date: Date, timeZone?: string | null) {
-  const format = { hour: "numeric", minute: "2-digit" } as const;
-  try { return date.toLocaleTimeString(undefined, timeZone ? { ...format, timeZone } : format); }
-  catch { return date.toLocaleTimeString(undefined, format); }
+  try { return clockFormat(timeZone).format(date); }
+  catch { return clockFormat().format(date); }
 }
 
 /** Sleep inside a day, as the API counts it. A sleep over midnight counts on both days, overlaps count once, and one still going has no minutes until it ends. */

@@ -217,7 +217,7 @@ export const plural = (count: number, one: string) => `${count} ${one}${count ==
 /** "16 contractions, about 3 min 32 sec apart, about 39 sec long", or that there are too few to average. */
 export function spreadWords({ count, averageApart, averageSeconds }: Spread, noun = "contraction") {
   if (!count) return `no ${noun}s timed`;
-  const parts = [averageApart === undefined ? "" : `about ${secondsWords(averageApart)} apart`, averageSeconds === undefined ? "" : `about ${secondsWords(averageSeconds)} long`].filter(Boolean);
+  const parts = [averageApart === undefined ? "" : `about ${fullWords(averageApart)} apart`, averageSeconds === undefined ? "" : `about ${fullWords(averageSeconds)} long`].filter(Boolean);
   return parts.length ? [plural(count, noun), ...parts].join(", ") : `${plural(count, noun)}, too few to average`;
 }
 /** "45 sec", "5 min 10 sec", "1 h 4 min". */
@@ -227,6 +227,22 @@ export function secondsWords(seconds: number) {
   if (whole < 3600) return `${Math.floor(whole / 60)} min${whole % 60 ? ` ${whole % 60} sec` : ""}`;
   return `${Math.floor(whole / 3600)} h${Math.floor((whole % 3600) / 60) ? ` ${Math.floor((whole % 3600) / 60)} min` : ""}`;
 }
+/**
+ * "45 seconds", "5 minutes 10 seconds", "1 hour 4 minutes": `secondsWords` with every unit spelled out, for the timer and
+ * its call sheet, read by anyone, tired, at any age. Other screens keep their short forms.
+ */
+export function fullWords(seconds: number) {
+  const whole = Math.max(0, Math.round(seconds)), unit = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  if (whole < 60) return unit(whole, "second");
+  if (whole < 3600) return [unit(Math.floor(whole / 60), "minute"), whole % 60 ? unit(whole % 60, "second") : ""].filter(Boolean).join(" ");
+  return [unit(Math.floor(whole / 3600), "hour"), Math.floor((whole % 3600) / 60) ? unit(Math.floor((whole % 3600) / 60), "minute") : ""].filter(Boolean).join(" ");
+}
+/** Spacing as minutes to the tenth, "3.5": the big number on the timer, read without knowing "3:32" means minutes. */
+export const minutesNumber = (seconds: number) => { const tenths = Math.round(seconds / 6); return tenths % 10 ? (tenths / 10).toFixed(1) : String(tenths / 10); };
+/** "3.5 minutes", "1 minute". */
+export const minutesWords = (seconds: number) => { const n = minutesNumber(seconds); return `${n} minute${n === "1" ? "" : "s"}`; };
+/** A length in whole seconds, "39 seconds": the big number on the timer. */
+export const lengthWords = (seconds: number) => { const n = Math.max(0, Math.round(seconds)); return `${n} second${n === 1 ? "" : "s"}`; };
 /** "1:02" and "4:48", for the timer's narrow columns. Words are for reading aloud. */
 export function clockWords(seconds: number) {
   const whole = Math.max(0, Math.round(seconds)), h = Math.floor(whole / 3600), m = Math.floor((whole % 3600) / 60), s = String(whole % 60).padStart(2, "0");
@@ -246,11 +262,11 @@ export function contractionDetail(row: BabyRecord, now = new Date()) {
  * spacing moved, then the whole session, then the newest few. Measurements only, and nothing about what they mean.
  */
 export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null, partial = false,
-  everything: readonly BabyRecord[] = session) {
-  const gaps = withGaps(session), first = firstToday(everything, now, timeZone);
+  everything: readonly BabyRecord[] = session, mayBeMore = false) {
+  const gaps = withGaps(session);
   return {
     // The nurse asks when they started: the first contraction today, on the family's clock, whichever session it's in.
-    firstToday: first ? friendlyTime(first.occurred_at, now, timeZone) : "",
+    firstToday: firstTodayWords(everything, now, timeZone, mayBeMore),
     progress: progress ?? null,
     // When the session runs past what's loaded, its start isn't known, so it isn't given.
     began: session.length && !partial ? friendlyTime(session[session.length - 1].occurred_at, now, timeZone) : "",
@@ -267,10 +283,20 @@ export function firstToday(newestFirst: readonly BabyRecord[], now = new Date(),
   const today = recordDay(now.toISOString(), timeZone);
   return [...newestFirst].reverse().find((row) => row.kind === "contraction" && recordDay(row.occurred_at, timeZone) === today);
 }
+/**
+ * "4:21 AM", the first one today, said as definite only when today's history is all here. `mayBeMore`: the API had more
+ * than was read. Then, if the oldest one read is itself from today, today may have begun earlier: "4:21 AM or earlier".
+ */
+export function firstTodayWords(newestFirst: readonly BabyRecord[], now = new Date(), timeZone?: string | null, mayBeMore = false) {
+  const first = firstToday(newestFirst, now, timeZone);
+  if (!first) return "";
+  const oldest = newestFirst[newestFirst.length - 1], cut = mayBeMore && recordDay(oldest.occurred_at, timeZone) === recordDay(now.toISOString(), timeZone);
+  return `${friendlyTime(first.occurred_at, now, timeZone)}${cut ? " or earlier" : ""}`;
+}
 /** One line about one contraction, for the call. */
 export const callSheetLine = ({ at, seconds, apart, breakBefore }: CallSheet["recent"][number]) =>
-  [at, seconds === undefined ? "no end time" : `${secondsWords(seconds)} long`, apart === undefined ? "" : `${secondsWords(apart)} apart`,
-    breakBefore === undefined ? "" : `after a ${secondsWords(Math.round(breakBefore / 60) * 60)} break`].filter(Boolean).join(", ");
+  [at, seconds === undefined ? "no end time" : `${fullWords(seconds)} long`, apart === undefined ? "" : `${fullWords(apart)} apart`,
+    breakBefore === undefined ? "" : `after a break of ${fullWords(Math.round(breakBefore / 60) * 60)}`].filter(Boolean).join(", ");
 /** What a summary of a session longer than what's loaded says instead of when timing began. */
 export const coverage = (count: number) => `Summary covers the last ${count} contractions`;
 /**
@@ -292,11 +318,11 @@ export function notesWords(window: Window) {
   return [window.marked ? `${window.strong} of ${window.count} marked strong` : "", whereWords(window)].filter(Boolean).join("; ");
 }
 /** "1 break over 20 min left out", for the session's spacing. */
-export const breaksLeftOut = (breaks: number) => breaks ? `${breaks} break${breaks === 1 ? "" : "s"} over ${stretchBreakMs / 60_000} min left out` : "";
+export const breaksLeftOut = (breaks: number) => breaks ? `${breaks} break${breaks === 1 ? "" : "s"} over ${stretchBreakMs / 60_000} minutes left out` : "";
 /** The whole session in one line, after the last hour: its count, then its averages, breaks left out of the spacing. */
 export function sessionWords({ count, averageSeconds, averageApart, breaks }: CallSheet["stats"]) {
-  return [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : `average apart ${secondsWords(averageApart)}${breaks ? ` (${breaksLeftOut(breaks)})` : ""}`,
-    averageSeconds === undefined ? "" : `average length ${secondsWords(averageSeconds)}`].filter(Boolean).join(", ");
+  return [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : `average apart ${fullWords(averageApart)}${breaks ? ` (${breaksLeftOut(breaks)})` : ""}`,
+    averageSeconds === undefined ? "" : `average length ${fullWords(averageSeconds)}`].filter(Boolean).join(", ");
 }
 /**
  * The same plain text for Copy and for Share. `water` is her water breaking from the last two days (`recentWater`), as
