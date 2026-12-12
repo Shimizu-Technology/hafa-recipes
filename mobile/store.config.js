@@ -45,20 +45,11 @@ DISCOVER AND ORGANIZE
 AI can make mistakes. Review extracted ingredients, directions, allergens, temperatures, and food-safety guidance before cooking.
 
 Made in Guam by Shimizu Technology.`;
-const RELEASE_NOTES = `A new look for Håfa Recipes, built around your library.
-
-• Five places along the bottom: Library, Discover, Import, Plan and Grocery. Ask Håfa is one tap away from every tab.
-• Share a TikTok, Instagram or website link to Håfa from any app. The share card shows what you're saving, lets you pick Private or Public, and starts the import right there.
-• Send a private recipe with a link without making it public. People can open it on the web or save their own copy in Håfa. Turn links off anytime in Settings.
-• Save a recipe while browsing as a guest, sign in, and Håfa finishes saving it.
-• Unfinished recipes are kept as private drafts on your phone until you save or discard them.
-• Scanned family recipes keep their original pages privately, so you can check the handwriting later. Remove them anytime.
-• Plan meals with the servings you want, see your week at a glance, and review totals before adding them to your grocery list.
-• Share your grocery list with your household, fold a recipe's items away with one tap, and check items off from the home-screen widget.
-• Recipes you opened recently, and Cook Mode, work without a connection.
-• Making a recipe public always asks you first.
-• Recipe links from more websites import, with a clear reason when a site can't be read.
-• Clearer dark mode, better large-text layouts and VoiceOver labels throughout.`;
+const RELEASE_NOTES = `• Buttons stay put when you tap them. A message or status change no longer shifts what's around them.
+• Importing a TikTok or Reel whose caption links a recipe page? When an amount is missing, Håfa can suggest one from that page. Tap Use this amount to fill it in. Nothing changes unless you tap.
+• An even gap under every header, and Grocery's Collapse all is easier to tap with large text.
+• If Håfa can't reach its sign-in service, you'll see "Can't reach sign-in right now" with a Try again button instead of an endless loading screen. You can still read the grocery list and recipes saved on your phone, notes included.
+• Deleting your account now clears everything Håfa kept on your phone, and tells you if something couldn't be removed.`;
 
 function requiredEnvironmentValue(environment, name) {
   const value = String(environment[name] ?? '').trim();
@@ -151,7 +142,7 @@ function buildStoreConfig({ environment, listing }) {
         demoUsername: reviewerEmail,
         demoPassword: reviewerPassword,
         demoRequired: true,
-        notes: 'Use the provided email and password on the Sign In screen. Discover and public recipe pages work without an account. Grocery lists, meal planning, recipe creation, Ask Håfa, and the interactive home-screen widget require the review account. To test sharing, sign in, then in Safari open a recipe link (a recipe website, TikTok or Instagram post) and share it to Håfa Recipes. The share card shows a preview and a Private or Public choice; tap Save recipe. The share extension starts the import, and the recipe appears in the library a minute or two later. Public recipes appear in Discover only after the cook agrees to the publishing rules, which forbid objectionable content (hafa-recipes.com/terms). Any recipe in Discover can be reported, and its cook reported or blocked, from the ⋯ menu on the recipe. Offline captures are retained for importing when the app reconnects. The app does not provide persistent background audio. Audio is limited to foreground source-video playback, cook-mode narration, and timer sounds; timer completion while the app is backgrounded uses a local notification.',
+        notes: 'Use the provided email and password on the Sign In screen. Discover and public recipe pages work without an account. Grocery lists, meal planning, recipe creation, Ask Håfa, and the interactive home-screen widget require the review account. To test sharing, sign in, then in Safari open a recipe link (a recipe website, TikTok or Instagram post) and share it to Håfa Recipes. The share card shows a preview and a Private or Public choice; tap Save recipe. The share extension starts the import, and the recipe appears in the library a minute or two later. Public recipes appear in Discover only after the cook agrees to the publishing rules, which forbid objectionable content (hafa-recipes.com/terms). Any recipe in Discover can be reported, and its cook reported or blocked, from the ⋯ menu on the recipe. Offline captures are retained for importing when the app reconnects. The app does not provide persistent background audio. Audio is limited to foreground source-video playback, cook-mode narration, and timer sounds; timer completion while the app is backgrounded uses a local notification. New recipes start as Public by default; this can be changed in Settings → Sharing (New recipes start as: Public / Private). The first time a recipe is published, the publishing agreement appears, and Save private instead keeps it private. A recipe shared in from another app can be made private from its Saved card. If the app cannot reach its sign-in service, after about 8 seconds it shows "Can\'t reach sign-in right now" with Try again and a read-only view of the grocery list and recipes saved on the phone; signing in with the review account works as usual once the service is reachable.',
       },
     },
   };
