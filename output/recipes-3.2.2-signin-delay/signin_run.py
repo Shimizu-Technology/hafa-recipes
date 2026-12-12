@@ -133,6 +133,12 @@ sign_in = find(r'\[button\] "Sign In"(?! \[disabled\])')
 assert sign_in, 'Sign In enabled'
 
 stage('tap Sign In')
+RECORD = os.environ.get('RECORD')
+if RECORD:
+    # From just before the tap, so a "Preparing" flash after the Library opens shows in the video.
+    log['record_requested_epoch'] = time.time()
+    ad('record', 'start', RECORD, '--scope', 'device', '--hide-touches', timeout=60)
+    log['record_started_epoch'] = time.time()
 start = time.time()
 log['tap_epoch'] = start
 ad('press', sign_in, timeout=60)
@@ -143,6 +149,7 @@ while time.time() - start < 150:
     tree = snapshot()
     now = round(time.time() - start, 1)
     state = (
+        'no-snapshot' if not tree.strip() else
         'save-password' if 'Not Now' in tree else
         'preparing' if 'Preparing your recipe library' in tree else
         'unreachable' if 'Can’t reach sign-in' in tree or 'couldn’t reach your recipes' in tree else
@@ -154,20 +161,30 @@ while time.time() - start < 150:
     )
     if state not in seen:
         seen[state] = now
+        stage(f'{state} at {now}s')
     events.append((now, state))
     if state == 'save-password':
         not_now = ref(tree, r'\[button\] "Not Now"')
         if not_now:
             ad('press', not_now, timeout=60)
             log.setdefault('save_password_dismissed_s', round(time.time() - start, 1))
-    if state == 'library':
+    if state == 'library' and 'library' not in [s for _, s in events[:-1]]:
+        # Keep watching after the Library first opens: a re-check closes the gate for a moment.
+        settled_at = time.time()
+    if 'library' in seen and time.time() - settled_at >= 6:
         break
-    time.sleep(0.5)
+    time.sleep(0.2)
 
+stage('watched')
+if RECORD:
+    ad('record', 'stop', timeout=120)
+    stage('recording saved')
 log['first_seen_s'] = seen
 log['library_s'] = seen.get('library')
 preparing = [t for t, s in events if s == 'preparing']
 log['preparing_window_s'] = [preparing[0], preparing[-1]] if preparing else None
+first_library = seen.get('library')
+log['after_library'] = [(t, s) for t, s in events if first_library is not None and t > first_library and s != 'library']
 log['polls'] = len(events)
 ad('screenshot', os.path.join(OUT, f'{LABEL}-end.png'), timeout=60)
 

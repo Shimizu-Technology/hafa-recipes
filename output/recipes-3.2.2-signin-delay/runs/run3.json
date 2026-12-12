@@ -1,36 +1,89 @@
 {
  "label": "run3",
- "press_returned_s": 0.81,
- "save_password_dismissed_s": 5.8,
+ "press_returned_s": 0.69,
+ "save_password_dismissed_s": 5.4,
  "first_seen_s": {
-  "sign-in": 1.3,
-  "other": 3.8,
-  "save-password": 4.7,
-  "library": 9.5
+  "sign-in": 1.1,
+  "other": 3.7,
+  "save-password": 4.3,
+  "library": 8.1
  },
- "library_s": 9.5,
+ "library_s": 8.1,
  "preparing_window_s": null,
- "polls": 5,
+ "after_library": [],
+ "polls": 18,
  "signed_out": true,
  "events": [
   [
-   1.3,
+   1.1,
    "sign-in"
   ],
   [
-   3.8,
+   1.6,
+   "sign-in"
+  ],
+  [
+   3.7,
    "other"
   ],
   [
-   4.7,
+   4.3,
    "save-password"
   ],
   [
-   8.5,
+   7.5,
    "other"
   ],
   [
-   9.5,
+   8.1,
+   "library"
+  ],
+  [
+   8.6,
+   "library"
+  ],
+  [
+   9.2,
+   "library"
+  ],
+  [
+   9.7,
+   "library"
+  ],
+  [
+   10.2,
+   "library"
+  ],
+  [
+   10.7,
+   "library"
+  ],
+  [
+   11.3,
+   "library"
+  ],
+  [
+   11.8,
+   "library"
+  ],
+  [
+   12.3,
+   "library"
+  ],
+  [
+   12.9,
+   "library"
+  ],
+  [
+   13.4,
+   "library"
+  ],
+  [
+   13.9,
+   "library"
+  ],
+  [
+   14.5,
    "library"
   ]
  ]

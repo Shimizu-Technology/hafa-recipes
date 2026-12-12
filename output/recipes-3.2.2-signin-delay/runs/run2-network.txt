@@ -1,28 +1,24 @@
-  1.32s C4   clerk    200
-  1.67s C4   clerk    200
-  1.67s C7   clerk    200
-  2.01s C4   clerk    200
-  2.13s C6   api      200
-  2.14s C6   api      200
-  2.14s C7   clerk    200
-  2.34s C5   api      200
-  2.39s C6   api      200
-  2.41s C6   api      200
-  2.41s C6   api      200
-  2.53s C6   api      200
-  2.69s C6   api      200
-  2.69s C6   api      200
+  1.40s C3   clerk    200
+  1.75s C3   clerk    200
+  1.76s C4   clerk    200
+  2.15s C3   clerk    200
+  2.15s C4   clerk    200
+  2.32s C6   api      200
+  2.32s C6   api      200
+  2.44s C6   api      200
+  2.44s C6   api      200
+  2.67s C5   api      200
+  2.67s C6   api      200
+  2.78s C6   api      200
+  2.78s C6   api      200
   2.87s C6   api      200
   2.87s C6   api      200
-  2.87s C6   api      200
-  2.87s C6   api      200
-  2.87s C6   api      200
-  2.87s C6   api      200
-  2.87s C6   api      200
-  2.87s C6   api      200
-  2.90s C6   api      200
-  3.06s C6   api      200
-  3.06s C6   api      201
-  3.06s C6   api      200
-  3.07s C6   api      201
-api requests: 22 first 2.13s 10th 2.87s
+  2.89s C6   api      200
+  2.93s C6   api      200
+  2.97s C6   api      200
+  3.01s C6   api      200
+  3.02s C6   api      200
+  3.03s C6   api      200
+  3.04s C6   api      201
+  3.19s C6   api      201
+api requests: 18 first 2.32s 10th 2.87s
