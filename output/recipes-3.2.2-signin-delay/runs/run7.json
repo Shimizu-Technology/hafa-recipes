@@ -1,0 +1,41 @@
+{
+ "label": "run7-ios185",
+ "press_returned_s": 0.68,
+ "save_password_dismissed_s": 3.8,
+ "first_seen_s": {
+  "sign-in": 1.0,
+  "preparing": 1.8,
+  "save-password": 2.7,
+  "other": 6.2,
+  "library": 7.1
+ },
+ "library_s": 7.1,
+ "preparing_window_s": [
+  1.8,
+  1.8
+ ],
+ "polls": 5,
+ "signed_out": true,
+ "events": [
+  [
+   1.0,
+   "sign-in"
+  ],
+  [
+   1.8,
+   "preparing"
+  ],
+  [
+   2.7,
+   "save-password"
+  ],
+  [
+   6.2,
+   "other"
+  ],
+  [
+   7.1,
+   "library"
+  ]
+ ]
+}
