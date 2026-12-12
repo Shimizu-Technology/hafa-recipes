@@ -111,8 +111,11 @@ describe("the call sheet's water line", () => {
   const row = (id: string, start: string): BabyRecord => ({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: start, data: {}, revision: 1, created_at: start, updated_at: start });
   const sheet = callSheet(ownContractions([row("a", at(0))], "baby"), { week: 39, day: 3 }, new Date(at(1)), "UTC");
   it("says when the water broke and what she chose, after how far along, for Copy and Share", () => {
-    expect(callSheetText(sheet, "", { at: "12:40 AM", words: "gush, clear or pale" }).split("\n").slice(0, 4)).toEqual(
-      ["Contraction timing", "Pregnancy: 39 weeks 3 days", "Water broke: 12:40 AM, gush, clear or pale", "Timing began: 2:00 AM"]);
+    const lines = callSheetText(sheet, "", { at: "12:40 AM", words: "gush, clear or pale" }).split("\n");
+    expect(lines.slice(0, 3)).toEqual(["Contraction timing", "Pregnancy: 39 weeks 3 days", "Water broke: 12:40 AM, gush, clear or pale"]);
+    // Then the last hour, as the care team asks it first.
+    expect(lines[3]).toMatch(/^Last hour: /);
+    expect(lines).toContain("Timing began: 2:00 AM");
   });
   it("says only the time with nothing chosen, and nothing without a water step", () => {
     expect(callSheetText(sheet, "", { at: "12:40 AM", words: "" })).toContain("\nWater broke: 12:40 AM\n");
