@@ -13,6 +13,7 @@ import { dropTemporary, fileDigest, preserveFile, removeLocal, sendablePhoto } f
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
 import { Button, Card, Chips, Choice, Copy, FilterChips, Field, Loading, Notice, Screen, Section, useToast } from "@/components/ui";
+import { ContractionNotes } from "../components/contraction-notes";
 import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
@@ -1225,6 +1226,9 @@ export default function Edit() {
           <Copy kind="small" tone="muted">{timerSetTimes}</Copy>
         </View>;
       })()}
+      {/* Her notes on it, as on the timer: changed or cleared here later. */}
+      {draft.kind === "contraction" && <ContractionNotes strength={draft.data.strength} position={draft.data.position}
+        onStrength={(strength) => data({ strength })} onPosition={(position) => data({ position })} />}
       {draft.kind === "routine" && (
         <>
           <Chips

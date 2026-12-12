@@ -1050,6 +1050,11 @@ class ContractionData(DomainModel):
         default_factory=list, max_length=20, exclude_if=lambda value: not value
     )
     end_set: EndSet | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Her own notes on it, both optional: how strong it felt, and whether she was up and moving or lying down. Omitted
+    # when unset, so rows without them hash as before, and sent as null to clear. A patch that leaves them out keeps
+    # them (SESSION_ADDITIONS), so an older build's edit never drops them.
+    strength: Literal["mild", "medium", "strong"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    position: Literal["up", "lying"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def only_stops(self):

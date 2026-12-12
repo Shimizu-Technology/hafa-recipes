@@ -379,6 +379,10 @@ def reconciled_event(data, start):
         return data
 
 
+# What a session's patch keeps when it leaves them out: fields an older build doesn't know, so its edit can't drop them.
+SESSION_ADDITIONS = {"contraction": ("strength", "position")}
+
+
 def kept_additions(current, patch, keys):
     data = dict(patch)
     for key in keys:
@@ -1547,7 +1551,7 @@ async def patch_record(
     elif row.kind == "feeding" and isinstance(body.data, dict):
         values["data"] = feed_patch_data(row.data, body.data)
     elif row.kind in SESSION_KINDS and isinstance(body.data, dict):
-        values["data"] = session_patch_data(row.data, body.data)
+        values["data"] = session_patch_data(row.data, kept_additions(row.data, body.data, SESSION_ADDITIONS.get(row.kind, ())))
     # Edited in the app: no longer the widget's to take back, whatever the edit sent or left out.
     values["data"] = app_record_data(row.kind, values["data"])
     if (

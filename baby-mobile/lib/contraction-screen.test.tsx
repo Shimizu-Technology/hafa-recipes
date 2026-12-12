@@ -12,9 +12,15 @@ import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({ careAll: null as any, height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, incomplete: false, read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: scope.height }), Linking: { openURL: scope.open },
+  // As the real one draws it: each section's header, its rows (none for a closed hour), then its footer.
+  SectionList: ({ sections, renderSectionHeader, renderItem, renderSectionFooter, keyExtractor, ...props }: any) => React.createElement("SectionList", props, sections.flatMap((section: any) => [
+    React.createElement(React.Fragment, { key: `h:${section.key}` }, renderSectionHeader({ section })),
+    ...section.data.map((item: any, index: number) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index, section }))),
+    React.createElement(React.Fragment, { key: `f:${section.key}` }, renderSectionFooter?.({ section }) ?? null)])),
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined, usePathname: () => scope.path }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("expo-clipboard", () => ({ setStringAsync: scope.copy }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -31,7 +37,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
@@ -81,7 +87,10 @@ const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => (n.props.accessibilityLabel ?? n.props.title) === title);
 
-const strip = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:"))[0].props.accessibilityLabel;
+const strips = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:")).map((n) => n.props.accessibilityLabel);
+const strip = () => strips()[0];
+/** The top card's last hour, as VoiceOver hears it. */
+const now = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last hour:"))[0].props.accessibilityLabel;
 const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
 // The header's Help is an element, not text: left out so the tree can be read as words in order.
 const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
@@ -174,13 +183,12 @@ it("keeps the session after a stop, and starts a new one after a break of over 2
   await act(async () => { await target("Stop")!.props.onPress(); }); await refresh();
   expect(strip()).toContain("1 timed");
   await act(async () => { vi.advanceTimersByTime(2 * 60 * 60_000); }); await refresh();
-  expect(strip()).toBe("This session: 0 timed");
-  expect(json()).toContain("Earlier");
-  // Past sessions sit under the call sheet, so the call button never moves down as they pile up.
-  for (const heading of ["Hospital call sheet", "When to call"]) {
-    expect(json().indexOf(heading)).toBeGreaterThanOrEqual(0);
-    expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf(heading));
-  }
+  // Nothing in this session: no whole-session line, and the last hour reads 0.
+  expect(strips()).toEqual([]);
+  expect(now()).toBe("Last hour: 0 timed");
+  // Earlier sessions come straight after this one's list, one line each (item 8); Call stays pinned under the timer.
+  expect(json()).toContain("Earlier today");
+  expect(json().indexOf("Earlier today")).toBeLessThan(json().indexOf("Hospital call sheet"))
   // Its own session, with no "apart" back to the last one.
   await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
   expect(strip()).toBe("This session: 1 timed");
@@ -308,8 +316,8 @@ describe("the hospital call sheet", () => {
     const copied = scope.copy.mock.lastCall![0];
     expect(scope.share.mock.lastCall![0]).toEqual({ message: copied });
     expect(copied).toMatch(/^Contraction timing\nPregnancy: \d+ weeks/);
-    expect(copied).toContain("Since then: 3 contractions");
-    expect(copied).toContain("Average apart, start to start: 5 min");
+    expect(copied).toContain("Last hour: 3 contractions, about 5 min apart, about 1 min long");
+    expect(copied).toContain("Since then: 3 contractions, average apart 5 min, average length 1 min");
     expect(copied).toContain("Other symptoms: Some fluid");
     expect(copied).not.toMatch(/5-1-1|hospital|labor|normal|should/i);
     expect(scope.toast).toHaveBeenCalledWith("Copied.");
@@ -317,7 +325,8 @@ describe("the hospital call sheet", () => {
   it("still shows what to do first with nothing timed, since some calls come before any math", async () => {
     setup();
     await mount();
-    expect(strip()).toBe("This session: 0 timed");
+    expect(strips()).toEqual([]);
+    expect(now()).toBe("Last hour: 0 timed");
     expect(words()).toContain("right away or go to the hospital");
     expect(words()).toContain("Nothing timed in this session yet");
   });
@@ -737,7 +746,7 @@ describe("when her rule is met (#979)", () => {
     term();
     await mount();
     expect(words()).toContain("When to go: 5-1-1");
-    expect(json().indexOf("When to go: 5-1-1")).toBeLessThan(json().indexOf("Tap Start when one begins"));
+    expect(json().indexOf("When to go: 5-1-1")).toBeLessThan(json().indexOf("Nothing timed in this session yet."));
   });
 
   it("keeps the family and generation an alert was raised for, and the contraction its session has reached (#991)", async () => {
@@ -2117,5 +2126,288 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     const b = setup();
     await mount();
     await expectNothingAboveMoves(renderer!, () => waterRow()[0], () => { b.state = { ...b.state, records: [water("w", 0, { birth_step: "other", water: {} })] }; renderer!.update(<Both />); });
+  });
+});
+
+describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
+  const leon = async () => {
+    const { leonNow, leonRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonRows() };
+    await mount();
+    return b;
+  };
+  const header = (hour: string) => renderer!.root.findAll((n) => ["View", "Pressable"].includes(String(n.type)) && String(n.props.accessibilityLabel).startsWith(`${hour},`))[0];
+  const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
+  const copied = async () => { await act(async () => { button("Copy")[0].props.onPress(); }); return scope.copy.mock.lastCall![0]; };
+
+  it("leads with the last hour, then the last 30 minutes and the trend, with the whole session below and smaller", async () => {
+    await leon();
+    expect(now()).toBe("Last hour: 16 timed, about 3 min 32 sec apart, start to start, about 39 sec long");
+    expect(words()).toContain("Last 30 min: 10 timed · 2:50 apart · 0:40 long");
+    expect(words()).toContain("Closer together than the hour before");
+    expect(strip()).toBe("This session: 35 timed, average length 39 sec, average apart 4 min 8 sec, start to start, 1 break over 20 min left out");
+    expect(words()).toContain("Whole session · 35 timed · about 4:08 apart · about 0:39 long, 1 break over 20 min left out");
+    expect(words()).not.toMatch(/5:28|5 min 28 sec/);
+    const tree = json(), order = ["\"Start\"", "If you think you’re in labor", "Tap Start when it begins and Stop when it fully eases.", "Last hour", "Last 30 min", "Closer together", "Timing began", "Whole session", "8–9 PM"];
+    order.forEach((text) => expect(tree).toContain(text));
+    expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
+  });
+  it("keeps the rule the timer checks on the card, with no verdict about her numbers", async () => {
+    await leon();
+    expect(words()).toContain("Spacing is measured start to start | When to go: 5-1-1");
+    expect(words()).not.toMatch(/not yet|\bmet\b|too early|too soon|keep waiting|no need|you’re okay|normal|fine|✓|✔/i);
+  });
+  it("groups the list by hour, the newest open and the rest closed, each with its count and averages", async () => {
+    await leon();
+    expect(header("8 to 9 PM").props).toMatchObject({ accessibilityRole: "header" });
+    expect(header("8 to 9 PM").props.accessibilityLabel).toBe("8 to 9 PM, 8 contractions, about 2 min 41 sec apart, about 40 sec long");
+    expect(words()).toContain("8–9 PM · 8 contractions · about 2:41 apart · about 0:40 long");
+    for (const hour of ["7 to 8 PM", "6 to 7 PM", "5 to 6 PM"]) expect(header(hour).props).toMatchObject({ accessibilityRole: "button", accessibilityState: { expanded: false } });
+    // Only the newest hour's 8 rows are drawn: never the newest hidden, never 35 rows to scroll past.
+    expect(rowsShown()).toHaveLength(8);
+    expect(rowsShown()[0].props.accessibilityLabel).toMatch(/^8:21 PM, 34 sec long, 2 min apart$/);
+    expect(renderer!.root.findAll((n) => String(n.type) === "SectionList")[0].props.scrollEnabled).toBe(false);
+  });
+  it("opens an older hour in place below its header, with the break as a divider, and closes it again; each visit starts closed", async () => {
+    await leon();
+    const six = () => header("6 to 7 PM");
+    expect(words()).not.toContain("50 min break");
+    await expectNothingAboveMoves(renderer!, () => six(), async () => { six().props.onPress(); });
+    expect(six().props.accessibilityState).toEqual({ expanded: true });
+    expect(rowsShown()).toHaveLength(12);
+    expect(words()).toContain("— 50 min break —");
+    expect(words()).not.toMatch(/49:50 apart|49 min 50 sec apart/);
+    expect(renderer!.root.findAll((n) => n.props.accessibilityLabel === "50 minute break")).not.toHaveLength(0);
+    await act(async () => { six().props.onPress(); });
+    expect(rowsShown()).toHaveLength(8);
+    await act(async () => { six().props.onPress(); });
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(six().props.accessibilityState).toEqual({ expanded: false });
+    expect(rowsShown()).toHaveLength(8);
+  });
+  it("marks a length under 20 seconds as short?, still counted, and opens any row's times in one tap", async () => {
+    await leon();
+    await act(async () => { header("5 to 6 PM").props.onPress(); });
+    const short = rowsShown().filter((row) => String(row.props.accessibilityLabel).includes("short, worth checking"));
+    expect(short.map((row) => row.props.accessibilityLabel)).toEqual([expect.stringMatching(/^5:33 PM, 14 sec long, short, worth checking, 4 min 30 sec apart$/)]);
+    expect(words().match(/short\?/g)).toHaveLength(1);
+    expect(strip()).toContain("35 timed");
+    await act(async () => { rowsShown()[0].props.onPress(); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-34", kind: "contraction" } });
+    expect(words()).toContain("Tap one to fix its times.");
+  });
+  it("gives the call sheet the last hour, the last 30 minutes and the trend, the session after, the same on Copy and Share, and never 5:28", async () => {
+    await leon();
+    expect(words()).toContain("Last hour: 16 contractions, about 3 min 32 sec apart, about 39 sec long | Last 30 minutes: 10 contractions, about 2 min 50 sec apart, about 40 sec long | Closer together than the hour before");
+    expect(words()).toContain("Whole session: 35 contractions, average apart 4 min 8 sec (1 break over 20 min left out), average length 39 sec");
+    const text = await copied();
+    await act(async () => { button("Share")[0].props.onPress(); });
+    expect(scope.share.mock.lastCall![0]).toEqual({ message: text });
+    expect(text).toBe([
+      "Contraction timing",
+      "Pregnancy: 40 weeks 2 days",
+      "Last hour: 16 contractions, about 3 min 32 sec apart, about 39 sec long",
+      "Last 30 minutes: 10 contractions, about 2 min 50 sec apart, about 40 sec long",
+      "Closer together than the hour before",
+      "Spacing is measured start to start.",
+      "First contraction today: 5:15 PM",
+      "Timed since 5:15 PM",
+      "Since then: 35 contractions, average apart 4 min 8 sec (1 break over 20 min left out), average length 39 sec",
+      "Last 5, newest first:",
+      "8:21 PM, 34 sec long, 2 min apart",
+      "8:19 PM, 41 sec long, 2 min apart",
+      "8:17 PM, 44 sec long, 2 min apart",
+      "8:15 PM, 36 sec long, 2 min apart",
+      "8:13 PM, 42 sec long, 2 min apart",
+    ].join("\n"));
+    expect(text).not.toMatch(/5:28|5 min 28 sec|5-1-1|hospital|labor|normal|should|\bmet\b|not yet/i);
+    // Read out on the phone at any text size: its lines stop growing at 1.5×, so no word splits on an SE.
+    const card = renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Hospital call sheet")[0];
+    expect(card.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.5)).toBe(true);
+  });
+  it("keeps Start where it was and its size, with Call straight under it, whatever the hint and numbers below", async () => {
+    const b = setup();
+    const { leonNow, leonRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    b.state = { ...b.state, records: leonRows(), bootstrap: { ...b.state.bootstrap!, contacts: {}, care_contacts: { space_id: null, revision: 1, shared: false,
+      people: { entries: [{ id: "c", name: "Dr. Sheih’s clinic", phone: "671-555-0100", call: true }], call_sheet: ["c"] } } } as DeviceState["bootstrap"] };
+    scope.height = 667; scope.fontScale = 3;
+    await mount();
+    const first = target("Start")!, slot = (name: string) => first.parent!.children.findIndex((child) => typeof child !== "string" && (child.type as { name?: string }).name === name);
+    expect([first.parent!.children.indexOf(first as any), slot("PinnedCall")]).toEqual([0, 1]);
+    expect(first.props.style.minHeight).toBeGreaterThanOrEqual(140);
+    // Every line of the top card stops growing at 1.5×, so it stays glanceable at the largest text on an SE.
+    const card = renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last hour:"))[0].parent!;
+    expect(card.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.5)).toBe(true);
+  });
+});
+
+describe("her notes after Stop: how strong, and where she was (item 7)", () => {
+  const chips = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Chips" && n.props.label === label)[0];
+  /** Whether a set of chips can be seen and tapped: its row is kept unseen and untouchable until it has something to say. */
+  const shown = (label: string) => {
+    for (let node = chips(label).parent; node; node = node.parent) if (node.props.accessibilityElementsHidden || node.props.pointerEvents === "none") return false;
+    return true;
+  };
+  const savedData = () => saves().map((m) => m.record.data);
+  const pick = (label: string, value: string) => act(async () => { chips(label).props.onChange(value); });
+
+  it("keeps the room for How strong? from the start, shows it after Stop, and moves nothing above it or Start", async () => {
+    setup();
+    await mount();
+    expect(chips("How strong")).toBeDefined();
+    // Glanceable at the largest text on an SE: the chips stop growing at 1.5×, as the top card does.
+    expect([chips("How strong").props.limit, chips("Where you were").props.limit]).toEqual([1.5, 1.5]);
+    expect(shown("How strong")).toBe(false);
+    expect(shown("Where you were")).toBe(false);
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    // While it's timing: where she is, not yet how strong.
+    expect(shown("Where you were")).toBe(true);
+    expect(shown("How strong")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    const slot = () => { const t = target("Start") ?? target("Stop")!; return { index: t.parent!.children.indexOf(t as any), style: JSON.stringify(t.props.style) }; };
+    const before = slot();
+    await expectNothingAboveMoves(renderer!, () => chips("How strong"), async () => { await target("Stop")!.props.onPress(); });
+    await refresh();
+    expect(slot()).toEqual(before);
+    expect(shown("How strong")).toBe(true);
+    expect(chips("How strong").props.options.map((o: { label: string }) => o.label)).toEqual(["Mild", "Medium", "Strong"]);
+    expect(chips("Where you were").props.options.map((o: { label: string }) => o.label)).toEqual(["Up and moving", "Lying down"]);
+    // Nothing chosen is fine, and Start is right there for the next one.
+    expect(chips("How strong").props.value).toBe("");
+    expect(target("Start")).toBeDefined();
+  });
+  it("sets, changes and clears strength in one tap each, on that contraction, with no toast in the way", async () => {
+    setup();
+    await mount();
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    const toasts = scope.toast.mock.calls.length;
+    await pick("How strong", "strong"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBe("strong");
+    expect(chips("How strong").props.value).toBe("strong");
+    expect(listed()[0].props.accessibilityLabel).toContain("45 sec long, marked strong");
+    expect(words()).toContain("Strong");
+    await pick("How strong", "medium"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBe("medium");
+    // The chosen one again clears it.
+    await pick("How strong", "medium"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBeNull();
+    expect(chips("How strong").props.value).toBe("");
+    expect(scope.toast.mock.calls.length).toBe(toasts);
+    // Its stop stayed its own change, and the end it gave stands.
+    expect(stops()).toHaveLength(1);
+    expect(pendingRecords(scope.account.state)[0].data.end_at).toBe(new Date(start.getTime() + 45_000).toISOString());
+    expect(savedData().at(-1)).toMatchObject({ strength: null });
+  });
+  it("starts the next one where she last said she was, so she isn't asked each time", async () => {
+    setup();
+    await mount();
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    await pick("Where you were", "lying"); await refresh();
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(4 * 60_000); });
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    const newest = pendingRecords(scope.account.state)[0];
+    expect(newest.data).toMatchObject({ position: "lying" });
+    expect(chips("Where you were").props.value).toBe("lying");
+    // Changed: the one after follows the change.
+    await pick("Where you were", "up"); await refresh();
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.position).toBe("up");
+  });
+  it("shows her marks as counts in the last hour, the hour's header and the call sheet, and nothing extra without them", async () => {
+    const { leonLaterNow, leonLaterRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonLaterNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonLaterRows() };
+    await mount();
+    expect(words()).toContain("Strong: 2 of 13");
+    expect(words()).toMatch(/8–9 PM · 13 contractions · about \d:\d\d apart · about 0:\d\d long · 2 strong/);
+    expect(words()).toContain("Last hour notes: 2 of 13 marked strong");
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    const text = scope.copy.mock.lastCall![0];
+    expect(text).toContain("\nLast hour notes: 2 of 13 marked strong\n");
+    expect(rowsShown().filter((row) => String(row.props.accessibilityLabel).includes("marked strong"))).toHaveLength(2);
+    expect(words()).not.toMatch(/not yet|\bmet\b|worse|normal|fine/i);
+    expect(text).not.toMatch(/severe|worse/i);
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, records: leonRows() };
+    vi.setSystemTime(leonNow);
+    await mount();
+    expect(words()).not.toMatch(/Strong: |marked strong|Last hour notes/);
+  });
+  const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
+  let leonRows: typeof import("./contraction-fixtures").leonRows, leonNow: Date;
+  beforeEach(async () => { ({ leonRows, leonNow } = await import("./contraction-fixtures")); });
+});
+
+describe("every contraction on the timer, earlier ones included (item 8)", () => {
+  const fold = (summary: string) => renderer!.root.findAll((n) => ["View", "Pressable"].includes(String(n.type)) && n.props.accessibilityRole && String(n.props.accessibilityLabel).startsWith(summary))[0];
+  const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
+  const dayLines = () => words().split(" | ").filter((line) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /.test(line));
+
+  it("shows Leon's 4:21 AM one under Earlier today, closed to one line, right after this session, and opens it in place", async () => {
+    const { leonNow, leonDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonDayRows() };
+    await mount();
+    expect(words()).toContain("4:21 AM · 1 contraction · 0:52 long");
+    const early = () => fold("4:21 AM, 1 contraction");
+    expect(early().props).toMatchObject({ accessibilityRole: "button", accessibilityState: { expanded: false } });
+    // Its row isn't drawn until it's opened; the current hour's 8 are.
+    expect(rowsShown()).toHaveLength(8);
+    const tree = json();
+    expect(tree.indexOf("Earlier today")).toBeGreaterThan(tree.indexOf("8:21 PM"));
+    expect(tree.indexOf("Earlier today")).toBeLessThan(tree.indexOf("Hospital call sheet"));
+    // The now numbers are the same with it as without it.
+    expect(now()).toBe("Last hour: 16 timed, about 3 min 32 sec apart, start to start, about 39 sec long");
+    expect(strip()).toMatch(/^This session: 35 timed,/);
+    await expectNothingAboveMoves(renderer!, () => early(), async () => { early().props.onPress(); });
+    expect(rowsShown()).toHaveLength(9);
+    // The same one tap to fix it, and its strength in Edit, as any row.
+    const row = rowsShown().find((one) => String(one.props.accessibilityLabel).startsWith("4:21 AM"))!;
+    expect(row.props.accessibilityLabel).toBe("4:21 AM, 52 sec long");
+    await act(async () => { row.props.onPress(); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-early", kind: "contraction" } });
+  });
+  it("puts the first contraction today and since when this stretch is timed on the call sheet, and on Copy", async () => {
+    const { leonNow, leonDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonDayRows() };
+    await mount();
+    expect(words()).toContain("First contraction today: 4:21 AM | Timed since 5:15 PM");
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("\nFirst contraction today: 4:21 AM\nTimed since 5:15 PM\nSince then: 35 contractions");
+    expect(scope.copy.mock.lastCall![0]).toContain("Last hour: 16 contractions");
+  });
+  it("lists the earlier days the newest 500 reach, each closed to a line, and opens one in place with its stretches", async () => {
+    const { leonNow, leonRows, earlierDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: [...leonRows(), ...earlierDayRows(9)] };
+    await mount();
+    expect(json()).toContain("Earlier days");
+    expect(scope.careOptions).toMatchObject({ kinds: ["contraction"], limit: 500, pages: 5 });
+    expect(dayLines()).toEqual(["Fri, Dec 11 · 1 stretch · 3 contractions", "Thu, Dec 10 · 2 stretches · 6 contractions", "Wed, Dec 9 · 1 stretch · 3 contractions",
+      "Tue, Dec 8 · 1 stretch · 3 contractions", "Mon, Dec 7 · 1 stretch · 3 contractions", "Sun, Dec 6 · 1 stretch · 3 contractions", "Sat, Dec 5 · 1 stretch · 3 contractions",
+      "Fri, Dec 4 · 1 stretch · 3 contractions", "Thu, Dec 3 · 1 stretch · 3 contractions"]);
+    // Closed: none of their rows are drawn.
+    expect(rowsShown()).toHaveLength(8);
+    // An earlier day opens in place: each stretch's line, then its rows, the one past midnight under the day it began.
+    const thu = () => fold("Thu, Dec 10");
+    await expectNothingAboveMoves(renderer!, () => thu(), async () => { thu().props.onPress(); });
+    expect(thu().props.accessibilityState).toEqual({ expanded: true });
+    expect(words()).toContain("11:50 PM–12:02 AM · 3 contractions · about 6:00 apart · about 0:45 long");
+    expect(rowsShown()).toHaveLength(8 + 6);
   });
 });

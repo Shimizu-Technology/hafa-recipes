@@ -83,9 +83,9 @@ describe("sessions", () => {
     expect(currentSession([], new Date(hours(6)))).toEqual([]);
   });
   it("averages length over the ones with an end, and spacing start to start, and reports without judging", () => {
-    expect(sessionStats(tonight)).toEqual({ count: 3, averageSeconds: 60, averageApart: 300 });
-    expect(sessionStats([row("x", hours(0))])).toEqual({ count: 1, averageSeconds: undefined, averageApart: undefined });
-    expect(sessionStats([])).toEqual({ count: 0, averageSeconds: undefined, averageApart: undefined });
+    expect(sessionStats(tonight)).toEqual({ count: 3, averageSeconds: 60, averageApart: 300, breaks: 0 });
+    expect(sessionStats([row("x", hours(0))])).toEqual({ count: 1, averageSeconds: undefined, averageApart: undefined, breaks: 0 });
+    expect(sessionStats([])).toEqual({ count: 0, averageSeconds: undefined, averageApart: undefined, breaks: 0 });
   });
   it("finds the rest before one, from the end of the one before, within its session only", () => {
     expect(restBefore(all, all.find((r) => r.id === "b")!)).toBe(240);
@@ -108,10 +108,12 @@ describe("the hospital call sheet", () => {
     expect(callSheetText(sheet, " Some fluid, baby moving ")).toBe([
       "Contraction timing",
       "Pregnancy: 39 weeks 3 days",
-      "Timing began: 2:00 AM",
-      "Since then: 7 contractions",
-      "Average length: 50 sec",
-      "Average apart, start to start: 5 min",
+      "Last hour: 7 contractions, about 5 min apart, about 50 sec long",
+      "Last 30 minutes: 5 contractions, about 5 min apart, about 50 sec long",
+      "Spacing is measured start to start.",
+      "First contraction today: 2:00 AM",
+      "Timed since 2:00 AM",
+      "Since then: 7 contractions, average apart 5 min, average length 50 sec",
       "Last 5, newest first:",
       "2:30 AM, 50 sec long, 5 min apart",
       "2:25 AM, 50 sec long, 5 min apart",

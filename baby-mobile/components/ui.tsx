@@ -855,6 +855,7 @@ export function Chips({
   label,
   scroll = false,
   disabled = false,
+  limit = 0,
 }: {
   options: { label: string; value: string; dot?: ColorValue }[];
   value: string;
@@ -865,6 +866,8 @@ export function Chips({
   scroll?: boolean;
   /** Greyed while a save is on its way, so what's sent is what's shown. */
   disabled?: boolean;
+  /** How far the labels grow with text size. By default as far as she's set it. */
+  limit?: number;
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   const choices = (
@@ -901,7 +904,7 @@ export function Chips({
             {!!o.dot && <View style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: o.dot }} />}
             <Text
               key={fontScale}
-              maxFontSizeMultiplier={0}
+              maxFontSizeMultiplier={limit}
               style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, textAlign: "center", flexShrink: 1, color: on ? c.onAction : c.text }}
             >
               {o.label}

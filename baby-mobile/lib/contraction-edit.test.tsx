@@ -311,3 +311,25 @@ it("moves the start with the minute fixes, never to within a second of the end",
   await save();
   expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record.occurred_at).toBe(at(79 - 900));
 });
+
+it("changes or clears her strength and position notes from the row's Edit, and keeps the timer's end (item 7)", async () => {
+  const marked = { ...timed, data: { ...timed.data, strength: "strong" as const, position: "lying" as const } };
+  const b = setup([marked]);
+  await mount();
+  const chips = (label: string) => all("Chips").find((n) => n.props.label === label)!;
+  expect(chips("How strong").props.value).toBe("strong");
+  expect(chips("Where you were").props.value).toBe("lying");
+  // The chosen one again clears it; another changes it.
+  await act(async () => chips("How strong").props.onChange("strong"));
+  await act(async () => chips("Where you were").props.onChange("up"));
+  await save();
+  expect(b.state.outbox.map((m: Mutation) => m.type)).toEqual(["save"]);
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")!.data).toMatchObject({ strength: null, position: "up", end_at: at(80) });
+});
+it("keeps her notes when an edit changes something else", async () => {
+  const b = setup([{ ...timed, data: { ...timed.data, strength: "medium" as const } }]);
+  await mount();
+  await act(async () => all("Field").find((n) => n.props.label === "Notes")!.props.onChange("In the bath"));
+  await save();
+  expect(b.records.find((r: BabyRecord) => r.id === "c1")).toMatchObject({ body: "In the bath", data: { strength: "medium", end_at: at(80) } });
+});

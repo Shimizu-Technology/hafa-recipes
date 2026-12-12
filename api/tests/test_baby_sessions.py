@@ -371,3 +371,54 @@ async def test_a_set_end_racing_a_late_stop_and_a_take_back_keeps_the_end_she_ch
     # None of the three was lost to another: each made its own revision.
     assert read["revision"] == other.json()["revision"] + 3 and len(read["data"]["session_actions"]) == 4
     assert read["data"]["end_at"] == at(7) and read["data"]["end_set"]["id"] == edit["id"]
+
+
+def test_her_notes_on_a_contraction_are_optional_and_only_what_she_can_pick():
+    """Strength and position (Leon, Dec 12): additive, omitted when unset, so older rows and their creation hashes don't change."""
+    from pydantic import ValidationError
+
+    from app.domains.baby.schemas import ContractionData
+
+    assert ContractionData.model_validate({"end_at": at(1)}).model_dump(mode="json") == {"end_at": "2026-11-01T08:01:00+10:00"}
+    noted = ContractionData.model_validate({"end_at": at(1), "strength": "strong", "position": "lying"}).model_dump(mode="json")
+    assert noted["strength"] == "strong" and noted["position"] == "lying"
+    # Null clears, as the app sends it.
+    assert "strength" not in ContractionData.model_validate({"strength": None, "position": None}).model_dump(mode="json")
+    for bad in ({"strength": "severe"}, {"strength": 3}, {"position": "sitting"}, {"pain": "strong"}):
+        with pytest.raises(ValidationError):
+            ContractionData.model_validate(bad)
+
+
+@needs_database
+async def test_her_notes_on_a_contraction_survive_stops_and_an_older_builds_edit_and_clear_only_when_she_clears_them(baby_api):
+    await allow_new_kinds(baby_api)
+    c = baby_api.client
+    body = shared.payload("contraction", occurred_at=at(0), data={"position": "lying"})
+    created = await c.post(f"{API}/records", headers=GEN, json=body)
+    assert created.status_code == 200, created.text
+    assert created.json()["data"]["position"] == "lying"
+    stopped = (await send(baby_api, body["id"], item("finish", 1))).json()
+    assert stopped["data"]["position"] == "lying" and stopped["data"]["end_at"] == at(1)
+    # One tap after Stop: the new build sends the whole data with its strength.
+    marked = await c.patch(f"{API}/records/{body['id']}", headers=GEN, json={"revision": stopped["revision"], "data": {**stopped["data"], "strength": "strong"}})
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["data"]["strength"] == "strong" and marked.json()["data"]["end_at"] == at(1)
+    # An older build knows neither field: its edit of the note leaves both as they were.
+    older = await c.patch(f"{API}/records/{body['id']}", headers=GEN, json={
+        "revision": marked.json()["revision"], "body": "Felt it in my back", "data": {"end_at": at(1)}})
+    assert older.status_code == 200, older.text
+    assert (older.json()["data"]["strength"], older.json()["data"]["position"], older.json()["body"]) == ("strong", "lying", "Felt it in my back")
+    # A late stop from the other phone keeps them too.
+    late = (await send(baby_api, body["id"], item("finish", 2))).json()
+    assert (late["data"]["strength"], late["data"]["position"]) == ("strong", "lying")
+    # Changed, then cleared: only what she sends changes.
+    changed = await c.patch(f"{API}/records/{body['id']}", headers=GEN, json={"revision": late["revision"], "data": {**late["data"], "strength": "mild"}})
+    assert changed.json()["data"]["strength"] == "mild"
+    cleared = await c.patch(f"{API}/records/{body['id']}", headers=GEN, json={"revision": changed.json()["revision"], "data": {**changed.json()["data"], "strength": None}})
+    assert cleared.status_code == 200, cleared.text
+    assert "strength" not in cleared.json()["data"] and cleared.json()["data"]["position"] == "lying"
+    # One logged by hand, without the timer, keeps them through an older edit as well.
+    plain = await c.post(f"{API}/records", headers=GEN, json=shared.payload("contraction", occurred_at=at(5), data={"end_at": at(6), "strength": "medium"}))
+    kept = await c.patch(f"{API}/records/{plain.json()['id']}", headers=GEN, json={"revision": plain.json()["revision"], "data": {"end_at": at(6)}})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["data"]["strength"] == "medium"
