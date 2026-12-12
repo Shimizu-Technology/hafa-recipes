@@ -873,6 +873,8 @@ export interface DeviceState {
   feedNotices?: string[];
   /** Ask has shown its reminder about sources on this device. */
   askNoticeSeen?: boolean;
+  /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */
+  contractionList?: "hours" | "one";
   /** She's answered "so Kami can tell you the moment labor starts", either way: it's only asked once. */
   newsAskSeen?: boolean;
   /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */

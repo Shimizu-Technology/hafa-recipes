@@ -24,14 +24,45 @@ export function contractionGuidance(pregnancyWeek: number | undefined, voice: "m
     const name = voice.name;
     return preterm
       ? `Before 37 weeks, don’t wait if ${name} has any signs of preterm labor. Call ${name}’s care team right away or go to the hospital. Signs include ${pretermSigns} or ${name}’s water breaking with a gush or trickle.`
-      : `If labor might have started and you aren’t sure, call ${name}’s care team. Go to the hospital if ${name}’s water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
+      : `${unsureLine(voice)} Go to the hospital if ${name}’s water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
   }
   if (voice === "neutral") return preterm
     ? `Before 37 weeks, don’t wait if there are any signs of preterm labor. Call the care team right away or go to the hospital. Signs include ${pretermSigns} or the water breaking with a gush or trickle.`
-    : "If labor might have started and you aren’t sure, call the care team. Go to the hospital if the water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.";
+    : `${unsureLine(voice)} Go to the hospital if the water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
   return preterm
     ? `Before 37 weeks, don’t wait if you have any signs of preterm labor. Call your care team right away or go to the hospital. Signs include ${pretermSigns} or your water breaking with a gush or trickle.`
-    : "If you think you’re in labor or aren’t sure, call your care team. Go to the hospital if your water breaks without contractions, you bleed heavily, have constant severe pain, or your baby moves less.";
+    : `${unsureLine(voice)} Go to the hospital if your water breaks without contractions, you bleed heavily, have constant severe pain, or your baby moves less.`;
+}
+/** The full-term guidance's first line, said again beside her rule and her numbers, so they never stand alone. */
+export function unsureLine(voice: "mine" | "neutral" | { name: string } = "mine") {
+  if (typeof voice === "object") return `If labor might have started and you aren’t sure, call ${voice.name}’s care team.`;
+  return voice === "neutral" ? "If labor might have started and you aren’t sure, call the care team." : "If you think you’re in labor or aren’t sure, call your care team.";
+}
+/**
+ * `contractionGuidance` laid out to read at a glance, for the contraction timer: the same words, as a short lead (what to
+ * do) and the signs as a list. Nothing is added, dropped or softened: every sign is the reviewed one, word for word (a test
+ * holds each phrase against the sentence form). Always shown, never behind a tap.
+ */
+export function contractionGuidanceList(pregnancyWeek: number | undefined, voice: "mine" | "neutral" | { name: string } = "mine"): { lead: string; listLead: string; items: string[] } {
+  const preterm = pregnancyWeek === undefined || pregnancyWeek < 37, who = typeof voice === "object" ? voice.name : undefined;
+  if (preterm) {
+    const signs = pretermSigns.replace(/;$/, "").split("; ").map((sign) => sign[0].toUpperCase() + sign.slice(1));
+    const water = who ? `${who}’s water breaking with a gush or trickle` : voice === "neutral" ? "The water breaking with a gush or trickle" : "Your water breaking with a gush or trickle";
+    return {
+      lead: who ? `Before 37 weeks, don’t wait if ${who} has any signs of preterm labor. Call ${who}’s care team right away or go to the hospital.`
+        : voice === "neutral" ? "Before 37 weeks, don’t wait if there are any signs of preterm labor. Call the care team right away or go to the hospital."
+          : "Before 37 weeks, don’t wait if you have any signs of preterm labor. Call your care team right away or go to the hospital.",
+      listLead: "Signs include:",
+      items: [...signs, water],
+    };
+  }
+  return {
+    lead: unsureLine(voice),
+    listLead: "Go to the hospital if:",
+    items: who ? [`${who}’s water breaks without contractions`, "There’s heavy bleeding or constant severe pain", "The baby moves less"]
+      : voice === "neutral" ? ["The water breaks without contractions", "There’s heavy bleeding or constant severe pain", "The baby moves less"]
+        : ["Your water breaks without contractions", "You bleed heavily", "You have constant severe pain", "Your baby moves less"],
+  };
 }
 export const contractionSourceUrl = "https://www.acog.org/womens-health/faqs/how-to-tell-when-labor-begins";
 
