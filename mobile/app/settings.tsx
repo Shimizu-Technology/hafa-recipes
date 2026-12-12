@@ -219,9 +219,10 @@ export default function SettingsScreen() {
             // migration so a future production build cannot sign it back in.
             try {
               if (!sessionId) throw new Error('Clerk session is unavailable');
+              // Offline access ends first, before any step below can clear caches and re-check this account.
+              await clearVerifiedAccountOwner();
               await forgetSignedIn();
               await markMigrationSignedOut(sessionId);
-              await clearVerifiedAccountOwner();
               await clearAccountOnboarding();
             } catch {
               Alert.alert(

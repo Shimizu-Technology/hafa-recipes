@@ -104,6 +104,32 @@ describe('durable explicit account onboarding intent', () => {
     await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
   });
 
+  it('never writes a verified owner after a revoke, even when the write had already started', async () => {
+    let finishWrite!: () => void;
+    vi.mocked(SecureStore.setItemAsync).mockImplementationOnce(async (key: string, value: string) => {
+      await new Promise<void>((resolve) => { finishWrite = resolve; });
+      secureValues.set(key, value);
+    });
+    const remembered = rememberVerifiedAccountOwner('sess_verified', 'user_verified');
+    await vi.waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+    const revoked = clearVerifiedAccountOwner();
+    finishWrite();
+    await remembered;
+    await revoked;
+
+    expect(secureValues.has('hafa.account-access.verified-owner.v1')).toBe(false);
+    await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
+  });
+
+  it('skips a remember that was still waiting when the revoke landed', async () => {
+    const remembered = rememberVerifiedAccountOwner('sess_verified', 'user_verified');
+    const revoked = clearVerifiedAccountOwner();
+    await Promise.all([remembered, revoked]);
+
+    expect(secureValues.has('hafa.account-access.verified-owner.v1')).toBe(false);
+    await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);
+  });
+
   it('fails closed for corrupted offline-owner verification', async () => {
     secureValues.set('hafa.account-access.verified-owner.v1', 'not json');
     await expect(hasVerifiedAccountOwner('sess_verified', 'user_verified')).resolves.toBe(false);

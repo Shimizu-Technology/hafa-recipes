@@ -12,11 +12,14 @@ const mocks = vi.hoisted(() => ({
   alert: vi.fn(),
   auth: {} as { isLoaded: boolean; isSignedIn: boolean; sessionId: string | null; userId: string | null },
   getRecipeCount: vi.fn(),
-  idle: { status: 'idle' as const },
+  failVerifiedWrites: false,
   mounts: { count: 0 },
-  rememberOwner: vi.fn(),
+  readsHeld: undefined as Promise<void> | undefined,
+  secure: new Map<string, string>(),
   signOut: vi.fn(),
+  user: {} as { externalAccounts: unknown[]; passwordEnabled: boolean; updatePassword: ReturnType<typeof vi.fn> },
 }));
+const VERIFIED = 'hafa.account-access.verified-owner.v1';
 
 function host(name: string) {
   return (props: Record<string, unknown>) =>
@@ -32,6 +35,16 @@ vi.mock('@react-native-async-storage/async-storage', () => {
     multiRemove: async (keys: string[]) => keys.forEach((key) => data.delete(key)),
   } };
 });
+// The real account onboarding and verified-owner store, over an in-memory keychain.
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: vi.fn(async (key: string) => { await mocks.readsHeld; return mocks.secure.get(key) ?? null; }),
+  setItemAsync: vi.fn(async (key: string, value: string) => {
+    if (mocks.failVerifiedWrites && key === 'hafa.account-access.verified-owner.v1') throw new Error('keychain locked');
+    mocks.secure.set(key, value);
+  }),
+  deleteItemAsync: vi.fn(async (key: string) => { mocks.secure.delete(key); }),
+}));
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
   Alert: { alert: mocks.alert },
@@ -43,12 +56,11 @@ vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Ionicons') }));
 vi.mock('expo-web-browser', () => ({ openAuthSessionAsync: vi.fn() }));
 // A password sign-in: Clerk publishes the session and doesn't update again until its next token refresh.
 vi.mock('@clerk/expo', () => {
-  const user = { externalAccounts: [], passwordEnabled: true };
   const getToken = vi.fn();
   return {
     useAuth: () => ({ ...mocks.auth, getToken }),
     useClerk: () => ({ signOut: mocks.signOut }),
-    useUser: () => ({ isLoaded: true, user }),
+    useUser: () => ({ isLoaded: true, user: mocks.user }),
   };
 });
 vi.mock('@/components/BrandMark', () => ({ BrandMark: host('BrandMark') }));
@@ -64,17 +76,6 @@ vi.mock('@/hooks/useRecipes', async () => {
   const { scopedRecipeKey } = await import('@/lib/recipeQueryScope');
   return { recipeKeys: { count: (sourceType?: string) => scopedRecipeKey(['recipes', 'count', sourceType]) } };
 });
-vi.mock('@/lib/accountOnboarding', () => ({
-  beginAccountOnboarding: vi.fn(),
-  clearAccountOnboarding: vi.fn(async () => undefined),
-  clearVerifiedAccountOwner: vi.fn(async () => undefined),
-  failAccountOnboarding: vi.fn(),
-  getAccountOnboardingState: () => mocks.idle,
-  hasVerifiedAccountOwner: vi.fn(async () => false),
-  rememberVerifiedAccountOwner: mocks.rememberOwner,
-  restoreAccountOnboarding: vi.fn(async () => undefined),
-  subscribeToAccountOnboarding: () => () => undefined,
-}));
 vi.mock('@/lib/api', () => ({ api: { getRecipeCount: mocks.getRecipeCount, setTokenGetter: vi.fn() } }));
 vi.mock('@/lib/clerkMigration', () => ({
   CLERK_ENVIRONMENT: 'production',
@@ -94,6 +95,7 @@ vi.mock('@/lib/sentry', () => ({ captureError: vi.fn() }));
 vi.mock('@/lib/socialAuthentication', () => ({ inspectOAuthCallback: vi.fn(), MOBILE_OAUTH_CALLBACK_URL: 'x://cb' }));
 
 import { offlineRecipes } from '@/lib/offlineRecipes';
+import { clearAccountOnboarding, clearVerifiedAccountOwner } from '@/lib/accountOnboarding';
 import { shouldRetryAccountRequest } from '@/lib/accountAccess';
 import { bindRecipeQueryClient, scopedRecipeKey } from '@/lib/recipeQueryScope';
 import { AccountAccessGate } from './AccountAccessGate';
@@ -116,12 +118,17 @@ function PrivateRecipes() {
 const tree = () => React.createElement(QueryClientProvider, { client },
   React.createElement(AccountAccessGate, null, React.createElement(PrivateRecipes)));
 
-beforeEach(() => {
+beforeEach(async () => {
   Object.assign(mocks.auth, { isLoaded: true, isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' });
+  mocks.user = { externalAccounts: [], passwordEnabled: true, updatePassword: vi.fn() };
   mocks.mounts.count = 0;
+  mocks.failVerifiedWrites = false;
+  mocks.readsHeld = undefined;
   mocks.alert.mockReset();
-  mocks.rememberOwner.mockReset().mockResolvedValue(undefined);
   mocks.signOut.mockReset().mockResolvedValue(undefined);
+  await clearAccountOnboarding();
+  await clearVerifiedAccountOwner();
+  mocks.secure.clear();
 });
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
@@ -178,6 +185,7 @@ const answerOpen = (settleWith: (pending: Answer) => void) => act(async () => {
 });
 const pending = () => answers.filter((open) => !open.settled).length;
 const succeed = ({ resolve }: Answer) => resolve({ count: 0 });
+const networkError = ({ reject }: Answer) => reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
 const refuse = (status: number) => ({ reject }: Answer) => reject({ response: { status, data: { detail: 'Refused' } } });
 const library = () => renderer!.container.queryAll((node) => node.type === 'PrivateRecipes');
 const showing = (text: string) => renderer!.container.queryAll(
@@ -212,7 +220,7 @@ it('opens the library once the account check answers, even when /me/identity ret
   expect(preparing()).toBe(true);
   await answer(1, succeed);
   expect(library()).toHaveLength(1);
-  expect(mocks.rememberOwner).toHaveBeenCalledWith('sess_new', 'user_new');
+  expect(mocks.secure.get(VERIFIED)).toBe(JSON.stringify({ sessionId: 'sess_new', userId: 'user_new' }));
 });
 
 it('waits for the final owner’s answer, not the intermediate re-check', async () => {
@@ -396,10 +404,8 @@ it('closes for a mid-session owner change until the new owner’s check succeeds
 });
 
 describe('a network error on the re-check', () => {
-  const networkError = ({ reject }: Answer) => reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
-
   it('closes to the offline message when this owner was never verified', async () => {
-    mocks.rememberOwner.mockRejectedValue(new Error('keychain locked'));
+    mocks.failVerifiedWrites = true;
     await openThenBootstrap();
     await answerOpen(networkError);
     expect(library()).toHaveLength(0);
@@ -427,4 +433,134 @@ it('signing out while the re-check is in flight leaves the gate neither stuck cl
   expect(preparing()).toBe(true);
   await answerOpen(succeed);
   expect(library()).toHaveLength(1);
+});
+
+describe('offline access ends on every way out', () => {
+  /** Signed in, verified for offline access, past the bootstrap re-check, and open. */
+  async function openVerified() {
+    await openThenBootstrap();
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+    expect(mocks.secure.has(VERIFIED)).toBe(true);
+  }
+  /** A refusal on a later check of this owner. */
+  async function refuseRecheck(status: number) {
+    await identityAnswers('owner_other');
+    await answerOpen(refuse(status));
+    expect(library()).toHaveLength(0);
+  }
+  async function relaunch() {
+    await act(async () => renderer!.unmount());
+    client = new QueryClient({ defaultOptions: { queries: {
+      retry: shouldRetryAccountRequest, retryDelay: 0, networkMode: 'always',
+    } } });
+    bindRecipeQueryClient(client);
+    renderer = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => { renderer!.render(tree()); await settle(); });
+  }
+
+  it('a Settings sign-out offline keeps private screens closed', async () => {
+    await openVerified();
+    const mounted = mocks.mounts.count;
+    // Settings ends offline access, then clears offline data while Clerk is still signed in.
+    await act(async () => {
+      void clearVerifiedAccountOwner();
+      await offlineRecipes.clear();
+      await settle();
+    });
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+  });
+
+  it('signing out from the refusal screen offline, with sign-out failing, keeps private screens closed', async () => {
+    mocks.signOut.mockRejectedValue(new Error('offline'));
+    await openVerified();
+    await refuseRecheck(401);
+    const mounted = mocks.mounts.count;
+    await act(async () => { button('Sign Out').props.onPress(); });
+    const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
+    await act(async () => {
+      buttons.find((choice: { text: string }) => choice.text === 'Sign Out Anyway').onPress();
+      await settle();
+    });
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+  });
+
+  it.each([401, 403, 409])('%i, then Try Again offline: stays closed', async (status) => {
+    await openVerified();
+    await refuseRecheck(status);
+    await act(async () => { button('Try Again').props.onPress(); await settle(); });
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(showing('We couldn’t reach your recipes')).toBe(true);
+  });
+
+  it.each([401, 403, 409])('%i, then an offline relaunch: stays closed and the keychain entry is gone', async (status) => {
+    await openVerified();
+    await refuseRecheck(status);
+    await relaunch();
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(mocks.secure.has(VERIFIED)).toBe(false);
+  });
+
+  it('a /me/identity refusal, then offline: stays closed', async () => {
+    await openVerified();
+    // What api.getCurrentUserIdentity does for a 401, 403, 409 or 410 (covered against api.ts in its own test).
+    await act(async () => {
+      const revoked = clearVerifiedAccountOwner();
+      await offlineRecipes.clear();
+      await revoked;
+      await settle();
+    });
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(mocks.secure.has(VERIFIED)).toBe(false);
+  });
+});
+
+describe('a different user under the same session starts from nothing', () => {
+  it('waits for its own restore before any check', async () => {
+    await signIn();
+    await answer(0, succeed);
+    expect(library()).toHaveLength(1);
+    let release!: () => void;
+    mocks.readsHeld = new Promise<void>((resolve) => { release = resolve; });
+    const asked = answers.length;
+
+    await rerender({ userId: 'user_other' });
+    expect(answers).toHaveLength(asked);
+    expect(library()).toHaveLength(0);
+    expect(preparing()).toBe(true);
+
+    await act(async () => { release(); mocks.readsHeld = undefined; await settle(); });
+    expect(answers).toHaveLength(asked + 1);
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+
+  it('doesn’t inherit the security step another user completed', async () => {
+    mocks.user.passwordEnabled = false;
+    mocks.user.updatePassword.mockResolvedValue({ passwordEnabled: true });
+    await signIn();
+    await answer(0, succeed);
+    expect(showing('Keep your recipes within reach')).toBe(true);
+    const input = (placeholder: string) => renderer!.container.queryAll(
+      (node) => node.type === 'Input' && node.props.placeholder === placeholder,
+    )[0];
+    await act(async () => {
+      input('At least 8 characters').props.onChangeText('durable-password');
+      input('Enter it again').props.onChangeText('durable-password');
+    });
+    await act(async () => { await button('Save password and open my recipes').props.onPress(); await settle(); });
+    expect(library()).toHaveLength(1);
+
+    await rerender({ userId: 'user_other' });
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(0);
+    expect(showing('Keep your recipes within reach')).toBe(true);
+  });
 });

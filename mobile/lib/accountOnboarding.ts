@@ -90,34 +90,84 @@ export async function clearAccountOnboarding(sessionId?: string): Promise<void> 
   setOnboardingState({ status: 'idle' });
 }
 
+// The exact owner (`sessionId:userId`) this phone verified for offline access. The gate reads it synchronously, so
+// a revoke is seen by the very next render. Writes run one at a time, and a revoke bumps the epoch first: a remember
+// that started before a revoke never writes after it.
+let verifiedOwner: string | null = null;
+let verifiedEpoch = 0;
+let verifiedWrites: Promise<unknown> = Promise.resolve();
+const verifiedListeners = new Set<() => void>();
+const ownerKey = (sessionId: string, userId: string) => `${sessionId}:${userId}`;
+
+function setVerifiedOwner(next: string | null): void {
+  if (verifiedOwner === next) return;
+  verifiedOwner = next;
+  verifiedListeners.forEach((listener) => listener());
+}
+
+function inOrder<T>(job: () => Promise<T>): Promise<T> {
+  const result = verifiedWrites.then(job);
+  verifiedWrites = result.catch(() => undefined);
+  return result;
+}
+
+export function subscribeToVerifiedAccountOwner(listener: () => void): () => void {
+  verifiedListeners.add(listener);
+  return () => verifiedListeners.delete(listener);
+}
+
+/** `sessionId:userId` while that exact owner is verified for offline access on this phone, otherwise null. */
+export function getVerifiedAccountOwner(): string | null {
+  return verifiedOwner;
+}
+
 /** Offline access is safe only after this exact session and owner passed the API boundary. */
 export async function rememberVerifiedAccountOwner(sessionId: string, userId: string): Promise<void> {
   if (!sessionId || !userId) throw new Error('A verified account identity is required');
-  await SecureStore.setItemAsync(
-    VERIFIED_OWNER_KEY,
-    JSON.stringify({ sessionId, userId }),
-    SECURE_STORE_OPTIONS,
-  );
+  const epoch = verifiedEpoch;
+  await inOrder(async () => {
+    if (epoch !== verifiedEpoch) return;
+    await SecureStore.setItemAsync(
+      VERIFIED_OWNER_KEY,
+      JSON.stringify({ sessionId, userId }),
+      SECURE_STORE_OPTIONS,
+    );
+    if (epoch === verifiedEpoch) setVerifiedOwner(ownerKey(sessionId, userId));
+  });
 }
 
+/** Loads this phone's verified owner; true only for this exact session and owner. */
 export async function hasVerifiedAccountOwner(sessionId: string, userId: string): Promise<boolean> {
   if (!sessionId || !userId) return false;
-  const stored = await SecureStore.getItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS);
-  if (!stored) return false;
-  try {
-    const owner: unknown = JSON.parse(stored);
-    const exactOwner = Boolean(
-      owner && typeof owner === 'object' &&
-      'sessionId' in owner && owner.sessionId === sessionId &&
-      'userId' in owner && owner.userId === userId,
-    );
-    if (!exactOwner) await SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS);
+  const epoch = verifiedEpoch;
+  return inOrder(async () => {
+    const stored = await SecureStore.getItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS);
+    let exactOwner = false;
+    if (stored) {
+      try {
+        const owner: unknown = JSON.parse(stored);
+        exactOwner = Boolean(
+          owner && typeof owner === 'object' &&
+          'sessionId' in owner && owner.sessionId === sessionId &&
+          'userId' in owner && owner.userId === userId,
+        );
+      } catch {
+        exactOwner = false;
+      }
+      if (!exactOwner) await SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS).catch(() => undefined);
+    }
+    if (epoch !== verifiedEpoch) return false;
+    setVerifiedOwner(exactOwner ? ownerKey(sessionId, userId) : null);
     return exactOwner;
-  } catch {
-    return false;
-  }
+  });
 }
 
-export async function clearVerifiedAccountOwner(): Promise<void> {
-  await SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS);
+/**
+ * Revokes offline access before returning: the in-memory owner is gone synchronously, before any sign-out step or
+ * cache clear can re-check the account. The keychain entry is deleted after any write already under way.
+ */
+export function clearVerifiedAccountOwner(): Promise<void> {
+  verifiedEpoch += 1;
+  setVerifiedOwner(null);
+  return inOrder(() => SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS));
 }

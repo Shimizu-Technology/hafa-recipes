@@ -1,5 +1,5 @@
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
 import { useAuth, useClerk, useUser } from '@clerk/expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -22,10 +22,12 @@ import {
   clearVerifiedAccountOwner,
   failAccountOnboarding,
   getAccountOnboardingState,
+  getVerifiedAccountOwner,
   hasVerifiedAccountOwner,
   rememberVerifiedAccountOwner,
   restoreAccountOnboarding,
   subscribeToAccountOnboarding,
+  subscribeToVerifiedAccountOwner,
 } from '@/lib/accountOnboarding';
 import { api } from '@/lib/api';
 import {
@@ -59,10 +61,15 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPasswords, setShowPasswords] = useState(false);
-  const [durableSessionId, setDurableSessionId] = useState<string | null>(null);
+  const [durableOwner, setDurableOwner] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [restoredSessionId, setRestoredSessionId] = useState<string | null>(null);
-  const [verifiedOwner, setVerifiedOwner] = useState<string | null>(null);
+  const [restoredOwner, setRestoredOwner] = useState<string | null>(null);
+  // Read from the one store that sign-out and refusals revoke synchronously, never a copy that could go stale.
+  const verifiedOwner = useSyncExternalStore(
+    subscribeToVerifiedAccountOwner,
+    getVerifiedAccountOwner,
+    getVerifiedAccountOwner,
+  );
   const [restorationError, setRestorationError] = useState<unknown>(null);
   const [restorationAttempt, setRestorationAttempt] = useState(0);
   const production = CLERK_ENVIRONMENT === 'production';
@@ -78,11 +85,8 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
     setRestorationError(null);
     void restoreAccountOnboarding(sessionId, userId)
       .then(async () => {
-        const previouslyVerified = await hasVerifiedAccountOwner(sessionId, userId);
-        if (active) {
-          setVerifiedOwner(previouslyVerified ? `${sessionId}:${userId}` : null);
-          setRestoredSessionId(sessionId);
-        }
+        await hasVerifiedAccountOwner(sessionId, userId);
+        if (active) setRestoredOwner(`${sessionId}:${userId}`);
       })
       .catch((error: unknown) => {
         if (active) setRestorationError(error);
@@ -98,33 +102,43 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   const accountAccess = useQuery({
     queryKey: [...recipeKeys.count(), owner],
     queryFn: () => api.getRecipeCount(),
-    enabled: !!owner && restoredSessionId === sessionId && onboarding.status === 'idle',
+    enabled: !!owner && restoredOwner === owner && onboarding.status === 'idle',
     staleTime: 30_000,
   });
 
+  // An identity or recovery refusal ends offline access on this phone, in memory and in the keychain, so an offline
+  // Try again or relaunch can't fall back to it. Plain network errors keep it.
+  const refusal = accountAccess.isError
+    ? classifyAccountAccessError(accountAccess.error).kind
+    : onboarding.status === 'failed' ? classifyAccountAccessError(onboarding.error).kind : null;
+  const refused = refusal === 'identity' || refusal === 'recovery';
+  useLayoutEffect(() => {
+    if (!refused) return;
+    void clearVerifiedAccountOwner().catch((error: unknown) => {
+      captureError(error instanceof Error ? error : new Error(String(error)), {
+        tags: { operation: 'revokeVerifiedAccountOwner' },
+      });
+    });
+  }, [refused]);
+
   useEffect(() => {
     if (
-      !signedInProduction || !sessionId || !userId || !accountAccess.isSuccess ||
-      !userLoaded || !(durableSessionId === sessionId || hasDurableSignInMethod(user))
+      !owner || !sessionId || !userId || !accountAccess.isSuccess ||
+      !userLoaded || !(durableOwner === owner || hasDurableSignInMethod(user))
     ) return;
-    let active = true;
-    void rememberVerifiedAccountOwner(sessionId, userId)
-      .then(() => {
-        if (active) setVerifiedOwner(`${sessionId}:${userId}`);
-      })
-      .catch((error: unknown) => {
-        captureError(error instanceof Error ? error : new Error(String(error)), {
-          tags: { operation: 'persistVerifiedAccountOwner' },
-        });
+    void rememberVerifiedAccountOwner(sessionId, userId).catch((error: unknown) => {
+      captureError(error instanceof Error ? error : new Error(String(error)), {
+        tags: { operation: 'persistVerifiedAccountOwner' },
       });
-    return () => { active = false; };
-  }, [signedInProduction, sessionId, userId, accountAccess.isSuccess, userLoaded, user, durableSessionId]);
+    });
+  }, [owner, sessionId, userId, accountAccess.isSuccess, userLoaded, user, durableOwner]);
 
   const securelySignOut = useCallback(async () => {
     if (!sessionId) throw new Error('The current account session is unavailable');
+    // Offline access ends first, before any step below can clear caches and re-check this account.
+    await clearVerifiedAccountOwner();
     await forgetSignedIn();
     await markMigrationSignedOut(sessionId);
-    await clearVerifiedAccountOwner();
     await clearGroceryWidgetSession(true).catch((error: unknown) => {
       captureError(error instanceof Error ? error : new Error(String(error)), {
         tags: { operation: 'clearGroceryWidgetOnAccountRecoverySignOut' },
@@ -174,7 +188,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   }, [getToken, onboarding, sessionId, userId]);
 
   const connectProvider = useCallback(async (strategy: 'oauth_apple' | 'oauth_google') => {
-    if (!user || !sessionId || isLinking || isSecuring) return;
+    if (!user || !owner || isLinking || isSecuring) return;
     setLinkError(null);
     setIsLinking(true);
 
@@ -206,16 +220,16 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
       if (!hasDurableSignInMethod(refreshed)) {
         throw new Error('Your sign-in method was not verified. Please try again.');
       }
-      setDurableSessionId(sessionId);
+      setDurableOwner(owner);
     } catch (error) {
       setLinkError(clerkErrorMessage(error, 'Could not connect this sign-in method. Please try again.'));
     } finally {
       setIsLinking(false);
     }
-  }, [isLinking, isSecuring, sessionId, user]);
+  }, [isLinking, isSecuring, owner, user]);
 
   const createPassword = useCallback(async () => {
-    if (!user || !sessionId || isSecuring || isLinking) return;
+    if (!user || !owner || isSecuring || isLinking) return;
     setLinkError(null);
     if (newPassword.length < 8) {
       setLinkError('Create a password with at least 8 characters.');
@@ -237,13 +251,13 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
       }
       setNewPassword('');
       setConfirmPassword('');
-      setDurableSessionId(sessionId);
+      setDurableOwner(owner);
     } catch (error) {
       setLinkError(clerkErrorMessage(error, 'Could not save this password. Please try again.'));
     } finally {
       setIsSecuring(false);
     }
-  }, [confirmPassword, isLinking, isSecuring, newPassword, sessionId, user]);
+  }, [confirmPassword, isLinking, isSecuring, newPassword, owner, user]);
 
   // Guests and development builds retain their existing navigation behavior.
   if (!signedInProduction) return <>{children}</>;
@@ -259,15 +273,15 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   // rejections are never bypassed, even if this device was verified before.
   const verifiedOfflineOwner = !restorationError && canUseVerifiedAccountOffline(
     rawFailure,
-    !!sessionId && !!userId && verifiedOwner === `${sessionId}:${userId}`,
+    !!owner && verifiedOwner === owner,
   );
   const failure = verifiedOfflineOwner ? null : rawFailure;
 
   const loading = !owner || onboarding.status === 'pending' ||
-    (restoredSessionId !== sessionId && !restorationError) ||
+    (restoredOwner !== owner && !restorationError) ||
     accountAccess.isPending || !userLoaded;
   const needsConnection = !loading && !failure && !verifiedOfflineOwner &&
-    (!sessionId || durableSessionId !== sessionId) && !hasDurableSignInMethod(user);
+    (!owner || durableOwner !== owner) && !hasDurableSignInMethod(user);
 
   if (!correctOnboardingOwner || failure || needsConnection || loading) {
     const recovery = !correctOnboardingOwner || failure?.kind === 'recovery' || failure?.kind === 'identity';
