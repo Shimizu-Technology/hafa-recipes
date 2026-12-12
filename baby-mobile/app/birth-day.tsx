@@ -18,7 +18,8 @@ import { Button, Copy, Field, Grouped, Notice, Row, Screen, Section } from "@/co
 export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
-    [editing, setEditing] = useState<string | null>(edit ?? null), [text, setText] = useState(""), log = useBirthDayLog(child);
+    [editing, setEditing] = useState<string | null>(edit ?? null), [text, setText] = useState(""), log = useBirthDayLog(child),
+    [justLogged, setJustLogged] = useState<string | null>(null);
   if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
   // Her own moments, and a fixed step logged twice (both parents tapped it), so the second can be changed here too.
@@ -28,12 +29,15 @@ export default function BirthDay() {
   // The water breaking opens its sheet straight away, for amount, color and odor, however she logged it.
   const logOther = async (title: string) => {
     const id = await log("other", title);
-    if (id && isWaterStep({ kind: "journal", title, data: { birth_step: "other" } })) setEditing(id);
+    if (id && isWaterStep({ kind: "journal", title, data: { birth_step: "other" } })) { setJustLogged(id); setEditing(id); }
     return id;
   };
   const add = async () => { if (await logOther(text)) setText(""); };
-  // Who's reading, from what the family has said (`laborView`), and how far along, for the water sheet's call line.
-  const voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members: null }).voice,
+  // Who's reading, from what the family has said (`laborView`) and its active parents as last read, as the contraction
+  // screen has them; known at the first draw, so the call line's words never change after the sheet opens (UI-07).
+  const parents = familySpaces(bootstrap).find((space) => space.id === child.space_id)?.parents,
+    members = parents ? parents.map((app_user_id) => ({ app_user_id, role: "parent" as const, status: "active" as const })) : null,
+    voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members }).voice,
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
   return <Screen title="Birth day" back lowToasts>
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
@@ -49,6 +53,6 @@ export default function BirthDay() {
       {others.length > 0 && <Grouped>{others.map((row) => <Row key={row.id} title={row.title} icon="time-outline" numericDetail detailLines={1}
         detail={`${friendlyTime(row.occurred_at, now, timeZone)} · ${(isWaterStep(row) && waterWords(row.data.water)) || "Tap to change"}`} onPress={() => setEditing(row.id)} />)}</Grouped>}
     </Section>
-    {!!open && <StepEditor key={open.id} row={open} week={week} voice={voice} call={!child.birth_date} onDone={() => setEditing(null)} />}
+    {!!open && <StepEditor key={open.id} row={open} week={week} voice={voice} call={!child.birth_date} logged={open.id === justLogged} onDone={() => { setEditing(null); setJustLogged(null); }} />}
   </Screen>;
 }

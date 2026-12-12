@@ -1,5 +1,7 @@
 import * as Crypto from "expo-crypto";
-import type { BabyRecord, Child, RecordData, RecordWrite, WaterDetails } from "./models";
+import type { BabyRecord, Child, RecordData, RecordWrite } from "./models";
+import { waterWords } from "./water";
+export { chooseWater, waterChoices, waterWords, type WaterKey } from "./water";
 import { birthInstant } from "./birth";
 import { friendlyTime, growthWords, weightText } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
@@ -23,46 +25,22 @@ export const otherSuggestions = ["Water broke", "Epidural", "Pushing started", "
 export const waterTitle = "Water broke";
 const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitle.toLowerCase();
 
-/**
- * TACO (Kami, Dec 12): the step's time is the T; amount, color and odor are one tap each in its sheet, any left out.
- * `words` is how each reads on the row, the timeline and the call sheet. "Not sure" is said, so the care team hears it.
- */
-export const waterChoices = [
-  { key: "amount", label: "Amount", options: [{ value: "gush", label: "Gush", words: "gush" }, { value: "trickle", label: "Trickle", words: "trickle" },
-    { value: "not_sure", label: "Not sure", words: "amount not sure" }] },
-  { key: "color", label: "Color", options: [{ value: "clear", label: "Clear or pale", words: "clear or pale" }, { value: "pink", label: "Pink or bloody", words: "pink or bloody" },
-    { value: "green", label: "Green or brown", words: "green or brown" }, { value: "not_sure", label: "Not sure", words: "color not sure" }] },
-  { key: "odor", label: "Odor", options: [{ value: "none", label: "None or mild", words: "mild or no smell" }, { value: "strong", label: "Strong or bad", words: "strong or bad smell" },
-    { value: "not_sure", label: "Not sure", words: "smell not sure" }] },
-] as const;
-export type WaterKey = (typeof waterChoices)[number]["key"];
-
 /** The water step: marked so, or one she typed "Water broke" before it was, which has no details yet and can take them now. */
 export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
   row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
-
-/** "Gush, clear or pale, mild or no smell": only what she chose, in TACO's order. Empty with nothing chosen. */
-export function waterWords(water: WaterDetails | undefined, capitalized = true) {
-  const words = waterChoices.flatMap(({ key, options }) => options.filter((option) => option.value === water?.[key]).map((option) => option.words)).join(", ");
-  return capitalized ? capital(words) : words;
-}
-
-/** Her choice, or none when she taps the one already chosen. Nothing undefined is kept, so what's saved is what's shown. */
-export function chooseWater(water: WaterDetails | undefined, key: WaterKey, value: string): WaterDetails {
-  const { [key]: was, ...rest } = water ?? {};
-  return was === value ? rest : { ...rest, [key]: value };
-}
 
 /**
  * How long the water breaking counts as this labor's: two days. Cleveland Clinic says most providers deliver within 24 to 48
  * hours of the water breaking, so one older than that is from before, and the contraction screen offers a new one.
  */
 export const waterRecent = 48 * 3600_000;
-/** This baby's latest water step from the last two days, or none. */
+/**
+ * This baby's latest water step from the last two days, or none. One "from the future" still counts: a clock that hasn't
+ * caught up since the phone woke, or the other parent's phone running ahead, must never hide it and invite a second.
+ */
 export function recentWater(records: readonly BabyRecord[], childId: string | null, now = new Date()) {
   if (!childId) return undefined;
-  const ago = (row: BabyRecord) => now.getTime() - Date.parse(row.occurred_at);
-  return birthSteps(records, childId).filter((row) => isWaterStep(row) && ago(row) <= waterRecent && ago(row) >= -60_000).at(-1);
+  return birthSteps(records, childId).filter((row) => isWaterStep(row) && now.getTime() - Date.parse(row.occurred_at) <= waterRecent).at(-1);
 }
 
 /** From 37 weeks while she's expecting, and once there's a birth day to look back on. */

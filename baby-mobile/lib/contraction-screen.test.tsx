@@ -2069,6 +2069,21 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     await act(async () => button("Copy")[0].props.onPress());
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
   });
+  it("keeps the line for one the other parent's phone, running ahead, logged 'in the future' (Neon, #1085)", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("ahead", -5 / 60)] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).toContain("Water broke: 12:05 PM, gush, clear or pale");
+  });
+  it("leaves it off a caregiver's call sheet, as the step is the parents'", async () => {
+    const b = setup();
+    b.state = { ...b.state, records: [water("w", 1)], bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam" }] } as DeviceState["bootstrap"] };
+    await mount();
+    await act(async () => button("Copy")[0].props.onPress());
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+  });
   it("moves nothing above it when one is logged (UI-07)", async () => {
     const b = setup();
     await mount();

@@ -4,6 +4,7 @@ import type { BabyRecord, Child } from "./models";
 import { birthDayDetail, chooseWater, isWaterStep, recentWater, stepTitle, stepWrite, waterRecent, waterWords } from "./birth-day";
 import { callSheet, callSheetText, ownContractions } from "./contractions";
 import { contractionGuidance, waterCall, waterCallNow, waterCallRoom } from "./medical-wording";
+import { savedDetails } from "./saved-details";
 
 const NOW = new Date("2026-12-12T04:19:00Z"); // 2:19 PM in Guam
 const step = (id: string, at: string, data: BabyRecord["data"], title = "Water broke", child = "c"): BabyRecord =>
@@ -50,6 +51,13 @@ describe("the water breaking, as a birth step (TACO, Kami Dec 12)", () => {
     expect(recentWater([older, recent], "c", NOW)?.id).toBe("recent");
     expect(recentWater([latest, older, recent, other], "c", NOW)?.id).toBe("latest");
     expect(recentWater([recent], null, NOW)).toBeUndefined();
+  });
+  it("still counts one 'from the future': a clock behind since the phone woke, or the other phone's running ahead (Neon, #1085)", () => {
+    // Logged a minute ago on a clock that stopped hours back while the app slept.
+    const stale = new Date(NOW.getTime() - 3 * 3600_000);
+    expect(recentWater([step("w", hoursAgo(0), { birth_step: "other", water: {} })], "c", stale)?.id).toBe("w");
+    // The other parent's phone is 5 minutes ahead.
+    expect(recentWater([step("ahead", hoursAgo(-5 / 60), { birth_step: "other", water: {} })], "c", NOW)?.id).toBe("ahead");
   });
   it("reads with its details on the timeline and Today's line", () => {
     const row = step("w", hoursAgo(0), { birth_step: "other", water: { amount: "gush", color: "clear", odor: "none" } });
@@ -109,5 +117,13 @@ describe("the call sheet's water line", () => {
   it("says only the time with nothing chosen, and nothing without a water step", () => {
     expect(callSheetText(sheet, "", { at: "12:40 AM", words: "" })).toContain("\nWater broke: 12:40 AM\n");
     expect(callSheetText(sheet)).not.toContain("Water");
+  });
+});
+
+describe("the conflict review's saved details", () => {
+  it("say how the water broke, never a blank, so neither parent's choices are replaced unseen (Neon, #1085)", () => {
+    expect(savedDetails({ birth_step: "other", water: { color: "green", odor: "strong" } })).toEqual(["Birth step: other", "Water: Green or brown, strong or bad smell"]);
+    expect(savedDetails({ birth_step: "other", water: {} })).toEqual(["Birth step: other", "Water: nothing chosen yet"]);
+    expect(savedDetails({ birth_step: "other" })).toEqual(["Birth step: other"]);
   });
 });

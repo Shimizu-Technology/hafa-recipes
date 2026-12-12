@@ -325,6 +325,43 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     expect(call()).toBeUndefined();
     expect(all("MedicalSource")).toHaveLength(0);
   });
+  it("says in the sheet it's saved, over the toast's Undo, from its first draw and only then", async () => {
+    await mount();
+    const saved = () => all("Copy").filter((node) => node.props.children === "Saved. Delete takes it back.");
+    await press(button("Water broke"));
+    expect(saved()).toHaveLength(1);
+    await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Amount").props.onChange("gush"));
+    expect(saved()).toHaveLength(1);
+    await press(button("Done"));
+    await press(row("Water broke"));
+    expect(saved()).toHaveLength(0);
+  });
+  it("brings its choices back with Undo after a Delete", async () => {
+    await mount();
+    await press(button("Water broke"));
+    await choose("Amount", "gush");
+    await choose("Color", "pink");
+    await press(button("Delete"));
+    expect(water()).toBeUndefined();
+    await undo();
+    expect(water().data.water).toEqual({ amount: "gush", color: "pink" });
+    await press(row("Water broke"));
+    expect([chips("Amount").props.value, chips("Color").props.value]).toEqual(["gush", "pink"]);
+  });
+  it("opens when she types 'Water broke' herself", async () => {
+    await mount();
+    await act(async () => { all("Field")[0].props.onChange("water broke"); });
+    await press(button("Log it now"));
+    expect(saves()[0].record).toMatchObject({ title: "water broke", data: { birth_step: "other", water: {} } });
+    expect(all("Chips")).toHaveLength(3);
+  });
+  it("reads in her words when the family's parents, as last read, are her alone, as the contraction screen does", async () => {
+    setup();
+    m.baby.state.bootstrap.spaces[0].parents = ["kami"];
+    await mount();
+    await press(button("Water broke"));
+    expect(call()![0][0]).toBe("Call your care team right away");
+  });
   it("leaves another step's sheet as it was", async () => {
     await mount();
     await press(button("Epidural"));
@@ -353,6 +390,17 @@ describe("the contraction screen's Water broke row (TACO, Kami Dec 12)", () => {
     expect(saves()).toHaveLength(2);
     expect(all("Modal")).toHaveLength(1);
     expect(all("Chips")[0].props.value).toBe("gush");
+  });
+  it("shows the one just logged when the minute clock is behind since the phone woke, so a second tap opens it (Neon, #1085)", async () => {
+    // The minute clock still says 10:30 PM; it's really three hours later.
+    vi.setSystemTime(new Date(Date.parse(NOW) + 3 * 3600_000));
+    await mountRow(36);
+    await press(waterRow);
+    await press(button("Done"));
+    expect(waterRow(renderer!.root)!.props.icon).toBe("checkmark-circle");
+    await press(waterRow);
+    expect(saves()).toHaveLength(1);
+    expect(all("Modal")).toHaveLength(1);
   });
   it("logs a new one when the last is from over two days ago", async () => {
     setup("parent", expecting, [{ id: "before", kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: "2026-12-07T10:00:00Z", data: { birth_step: "other", water: {} }, revision: 1, created_at: "", updated_at: "" } as BabyRecord]);

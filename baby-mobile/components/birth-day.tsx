@@ -74,7 +74,9 @@ const roomForProblem = "That time couldn’t be saved. Check your connection and
  * the sheet, so what went wrong is said in it, under the buttons. The water breaking's also asks amount, color and odor,
  * and, while she's expecting (`call`), when to call in `voice`'s words.
  */
-export function StepEditor({ row, onDone, week, voice = "mine", call = true }: { row: BabyRecord; onDone: () => void; week?: number; voice?: Voice; call?: boolean }) {
+export function StepEditor({ row, onDone, week, voice = "mine", call = true, logged = false }: { row: BabyRecord; onDone: () => void; week?: number; voice?: Voice; call?: boolean;
+  /** Opened straight after the tap that logged it, over its toast's Undo: the sheet says it's saved, and how to take it back. */
+  logged?: boolean }) {
   const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState("");
   // Undo stays as long as its toast does, which is longer with VoiceOver on (`deleteWithUndo`).
   async function remove() {
@@ -99,6 +101,8 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true }: {
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
       <Card>
         <Copy kind="label">{row.title}</Copy>
+        {/* From the sheet's first draw and never changing while it's open, so nothing under it moves (UI-07). */}
+        {logged && <Copy kind="small" tone="muted">Saved. Delete takes it back.</Copy>}
         <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })} onChange={move} />
         {water && waterChoices.map(({ key, label, options }) => <View key={key} style={{ gap: 6 }}>
           <Copy kind="small" tone="muted">{label}</Copy>
@@ -134,15 +138,17 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true }: {
  * logs it twice. The same height logged or not, so it changing moves nothing (UI-07). Parents only, as every step is.
  */
 export function WaterRow({ child, week, voice }: { child: Child; week?: number; voice: Voice }) {
-  const b = useBaby(), now = useMinuteClock(), log = useBirthDayLog(child), timeZone = b.state.bootstrap!.profile.timezone,
-    [open, setOpen] = useState<string | null>(null), logged = recentWater(b.records, child.id, now), editing = open ? b.records.find((row) => row.id === open) : undefined;
+  // The minute clock can be up to 30 seconds behind when the phone wakes; Date.now() never is.
+  const b = useBaby(), minute = useMinuteClock(), now = new Date(Math.max(minute.getTime(), Date.now())), log = useBirthDayLog(child), timeZone = b.state.bootstrap!.profile.timezone,
+    [open, setOpen] = useState<{ id: string; fresh: boolean } | null>(null), logged = recentWater(b.records, child.id, now),
+    editing = open ? b.records.find((row) => row.id === open.id) : undefined;
   return <>
     <Grouped>
       <Row title={waterTitle} icon={logged ? "checkmark-circle" : "water-outline"} numericDetail detailLines={1}
         detail={logged ? `${friendlyTime(logged.occurred_at, now, timeZone)} · ${waterWords(logged.data.water) || "Tap to add details"}` : "Tap when it happens"}
-        onPress={async () => { if (logged) return setOpen(logged.id); const id = await log("other", waterTitle); if (id) setOpen(id); }} />
+        onPress={async () => { if (logged) return setOpen({ id: logged.id, fresh: false }); const id = await log("other", waterTitle); if (id) setOpen({ id, fresh: true }); }} />
     </Grouped>
-    {!!editing && <StepEditor key={editing.id} row={editing} week={week} voice={voice} onDone={() => setOpen(null)} />}
+    {!!editing && <StepEditor key={editing.id} row={editing} week={week} voice={voice} logged={open!.fresh} onDone={() => setOpen(null)} />}
   </>;
 }
 

@@ -80,7 +80,8 @@ export default function Contractions() {
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls),
     // Her water breaking from the last two days, for the call sheet's text (`recentWater`).
-    water = unborn ? recentWater(b.records, childId, minute) : undefined;
+    // Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
+    water = unborn && canChangeBaby(b.state.bootstrap, child) ? recentWater(b.records, childId, now) : undefined;
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -181,7 +182,7 @@ export default function Contractions() {
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, minute, timeZone), words: waterWords(water.data.water, false) } : undefined} />
+    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false) } : undefined} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>

@@ -518,3 +518,15 @@ it("keeps a shot stopped by its visit link, without the link, in one tap (#987)"
   expect(scope.toast).toHaveBeenCalledWith("Kept in Well visits & shots, without the visit link.");
   expect(b.sync).toHaveBeenCalled();
 });
+
+it("sets the water breaking's choices on both sides of a conflict review (Neon, #1085)", async () => {
+  const mine = save("edit", "w", { conflict: true, error: "Changed" }) as Extract<Mutation, { type: "save" }>;
+  mine.record = { ...mine.record, kind: "journal", title: "Water broke", data: { birth_step: "other", water: { amount: "gush", color: "clear" } } };
+  const b = setup([mine]);
+  b.api.record = vi.fn(async () => ({ id: "w", title: "Water broke", body: "", updated_at: "2026-12-12T04:19:00Z", data: { birth_step: "other", water: { color: "green", odor: "strong" } } }) as unknown as BabyRecord);
+  await act(async () => { renderer = create(<Sync />); });
+  const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
+  expect(said()).toContain("Water: Gush, clear or pale");
+  await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Load saved version to compare")!.props.onPress(); });
+  expect(said()).toContain("Water: Green or brown, strong or bad smell");
+});
