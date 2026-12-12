@@ -12,9 +12,15 @@ import { sanitizeFamilyAccess } from "./family-access";
 const scope = vi.hoisted(() => ({ careAll: null as any, height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, incomplete: false, read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: scope.height }), Linking: { openURL: scope.open },
+  // As the real one draws it: each section's header, its rows (none for a closed hour), then its footer.
+  SectionList: ({ sections, renderSectionHeader, renderItem, renderSectionFooter, keyExtractor, ...props }: any) => React.createElement("SectionList", props, sections.flatMap((section: any) => [
+    React.createElement(React.Fragment, { key: `h:${section.key}` }, renderSectionHeader({ section })),
+    ...section.data.map((item: any, index: number) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index, section }))),
+    React.createElement(React.Fragment, { key: `f:${section.key}` }, renderSectionFooter({ section }))])),
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined, usePathname: () => scope.path }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("expo-clipboard", () => ({ setStringAsync: scope.copy }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -81,7 +87,10 @@ const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => (n.props.accessibilityLabel ?? n.props.title) === title);
 
-const strip = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:"))[0].props.accessibilityLabel;
+const strips = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:")).map((n) => n.props.accessibilityLabel);
+const strip = () => strips()[0];
+/** The top card's last hour, as VoiceOver hears it. */
+const now = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last hour:"))[0].props.accessibilityLabel;
 const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "button" && /(AM|PM)/.test(String(n.props.accessibilityLabel)) && !String(n.props.accessibilityLabel).startsWith("St"));
 // The header's Help is an element, not text: left out so the tree can be read as words in order.
 const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
@@ -174,7 +183,9 @@ it("keeps the session after a stop, and starts a new one after a break of over 2
   await act(async () => { await target("Stop")!.props.onPress(); }); await refresh();
   expect(strip()).toContain("1 timed");
   await act(async () => { vi.advanceTimersByTime(2 * 60 * 60_000); }); await refresh();
-  expect(strip()).toBe("This session: 0 timed");
+  // Nothing in this session: no whole-session line, and the last hour reads 0.
+  expect(strips()).toEqual([]);
+  expect(now()).toBe("Last hour: 0 timed");
   expect(json()).toContain("Earlier");
   // Past sessions sit under the call sheet, so the call button never moves down as they pile up.
   for (const heading of ["Hospital call sheet", "When to call"]) {
@@ -308,8 +319,8 @@ describe("the hospital call sheet", () => {
     const copied = scope.copy.mock.lastCall![0];
     expect(scope.share.mock.lastCall![0]).toEqual({ message: copied });
     expect(copied).toMatch(/^Contraction timing\nPregnancy: \d+ weeks/);
-    expect(copied).toContain("Since then: 3 contractions");
-    expect(copied).toContain("Average apart, start to start: 5 min");
+    expect(copied).toContain("Last hour: 3 contractions, about 5 min apart, about 1 min long");
+    expect(copied).toContain("Since then: 3 contractions, average apart 5 min, average length 1 min");
     expect(copied).toContain("Other symptoms: Some fluid");
     expect(copied).not.toMatch(/5-1-1|hospital|labor|normal|should/i);
     expect(scope.toast).toHaveBeenCalledWith("Copied.");
@@ -317,7 +328,8 @@ describe("the hospital call sheet", () => {
   it("still shows what to do first with nothing timed, since some calls come before any math", async () => {
     setup();
     await mount();
-    expect(strip()).toBe("This session: 0 timed");
+    expect(strips()).toEqual([]);
+    expect(now()).toBe("Last hour: 0 timed");
     expect(words()).toContain("right away or go to the hospital");
     expect(words()).toContain("Nothing timed in this session yet");
   });
@@ -737,7 +749,7 @@ describe("when her rule is met (#979)", () => {
     term();
     await mount();
     expect(words()).toContain("When to go: 5-1-1");
-    expect(json().indexOf("When to go: 5-1-1")).toBeLessThan(json().indexOf("Tap Start when one begins"));
+    expect(json().indexOf("When to go: 5-1-1")).toBeLessThan(json().indexOf("Nothing timed in this session yet."));
   });
 
   it("keeps the family and generation an alert was raised for, and the contraction its session has reached (#991)", async () => {

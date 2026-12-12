@@ -63,11 +63,15 @@ export function currentSession(newestFirst: readonly BabyRecord[], now = new Dat
   const ago = now.getTime() - time(latest.occurred_at);
   return Number.isFinite(ago) && ago <= sessionGap ? sessions(newestFirst)[0] : [];
 }
-/** The gap beside each one: from the start of the one before to its own start, never across sessions. */
+/**
+ * The gap beside each one: from the start of the one before to its own start, never across sessions. Over
+ * `stretchBreakMs` it's a break (`breakBefore`, in seconds), not spacing, and has no `apart`.
+ */
 export function withGaps(newestFirst: readonly BabyRecord[]) {
   return newestFirst.map((record, index) => {
-    const before = newestFirst[index + 1];
-    return { record, seconds: lasted(record), apart: before && sameSession(record, before) ? (time(record.occurred_at) - time(before.occurred_at)) / 1000 : undefined };
+    const before = newestFirst[index + 1], gap = before && sameSession(record, before) ? (time(record.occurred_at) - time(before.occurred_at)) / 1000 : undefined,
+      broke = gap !== undefined && gap * 1000 > stretchBreakMs;
+    return { record, seconds: lasted(record), apart: broke ? undefined : gap, breakBefore: broke ? gap : undefined };
   });
 }
 /** How long she rested before this one: from the end of the one before, in the same session, to its start. */
@@ -77,14 +81,106 @@ export function restBefore(newestFirst: readonly BabyRecord[], record: BabyRecor
   const rest = time(record.occurred_at) - time(before.data.end_at);
   return Number.isFinite(rest) && rest >= 0 ? rest / 1000 : undefined;
 }
-/** A session's count and averages. It reports them and never says what they mean. */
+/**
+ * A gap of more than this from one start to the next is a break, not spacing: she rested, slept or stopped timing, and a
+ * new stretch begins. 20 minutes is past any spacing a care team times (early labor runs 5 to 20 minutes apart), so a
+ * break never drags an average out, and real spacing is never cut. The list shows it as "50 min break", and no average
+ * counts it. Display only: the alert's own gaps are in labor-rule.ts.
+ */
+export const stretchBreakMs = 20 * 60_000;
+/** The gaps between neighbours (newest first), start to start in seconds, that aren't breaks. */
+export function spacings(newestFirst: readonly BabyRecord[]) {
+  return newestFirst.slice(1).flatMap((older, index) => {
+    const gap = time(newestFirst[index].occurred_at) - time(older.occurred_at);
+    return gap > stretchBreakMs ? [] : [gap / 1000];
+  });
+}
+/** A session's count and averages, its spacing leaving out breaks. It reports them and never says what they mean. */
 export function sessionStats(session: readonly BabyRecord[]) {
-  const timed = session.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; });
+  const timed = session.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }), gaps = spacings(session);
   return {
     count: session.length,
     averageSeconds: timed.length ? timed.reduce((total, seconds) => total + seconds, 0) / timed.length : undefined,
-    averageApart: session.length > 1 ? (time(session[0].occurred_at) - time(session[session.length - 1].occurred_at)) / 1000 / (session.length - 1) : undefined,
+    averageApart: gaps.length ? gaps.reduce((total, gap) => total + gap, 0) / gaps.length : undefined,
+    /** How many breaks the spacing leaves out. */
+    breaks: Math.max(0, session.length - 1 - gaps.length),
   };
+}
+const minute = 60_000;
+const mean = (values: readonly number[]) => values.reduce((total, value) => total + value, 0) / values.length;
+/** Fewer than this many in a window, and it shows no averages: two contractions are one gap, not a pattern. */
+export const fewestForAverage = 3;
+/** The windows the timer leads with. */
+export const lastHourMs = hour, lastHalfHourMs = 30 * minute;
+
+/** Whether the gap from `older`'s start to `newer`'s start is a break. */
+export const isBreak = (newer: BabyRecord, older: BabyRecord) => time(newer.occurred_at) - time(older.occurred_at) > stretchBreakMs;
+
+export interface Spread {
+  count: number;
+  /** In seconds. Nothing with fewer than `fewestForAverage`. */
+  averageSeconds?: number;
+  /** Start to start, in seconds, leaving out breaks. Nothing with fewer than `fewestForAverage`. */
+  averageApart?: number;
+}
+/**
+ * The count and averages of these contractions (newest first): lengths of the stopped ones, and spacing start to start
+ * between neighbours, leaving out breaks. An average needs `fewestForAverage` contractions behind it.
+ */
+export function spread(rows: readonly BabyRecord[]): Spread {
+  const lengths = rows.flatMap((row) => { const seconds = lasted(row); return seconds === undefined ? [] : [seconds]; }), gaps = spacings(rows);
+  return {
+    count: rows.length,
+    averageSeconds: lengths.length >= fewestForAverage ? mean(lengths) : undefined,
+    averageApart: gaps.length >= fewestForAverage - 1 ? mean(gaps) : undefined,
+  };
+}
+
+export interface Window extends Spread {
+  /** From the first start to the last end in the window, in minutes, at most the window's length. */
+  timedMinutes: number;
+}
+/**
+ * The stopped contractions that started in the `ms` before `now` (a start exactly `ms` ago counts), newest first. One still
+ * being timed, or never stopped, isn't in it: it has no length, and its start alone would skew the spacing.
+ */
+export function inWindow(newestFirst: readonly BabyRecord[], now: Date, ms: number, until = now.getTime()) {
+  const from = until - ms;
+  return newestFirst.filter((row) => { const at = time(row.occurred_at); return at >= from && at <= until && lasted(row) !== undefined && !isContractionTiming(row, now); });
+}
+export function windowStats(newestFirst: readonly BabyRecord[], now: Date, ms: number, until = now.getTime()): Window {
+  const rows = inWindow(newestFirst, now, ms, until), ends = rows.map((row) => new Date(row.data.end_at!).getTime());
+  return { ...spread(rows), timedMinutes: rows.length ? Math.min(ms, Math.max(...ends) - time(rows[rows.length - 1].occurred_at)) / minute : 0 };
+}
+
+export type Trend = "closer" | "farther" | "same";
+/** Spacing that changed by less than this share of the hour before is about the same. */
+export const trendShare = 0.1;
+/** The last hour's spacing against the hour before's, when both have averages. Words only for what was measured. */
+export function trendOf(last: Spread, before: Spread): Trend | undefined {
+  if (last.averageApart === undefined || before.averageApart === undefined) return undefined;
+  const change = (last.averageApart - before.averageApart) / before.averageApart;
+  return change <= -trendShare ? "closer" : change >= trendShare ? "farther" : "same";
+}
+export const trendWords: Record<Trend, string> = {
+  closer: "Closer together than the hour before",
+  farther: "Farther apart than the hour before",
+  same: "About the same spacing as the hour before",
+};
+
+/** The last hour, the last 30 minutes, the hour before, and how the spacing moved: what the top of the timer and the call sheet lead with. */
+export function nowStats(newestFirst: readonly BabyRecord[], now: Date) {
+  const last = windowStats(newestFirst, now, lastHourMs), before = windowStats(newestFirst, now, lastHourMs, now.getTime() - lastHourMs - 1);
+  return { hour: last, half: windowStats(newestFirst, now, lastHalfHourMs), before, trend: trendOf(last, before) };
+}
+export type NowStats = ReturnType<typeof nowStats>;
+
+export const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+/** "16 contractions, about 3 min 32 sec apart, about 39 sec long", or that there are too few to average. */
+export function spreadWords({ count, averageApart, averageSeconds }: Spread, noun = "contraction") {
+  if (!count) return `no ${noun}s timed`;
+  const parts = [averageApart === undefined ? "" : `about ${secondsWords(averageApart)} apart`, averageSeconds === undefined ? "" : `about ${secondsWords(averageSeconds)} long`].filter(Boolean);
+  return parts.length ? [plural(count, noun), ...parts].join(", ") : `${plural(count, noun)}, too few to average`;
 }
 /** "45 sec", "5 min 10 sec", "1 h 4 min". */
 export function secondsWords(seconds: number) {
@@ -107,7 +203,10 @@ export function contractionDetail(row: BabyRecord, now = new Date()) {
   return isContractionTiming(row, now) ? "Timing now" : "No end time";
 }
 
-/** What to read out on the phone to labor and delivery: the measurements, newest first, and nothing about what they mean. */
+/**
+ * What to read out on the phone to labor and delivery: the last hour and the last 30 minutes first (`nowStats`), how the
+ * spacing moved, then the whole session, then the newest few. Measurements only, and nothing about what they mean.
+ */
 export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null, partial = false) {
   const gaps = withGaps(session);
   return {
@@ -116,13 +215,16 @@ export function callSheet(session: readonly BabyRecord[], progress: { week: numb
     began: session.length && !partial ? friendlyTime(session[session.length - 1].occurred_at, now, timeZone) : "",
     partial: partial && session.length > 0,
     stats: sessionStats(session),
-    recent: gaps.slice(0, 5).map(({ record, seconds, apart }) => ({ id: record.id, at: friendlyTime(record.occurred_at, now, timeZone), seconds, apart })),
+    // Every row in the last 2 hours is in the session still going, so its rows are all the windows need.
+    now: nowStats(session, now),
+    recent: gaps.slice(0, 5).map(({ record, seconds, apart, breakBefore }) => ({ id: record.id, at: friendlyTime(record.occurred_at, now, timeZone), seconds, apart, breakBefore })),
   };
 }
 export type CallSheet = ReturnType<typeof callSheet>;
 /** One line about one contraction, for the call. */
-export const callSheetLine = ({ at, seconds, apart }: CallSheet["recent"][number]) =>
-  [at, seconds === undefined ? "no end time" : `${secondsWords(seconds)} long`, apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(", ");
+export const callSheetLine = ({ at, seconds, apart, breakBefore }: CallSheet["recent"][number]) =>
+  [at, seconds === undefined ? "no end time" : `${secondsWords(seconds)} long`, apart === undefined ? "" : `${secondsWords(apart)} apart`,
+    breakBefore === undefined ? "" : `after a ${secondsWords(Math.round(breakBefore / 60) * 60)} break`].filter(Boolean).join(", ");
 /** What a summary of a session longer than what's loaded says instead of when timing began. */
 export const coverage = (count: number) => `Summary covers the last ${count} contractions`;
 /**
@@ -131,21 +233,30 @@ export const coverage = (count: number) => `Summary covers the last ${count} con
  */
 export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], incomplete: boolean) =>
   incomplete && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
+/** "1 break over 20 min left out", for the session's spacing. */
+export const breaksLeftOut = (breaks: number) => breaks ? `${breaks} break${breaks === 1 ? "" : "s"} over ${stretchBreakMs / 60_000} min left out` : "";
+/** The whole session in one line, after the last hour: its count, then its averages, breaks left out of the spacing. */
+export function sessionWords({ count, averageSeconds, averageApart, breaks }: CallSheet["stats"]) {
+  return [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : `average apart ${secondsWords(averageApart)}${breaks ? ` (${breaksLeftOut(breaks)})` : ""}`,
+    averageSeconds === undefined ? "" : `average length ${secondsWords(averageSeconds)}`].filter(Boolean).join(", ");
+}
 /**
  * The same plain text for Copy and for Share. `water` is her water breaking from the last two days (`recentWater`), as
  * the care team asks it: when, then what she chose of amount, color and odor.
  */
 export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string; falseAlarm?: boolean }) {
-  const { count, averageSeconds, averageApart } = sheet.stats;
+  const { count } = sheet.stats, { hour, half, trend } = sheet.now;
   return [
     "Contraction timing",
     sheet.progress && `Pregnancy: ${sheet.progress.week} weeks${sheet.progress.day ? ` ${sheet.progress.day} day${sheet.progress.day === 1 ? "" : "s"}` : ""}`,
     // A false alarm is said as one, and only when there's no real one to give (`recentWater`).
     water && `${water.falseAlarm ? "Possible water break (false alarm)" : "Water broke"}: ${[water.at, water.words].filter(Boolean).join(", ")}`,
+    count > 0 && `Last hour: ${spreadWords(hour)}`,
+    count > 0 && `Last 30 minutes: ${spreadWords(half)}`,
+    trend && trendWords[trend],
+    count > 0 && "Spacing is measured start to start.",
     sheet.began && `Timing began: ${sheet.began}`,
-    sheet.partial ? coverage(count) : count ? `Since then: ${count} contraction${count === 1 ? "" : "s"}` : "No contractions timed yet",
-    averageSeconds !== undefined && `Average length: ${secondsWords(averageSeconds)}`,
-    averageApart !== undefined && `Average apart, start to start: ${secondsWords(averageApart)}`,
+    sheet.partial ? `${coverage(count)}: ${sessionWords(sheet.stats)}` : count ? `Since then: ${sessionWords(sheet.stats)}` : "No contractions timed yet",
     sheet.recent.length > 0 && `Last ${sheet.recent.length}, newest first:\n${sheet.recent.map(callSheetLine).join("\n")}`,
     symptoms.trim() && `Other symptoms: ${symptoms.trim()}`,
   ].filter(Boolean).join("\n");
