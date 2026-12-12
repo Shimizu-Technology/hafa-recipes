@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { callSheet, callSheetText, clockWords, fewestForAverage, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
-import { breakSpoken, breakWords, hourGroups, hourLabel, hourOpen, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
+import { callSheet, callSheetText, clockWords, currentSession, fewestForAverage, firstToday, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
+import { breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourLabel, hourOpen, spanLabel, stretchWords, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
 import { leonNow, leonRows, leonTimeZone } from "./contraction-fixtures";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { defaultRule } from "./labor-rule";
@@ -187,7 +187,8 @@ describe("Leon's phone, Dec 12 at 8:23 PM", () => {
       "Last 30 minutes: 10 contractions, about 2 min 50 sec apart, about 40 sec long",
       "Closer together than the hour before",
       "Spacing is measured start to start.",
-      "Timing began: 5:15 PM",
+      "First contraction today: 5:15 PM",
+      "Timed since 5:15 PM",
       "Since then: 35 contractions, average apart 4 min 8 sec (1 break over 20 min left out), average length 39 sec",
       "Last 5, newest first:",
       "8:21 PM, 34 sec long, 2 min apart",
@@ -266,5 +267,63 @@ describe("her notes: how strong, and where she was (item 7)", () => {
   it("keeps her notes through an edit of a timed contraction on this phone", () => {
     const stored = { data: { end_at: "2026-12-12T10:00:40.000Z", session_actions: [{ id: "s", action: "finish" as const, at: "2026-12-12T10:00:40.000Z" }] } };
     expect(withTimerEnd({ end_at: "x", strength: "strong", position: "up" }, stored)).toMatchObject({ strength: "strong", position: "up", end_at: "2026-12-12T10:00:40.000Z" });
+  });
+});
+
+describe("every contraction, earlier ones included (item 8)", () => {
+  it("lists Leon's 4:21 AM one under Earlier today, closed, with its own line, and leaves the now numbers alone", async () => {
+    const { leonDayRows } = await import("./contraction-fixtures");
+    const rows = leonDayRows(), session = currentSession(rows, leonNow), groups = earlierGroups(rows, session, leonNow, leonTimeZone);
+    expect(session).toHaveLength(35);
+    expect(groups.today.map((one) => [one.summary, one.pinned, one.rows.length])).toEqual([["4:21 AM · 1 contraction · 0:52 long", false, 1]]);
+    expect(groups.today[0].spoken).toBe("4:21 AM, 1 contraction, 52 sec long");
+    expect(groups.days).toEqual([]);
+    // The last hour, the trend and the session are as before.
+    expect(nowStats(session, leonNow)).toEqual(nowStats(leonRows(), leonNow));
+    expect(sessionStats(session).count).toBe(35);
+  });
+  it("tells the call sheet when the first one today was, and since when this stretch has been timed", async () => {
+    const { leonDayRows } = await import("./contraction-fixtures");
+    const rows = leonDayRows(), session = currentSession(rows, leonNow), text = callSheetText(callSheet(session, { week: 40, day: 2 }, leonNow, leonTimeZone, false, rows));
+    expect(text).toContain("\nFirst contraction today: 4:21 AM\nTimed since 5:15 PM\nSince then: 35 contractions");
+    expect(text).toContain("Last hour: 16 contractions, about 3 min 32 sec apart, about 39 sec long");
+    expect(firstToday(rows, leonNow, leonTimeZone)?.id).toBe("dec12-early");
+    // In UTC the same instants fall on Dec 11 and Dec 12 differently: 4:21 AM Guam is 6:21 PM on Dec 11 there.
+    expect(firstToday(rows, leonNow, "UTC")?.occurred_at).toBe("2026-12-12T07:15:00.000Z");
+  });
+  it("sums a stretch of several as its time span, count, spacing and length", () => {
+    const rows = list([row("c", 0, 50), row("b", 6, 40), row("a", 12, 45)]);
+    expect(stretchWords(rows, "UTC").summary).toBe("9:48–10:00 AM · 3 contractions · about 6:00 apart · about 0:45 long");
+    expect(spanLabel(Date.parse("2026-12-12T11:40:00Z"), Date.parse("2026-12-12T12:10:00Z"), "UTC")).toBe("11:40 AM–12:10 PM");
+  });
+  it("groups earlier days by the day each stretch started, newest first, a stretch past midnight under the day it began", async () => {
+    const { earlierDayRows } = await import("./contraction-fixtures");
+    const rows = earlierDayRows(4), groups = earlierGroups(rows, [], leonNow, leonTimeZone);
+    expect(groups.today).toEqual([]);
+    expect(groups.days.map((day) => day.summary)).toEqual([
+      "Fri, Dec 11 · 1 stretch · 3 contractions",
+      // 11:50 PM to 12:02 AM: it began on Dec 10, so it stays whole there.
+      "Thu, Dec 10 · 2 stretches · 6 contractions",
+      "Wed, Dec 9 · 1 stretch · 3 contractions",
+      "Tue, Dec 8 · 1 stretch · 3 contractions",
+    ]);
+    expect(groups.days[1].stretches.map((one) => one.summary)).toEqual(["11:50 PM–12:02 AM · 3 contractions · about 6:00 apart · about 0:45 long", "1:10–1:22 PM · 3 contractions · about 6:00 apart · about 0:45 long"]);
+    // With nothing going now, the newest stretch is open and stays open; the rest are closed.
+    expect(groups.days.map((day) => day.pinned)).toEqual([true, false, false, false]);
+    expect(groups.days[0].stretches[0].pinned).toBe(true);
+    expect(daysPerPage).toBe(7);
+    // On a Los Angeles clock (18 hours behind Guam) every stretch starts a day earlier or so, and Dec 11's 1:10 PM joins
+    // the midnight one on Dec 10: the family's zone decides the day, never the phone's.
+    expect(earlierGroups(rows, [], leonNow, "America/Los_Angeles").days.map((day) => day.summary)).toEqual([
+      "Thu, Dec 10 · 2 stretches · 6 contractions", "Wed, Dec 9 · 1 stretch · 3 contractions", "Tue, Dec 8 · 1 stretch · 3 contractions", "Mon, Dec 7 · 1 stretch · 3 contractions"]);
+  });
+  it("never folds the newest stretch: with a session going it's the current list; without one it's pinned open", async () => {
+    const { leonDayRows } = await import("./contraction-fixtures");
+    const later = new Date(leonNow.getTime() + 3 * 60 * 60_000), rows = leonDayRows();
+    expect(currentSession(rows, later)).toEqual([]);
+    const groups = earlierGroups(rows, [], later, leonTimeZone);
+    expect(groups.today.map((one) => [one.rows.length, one.pinned])).toEqual([[35, true], [1, false]]);
+    expect(hourOpen(groups.today[0], {})).toBe(true);
+    expect(hourOpen(groups.today[1], {})).toBe(false);
   });
 });

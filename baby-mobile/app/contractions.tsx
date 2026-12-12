@@ -1,11 +1,11 @@
 import { HealthNote } from "../components/health-note";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SectionList, Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sessions, sinceLastContraction, spreadWords, trendWords, weeksDays, withGaps, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
-import { breakSpoken, breakWords, fixHint, hourGroups, hourOpen, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
+import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, weeksDays, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { breakSpoken, breakWords, daysPerPage, earlierGroups, fixHint, hourGroups, hourOpen, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
 import { SpacingChart } from "../components/contraction-chart";
 import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
@@ -14,7 +14,7 @@ import { amendCare, careWrite, logCare, queueSessionAction } from "@/lib/quick-c
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { Button, Card, Copy, Field, Grouped, Icon, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Copy, Field, Icon, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
 import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
@@ -33,8 +33,15 @@ import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
 import { birthDayDue, recentWater, waterWords } from "../lib/birth-day";
 
-/** Contractions read for this screen: a whole long labor, with room to spare. */
+/** Contractions read for this screen: a whole long labor, with room to spare. Older days come a page at a time. */
 const loadLimit = 500;
+/** The newest read and every older page she's opened, newest first, each row as this phone has it now. */
+function withHistory(rows: readonly BabyRecord[], olderIds: readonly string[], records: readonly BabyRecord[], childId: string | null) {
+  if (!olderIds.length) return rows;
+  const have = new Set(rows.map((row) => row.id)), byId = new Map(records.map((row) => [row.id, row]));
+  const extra = olderIds.flatMap((id) => { const row = byId.get(id); return row && !have.has(id) ? [row] : []; });
+  return ownContractions([...rows, ...extra], childId);
+}
 /** A line kept for its room while it has nothing to say: unseen, and skipped by VoiceOver. */
 const unseen = (hidden: boolean) => (hidden ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const } : {});
 /** The room the unseen clock and spacing lines take under Start or Stop, each with its gap, at the size they grow to. */
@@ -64,9 +71,16 @@ export default function Contractions() {
     week = progress?.week,
     // Timed together, with a break of over 2 hours between sessions. Only this one is counted and averaged.
     session = currentSession(rows, now),
-    earlier = sessions(rows).slice(session.length ? 1 : 0),
     cutOff = sessionCutOff(rows, session, care.incomplete),
-    sheet = callSheet(session, progress, now, timeZone, cutOff),
+    // Older days than the newest 500, read only when she asks for them ("Show earlier days"), a page at a time, and never
+    // polled: they don't change under her. What each page read is kept, so every page she's opened stays.
+    [olderBefore, setOlderBefore] = useState<string>(),
+    older = useTodayCare({ kinds: ["contraction"], limit: loadLimit, pages: loadLimit / 100, child: childId, occurred_to: olderBefore, poll: false, skip: !olderBefore }),
+    [olderIds, setOlderIds] = useState<readonly string[]>([]),
+    // Every contraction loaded, newest first, for the earlier lists and the call sheet's first today. The now numbers use this session's only.
+    history = withHistory(rows, olderIds, b.records, childId),
+    sheet = callSheet(session, progress, now, timeZone, cutOff, history),
+    [daysShown, setDaysShown] = useState(daysPerPage),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
@@ -133,13 +147,22 @@ export default function Contractions() {
       ? [`${secondsWords(recent.sinceStart)} since last start`, recent.lastDuration !== undefined ? `last ${secondsWords(recent.lastDuration)}` : ""].filter(Boolean).join(" · ")
       : "";
   const drawnDown = unseenBelow(fontScale, !running, !subline) / 2;
-  // Earlier sessions, up to 30 rows in all. This one is grouped by hour, older hours closed, so it can be any length.
-  let room = 30;
-  const older = earlier.flatMap((one) => { const shown = one.slice(0, Math.max(0, room)); room -= shown.length; return shown.length ? [shown] : []; });
   const listed = (gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />,
     hours = hourGroups(session, timeZone),
-    points = spacingPoints(rows, now),
-    toggleHour = (key: string) => setOpened((was) => ({ ...was, [key]: !was[key] }));
+    points = spacingPoints(session, now),
+    toggleHour = (key: string) => setOpened((was) => ({ ...was, [key]: !was[key] })),
+    earlier = earlierGroups(history, session, now, timeZone),
+    // More days than show, or more on the API than was read: the button shows the next 7, reading the next page if it needs to.
+    moreOnApi = olderBefore ? older.incomplete : care.incomplete,
+    showEarlierDays = () => {
+      if (daysShown >= earlier.days.length && moreOnApi && history.length) setOlderBefore(history[history.length - 1].occurred_at);
+      setDaysShown((shown) => shown + daysPerPage);
+    };
+  // Each page she's asked for stays, as its rows (kept fresh in this phone's records) by id.
+  useEffect(() => {
+    if (!older.read || !older.all.length) return;
+    setOlderIds((ids) => { const known = new Set(ids), fresh = older.all.filter((row) => !known.has(row.id)).map((row) => row.id); return fresh.length ? [...ids, ...fresh] : ids; });
+  }, [older.read, older.all]);
   // Started and Stopped, with Undo, sit at the bottom edge rather than over this session's numbers.
   return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small} lowToasts
     action={<HelpButton />}>
@@ -181,7 +204,7 @@ export default function Contractions() {
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. Under every
           Stop, so one showing up never moves a button she's about to tap. */}
       <SyncStatus only="alerts" />
-      <NowCard now={sheet.now} rule={rule} rows={rows} at={now} unsure={unsureLine(family.voice)} />
+      <NowCard now={sheet.now} rule={rule} rows={session} at={now} unsure={unsureLine(family.voice)} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* Only once there's a pattern to draw, so it takes no room before. */}
@@ -198,6 +221,17 @@ export default function Contractions() {
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
     </View>
+    {/* Every contraction before this session, one line each until she opens it: today's first, then each earlier day. */}
+    {earlier.today.length > 0 && <Section title="Earlier today">
+      <FoldList folds={earlier.today.map((stretch) => ({ key: stretch.key, summary: stretch.summary, spoken: stretch.spoken, pinned: stretch.pinned, items: stretch.items }))}
+        opened={opened} onToggle={toggleHour} render={listed} />
+    </Section>}
+    {earlier.days.length > 0 && <Section title="Earlier days">
+      <FoldList folds={earlier.days.slice(0, daysShown).map((day) => ({ key: day.key, summary: day.summary, spoken: day.spoken, pinned: day.pinned,
+        items: day.stretches.flatMap((stretch): FoldItem[] => [{ kind: "label", key: `l:${stretch.key}`, words: stretch.summary, spoken: stretch.spoken }, ...stretch.items]) }))}
+        opened={opened} onToggle={toggleHour} render={listed} />
+      {(daysShown < earlier.days.length || moreOnApi) && <Button secondary title={older.loading ? "Loading…" : "Show earlier days"} disabled={older.loading} onPress={showEarlierDays} />}
+    </Section>}
     {/* The water breaking, at any week: under this session, so the timer and its numbers never move for it. Parents only. */}
     {!!child && unborn && canChangeBaby(b.state.bootstrap, child) && <WaterRow child={child} week={week} voice={family.voice} />}
     {/* From 37 weeks: when they left and checked in, one tap each, under this session so the timer never moves for it. */}
@@ -217,13 +251,6 @@ export default function Contractions() {
     <MedicalSource source="ACOG, when labor begins" url={contractionSourceUrl} />
     <MedicalSource source="ACOG, preterm labor" url={pretermSourceUrl} />
     <MedicalSource source="MedlinePlus, preterm labor" url={medlinePretermSourceUrl} />
-    {/* Past sessions last: the call sheet, the call button and when to call come first. */}
-    {older.length > 0 && <Section title="Earlier">
-      {older.map((one) => <View key={one[0].id} style={{ gap: 8 }}>
-        <Copy numeric kind="small" tone="muted">{`Timing began ${friendlyTime(one[one.length - 1].occurred_at, minute, timeZone)}`}</Copy>
-        <Grouped separatorInset={16}>{withGaps(one).flatMap((gap) => [listed(gap), ...gap.breakBefore === undefined ? [] : [<BreakLine key={`break:${gap.record.id}`} gap={{ key: gap.record.id, minutes: gap.breakBefore / 60 }} />]])}</Grouped>
-      </View>)}
-    </Section>}
     <HealthNote />
   </Screen>;
 }
@@ -287,7 +314,7 @@ function BreakLine({ gap }: { gap: Break }) {
 }
 
 /** An hour's header: its count and averages. The newest hours can't be closed; an older one opens and closes in place, below its header. */
-function HourHeader({ group, open, onToggle }: { group: HourGroup; open: boolean; onToggle: () => void }) {
+function HourHeader({ group, open, onToggle }: { group: Pick<HourGroup, "header" | "spoken" | "pinned">; open: boolean; onToggle: () => void }) {
   const c = useColors(), style = { minHeight: 48, paddingVertical: 10, paddingHorizontal: 16, flexDirection: "row" as const, alignItems: "center" as const, gap: 8, backgroundColor: c.tile,
     borderTopLeftRadius: radii.grouped, borderTopRightRadius: radii.grouped, ...(open ? {} : { borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped }) };
   const words = <View style={{ flex: 1 }}><Copy numeric kind="label">{group.header}</Copy></View>;
@@ -314,6 +341,26 @@ function HourList({ hours, opened, onToggle, render }: { hours: HourGroup[]; ope
       </View>}
       renderSectionFooter={({ section }) => section.group.breakAfter ? <BreakLine gap={section.group.breakAfter} /> : null} />
   </View>;
+}
+
+/** What an earlier day lists when open: each stretch's time as a label, then its rows and breaks. */
+type FoldItem = HourItem | { kind: "label"; key: string; words: string; spoken: string };
+/**
+ * Earlier stretches or days, one line each, closed until she opens one (in place, below its line). Inside the page's
+ * scroll like the hour list, and a closed one draws none of its rows, so a long history stays light.
+ */
+function FoldList({ folds, opened, onToggle, render }: { folds: { key: string; summary: string; spoken: string; pinned: boolean; items: FoldItem[] }[];
+  opened: Readonly<Record<string, boolean>>; onToggle: (key: string) => void; render: (row: Listed) => React.ReactElement }) {
+  const c = useColors(), sections = folds.map((fold) => ({ fold, key: fold.key, data: hourOpen(fold, opened) ? fold.items : [] }));
+  return <SectionList sections={sections} scrollEnabled={false} stickySectionHeadersEnabled={false} initialNumToRender={20} keyExtractor={(item: FoldItem) => item.key}
+    renderSectionHeader={({ section }) => <View style={{ marginTop: 8 }}>
+      <HourHeader group={{ header: section.fold.summary, spoken: section.fold.spoken, pinned: section.fold.pinned }} open={hourOpen(section.fold, opened)} onToggle={() => onToggle(section.fold.key)} />
+    </View>}
+    renderItem={({ item, index, section }) => <View style={{ backgroundColor: c.surface, ...(index === section.data.length - 1 ? { borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped, overflow: "hidden" as const } : {}) }}>
+      <View style={{ marginLeft: 16, height: 0.5, backgroundColor: c.border }} />
+      {item.kind === "row" ? render(item.row) : item.kind === "break" ? <BreakLine gap={item.gap} />
+        : <View accessible accessibilityRole="header" accessibilityLabel={item.spoken} style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}><Copy numeric kind="small" tone="muted">{item.words}</Copy></View>}
+    </View>} />;
 }
 
 /** One contraction: when it began and how far from the one before on the left, how long it lasted on the right. One tap opens its times to fix. */
@@ -348,7 +395,8 @@ function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallL
         {!!trend && <Copy kind="small">{trendWords[trend]}</Copy>}
         <Copy kind="small" tone="muted">Spacing is measured start to start.</Copy>
       </View>}
-      <Copy numeric kind="small" tone={count ? "muted" : undefined}>{sheet.partial ? coverage(count) : sheet.began ? `Timing began ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
+      {!!sheet.firstToday && <Copy numeric kind="small">{`First contraction today: ${sheet.firstToday}`}</Copy>}
+      <Copy numeric kind="small" tone={count ? "muted" : undefined}>{sheet.partial ? coverage(count) : sheet.began ? `Timed since ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
       {count > 0 && <Copy numeric kind="small" tone="muted">{`Whole session: ${sessionWords(sheet.stats)}`}</Copy>}
       {sheet.recent.length > 0 && <View style={{ gap: 2 }}>
         <Copy kind="small" tone="muted">{`Last ${sheet.recent.length}, newest first`}</Copy>

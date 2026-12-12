@@ -2,6 +2,7 @@ import type { BabyRecord, RecordData } from "./models";
 import { instant, newestFirst } from "./feed-reducer";
 import { reduceSession } from "./session-actions";
 import { friendlyTime } from "./care-format";
+import { recordDay } from "./tracker";
 
 /** A contraction nobody stopped isn't still going after this long. It stays saved, with no end. */
 export const contractionLimit = 30 * 60_000;
@@ -223,9 +224,12 @@ export function contractionDetail(row: BabyRecord, now = new Date()) {
  * What to read out on the phone to labor and delivery: the last hour and the last 30 minutes first (`nowStats`), how the
  * spacing moved, then the whole session, then the newest few. Measurements only, and nothing about what they mean.
  */
-export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null, partial = false) {
-  const gaps = withGaps(session);
+export function callSheet(session: readonly BabyRecord[], progress: { week: number; day: number } | null | undefined, now = new Date(), timeZone?: string | null, partial = false,
+  everything: readonly BabyRecord[] = session) {
+  const gaps = withGaps(session), first = firstToday(everything, now, timeZone);
   return {
+    // The nurse asks when they started: the first contraction today, on the family's clock, whichever session it's in.
+    firstToday: first ? friendlyTime(first.occurred_at, now, timeZone) : "",
     progress: progress ?? null,
     // When the session runs past what's loaded, its start isn't known, so it isn't given.
     began: session.length && !partial ? friendlyTime(session[session.length - 1].occurred_at, now, timeZone) : "",
@@ -237,6 +241,11 @@ export function callSheet(session: readonly BabyRecord[], progress: { week: numb
   };
 }
 export type CallSheet = ReturnType<typeof callSheet>;
+/** The earliest contraction that started today on the family's clock (rows newest first), or nothing. */
+export function firstToday(newestFirst: readonly BabyRecord[], now = new Date(), timeZone?: string | null) {
+  const today = recordDay(now.toISOString(), timeZone);
+  return [...newestFirst].reverse().find((row) => row.kind === "contraction" && recordDay(row.occurred_at, timeZone) === today);
+}
 /** One line about one contraction, for the call. */
 export const callSheetLine = ({ at, seconds, apart, breakBefore }: CallSheet["recent"][number]) =>
   [at, seconds === undefined ? "no end time" : `${secondsWords(seconds)} long`, apart === undefined ? "" : `${secondsWords(apart)} apart`,
@@ -284,7 +293,8 @@ export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: str
     count > 0 && `Last 30 minutes: ${spreadWords(half)}`,
     trend && trendWords[trend],
     count > 0 && "Spacing is measured start to start.",
-    sheet.began && `Timing began: ${sheet.began}`,
+    sheet.firstToday && `First contraction today: ${sheet.firstToday}`,
+    sheet.began && `Timed since ${sheet.began}`,
     sheet.partial ? `${coverage(count)}: ${sessionWords(sheet.stats)}` : count ? `Since then: ${sessionWords(sheet.stats)}` : "No contractions timed yet",
     sheet.recent.length > 0 && `Last ${sheet.recent.length}, newest first:\n${sheet.recent.map(callSheetLine).join("\n")}`,
     symptoms.trim() && `Other symptoms: ${symptoms.trim()}`,

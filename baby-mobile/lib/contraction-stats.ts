@@ -1,7 +1,7 @@
 import type { BabyRecord } from "./models";
 import type { LaborRule } from "./labor-rule";
-import { clockWords, fewestForAverage, inWindow, isBreak, lasted, plural, secondsWords, spread, trendShare, windowStats, type Spread } from "./contractions";
-import { zoneParts } from "./tracker";
+import { clockWords, fewestForAverage, inWindow, isBreak, lasted, plural, secondsWords, sessions, spread, trendShare, windowStats, withGaps, type Spread } from "./contractions";
+import { keyDate, recordDay, zoneParts } from "./tracker";
 
 /**
  * What the timer shows about right now, and how its list is grouped. Display only: the alert (`labor-rule.ts`) judges her
@@ -154,3 +154,72 @@ export function spacingSummary(points: readonly SpacingPoint[]) {
 export const timingHint = "Tap Start when it begins and Stop when it fully eases.";
 /** Over the list: a row opens its times in one tap. */
 export const fixHint = "Tap one to fix its times.";
+
+/** The family's clock at an instant: "4:21" and "AM". The phone's clock if the zone can't be read. */
+function clockAt(at: number, timeZone?: string | null) {
+  const date = new Date(at);
+  let hour = date.getHours(), minutes = date.getMinutes();
+  try { if (timeZone) ({ hour, minute: minutes } = zoneParts(date, timeZone)); } catch { /* the phone's clock */ }
+  return { time: `${hour % 12 || 12}:${String(minutes).padStart(2, "0")}`, half: hour < 12 ? "AM" : "PM" };
+}
+/** "4:21 AM", or "1:10–2:05 PM" and "11:40 AM–12:10 PM" from the first start to the last. */
+export function spanLabel(from: number, to: number, timeZone?: string | null) {
+  const a = clockAt(from, timeZone), b = clockAt(to, timeZone);
+  if (a.time === b.time && a.half === b.half) return `${a.time} ${a.half}`;
+  return a.half === b.half ? `${a.time}–${b.time} ${b.half}` : `${a.time} ${a.half}–${b.time} ${b.half}`;
+}
+
+/** An earlier stretch of timing: a session, newest first, its rows and breaks, and one line that sums it up. */
+export interface Stretch { key: string; day: string; rows: BabyRecord[]; items: HourItem[]; summary: string; spoken: string; pinned: boolean }
+/** An earlier day: its stretches, newest first, and one line that sums it up. */
+export interface Day { key: string; label: string; stretches: Stretch[]; count: number; summary: string; spoken: string; pinned: boolean }
+
+/** A session's rows, newest first, with each break as a divider, as the current one's are. */
+export function stretchItems(newestFirst: readonly BabyRecord[]): HourItem[] {
+  return withGaps(newestFirst).flatMap((gap) => [{ kind: "row" as const, key: gap.record.id, row: gap },
+    ...gap.breakBefore === undefined ? [] : [{ kind: "break" as const, key: `break:${gap.record.id}`, gap: { key: `break:${gap.record.id}`, minutes: gap.breakBefore / 60 } }]]);
+}
+/** "4:21 AM · 1 contraction · 0:52 long", "1:10–2:05 PM · 8 contractions · about 6:02 apart · about 0:45 long · 2 strong". */
+export function stretchWords(newestFirst: readonly BabyRecord[], timeZone?: string | null) {
+  const first = new Date(newestFirst[newestFirst.length - 1].occurred_at).getTime(), last = new Date(newestFirst[0].occurred_at).getTime(),
+    stats = spread(newestFirst), one = newestFirst.length === 1 ? lasted(newestFirst[0]) : undefined,
+    strong = newestFirst.filter((row) => row.data.strength === "strong").length, span = spanLabel(first, last, timeZone);
+  return {
+    summary: [span, plural(newestFirst.length, "contraction"), stats.averageApart === undefined ? "" : `about ${clockWords(stats.averageApart)} apart`,
+      one !== undefined ? `${clockWords(one)} long` : stats.averageSeconds === undefined ? "" : `about ${clockWords(stats.averageSeconds)} long`, strong ? `${strong} strong` : ""].filter(Boolean).join(" · "),
+    spoken: [span.replace("–", " to "), plural(newestFirst.length, "contraction"), stats.averageApart === undefined ? "" : `about ${secondsWords(stats.averageApart)} apart`,
+      one !== undefined ? `${secondsWords(one)} long` : stats.averageSeconds === undefined ? "" : `about ${secondsWords(stats.averageSeconds)} long`, strong ? `${strong} marked strong` : ""].filter(Boolean).join(", "),
+  };
+}
+/** "Thu, Dec 10". */
+export const dayLabel = (key: string) => keyDate(key).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+
+/**
+ * Every contraction before the current session, for the timer's "Earlier today" and "Earlier days": each session (a
+ * gap of over 2 hours starts one) is a stretch, and each stretch belongs to the day it started on the family's clock, so
+ * one that runs past midnight stays whole, under the day it began. With no session going, the newest stretch is open and
+ * can't be closed, so the newest contractions are never folded away.
+ */
+export function earlierGroups(newestFirst: readonly BabyRecord[], current: readonly BabyRecord[], now: Date, timeZone?: string | null) {
+  const today = recordDay(now.toISOString(), timeZone), currentId = current[0]?.id;
+  const stretches: Stretch[] = sessions(newestFirst).filter((one) => one[0].id !== currentId).map((rows, index) => ({
+    key: `s:${rows[0].id}`, day: recordDay(rows[rows.length - 1].occurred_at, timeZone), rows, items: stretchItems(rows), ...stretchWords(rows, timeZone),
+    pinned: !current.length && index === 0,
+  }));
+  const days: Day[] = [];
+  for (const stretch of stretches.filter((one) => one.day !== today)) {
+    const day = days[days.length - 1];
+    if (day?.key === `d:${stretch.day}`) day.stretches.push(stretch);
+    else days.push({ key: `d:${stretch.day}`, label: dayLabel(stretch.day), stretches: [stretch], count: 0, summary: "", spoken: "", pinned: false });
+  }
+  for (const day of days) {
+    day.count = day.stretches.reduce((total, one) => total + one.rows.length, 0);
+    day.pinned = day.stretches.some((one) => one.pinned);
+    const strong = day.stretches.reduce((total, one) => total + one.rows.filter((row) => row.data.strength === "strong").length, 0);
+    day.summary = [day.label, day.stretches.length === 1 ? "1 stretch" : `${day.stretches.length} stretches`, plural(day.count, "contraction"), strong ? `${strong} strong` : ""].filter(Boolean).join(" · ");
+    day.spoken = day.summary.replaceAll(" · ", ", ");
+  }
+  return { today: stretches.filter((one) => one.day === today), days };
+}
+/** How many earlier days show at first, and how many more each "Show earlier days" adds. */
+export const daysPerPage = 7;

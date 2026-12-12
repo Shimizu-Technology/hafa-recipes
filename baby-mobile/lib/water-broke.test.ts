@@ -115,7 +115,7 @@ describe("the call sheet's water line", () => {
     expect(lines.slice(0, 3)).toEqual(["Contraction timing", "Pregnancy: 39 weeks 3 days", "Water broke: 12:40 AM, gush, clear or pale"]);
     // Then the last hour, as the care team asks it first.
     expect(lines[3]).toMatch(/^Last hour: /);
-    expect(lines).toContain("Timing began: 2:00 AM");
+    expect(lines).toContain("Timed since 2:00 AM");
   });
   it("says only the time with nothing chosen, and nothing without a water step", () => {
     expect(callSheetText(sheet, "", { at: "12:40 AM", words: "" })).toContain("\nWater broke: 12:40 AM\n");

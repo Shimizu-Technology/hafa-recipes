@@ -10,13 +10,13 @@ import { applyChanges } from "./changes";
 import { sanitizeFamilyAccess } from "./family-access";
 
 const scope = vi.hoisted(() => ({ careAll: null as any, height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
-  careOptions: null as unknown, incomplete: false, read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
+  careOptions: null as unknown, olderOptions: null as unknown, older: (_before: string) => [] as BabyRecord[], incomplete: false, read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: scope.height }), Linking: { openURL: scope.open },
   // As the real one draws it: each section's header, its rows (none for a closed hour), then its footer.
   SectionList: ({ sections, renderSectionHeader, renderItem, renderSectionFooter, keyExtractor, ...props }: any) => React.createElement("SectionList", props, sections.flatMap((section: any) => [
     React.createElement(React.Fragment, { key: `h:${section.key}` }, renderSectionHeader({ section })),
     ...section.data.map((item: any, index: number) => React.createElement(React.Fragment, { key: keyExtractor(item) }, renderItem({ item, index, section }))),
-    React.createElement(React.Fragment, { key: `f:${section.key}` }, renderSectionFooter({ section }))])),
+    React.createElement(React.Fragment, { key: `f:${section.key}` }, renderSectionFooter?.({ section }) ?? null)])),
   Share: { share: scope.share },
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 vi.mock("expo-router", () => ({ router: { push: scope.push }, useFocusEffect: () => undefined, usePathname: () => scope.path }));
@@ -36,7 +36,15 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: { occurred_to?: string; skip?: boolean }) => {
+  // The older days' read (item 8): nothing while skipped, then the page `scope.older` gives for what's before `occurred_to`.
+  if (options.skip || options.occurred_to) {
+    scope.olderOptions = options;
+    return { all: options.skip ? [] : scope.older(options.occurred_to!), rows: [], read: !options.skip, loading: false, error: "", incomplete: false, refresh: vi.fn() };
+  }
+  scope.careOptions = options;
+  return { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() };
+} }));
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
@@ -186,12 +194,9 @@ it("keeps the session after a stop, and starts a new one after a break of over 2
   // Nothing in this session: no whole-session line, and the last hour reads 0.
   expect(strips()).toEqual([]);
   expect(now()).toBe("Last hour: 0 timed");
-  expect(json()).toContain("Earlier");
-  // Past sessions sit under the call sheet, so the call button never moves down as they pile up.
-  for (const heading of ["Hospital call sheet", "When to call"]) {
-    expect(json().indexOf(heading)).toBeGreaterThanOrEqual(0);
-    expect(json().indexOf("Earlier")).toBeGreaterThan(json().indexOf(heading));
-  }
+  // Earlier sessions come straight after this one's list, one line each (item 8); Call stays pinned under the timer.
+  expect(json()).toContain("Earlier today");
+  expect(json().indexOf("Earlier today")).toBeLessThan(json().indexOf("Hospital call sheet"))
   // Its own session, with no "apart" back to the last one.
   await act(async () => { await target("Start")!.props.onPress(); }); await refresh();
   expect(strip()).toBe("This session: 1 timed");
@@ -2236,7 +2241,8 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
       "Last 30 minutes: 10 contractions, about 2 min 50 sec apart, about 40 sec long",
       "Closer together than the hour before",
       "Spacing is measured start to start.",
-      "Timing began: 5:15 PM",
+      "First contraction today: 5:15 PM",
+      "Timed since 5:15 PM",
       "Since then: 35 contractions, average apart 4 min 8 sec (1 break over 20 min left out), average length 39 sec",
       "Last 5, newest first:",
       "8:21 PM, 34 sec long, 2 min apart",
@@ -2364,4 +2370,79 @@ describe("her notes after Stop: how strong, and where she was (item 7)", () => {
   const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
   let leonRows: typeof import("./contraction-fixtures").leonRows, leonNow: Date;
   beforeEach(async () => { ({ leonRows, leonNow } = await import("./contraction-fixtures")); });
+});
+
+describe("every contraction on the timer, earlier ones included (item 8)", () => {
+  const fold = (summary: string) => renderer!.root.findAll((n) => ["View", "Pressable"].includes(String(n.type)) && n.props.accessibilityRole && String(n.props.accessibilityLabel).startsWith(summary))[0];
+  const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
+  const dayLines = () => words().split(" | ").filter((line) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /.test(line));
+  beforeEach(() => { scope.older = () => []; scope.olderOptions = null; });
+
+  it("shows Leon's 4:21 AM one under Earlier today, closed to one line, right after this session, and opens it in place", async () => {
+    const { leonNow, leonDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonDayRows() };
+    await mount();
+    expect(words()).toContain("4:21 AM · 1 contraction · 0:52 long");
+    const early = () => fold("4:21 AM, 1 contraction");
+    expect(early().props).toMatchObject({ accessibilityRole: "button", accessibilityState: { expanded: false } });
+    // Its row isn't drawn until it's opened; the current hour's 8 are.
+    expect(rowsShown()).toHaveLength(8);
+    const tree = json();
+    expect(tree.indexOf("Earlier today")).toBeGreaterThan(tree.indexOf("8:21 PM"));
+    expect(tree.indexOf("Earlier today")).toBeLessThan(tree.indexOf("Hospital call sheet"));
+    // The now numbers are the same with it as without it.
+    expect(now()).toBe("Last hour: 16 timed, about 3 min 32 sec apart, start to start, about 39 sec long");
+    expect(strip()).toMatch(/^This session: 35 timed,/);
+    await expectNothingAboveMoves(renderer!, () => early(), async () => { early().props.onPress(); });
+    expect(rowsShown()).toHaveLength(9);
+    // The same one tap to fix it, and its strength in Edit, as any row.
+    const row = rowsShown().find((one) => String(one.props.accessibilityLabel).startsWith("4:21 AM"))!;
+    expect(row.props.accessibilityLabel).toBe("4:21 AM, 52 sec long");
+    await act(async () => { row.props.onPress(); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-early", kind: "contraction" } });
+  });
+  it("puts the first contraction today and since when this stretch is timed on the call sheet, and on Copy", async () => {
+    const { leonNow, leonDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonDayRows() };
+    await mount();
+    expect(words()).toContain("First contraction today: 4:21 AM | Timed since 5:15 PM");
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("\nFirst contraction today: 4:21 AM\nTimed since 5:15 PM\nSince then: 35 contractions");
+    expect(scope.copy.mock.lastCall![0]).toContain("Last hour: 16 contractions");
+  });
+  it("lists earlier days closed, 7 at a time, then reads the next page from the API when what's loaded runs out", async () => {
+    const { leonNow, leonRows, earlierDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup(), loaded = earlierDayRows(9), older = earlierDayRows(3, 3, "baby", 10);
+    b.state = { ...b.state, records: [...leonRows(), ...loaded, ...older] };
+    scope.careAll = [...leonRows(), ...loaded];
+    scope.incomplete = true;
+    scope.older = (before) => older.filter((row) => row.occurred_at < before);
+    await mount();
+    expect(json()).toContain("Earlier days");
+    // Nothing read until she asks.
+    expect(scope.olderOptions).toMatchObject({ skip: true });
+    expect(dayLines()).toEqual(["Fri, Dec 11 · 1 stretch · 3 contractions", "Thu, Dec 10 · 2 stretches · 6 contractions", "Wed, Dec 9 · 1 stretch · 3 contractions",
+      "Tue, Dec 8 · 1 stretch · 3 contractions", "Mon, Dec 7 · 1 stretch · 3 contractions", "Sun, Dec 6 · 1 stretch · 3 contractions", "Sat, Dec 5 · 1 stretch · 3 contractions"]);
+    // Closed: none of their rows are drawn.
+    expect(rowsShown()).toHaveLength(8);
+    await act(async () => { button("Show earlier days")[0].props.onPress(); });
+    expect(dayLines()).toHaveLength(9);
+    expect(scope.olderOptions).toMatchObject({ skip: true });
+    // All 9 loaded days shown and the API has more: the next press reads the page before the oldest one loaded.
+    await act(async () => { button("Show earlier days")[0].props.onPress(); });
+    await refresh();
+    expect(scope.olderOptions).toMatchObject({ occurred_to: loaded.at(-1)!.occurred_at, poll: false, limit: 500, kinds: ["contraction"] });
+    expect(dayLines().slice(-3)).toEqual(["Wed, Dec 2 · 1 stretch · 3 contractions", "Tue, Dec 1 · 1 stretch · 3 contractions", "Mon, Nov 30 · 1 stretch · 3 contractions"]);
+    // An earlier day opens in place: each stretch's line, then its rows.
+    const thu = () => fold("Thu, Dec 10");
+    await act(async () => { thu().props.onPress(); });
+    expect(thu().props.accessibilityState).toEqual({ expanded: true });
+    expect(words()).toContain("11:50 PM–12:02 AM · 3 contractions · about 6:00 apart · about 0:45 long");
+    expect(rowsShown()).toHaveLength(8 + 6);
+  });
 });

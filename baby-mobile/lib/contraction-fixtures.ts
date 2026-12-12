@@ -46,3 +46,27 @@ export function leonLaterRows(child = "baby"): BabyRecord[] {
   }).reverse();
   return [...later, ...leonRows(child)];
 }
+
+/** Leon's whole day (item 8): the first strong one alone at 4:21 AM, 0:52 long, then the 35 from 5:15 PM. */
+export function leonDayRows(child = "baby"): BabyRecord[] {
+  const start = guam("04:21:00");
+  return [...leonRows(child), { ...optimisticRecord({ id: "dec12-early", kind: "contraction", title: "Contraction", body: "", child_id: child,
+    occurred_at: new Date(start).toISOString(), data: { end_at: new Date(start + 52_000).toISOString() } }), revision: 1 }];
+}
+/**
+ * Earlier days, newest first: one stretch a day of `count` contractions 6 minutes apart from 1:10 PM Guam, for `days`
+ * days before Dec 12, and on Dec 10 a second stretch from 11:50 PM running past midnight into Dec 11.
+ */
+export function earlierDayRows(days: number, count = 3, child = "baby", first = 1): BabyRecord[] {
+  const rows: BabyRecord[] = [];
+  for (let back = first; back < first + days; back++) {
+    const day = new Date(Date.UTC(2026, 11, 12 - back)).toISOString().slice(0, 10);
+    const at = (clock: string) => new Date(`${day}T${clock}+10:00`).getTime();
+    const stretch = (from: number, prefix: string) => Array.from({ length: count }, (_, k) => from + k * 6 * 60_000).map((start, k) => ({
+      ...optimisticRecord({ id: `${prefix}-${k}`, kind: "contraction", title: "Contraction", body: "", child_id: child, occurred_at: new Date(start).toISOString(),
+        data: { end_at: new Date(start + 45_000).toISOString() } }), revision: 1 }));
+    rows.push(...stretch(at("13:10:00"), `d${back}`));
+    if (day === "2026-12-10") rows.push(...stretch(at("23:50:00"), "midnight"));
+  }
+  return rows.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+}
