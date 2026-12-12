@@ -714,3 +714,17 @@ it("takes for_member off a caregiver's copy of any event, as the API hides it fr
   expect(result.drafts.party.data).toEqual({ category: "celebration", location: "Home" });
   expect((result.outbox.find((m) => m.id === "party") as Extract<Mutation, { type: "save" }>).record.data).toEqual({ category: "celebration", location: "Home" });
 });
+
+it("keeps local units for pending checks and drops them on deletion or loss of access", () => {
+  const base = phone([personal, family]);
+  const check = { ...theirs, data: { birth_step: "check" as const } };
+  const state = { ...base, records: [], outbox: [mutation("queued", check)],
+    checkDisplayUnits: { [check.id]: "kg" as const } };
+  expect(sanitizeFamilyAccess(state).checkDisplayUnits).toEqual(state.checkDisplayUnits);
+  const saved = { ...state, records: [check], outbox: [] };
+  expect(sanitizeFamilyAccess(saved).checkDisplayUnits).toEqual(state.checkDisplayUnits);
+  expect(sanitizeFamilyAccess({ ...saved, records: [] }).checkDisplayUnits).toBeUndefined();
+  expect(sanitizeFamilyAccess({ ...saved, bootstrap: { ...base.bootstrap!, spaces: [personal] } }).checkDisplayUnits).toBeUndefined();
+  expect(sanitizeFamilyAccess({ ...saved, outbox: [{ id: "remove", type: "delete", generation: 2,
+    space_id: "f", record: check }] }).checkDisplayUnits).toBeUndefined();
+});

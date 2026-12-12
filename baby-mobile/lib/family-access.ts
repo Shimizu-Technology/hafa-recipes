@@ -148,7 +148,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
-  return purgeUnheldContacts(withoutParentOnly(previousRecords, {
+  const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
     records: state.records.filter(keeps),
@@ -183,6 +183,19 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));
+  if (!cleaned.checkDisplayUnits) return cleaned;
+
+  // Only keep preferences for visible checks, including ones created offline.
+  const visible = new Set(cleaned.records.filter(row => row.data.birth_step === "check").map(row => row.id));
+  for (const change of cleaned.outbox) {
+    if (change.type === "delete") visible.delete(change.record.id);
+    if (change.type === "save" && change.record.data.birth_step === "check") {
+      if (change.gone || change.left_space) visible.delete(change.record.id);
+      else visible.add(change.record.id);
+    }
+  }
+  const units = Object.entries(cleaned.checkDisplayUnits).filter(([id]) => visible.has(id));
+  return { ...cleaned, checkDisplayUnits: units.length ? Object.fromEntries(units) : undefined };
 }
 
 function stripVisitData(data: RecordData): RecordData {
