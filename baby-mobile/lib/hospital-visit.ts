@@ -73,6 +73,45 @@ export function convertWeightInput(text: string, from: "lb" | "kg", to: "lb" | "
   return String(Math.round(converted * 10) / 10);
 }
 
+export type WeightUnit = "lb" | "kg";
+export interface WeightDraft {
+  input: string;
+  unit: WeightUnit;
+  origin: { input: string; unit: WeightUnit } | null;
+}
+
+/** Start a weight draft anchored to the initial saved/typed input so repeated unit toggles never drift. */
+export function initWeightDraft(input: string, unit: WeightUnit): WeightDraft {
+  return {
+    input,
+    unit,
+    origin: input.trim() ? { input, unit } : null,
+  };
+}
+
+/** Update the weight input; any non-empty edit establishes a new original in the current unit, and clearing drops it. */
+export function editWeightDraft(draft: WeightDraft, input: string): WeightDraft {
+  return {
+    input,
+    unit: draft.unit,
+    origin: input.trim() ? { input, unit: draft.unit } : null,
+  };
+}
+
+/** Toggle lb/kg while preserving the original typed weight: returning to the origin unit restores the exact typed value. */
+export function switchWeightDraftUnit(draft: WeightDraft, nextUnit: WeightUnit): WeightDraft {
+  if (nextUnit === draft.unit) return draft;
+  if (!draft.origin) return { input: draft.input, unit: nextUnit, origin: null };
+  if (nextUnit === draft.origin.unit) {
+    return { input: draft.origin.input, unit: nextUnit, origin: draft.origin };
+  }
+  return {
+    input: convertWeightInput(draft.origin.input, draft.origin.unit, nextUnit),
+    unit: nextUnit,
+    origin: draft.origin,
+  };
+}
+
 /** "2–3 cm", "2.5 cm", "0 cm", or empty when no dilation was entered. */
 export function dilationWords(check?: CheckDetails) {
   if (typeof check?.dilation_cm !== "number") return "";
