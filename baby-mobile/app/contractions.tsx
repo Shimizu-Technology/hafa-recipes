@@ -386,21 +386,21 @@ function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallL
   const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water), { count } = sheet.stats, { hour, half, trend } = sheet.now;
   return <Section title="Hospital call sheet">
     <Card>
-      {!!sheet.progress && <Copy numeric kind="label">{weeksDays(sheet.progress)}</Copy>}
+      {!!sheet.progress && <Copy numeric kind="label" limit={1.5}>{weeksDays(sheet.progress)}</Copy>}
       {/* What's happening now first, as Copy and Share give it; the whole session after, smaller. */}
       {count > 0 && <View style={{ gap: 2 }}>
-        <Copy numeric kind="label">{`Last hour: ${spreadWords(hour)}`}</Copy>
-        {!!notesWords(hour) && <Copy numeric kind="small">{`Last hour notes: ${notesWords(hour)}`}</Copy>}
-        <Copy numeric kind="small">{`Last 30 minutes: ${spreadWords(half)}`}</Copy>
-        {!!trend && <Copy kind="small">{trendWords[trend]}</Copy>}
-        <Copy kind="small" tone="muted">Spacing is measured start to start.</Copy>
+        <Copy numeric kind="label" limit={1.5}>{`Last hour: ${spreadWords(hour)}`}</Copy>
+        {!!notesWords(hour) && <Copy numeric kind="small" limit={1.5}>{`Last hour notes: ${notesWords(hour)}`}</Copy>}
+        <Copy numeric kind="small" limit={1.5}>{`Last 30 minutes: ${spreadWords(half)}`}</Copy>
+        {!!trend && <Copy kind="small" limit={1.5}>{trendWords[trend]}</Copy>}
+        <Copy kind="small" tone="muted" limit={1.5}>Spacing is measured start to start.</Copy>
       </View>}
-      {!!sheet.firstToday && <Copy numeric kind="small">{`First contraction today: ${sheet.firstToday}`}</Copy>}
-      <Copy numeric kind="small" tone={count ? "muted" : undefined}>{sheet.partial ? coverage(count) : sheet.began ? `Timed since ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
-      {count > 0 && <Copy numeric kind="small" tone="muted">{`Whole session: ${sessionWords(sheet.stats)}`}</Copy>}
+      {!!sheet.firstToday && <Copy numeric kind="small" limit={1.5}>{`First contraction today: ${sheet.firstToday}`}</Copy>}
+      <Copy numeric kind="small" tone={count ? "muted" : undefined} limit={1.5}>{sheet.partial ? coverage(count) : sheet.began ? `Timed since ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
+      {count > 0 && <Copy numeric kind="small" tone="muted" limit={1.5}>{`Whole session: ${sessionWords(sheet.stats)}`}</Copy>}
       {sheet.recent.length > 0 && <View style={{ gap: 2 }}>
-        <Copy kind="small" tone="muted">{`Last ${sheet.recent.length}, newest first`}</Copy>
-        {sheet.recent.map((line) => <Copy key={line.id} numeric kind="small">{callSheetLine(line)}</Copy>)}
+        <Copy kind="small" tone="muted" limit={1.5}>{`Last ${sheet.recent.length}, newest first`}</Copy>
+        {sheet.recent.map((line) => <Copy key={line.id} numeric kind="small" limit={1.5}>{callSheetLine(line)}</Copy>)}
       </View>}
       <Field label="Other symptoms" value={symptoms} onChange={setSymptoms} placeholder="Fluid, bleeding, baby’s movement, pain" />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

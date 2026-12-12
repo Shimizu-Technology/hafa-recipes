@@ -2252,6 +2252,9 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
       "8:13 PM, 42 sec long, 2 min apart",
     ].join("\n"));
     expect(text).not.toMatch(/5:28|5 min 28 sec|5-1-1|hospital|labor|normal|should|\bmet\b|not yet/i);
+    // Read out on the phone at any text size: its lines stop growing at 1.5×, so no word splits on an SE.
+    const card = renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Hospital call sheet")[0];
+    expect(card.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.5)).toBe(true);
   });
   it("keeps Start where it was and its size, with Call straight under it, whatever the hint and numbers below", async () => {
     const b = setup();
