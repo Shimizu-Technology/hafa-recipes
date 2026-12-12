@@ -2568,6 +2568,8 @@ describe("Neon's review of #1095: speed, honesty and reading it at any age", () 
     const big = card.findAll((n) => String(n.type) === "Text");
     expect(big.map((n) => n.props.children)).toEqual(["16", "3.5", "39"]);
     expect(card.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toEqual(["contractions", "minutes apart", "seconds long"]);
+    // "contractions" is one word in a narrow column: it shrinks to fit rather than breaking mid-word; the two-word labels wrap.
+    expect(card.findAll((n) => String(n.type) === "Copy").map((n) => !!n.props.fit)).toEqual([true, false, false]);
     const sizes = renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.fontSize).map((n) => n.props.style.fontSize);
     // Only Start and Stop's own word is bigger.
     expect(big.every((n) => n.props.style.fontSize >= 36)).toBe(true);

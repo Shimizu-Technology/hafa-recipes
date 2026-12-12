@@ -329,7 +329,8 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: 
     <View accessible accessibilityLabel={`Last hour: ${[...tiles.map((tile) => tile.spoken), few ? "too few to average" : ""].filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
       {tiles.map((tile, index) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2, paddingHorizontal: 4, borderLeftWidth: index ? 1 : 0, borderColor: c.border }}>
         <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 36, lineHeight: 42, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
-        <Copy kind="small" align="center" limit={1.5}>{tile.label}</Copy>
+        {/* One long word ("contractions") shrinks to its column rather than breaking mid-word at the largest sizes. */}
+        <Copy kind="small" align="center" limit={1.5} fit={!tile.label.includes(" ")}>{tile.label}</Copy>
       </View>)}
     </View>
     {few && <Copy kind="small" align="center" limit={1.5}>{`Averages start at ${fewestForAverage} contractions`}</Copy>}
