@@ -4,14 +4,15 @@ import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
-import { aboutApart, aboutLong, breakSpoken, breakWords, daysPerPage, earlierGroups, fixHint, hourGroups, hourOpen, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
+import { breaksLeftOut, callSheet, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { aboutApart, aboutLong, breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourOpen, oneListItems, roughMinutes, roughSeconds, rowDuration, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type ListItem, type Listed, type Part } from "../lib/contraction-stats";
 import { SpacingChart } from "../components/contraction-chart";
 import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidanceList, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl, unsureLine } from "@/lib/medical-wording";
 import { amendCare, careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
+import { clockIn } from "../lib/tracker";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { Button, Card, Copy, Field, Icon, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
@@ -177,14 +178,20 @@ export default function Contractions() {
   // redraws no row.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
   const listed = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
+    // An earlier day's rows: the day is in its header, so each starts with its time alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
+    listedOnDay = useCallback((gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={clockIn(new Date(gap.record.occurred_at), timeZone)} now={gap.seconds === undefined ? minute : undefined} />, [minuteKey, timeZone]),
     hours = useMemo(() => hourGroups(session, timeZone), [session, timeZone]),
+    // By hour (the default) or one list, as she last chose on this phone. Only this session's list changes with it.
+    listMode = b.state.contractionList ?? "hours",
+    oneList = useMemo(() => listMode === "one" ? oneListItems(hours) : [], [hours, listMode]),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     points = useMemo(() => spacingPoints(session, minute), [session, minuteKey]),
     toggleHour = useCallback((key: string) => setOpened((was) => ({ ...was, [key]: !was[key] })), []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second
     earlier = useMemo(() => earlierGroups(history, session, minute, timeZone), [history, session, minuteKey, timeZone]),
-    todayFolds = useMemo(() => earlier.today.map((stretch) => ({ key: stretch.key, summary: stretch.summary, spoken: stretch.spoken, pinned: stretch.pinned, items: stretch.items as FoldItem[] })), [earlier]),
-    dayFolds = useMemo(() => earlier.days.slice(0, daysShown).map((day) => ({ key: day.key, summary: day.summary, spoken: day.spoken, pinned: day.pinned,
+    todayFolds = useMemo(() => earlier.today.map((stretch) => ({ key: stretch.key, label: stretch.label, parts: stretch.parts, spoken: stretch.spoken, pinned: stretch.pinned, items: stretch.items as FoldItem[] })), [earlier]),
+    dayFolds = useMemo(() => earlier.days.slice(0, daysShown).map((day) => ({ key: day.key, label: day.label, parts: day.parts, spoken: day.spoken, pinned: day.pinned,
       items: day.stretches.flatMap((stretch): FoldItem[] => [{ kind: "label", key: `l:${stretch.key}`, words: stretch.summary, spoken: stretch.spoken }, ...stretch.items]) })), [earlier, daysShown]),
     // More days than show, or more on the API than was read: the button shows the next 7, reading the next page if it needs to.
     showEarlierDays = () => {
@@ -238,18 +245,16 @@ export default function Contractions() {
           Stop, so one showing up never moves a button she's about to tap. */}
       <SyncStatus only="alerts" />
       <NowCard now={sheet.now} rule={rule} rows={session} at={now} unsure={unsureLine(family.voice)} />
+      {/* The whole session under it, in rounded numbers: the long view. The now card above keeps the exact ones. */}
+      <SessionCard title={!session.length ? "This session" : cutOff ? coverage(session.length) : `This session · since ${sheet.began}`}
+        weeks={progress ? progressWords(progress) : ""} stats={sheet.stats} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
       {/* Only once there's a pattern to draw, so it takes no room before. */}
       <SpacingChart points={points} summary={spacingSummary(points)} now={minute} timeZone={timeZone} />
-      {/* One line: when this session began, and how far along. */}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, marginTop: 4 }}>
-        <Copy numeric kind="label" limit={1.5}>{!session.length ? "This session" : cutOff ? coverage(session.length) : `Timing began ${sheet.began}`}</Copy>
-        {!!progress && <Copy numeric kind="small" tone="muted" limit={1.5}>{progressWords(progress)}</Copy>}
-      </View>
-      {/* The whole session, under the last hour and smaller: it's the long view, with breaks left out of its spacing. */}
-      <SessionLine stats={sheet.stats} />
-      {session.length ? <HourList hours={hours} opened={opened} onToggle={toggleHour} render={listed} />
+      {/* Its room is fixed, and it sits under the cards: switching only changes the list below it (UI-07). */}
+      {session.length > 0 && <ListMode mode={listMode} onChange={(mode) => void b.commit((state) => ({ ...state, contractionList: mode })).catch(() => undefined)} />}
+      {session.length ? listMode === "one" ? <OneList items={oneList} render={listed} /> : <HourList hours={hours} opened={opened} onToggle={toggleHour} render={listed} />
         : <Copy kind="small" tone="muted">Nothing timed in this session yet.</Copy>}
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
@@ -259,7 +264,7 @@ export default function Contractions() {
       <FoldList folds={todayFolds} opened={opened} onToggle={toggleHour} render={listed} />
     </Section>}
     {earlier.days.length > 0 && <Section title="Earlier days">
-      <FoldList folds={dayFolds} opened={opened} onToggle={toggleHour} render={listed} />
+      <FoldList folds={dayFolds} opened={opened} onToggle={toggleHour} render={listedOnDay} />
       {(daysShown < earlier.days.length || mayBeMore) && <Button secondary title={older.loading ? "Loading…" : "Show earlier days"} disabled={older.loading} onPress={showEarlierDays} />}
     </Section>}
     {/* The water breaking, at any week: under this session, so the timer and its numbers never move for it. Parents only. */}
@@ -290,6 +295,8 @@ const nothing = "–";
 const compact = ({ count, averageApart, averageSeconds }: Spread) => !count ? "none timed"
   : averageApart === undefined && averageSeconds === undefined ? `${count} timed, too few to average`
     : [`${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : aboutApart(averageApart), averageSeconds === undefined ? "" : aboutLong(averageSeconds)].filter(Boolean).join(" · ");
+/** Said under the session card when it leaves breaks out. */
+const breaksNotCounted = `Breaks over ${stretchBreakMs / 60_000} min aren’t counted`;
 /** What "apart" means, in words, on the card. */
 const apartMeans = "Apart is from the start of one to the start of the next.";
 
@@ -349,12 +356,26 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: 
   </View>;
 }
 
-/** The whole session in one quiet line, under the last hour. VoiceOver hears it as "This session". */
-function SessionLine({ stats: { count, averageSeconds, averageApart, breaks } }: { stats: CallSheet["stats"] }) {
-  if (!count) return null;
-  const spoken = [`${count} timed`, averageSeconds === undefined ? "" : `average length ${fullWords(averageSeconds)}`, averageApart === undefined ? "" : `average apart ${fullWords(averageApart)}, start to start`, breaksLeftOut(breaks)];
-  return <View accessible accessibilityLabel={`This session: ${spoken.filter(Boolean).join(", ")}`}>
-    <Copy numeric kind="small" tone="muted" limit={1.5}>{[["Whole session", `${count} contraction${count === 1 ? "" : "s"}`, averageApart === undefined ? "" : aboutApart(averageApart), averageSeconds === undefined ? "" : aboutLong(averageSeconds)].filter(Boolean).join(" · "), breaksLeftOut(breaks)].filter(Boolean).join(", ")}</Copy>
+/**
+ * This session in three big, rounded numbers ("69 timed · ~5 min apart · ~40 sec long"), under the now card, which keeps
+ * the exact ones. VoiceOver hears the exact ones here too, as "This session". Breaks left out are said once, plainly.
+ */
+function SessionCard({ title, weeks, stats: { count, averageSeconds, averageApart, breaks } }: { title: string; weeks: string; stats: CallSheet["stats"] }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
+    spoken = [`${count} timed`, averageSeconds === undefined ? "" : `average length ${fullWords(averageSeconds)}`, averageApart === undefined ? "" : `average apart ${fullWords(averageApart)}, start to start`, breaksLeftOut(breaks)],
+    tiles = [{ value: String(count), label: "timed" }, { value: averageApart === undefined ? nothing : roughMinutes(averageApart), label: "apart" }, { value: averageSeconds === undefined ? nothing : roughSeconds(averageSeconds), label: "long" }];
+  return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingVertical: 12, paddingHorizontal: 16, gap: 8 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12 }}>
+      <Copy numeric kind="label" tone="muted" limit={1.5}>{title}</Copy>
+      {!!weeks && <Copy numeric kind="small" tone="muted" limit={1.5}>{weeks}</Copy>}
+    </View>
+    {count > 0 && <View accessible accessibilityLabel={`This session: ${spoken.filter(Boolean).join(", ")}`} style={{ flexDirection: "row" }}>
+      {tiles.map((tile) => <View key={tile.label} style={{ flex: 1, alignItems: "center", gap: 2 }}>
+        <Text key={fontScale} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{tile.value}</Text>
+        <Copy kind="small" tone="muted" align="center" limit={1.5}>{tile.label}</Copy>
+      </View>)}
+    </View>}
+    {breaks > 0 && <Copy kind="small" tone="muted" align="center" limit={1.5}>{breaksNotCounted}</Copy>}
   </View>;
 }
 
@@ -365,33 +386,51 @@ function BreakLine({ gap }: { gap: Break }) {
   </View>;
 }
 
-/** An hour's header: its count and averages. The newest hours can't be closed; an older one opens and closes in place, below its header. */
-function HourHeader({ group, open, onToggle }: { group: Pick<HourGroup, "header" | "spoken" | "pinned">; open: boolean; onToggle: () => void }) {
-  const c = useColors(), style = { minHeight: 48, paddingVertical: 10, paddingHorizontal: 16, flexDirection: "row" as const, alignItems: "center" as const, gap: 8, backgroundColor: c.tile,
+/** A header: the hour (or stretch, or day) big on the left; a short summary on the right, its numbers bold. */
+type Heading = { label: string; parts: readonly Part[]; spoken: string; pinned: boolean };
+/** A header. The newest hours can't be closed; an older one opens and closes in place, below its header (UI-07). */
+function FoldHeader({ heading, open, onToggle }: { heading: Heading; open: boolean; onToggle: () => void }) {
+  const c = useColors(), style = { minHeight: 48, paddingVertical: 10, paddingHorizontal: 16, flexDirection: "row" as const, alignItems: "center" as const, gap: 10, backgroundColor: c.tile,
     borderTopLeftRadius: radii.grouped, borderTopRightRadius: radii.grouped, ...(open ? {} : { borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped }) };
-  const words = <View style={{ flex: 1 }}><Copy numeric kind="label" limit={1.5}>{group.header}</Copy></View>;
-  if (group.pinned) return <View accessible accessibilityRole="header" accessibilityLabel={group.spoken} style={style}>{words}</View>;
-  return <PressTarget accessibilityRole="button" accessibilityLabel={group.spoken} accessibilityState={{ expanded: open }} accessibilityHint={open ? "Hides this hour’s contractions" : "Shows this hour’s contractions"} onPress={onToggle} style={style}>
+  const words = <>
+    <View style={{ minWidth: 64 }}><Copy numeric kind="heading" limit={1.5}>{heading.label}</Copy></View>
+    <View style={{ flex: 1 }}>
+      <Copy numeric kind="small" tone="muted" limit={1.5}>{heading.parts.map((part, index) => part.bold
+        ? <Text key={index} style={{ fontFamily: fonts.semibold, color: c.text }}>{part.text}</Text> : part.text)}</Copy>
+    </View>
+  </>;
+  if (heading.pinned) return <View accessible accessibilityRole="header" accessibilityLabel={heading.spoken} style={style}>{words}</View>;
+  return <PressTarget accessibilityRole="button" accessibilityLabel={heading.spoken} accessibilityState={{ expanded: open }} accessibilityHint={open ? "Hides these contractions" : "Shows these contractions"} onPress={onToggle} style={style}>
     {words}
     <Icon name={open ? "chevron-up" : "chevron-down"} size={18} color={c.muted} />
   </PressTarget>;
 }
 
+/** The three columns, the same in the labels and every row, so they line up at any text size. */
+const columns = [{ flex: 1.15 }, { flex: 1 }, { flex: 1, alignItems: "flex-end" as const }];
+/** Said once per open hour, over its rows. Hidden from VoiceOver: each row says what it is. */
+function ColumnLabels() {
+  const c = useColors();
+  return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 6, borderTopWidth: 0.5, borderColor: c.border }}>
+    {["Started", "Apart", "Length"].map((label, index) => <View key={label} style={columns[index]}><Copy kind="small" tone="muted" limit={1.5}>{label}</Copy></View>)}
+  </View>;
+}
+
 /** What an earlier day lists when open: each stretch's time as a label, then its rows and breaks. */
 type FoldItem = HourItem | { kind: "label"; key: string; words: string; spoken: string };
 /**
- * One open section's rows, in a grouped card under its header. Plain views in the page's own scroll: a closed section draws
- * none of its rows, and the rows themselves are memo'd, so a long labor and a long history stay light (no list nested in
- * the page's scroll view).
+ * One section: its header, and when open its column labels and rows in a grouped card under it. Plain views in the page's
+ * own scroll: a closed section draws none of its rows, and the rows themselves are memo'd, so a long labor and a long
+ * history stay light (no list nested in the page's scroll view).
  */
-function Fold({ header, items, open, onToggle, render, footer }: { header: Pick<HourGroup, "header" | "spoken" | "pinned">; items: readonly FoldItem[]; open: boolean;
+function Fold({ heading, items, open, onToggle, render, footer }: { heading: Heading; items: readonly FoldItem[]; open: boolean;
   onToggle: () => void; render: (row: Listed) => React.ReactElement; footer?: React.ReactNode }) {
   const c = useColors();
   return <View style={{ marginTop: 8 }}>
-    <HourHeader group={header} open={open} onToggle={onToggle} />
+    <FoldHeader heading={heading} open={open} onToggle={onToggle} />
     {open && items.length > 0 && <View style={{ backgroundColor: c.surface, borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped, overflow: "hidden" }}>
-      {items.map((item) => <View key={item.key}>
-        <View style={{ marginLeft: 16, height: 0.5, backgroundColor: c.border }} />
+      <ColumnLabels />
+      {items.map((item) => <View key={item.key} style={{ borderTopWidth: 0.5, borderColor: c.border }}>
         {item.kind === "row" ? render(item.row) : item.kind === "break" ? <BreakLine gap={item.gap} />
           : <View accessible accessibilityRole="header" accessibilityLabel={item.spoken} style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}><Copy numeric kind="small" tone="muted" limit={1.5}>{item.words}</Copy></View>}
       </View>)}
@@ -406,39 +445,85 @@ function Fold({ header, items, open, onToggle, render, footer }: { header: Pick<
  */
 const HourList = memo(function HourList({ hours, opened, onToggle, render }: { hours: HourGroup[]; opened: Readonly<Record<string, boolean>>; onToggle: (key: string) => void; render: (row: Listed) => React.ReactElement }) {
   return <View>
-    <Copy kind="small" tone="muted" limit={1.5}>{fixHint}</Copy>
-    {hours.map((group) => <Fold key={group.key} header={group} items={group.items} open={hourOpen(group, opened)} onToggle={() => onToggle(group.key)} render={render}
+    {hours.map((group) => <Fold key={group.key} heading={group} items={group.items} open={hourOpen(group, opened)} onToggle={() => onToggle(group.key)} render={render}
       footer={group.breakAfter ? <BreakLine gap={group.breakAfter} /> : null} />)}
   </View>;
 });
 
-/** Earlier stretches or days, one line each, closed until she opens one (in place, below its line). */
-const FoldList = memo(function FoldList({ folds, opened, onToggle, render }: { folds: { key: string; summary: string; spoken: string; pinned: boolean; items: FoldItem[] }[];
-  opened: Readonly<Record<string, boolean>>; onToggle: (key: string) => void; render: (row: Listed) => React.ReactElement }) {
-  return <View>
-    {folds.map((fold) => <Fold key={fold.key} header={{ header: fold.summary, spoken: fold.spoken, pinned: fold.pinned }} items={fold.items} open={hourOpen(fold, opened)}
-      onToggle={() => onToggle(fold.key)} render={render} />)}
+/** "By hour" or "One list": two segments in a control of fixed height, each a full 44-point target. */
+function ListMode({ mode, onChange }: { mode: "hours" | "one"; onChange: (mode: "hours" | "one") => void }) {
+  const c = useColors(), options = [{ value: "hours" as const, label: "By hour" }, { value: "one" as const, label: "One list" }];
+  return <View accessibilityRole="radiogroup" accessibilityLabel="Show the list" style={{ height: 44, flexDirection: "row", borderRadius: 12, padding: 2, backgroundColor: c.tile }}>
+    {options.map((option) => {
+      const on = mode === option.value;
+      return <PressTarget key={option.value} accessibilityRole="radio" accessibilityLabel={option.label} accessibilityState={{ selected: on, checked: on }}
+        onPress={() => { if (!on) { tap(); onChange(option.value); } }}
+        style={{ flex: 1, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: on ? c.surface : "transparent" }}>
+        {/* One line that never grows past its room, so the control's height never changes. */}
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.3}
+          style={{ fontFamily: on ? fonts.semibold : fonts.medium, fontSize: 15, lineHeight: 20, color: on ? c.text : c.muted }}>{option.label}</Text>
+      </PressTarget>;
+    })}
+  </View>;
+}
+
+/** Where a new hour starts in the one list: a thin line with its time, and no numbers. */
+function HourDivider({ label, spoken }: { label: string; spoken: string }) {
+  const c = useColors();
+  return <View accessible accessibilityRole="header" accessibilityLabel={spoken} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2 }}>
+    <Copy numeric kind="small" tone="muted" limit={1.5}>{label}</Copy>
+    <View style={{ flex: 1, height: 0.5, backgroundColor: c.border }} />
+  </View>;
+}
+
+/**
+ * This session as one list, newest first: the same rows as by hour, with the column labels once at the top, a thin
+ * divider where each hour starts, and every break where it fell. Plain memo'd rows, so 150 and more stay smooth.
+ */
+const OneList = memo(function OneList({ items, render }: { items: readonly ListItem[]; render: (row: Listed) => React.ReactElement }) {
+  const c = useColors();
+  return <View style={{ marginTop: 8, backgroundColor: c.surface, borderRadius: radii.grouped, overflow: "hidden" }}>
+    <ColumnLabels />
+    {items.map((item) => <View key={item.key} style={item.kind === "row" ? { borderTopWidth: 0.5, borderColor: c.border } : undefined}>
+      {item.kind === "row" ? render(item.row) : item.kind === "break" ? <BreakLine gap={item.gap} /> : <HourDivider label={item.label} spoken={item.spoken} />}
+    </View>)}
   </View>;
 });
 
+/** Earlier stretches or days, one line each, closed until she opens one (in place, below its line). */
+const FoldList = memo(function FoldList({ folds, opened, onToggle, render }: { folds: (Heading & { key: string; items: FoldItem[] })[];
+  opened: Readonly<Record<string, boolean>>; onToggle: (key: string) => void; render: (row: Listed) => React.ReactElement }) {
+  return <View>
+    {folds.map((fold) => <Fold key={fold.key} heading={fold} items={fold.items} open={hourOpen(fold, opened)} onToggle={() => onToggle(fold.key)} render={render} />)}
+  </View>;
+});
+
+/** A small word beside a length: "Strong" (her mark) or "short" (under 20 seconds, worth checking). Quiet, never a warning colour. */
+function Tag({ children, filled }: { children: string; filled?: boolean }) {
+  const c = useColors();
+  return <View style={{ borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1, borderWidth: filled ? 0 : 0.5, borderColor: c.border, backgroundColor: filled ? c.accentTint : "transparent" }}>
+    <Copy kind="small" tone={filled ? "accent" : "muted"} limit={1.3}>{children}</Copy>
+  </View>;
+}
+
 /**
- * One contraction: when it began and how far from the one before on the left, how long it lasted on the right. One tap
- * opens its times to fix. Only one with no end gets a clock (the minute's, for whether it's still timing), so a stopped
- * row is drawn once and never again for a tick.
+ * One contraction, one line in three columns: when it started, how far apart from the one before, how long it lasted, in
+ * minutes and seconds ("3 min 56", "44 sec"). At the largest text a column may wrap, and the columns stay lined up. One tap
+ * opens its times to fix. Only one with no end gets a clock (the minute's, for whether it's still timing), so a stopped row
+ * is drawn once and never again for a tick.
  */
 const SessionRow = memo(function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: Listed; at: string; now?: Date }) {
-  const c = useColors(), length = seconds !== undefined ? lengthWords(seconds) : now && isContractionTiming(record, now) ? "Timing now" : "No end time",
+  const c = useColors(), length = seconds !== undefined ? rowDuration(seconds) : now && isContractionTiming(record, now) ? "Timing now" : "No end time",
     short = seconds !== undefined && seconds < shortSeconds, strength = record.data.strength ? strengthWords[record.data.strength] : "";
   return <PressTarget accessibilityRole="button" accessibilityHint="Opens its times to fix" onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })}
     accessibilityLabel={[at, seconds !== undefined ? `${fullWords(seconds)} long` : length.toLowerCase(), strength && `marked ${strength.toLowerCase()}`, short ? "short, worth checking" : "", apart === undefined ? "" : `${fullWords(apart)} apart`].filter(Boolean).join(", ")}
-    style={{ minHeight: 52, paddingVertical: 8, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
-    <View style={{ flex: 1, gap: 1 }}>
-      <Copy numeric kind="label" limit={1.5}>{at}</Copy>
-      {apart !== undefined && <Copy numeric kind="small" tone="muted" limit={1.5}>{`${minutesWords(apart)} apart`}</Copy>}
-    </View>
-    <View style={{ alignItems: "flex-end", gap: 1 }}>
+    style={{ minHeight: 46, paddingVertical: 4, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: c.surface }}>
+    <View style={columns[0]}><Copy numeric limit={1.5}>{at}</Copy></View>
+    <View style={columns[1]}><Copy numeric tone="muted" limit={1.5}>{apart === undefined ? "" : rowDuration(apart)}</Copy></View>
+    <View style={[columns[2], { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 6 }]}>
       <Copy numeric kind={seconds !== undefined ? "label" : "small"} tone={seconds !== undefined ? undefined : "muted"} limit={1.5}>{length}</Copy>
-      {(!!strength || short) && <Copy kind="small" tone="muted" limit={1.5}>{[strength, short ? "short?" : ""].filter(Boolean).join(" · ")}</Copy>}
+      {!!strength && <Tag filled>{strength}</Tag>}
+      {short && <Tag>short</Tag>}
     </View>
   </PressTarget>;
 });

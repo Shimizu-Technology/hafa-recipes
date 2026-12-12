@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { callSheet, callSheetText, clockWords, currentSession, fewestForAverage, firstToday, firstTodayWords, fullWords, lengthWords, minutesNumber, minutesWords, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
-import { breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourLabel, hourOpen, spanLabel, stretchWords, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
+import { breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourLabel, hourOpen, oneListItems, type ListItem, roughMinutes, roughSeconds, rowDuration, spanLabel, stretchWords, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint } from "./contraction-stats";
 import { leonNow, leonRows, leonTimeZone } from "./contraction-fixtures";
 import { optimisticRecord, type BabyRecord } from "./models";
 import { defaultRule } from "./labor-rule";
@@ -92,16 +92,18 @@ describe("hours", () => {
   });
   it("groups by the family's hour, newest first, with each hour's count and averages", () => {
     const groups = hourGroups(leonRows(), leonTimeZone);
-    expect(groups.map((group) => group.label)).toEqual(["8–9 PM", "7–8 PM", "6–7 PM", "5–6 PM"]);
+    expect(groups.map((group) => group.label)).toEqual(["8 PM", "7 PM", "6 PM", "5 PM"]);
     expect(groups.map((group) => group.stats.count)).toEqual([8, 13, 4, 10]);
     // Each row's own gap back: five of 2:00, then three of 3:50 (the last back to 7:59:30, in the hour before).
-    expect(groups[0].header).toBe("8–9 PM · 8 contractions · about 2.7 minutes apart · about 40 seconds long");
-    expect(groups[1].header).toMatch(/^7–8 PM · 13 contractions · about 4(\.\d)? minutes apart · about \d+ seconds long$/);
-    expect(groups[0].spoken).toMatch(/^8 to 9 PM, 8 contractions, about 2\.7 minutes apart, about 40 seconds long$/);
+    // 2:41 is under 3 minutes, so the nearest half minute: "~2½ min". The exact values are what VoiceOver says.
+    expect(groups[0].header).toBe("8 PM · 8 · every ~2½ min · ~40 sec each");
+    expect(groups[0].parts.filter((part) => part.bold).map((part) => part.text)).toEqual(["8", "~2½ min", "~40 sec"]);
+    expect(groups[1].header).toMatch(/^7 PM · 13 · every ~\d+ min · ~\d+ sec each$/);
+    expect(groups[0].spoken).toBe("8 to 9 PM, 8 contractions, about 2 minutes 41 seconds apart, about 40 seconds long");
   });
   it("gives no averages to an hour with fewer than 3", () => {
     const groups = hourGroups(list([row("a", 1, 40), row("b", 5, 40), row("c", 70, 40), row("d", 74, 40), row("e", 78, 40)]), "UTC");
-    expect(groups.map((group) => group.header)).toEqual(["9–10 AM · 2 contractions", "8–9 AM · 3 contractions · about 4 minutes apart · about 40 seconds long"]);
+    expect(groups.map((group) => group.header)).toEqual(["9 AM · 2 contractions", "8 AM · 3 · every ~4 min · ~40 sec each"]);
   });
   it("puts a break inside its hour, or between two hours, never as spacing on a row", () => {
     const groups = hourGroups(leonRows(), leonTimeZone), six = groups[2];
@@ -124,14 +126,14 @@ describe("hours", () => {
     // Just past the hour, the hour before still holds the newest few, so they never fold away.
     expect(keepShown).toBe(5);
     const turn = hourGroups(list([row("new", 0, 40), row("a", 3, 40), row("b", 6, 40), row("c", 9, 40), row("d", 12, 40), row("e", 15, 40)]), "UTC");
-    expect(turn.map((group) => [group.label, group.stats.count, group.pinned])).toEqual([["10–11 AM", 1, true], ["9–10 AM", 5, true]]);
+    expect(turn.map((group) => [group.label, group.stats.count, group.pinned])).toEqual([["10 AM", 1, true], ["9 AM", 5, true]]);
   });
   it("follows the family's clock, not the phone's, including a half-hour zone", () => {
     const rows = list([row("a", 0, 40), row("b", 20, 40), row("c", 40, 40)]);
-    expect(hourGroups(rows, "UTC").map((group) => group.label)).toEqual(["10–11 AM", "9–10 AM"]);
-    expect(hourGroups(rows, "Pacific/Guam").map((group) => group.label)).toEqual(["8–9 PM", "7–8 PM"]);
+    expect(hourGroups(rows, "UTC").map((group) => group.label)).toEqual(["10 AM", "9 AM"]);
+    expect(hourGroups(rows, "Pacific/Guam").map((group) => group.label)).toEqual(["8 PM", "7 PM"]);
     // Kolkata is UTC+5:30: 10:00 UTC is 3:30 PM there, 9:40 and 9:20 are 3:10 and 2:50 PM.
-    expect(hourGroups(rows, "Asia/Kolkata").map((group) => [group.label, group.stats.count])).toEqual([["3–4 PM", 2], ["2–3 PM", 1]]);
+    expect(hourGroups(rows, "Asia/Kolkata").map((group) => [group.label, group.stats.count])).toEqual([["3 PM", 2], ["2 PM", 1]]);
     // A zone that can't be read falls back to the phone's clock rather than failing.
     expect(hourGroups(rows, "Not/AZone").flatMap((group) => group.items)).toHaveLength(3);
   });
@@ -210,7 +212,7 @@ describe("Leon's phone, Dec 12 at 8:23 PM", () => {
 describe("words", () => {
   it("never reassure, never judge against her rule, and never say 'not yet' or 'met'", () => {
     const rows = leonRows(), sheet = callSheet(rows, { week: 40, day: 2 }, leonNow, leonTimeZone), beside = ruleBeside(defaultRule, rows, leonNow);
-    const all = [callSheetText(sheet), beside.rule, beside.timing, timingHint, fixHint, ...Object.values(trendWords), spacingSummary(spacingPoints(rows, leonNow)),
+    const all = [callSheetText(sheet), beside.rule, beside.timing, timingHint, ...Object.values(trendWords), spacingSummary(spacingPoints(rows, leonNow)),
       ...hourGroups(rows, leonTimeZone).flatMap((group) => [group.header, group.spoken]), spreadWords({ count: 2 }), callSheetText(callSheet(rows.slice(0, 2), null, leonNow, leonTimeZone))].join("\n");
     expect(all).not.toMatch(/not yet|\bmet\b|not met|too early|too soon|keep waiting|no need|don’t need|don't need|you’re okay|you are okay|normal|fine|✓|✔/i);
   });
@@ -246,7 +248,7 @@ describe("her notes: how strong, and where she was (item 7)", () => {
   it("adds the strong count to its hour's header, rings them on the chart, and gives the call sheet her notes", async () => {
     const { leonLaterNow, leonLaterRows, leonTimeZone: zone } = await import("./contraction-fixtures");
     const rows = leonLaterRows(), groups = hourGroups(rows, zone);
-    expect(groups[0].header).toMatch(/^8–9 PM · 13 contractions · about \d(\.\d)? minutes apart · about \d+ seconds long · 2 strong$/);
+    expect(groups[0].header).toMatch(/^8 PM · 13 · every ~\d+(½)? min · ~\d+ sec each · 2 strong$/);
     expect(groups[0].spoken).toMatch(/, 2 marked strong$/);
     expect(groups[1].header).not.toContain("strong");
     const points = spacingPoints(rows, leonLaterNow);
@@ -275,7 +277,7 @@ describe("every contraction, earlier ones included (item 8)", () => {
     const { leonDayRows } = await import("./contraction-fixtures");
     const rows = leonDayRows(), session = currentSession(rows, leonNow), groups = earlierGroups(rows, session, leonNow, leonTimeZone);
     expect(session).toHaveLength(35);
-    expect(groups.today.map((one) => [one.summary, one.pinned, one.rows.length])).toEqual([["4:21 AM · 1 contraction · 52 seconds long", false, 1]]);
+    expect(groups.today.map((one) => [one.summary, one.pinned, one.rows.length])).toEqual([["4:21 AM · 1 contraction · 52 sec", false, 1]]);
     expect(groups.today[0].spoken).toBe("4:21 AM, 1 contraction, 52 seconds long");
     expect(groups.days).toEqual([]);
     // The last hour, the trend and the session are as before.
@@ -293,7 +295,8 @@ describe("every contraction, earlier ones included (item 8)", () => {
   });
   it("sums a stretch of several as its time span, count, spacing and length", () => {
     const rows = list([row("c", 0, 50), row("b", 6, 40), row("a", 12, 45)]);
-    expect(stretchWords(rows, "UTC").summary).toBe("9:48–10:00 AM · 3 contractions · about 6 minutes apart · about 45 seconds long");
+    expect(stretchWords(rows, "UTC").summary).toBe("9:48 AM · 3 · every ~6 min · ~45 sec each");
+    expect(stretchWords(rows, "UTC").spoken).toBe("9:48 to 10:00 AM, 3 contractions, about 6 minutes apart, about 45 seconds long");
     expect(spanLabel(Date.parse("2026-12-12T11:40:00Z"), Date.parse("2026-12-12T12:10:00Z"), "UTC")).toBe("11:40 AM–12:10 PM");
   });
   it("groups earlier days by the day each stretch started, newest first, a stretch past midnight under the day it began", async () => {
@@ -301,13 +304,15 @@ describe("every contraction, earlier ones included (item 8)", () => {
     const rows = earlierDayRows(4), groups = earlierGroups(rows, [], leonNow, leonTimeZone);
     expect(groups.today).toEqual([]);
     expect(groups.days.map((day) => day.summary)).toEqual([
-      "Fri, Dec 11 · 1 stretch · 3 contractions",
+      "Fri, Dec 11 · 3 contractions · 1 stretch",
       // 11:50 PM to 12:02 AM: it began on Dec 10, so it stays whole there.
-      "Thu, Dec 10 · 2 stretches · 6 contractions",
-      "Wed, Dec 9 · 1 stretch · 3 contractions",
-      "Tue, Dec 8 · 1 stretch · 3 contractions",
+      "Thu, Dec 10 · 6 contractions · 2 stretches",
+      "Wed, Dec 9 · 3 contractions · 1 stretch",
+      "Tue, Dec 8 · 3 contractions · 1 stretch",
     ]);
-    expect(groups.days[1].stretches.map((one) => one.summary)).toEqual(["11:50 PM–12:02 AM · 3 contractions · about 6 minutes apart · about 45 seconds long", "1:10–1:22 PM · 3 contractions · about 6 minutes apart · about 45 seconds long"]);
+    expect(groups.days[1].stretches.map((one) => one.summary)).toEqual(["11:50 PM · 3 · every ~6 min · ~45 sec each", "1:10 PM · 3 · every ~6 min · ~45 sec each"]);
+    expect(groups.days[1].stretches[0].spoken).toBe("11:50 PM to 12:02 AM, 3 contractions, about 6 minutes apart, about 45 seconds long");
+    expect(groups.days[1].spoken).toBe("Thu, Dec 10, 6 contractions, 2 stretches");
     // With nothing going now, the newest stretch is open and stays open; the rest are closed.
     expect(groups.days.map((day) => day.pinned)).toEqual([true, false, false, false]);
     expect(groups.days[0].stretches[0].pinned).toBe(true);
@@ -315,7 +320,7 @@ describe("every contraction, earlier ones included (item 8)", () => {
     // On a Los Angeles clock (18 hours behind Guam) every stretch starts a day earlier or so, and Dec 11's 1:10 PM joins
     // the midnight one on Dec 10: the family's zone decides the day, never the phone's.
     expect(earlierGroups(rows, [], leonNow, "America/Los_Angeles").days.map((day) => day.summary)).toEqual([
-      "Thu, Dec 10 · 2 stretches · 6 contractions", "Wed, Dec 9 · 1 stretch · 3 contractions", "Tue, Dec 8 · 1 stretch · 3 contractions", "Mon, Dec 7 · 1 stretch · 3 contractions"]);
+      "Thu, Dec 10 · 6 contractions · 2 stretches", "Wed, Dec 9 · 3 contractions · 1 stretch", "Tue, Dec 8 · 3 contractions · 1 stretch", "Mon, Dec 7 · 3 contractions · 1 stretch"]);
   });
   it("never folds the newest stretch: with a session going it's the current list; without one it's pinned open", async () => {
     const { leonDayRows } = await import("./contraction-fixtures");
@@ -354,11 +359,11 @@ describe("Neon's review of #1095", () => {
   it("counts and averages only stopped ones in a header, and still lists one that's timing", () => {
     const rows = list([row("running", 0.5), row("a", 4, 40), row("b", 8, 40), row("c", 12, 40)]), [group] = hourGroups(rows, "UTC");
     expect(group.items.filter((item) => item.kind === "row")).toHaveLength(4);
-    expect(group.header).toBe("9–10 AM · 3 contractions · about 4 minutes apart · about 40 seconds long");
+    expect(group.header).toBe("9 AM · 3 · every ~4 min · ~40 sec each");
     const [alone] = hourGroups(list([row("running", 0.5)]), "UTC");
-    expect(alone.header).toBe("9–10 AM · timing now");
+    expect(alone.header).toBe("9 AM · timing now");
     // A stretch with one never stopped counts the stopped ones.
-    expect(stretchWords(list([row("a", 4, 40), row("open", 8), row("b", 12, 40), row("c", 16, 40)]), "UTC").summary).toMatch(/^9:44–9:56 AM · 3 contractions · /);
+    expect(stretchWords(list([row("a", 4, 40), row("open", 8), row("b", 12, 40), row("c", 16, 40)]), "UTC").summary).toMatch(/^9:44 AM · 3 · every /);
   });
   it("says the first one today only as definite when today's history is all here", async () => {
     const { leonDayRows } = await import("./contraction-fixtures");
@@ -377,5 +382,34 @@ describe("Neon's review of #1095", () => {
     expect([fullWords(45), fullWords(60), fullWords(212), fullWords(3840), fullWords(3600)]).toEqual(["45 seconds", "1 minute", "3 minutes 32 seconds", "1 hour 4 minutes", "1 hour"]);
     expect([minutesNumber(212), minutesNumber(240), minutesNumber(170), minutesWords(60), minutesWords(270)]).toEqual(["3.5", "4", "2.8", "1 minute", "4.5 minutes"]);
     expect([lengthWords(39.4), lengthWords(1)]).toEqual(["39 seconds", "1 second"]);
+  });
+});
+
+describe("the list, simpler to scan (Leon on build 82)", () => {
+  it("rounds a summary's spacing to the minute from 3 minutes, and to the half minute under 3", () => {
+    expect([179, 180, 209, 210, 291].map(roughMinutes)).toEqual(["~3 min", "~3 min", "~3 min", "~4 min", "~5 min"]);
+    // Under 3 minutes: 2:45 and up is ~3; 2:15 to 2:44 is ~2½; and so on down to ~½.
+    expect([165, 164, 150, 135, 134, 60, 45, 44, 10].map(roughMinutes)).toEqual(["~3 min", "~2½ min", "~2½ min", "~2½ min", "~2 min", "~1 min", "~1 min", "~½ min", "~½ min"]);
+    expect([39.4, 40, 65].map(roughSeconds)).toEqual(["~39 sec", "~40 sec", "~1 min 5"]);
+  });
+  it("keeps a row exact, in minutes and seconds that can't be read as a time of day", () => {
+    expect([236, 44, 68, 240, 0, 1199].map(rowDuration)).toEqual(["3 min 56", "44 sec", "1 min 8", "4 min", "0 sec", "19 min 59"]);
+  });
+  it("gives a header a short label and a summary with its numbers bold, and VoiceOver the exact values", () => {
+    const [eight] = hourGroups(leonRows(), leonTimeZone);
+    expect(eight.label).toBe("8 PM");
+    expect(eight.parts).toEqual([{ text: "8", bold: true }, { text: " · every " }, { text: "~2½ min", bold: true }, { text: " · " }, { text: "~40 sec", bold: true }, { text: " each" }]);
+    expect(eight.spoken).toBe("8 to 9 PM, 8 contractions, about 2 minutes 41 seconds apart, about 40 seconds long");
+  });
+  it("lays the hours out as one list: a thin divider with each hour's time, the same rows, and every break where it fell", () => {
+    const hours = hourGroups(leonRows(), leonTimeZone), items = oneListItems(hours);
+    expect(items.filter((item) => item.kind === "hour").map((item) => item.kind === "hour" && [item.label, item.spoken])).toEqual([["8 PM", "8 to 9 PM"], ["7 PM", "7 to 8 PM"], ["6 PM", "6 to 7 PM"], ["5 PM", "5 to 6 PM"]]);
+    const ids = (list: readonly ListItem[]) => list.flatMap((item) => item.kind === "row" ? [item.row.record.id] : []);
+    expect(ids(items)).toEqual(hours.flatMap((group) => ids(group.items)));
+    expect(ids(items)).toEqual(leonRows().map((row) => row.id));
+    expect(items.filter((item) => item.kind === "break").map((item) => item.kind === "break" && breakWords(item.gap.minutes))).toEqual(["Break of 50 minutes"]);
+    // A break across an hour sits between that hour's last row and the next hour's divider.
+    const across = oneListItems(hourGroups(list([row("a", 1, 40), row("b", 5, 40), row("c", 70, 40)]), "UTC"));
+    expect(across.map((item) => item.kind)).toEqual(["hour", "row", "row", "break", "hour", "row"]);
   });
 });

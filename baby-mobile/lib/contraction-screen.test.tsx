@@ -103,6 +103,8 @@ const listed = () => renderer!.root.findAll((n) => String(n.type) === "Pressable
 // The header's Help is an element, not text: left out so the tree can be read as words in order.
 const json = () => JSON.stringify(renderer!.toJSON(), (key, value) => key === "action" ? undefined : value);
 const help = () => renderer!.root.findAll((n) => String(n.type) === "Screen")[0].props.action;
+/** Every list header's plain text, "8 PM · 8 · every ~2½ min · ~40 sec each", in order: its summary is drawn with bold numbers. */
+const headings = () => renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "FoldHeader").map((n) => `${n.props.heading.label} · ${n.props.heading.parts.map((part: { text: string }) => part.text).join("")}`);
 const ended = (id: string, startMinutes: number, seconds: number): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby",
   occurred_at: new Date(start.getTime() - startMinutes * 60_000).toISOString(), data: { end_at: new Date(start.getTime() - startMinutes * 60_000 + seconds * 1000).toISOString() } }), revision: 1 });
 
@@ -209,10 +211,11 @@ describe("the first screen", () => {
     b.state = { ...b.state, records: [ended("c", 2, 62), ended("b", 7, 58), ended("a", 12, 60)] };
     await mount();
     expect(strip()).toBe("This session: 3 timed, average length 1 minute, average apart 5 minutes, start to start");
-    const tree = json(), order = ["Start", "right away", "Last hour", "Apart is from the start of one", "Timing began", "62 seconds", "What my doctor told me", "Hospital call sheet", "When to call", "CDC, Hear Her"];
+    const tree = json(), order = ["Start", "right away", "Last hour", "Apart is from the start of one", "This session · since", "\"1 min 2\"", "What my doctor told me", "Hospital call sheet", "When to call", "CDC, Hear Her"];
     order.forEach((text) => expect(tree).toContain(text));
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
-    expect(words()).toContain("5 minutes apart | 62 seconds");
+    // One line in three columns: started, apart, length, in minutes and seconds.
+    expect(words()).toContain("5 min | 1 min 2");
   });
   it("shows how far along in weeks and days, and when timing began", async () => {
     const b = setup();
@@ -222,7 +225,7 @@ describe("the first screen", () => {
     const { pregnancyProgress, profileToday } = await import("./timing");
     const progress = pregnancyProgress("2026-12-10", profileToday(new Date(start), "Pacific/Guam"))!;
     expect(words()).toContain(`${progress.week} weeks${progress.day ? ` ${progress.day} day${progress.day === 1 ? "" : "s"}` : ""}`);
-    expect(words()).toMatch(/Timing began \d{1,2}:\d{2}/);
+    expect(words()).toMatch(/This session · since \d{1,2}:\d{2}/);
   });
   it("keeps rest time off the list: spacing there is start to start", async () => {
     const b = setup();
@@ -261,7 +264,7 @@ describe("a long labor", () => {
     const b = setup();
     b.state = { ...b.state, records: many(500) };
     await mount();
-    expect(words()).toContain("Timing began");
+    expect(words()).toContain("This session · since");
     expect(words()).not.toContain("Summary covers");
   });
   it("says when timing began when there's more, but this session started within what's loaded", async () => {
@@ -269,7 +272,7 @@ describe("a long labor", () => {
     b.state = { ...b.state, records: [ended("now", 2, 50), ended("then", 3 * 60, 50)] };
     scope.incomplete = true;
     await mount();
-    expect(words()).toContain("Timing began");
+    expect(words()).toContain("This session · since");
   });
 });
 
@@ -2157,9 +2160,10 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
     expect(words()).toContain("Last 30 minutes: 10 contractions · about 2.8 minutes apart · about 40 seconds long");
     expect(words()).toContain("Closer together than the hour before");
     expect(strip()).toBe("This session: 35 timed, average length 39 seconds, average apart 4 minutes 8 seconds, start to start, 1 break over 20 minutes left out");
-    expect(words()).toContain("Whole session · 35 contractions · about 4.1 minutes apart · about 39 seconds long, 1 break over 20 minutes left out");
+    // The session in three rounded numbers, the exact ones in its VoiceOver label above; breaks said once, plainly.
+    expect(words()).toContain("This session · since 5:15 PM | 40 weeks 2 days | 35 | timed | ~4 min | apart | ~39 sec | long | Breaks over 20 min aren’t counted");
     expect(words()).not.toMatch(/5:28|5 min 28 sec/);
-    const tree = json(), order = ["\"Start\"", "If you think you’re in labor", "Tap Start when it begins and Stop when it fully eases.", "Last hour", "Last 30 min", "Closer together", "Minutes apart, last 2 hours", "Timing began", "Whole session", "8–9 PM"];
+    const tree = json(), order = ["\"Start\"", "If you think you’re in labor", "Tap Start when it begins and Stop when it fully eases.", "Last hour", "Last 30 min", "Closer together", "This session · since", "Minutes apart, last 2 hours", "By hour", "Started"];
     order.forEach((text) => expect(tree).toContain(text));
     expect(order.map((text) => tree.indexOf(text))).toEqual(order.map((text) => tree.indexOf(text)).sort((x, y) => x - y));
   });
@@ -2191,8 +2195,8 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
   it("groups the list by hour, the newest open and the rest closed, each with its count and averages", async () => {
     await leon();
     expect(header("8 to 9 PM").props).toMatchObject({ accessibilityRole: "header" });
-    expect(header("8 to 9 PM").props.accessibilityLabel).toBe("8 to 9 PM, 8 contractions, about 2.7 minutes apart, about 40 seconds long");
-    expect(words()).toContain("8–9 PM · 8 contractions · about 2.7 minutes apart · about 40 seconds long");
+    expect(header("8 to 9 PM").props.accessibilityLabel).toBe("8 to 9 PM, 8 contractions, about 2 minutes 41 seconds apart, about 40 seconds long");
+    expect(headings()[0]).toBe("8 PM · 8 · every ~2½ min · ~40 sec each");
     for (const hour of ["7 to 8 PM", "6 to 7 PM", "5 to 6 PM"]) expect(header(hour).props).toMatchObject({ accessibilityRole: "button", accessibilityState: { expanded: false } });
     // Only the newest hour's 8 rows are drawn: never the newest hidden, never 35 rows to scroll past.
     expect(rowsShown()).toHaveLength(8);
@@ -2223,11 +2227,13 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
     await act(async () => { header("5 to 6 PM").props.onPress(); });
     const short = rowsShown().filter((row) => String(row.props.accessibilityLabel).includes("short, worth checking"));
     expect(short.map((row) => row.props.accessibilityLabel)).toEqual([expect.stringMatching(/^5:33 PM, 14 seconds long, short, worth checking, 4 minutes 30 seconds apart$/)]);
-    expect(words().match(/short\?/g)).toHaveLength(1);
+    expect(words().split(" | ").filter((line) => line === "short")).toHaveLength(1);
     expect(strip()).toContain("35 timed");
     await act(async () => { rowsShown()[0].props.onPress(); });
     expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-34", kind: "contraction" } });
-    expect(words()).toContain("Tap one to fix its times.");
+    // Tap to fix is said by each row (its VoiceOver hint) and in Help, not as a floating sentence over the list.
+    expect(words()).not.toContain("Tap one to fix its times.");
+    expect(rowsShown()[0].props.accessibilityHint).toBe("Opens its times to fix");
   });
   it("gives the call sheet the last hour, the last 30 minutes and the trend, the session after, the same on Copy and Share, and never 5:28", async () => {
     await leon();
@@ -2360,7 +2366,7 @@ describe("her notes after Stop: how strong, and where she was (item 7)", () => {
     b.state = { ...b.state, records: leonLaterRows() };
     await mount();
     expect(words()).toContain("Strong: 2 of 13");
-    expect(words()).toMatch(/8–9 PM · 13 contractions · about \d(\.\d)? minutes apart · about \d+ seconds long · 2 strong/);
+    expect(headings()[0]).toMatch(/^8 PM · 13 · every ~\d+(½)? min · ~\d+ sec each · 2 strong$/);
     expect(words()).toContain("Last hour notes: 2 of 13 marked strong");
     await act(async () => { button("Copy")[0].props.onPress(); });
     const text = scope.copy.mock.lastCall![0];
@@ -2382,7 +2388,7 @@ describe("her notes after Stop: how strong, and where she was (item 7)", () => {
 describe("every contraction on the timer, earlier ones included (item 8)", () => {
   const fold = (summary: string) => renderer!.root.findAll((n) => ["View", "Pressable"].includes(String(n.type)) && n.props.accessibilityRole && String(n.props.accessibilityLabel).startsWith(summary))[0];
   const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
-  const dayLines = () => words().split(" | ").filter((line) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /.test(line));
+  const dayLines = () => headings().filter((line) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), /.test(line));
   beforeEach(() => { scope.older = () => []; scope.olderOptions = null; });
 
   it("shows Leon's 4:21 AM one under Earlier today, closed to one line, right after this session, and opens it in place", async () => {
@@ -2391,7 +2397,8 @@ describe("every contraction on the timer, earlier ones included (item 8)", () =>
     const b = setup();
     b.state = { ...b.state, records: leonDayRows() };
     await mount();
-    expect(words()).toContain("4:21 AM · 1 contraction · 52 seconds long");
+    expect(headings()).toContain("4:21 AM · 1 contraction · 52 sec");
+    expect(fold("4:21 AM, 1 contraction, 52 seconds long")).toBeDefined();
     const early = () => fold("4:21 AM, 1 contraction");
     expect(early().props).toMatchObject({ accessibilityRole: "button", accessibilityState: { expanded: false } });
     // Its row isn't drawn until it's opened; the current hour's 8 are.
@@ -2433,8 +2440,8 @@ describe("every contraction on the timer, earlier ones included (item 8)", () =>
     expect(json()).toContain("Earlier days");
     // Nothing read until she asks.
     expect(scope.olderOptions).toMatchObject({ skip: true });
-    expect(dayLines()).toEqual(["Fri, Dec 11 · 1 stretch · 3 contractions", "Thu, Dec 10 · 2 stretches · 6 contractions", "Wed, Dec 9 · 1 stretch · 3 contractions",
-      "Tue, Dec 8 · 1 stretch · 3 contractions", "Mon, Dec 7 · 1 stretch · 3 contractions", "Sun, Dec 6 · 1 stretch · 3 contractions", "Sat, Dec 5 · 1 stretch · 3 contractions"]);
+    expect(dayLines()).toEqual(["Fri, Dec 11 · 3 contractions · 1 stretch", "Thu, Dec 10 · 6 contractions · 2 stretches", "Wed, Dec 9 · 3 contractions · 1 stretch",
+      "Tue, Dec 8 · 3 contractions · 1 stretch", "Mon, Dec 7 · 3 contractions · 1 stretch", "Sun, Dec 6 · 3 contractions · 1 stretch", "Sat, Dec 5 · 3 contractions · 1 stretch"]);
     // Closed: none of their rows are drawn.
     expect(rowsShown()).toHaveLength(8);
     await act(async () => { button("Show earlier days")[0].props.onPress(); });
@@ -2444,12 +2451,12 @@ describe("every contraction on the timer, earlier ones included (item 8)", () =>
     await act(async () => { button("Show earlier days")[0].props.onPress(); });
     await refresh();
     expect(scope.olderOptions).toMatchObject({ occurred_to: loaded.at(-1)!.occurred_at, poll: false, limit: 500, kinds: ["contraction"] });
-    expect(dayLines().slice(-3)).toEqual(["Wed, Dec 2 · 1 stretch · 3 contractions", "Tue, Dec 1 · 1 stretch · 3 contractions", "Mon, Nov 30 · 1 stretch · 3 contractions"]);
+    expect(dayLines().slice(-3)).toEqual(["Wed, Dec 2 · 3 contractions · 1 stretch", "Tue, Dec 1 · 3 contractions · 1 stretch", "Mon, Nov 30 · 3 contractions · 1 stretch"]);
     // An earlier day opens in place: each stretch's line, then its rows.
     const thu = () => fold("Thu, Dec 10");
     await act(async () => { thu().props.onPress(); });
     expect(thu().props.accessibilityState).toEqual({ expanded: true });
-    expect(words()).toContain("11:50 PM–12:02 AM · 3 contractions · about 6 minutes apart · about 45 seconds long");
+    expect(words()).toContain("11:50 PM · 3 · every ~6 min · ~45 sec each");
     expect(rowsShown()).toHaveLength(8 + 6);
   });
 });
@@ -2473,9 +2480,9 @@ describe.runIf(!!process.env.CONTRACTION_BENCH)("render time with 150 + 350 rows
     }
     return list;
   };
-  it("mounts, then ticks every second", async () => {
+  it.each(["hours", "one"] as const)("mounts, then ticks every second (%s)", async (mode) => {
     const b = setup(), all = rows();
-    b.state = { ...b.state, records: all };
+    b.state = { ...b.state, records: all, contractionList: mode };
     const mounts: number[] = [], ticks: number[] = [];
     for (let run = 0; run < 5; run++) {
       const t0 = realMs();
@@ -2490,7 +2497,7 @@ describe.runIf(!!process.env.CONTRACTION_BENCH)("render time with 150 + 350 rows
       ticks.push(realMs() - t0);
     }
     const median = (list: number[]) => [...list].sort((x, y) => x - y)[Math.floor(list.length / 2)];
-    process.stdout.write(`\nBENCH rows=${all.length} mount median ${median(mounts).toFixed(1)} ms (runs ${mounts.map((m) => m.toFixed(0)).join(", ")}); 1 s tick median ${median(ticks).toFixed(1)} ms\n`);
+    process.stdout.write(`\nBENCH ${mode} rows=${all.length} mount median ${median(mounts).toFixed(1)} ms (runs ${mounts.map((m) => m.toFixed(0)).join(", ")}); 1 s tick median ${median(ticks).toFixed(1)} ms\n`);
   });
 });
 
@@ -2574,14 +2581,92 @@ describe("Neon's review of #1095: speed, honesty and reading it at any age", () 
     // Only Start and Stop's own word is bigger.
     expect(big.every((n) => n.props.style.fontSize >= 36)).toBe(true);
     expect(sizes.filter((size: number) => size > 36)).toEqual([48]);
-    // No "min", "sec" or "40w 2d" on this screen's own lines. Start's own clock and spacing lines keep their short form:
-    // they have two lines of room, kept so Start never changes size.
+    // Nothing a grandparent could misread: no "3:56" or "0:44" for a length or spacing (a time of day is "11:30 PM"), and
+    // no "40w 2d". The list says "3 min 56" and "44 sec"; the now card and call sheet spell everything out.
     const start = target("Start")!, inStart = new Set(start.findAll(() => true));
     const lines = renderer!.root.findAll((n) => ["Copy", "Text", "Notice"].includes(String(n.type)) && !inStart.has(n)).map((n) => [n.props.children].flat().join(""));
-    expect(lines.filter((line) => /\b(min|sec)\b|\d+w \d+d/.test(line))).toEqual([]);
+    expect(lines.filter((line) => /^\d+:\d\d$|\b\d+:\d\d (apart|long)\b|\d+w \d+d/.test(line))).toEqual([]);
+    expect(lines.filter((line) => /\b(min|sec)\b/.test(line)).filter((line) => !/^~?(\d+|\d*½) (min|sec)( \d+)?$|^Breaks over 20 min/.test(line))).toEqual([]);
     expect(words()).toContain("40 weeks 2 days");
     const targets = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.style && typeof n.props.style === "object" && "minHeight" in n.props.style);
     expect(targets.length).toBeGreaterThan(5);
     expect(targets.every((n) => n.props.style.minHeight >= 44)).toBe(true);
+  });
+});
+
+describe("By hour or One list (Leon on build 82)", () => {
+  const segment = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityRole === "radio" && n.props.accessibilityLabel === label)[0];
+  const rowIds = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix").map((n) => String(n.props.accessibilityLabel));
+  const leonList = async (mode?: "hours" | "one") => {
+    const { leonNow, leonRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonRows(), ...(mode ? { contractionList: mode } : {}) };
+    await mount();
+    return b;
+  };
+
+  it("starts By hour, with a control of fixed height and two full-size targets under the session card", async () => {
+    const b = await leonList();
+    expect(b.state.contractionList).toBeUndefined();
+    expect(segment("By hour").props.accessibilityState).toEqual({ selected: true, checked: true });
+    expect(segment("One list").props.accessibilityState).toEqual({ selected: false, checked: false });
+    const control = segment("By hour").parent!;
+    expect(control.props.style.height).toBe(44);
+    expect([segment("By hour"), segment("One list")].every((one) => one.props.style.height >= 40 && control.props.style.height >= 44)).toBe(true);
+    // Its words stay one line that never grows past its room, at any text size.
+    expect(segment("One list").findAll((n) => String(n.type) === "Text").map((n) => [n.props.numberOfLines, n.props.maxFontSizeMultiplier])).toEqual([[1, 1.3]]);
+    const tree = json();
+    expect(tree.indexOf("This session · since")).toBeLessThan(tree.indexOf("By hour"));
+    expect(tree.indexOf("By hour")).toBeLessThan(tree.indexOf("\"Started\""));
+  });
+  it("switches to One list without moving anything above it, and remembers it on this phone", async () => {
+    const b = await leonList();
+    await expectNothingAboveMoves(renderer!, () => segment("One list"), async () => { await segment("One list").props.onPress(); });
+    expect(b.state.contractionList).toBe("one");
+    await refresh();
+    expect(segment("One list").props.accessibilityState).toEqual({ selected: true, checked: true });
+    // Start, the now card and the session card are where they were.
+    expect(target("Start")!.parent!.children.indexOf(target("Start") as any)).toBe(0);
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(segment("One list").props.accessibilityState.selected).toBe(true);
+    // And back.
+    await act(async () => { await segment("By hour").props.onPress(); }); await refresh();
+    expect(b.state.contractionList).toBe("hours");
+  });
+  it("shows the whole session as one list: column labels once, hour dividers with no numbers, breaks, tags and tap to fix", async () => {
+    await leonList("one");
+    expect(renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "ColumnLabels")).toHaveLength(1);
+    const dividers = renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "HourDivider");
+    expect(dividers.map((n) => n.props.label)).toEqual(["8 PM", "7 PM", "6 PM", "5 PM"]);
+    expect(dividers.map((n) => n.props.spoken)).toEqual(["8 to 9 PM", "7 to 8 PM", "6 to 7 PM", "5 to 6 PM"]);
+    // No hour headers or summaries in this view; the earlier sections keep theirs.
+    expect(headings().filter((line) => /^\d+ (AM|PM) ·/.test(line))).toEqual([]);
+    expect(words()).toContain("— Break of 50 minutes —");
+    expect(words().split(" | ").filter((line) => line === "short")).toHaveLength(1);
+    expect(rowIds()).toHaveLength(35);
+    await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix")[0].props.onPress(); });
+    expect(scope.push).toHaveBeenLastCalledWith({ pathname: "/edit", params: { id: "dec12-34", kind: "contraction" } });
+  });
+  it("lists the same contractions either way", async () => {
+    await leonList("one");
+    const one = rowIds().sort();
+    await act(async () => renderer!.unmount());
+    scope.account.state = { ...scope.account.state, contractionList: "hours" };
+    await mount();
+    // Open every closed hour.
+    for (const hour of ["7 to 8 PM", "6 to 7 PM", "5 to 6 PM"]) await act(async () => {
+      renderer!.root.findAll((n) => String(n.type) === "Pressable" && String(n.props.accessibilityLabel).startsWith(`${hour},`))[0].props.onPress();
+    });
+    expect(rowIds().sort()).toEqual(one);
+  });
+  it("keeps the earlier sections' day and stretch summaries in One list", async () => {
+    const { leonNow, leonDayRows, earlierDayRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonNow);
+    const b = setup();
+    b.state = { ...b.state, records: [...leonDayRows(), ...earlierDayRows(2)], contractionList: "one" };
+    await mount();
+    expect(headings()).toEqual(["4:21 AM · 1 contraction · 52 sec", "Fri, Dec 11 · 3 contractions · 1 stretch", "Thu, Dec 10 · 6 contractions · 2 stretches"]);
   });
 });
