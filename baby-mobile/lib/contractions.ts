@@ -302,13 +302,14 @@ export function sessionWords({ count, averageSeconds, averageApart, breaks }: Ca
  * The same plain text for Copy and for Share. `water` is her water breaking from the last two days (`recentWater`), as
  * the care team asks it: when, then what she chose of amount, color and odor.
  */
-export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string; falseAlarm?: boolean }) {
+export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string; falseAlarm?: boolean }, hospital: readonly string[] = []) {
   const { count } = sheet.stats, { hour, half, trend } = sheet.now;
   return [
     "Contraction timing",
     sheet.progress && `Pregnancy: ${sheet.progress.week} weeks${sheet.progress.day ? ` ${sheet.progress.day} day${sheet.progress.day === 1 ? "" : "s"}` : ""}`,
     // A false alarm is said as one, and only when there's no real one to give (`recentWater`).
     water && `${water.falseAlarm ? "Possible water break (false alarm)" : "Water broke"}: ${[water.at, water.words].filter(Boolean).join(", ")}`,
+    ...hospital,
     count > 0 && `Last hour: ${spreadWords(hour)}`,
     count > 0 && !!notesWords(hour) && `Last hour notes: ${notesWords(hour)}`,
     count > 0 && `Last 30 minutes: ${spreadWords(half)}`,

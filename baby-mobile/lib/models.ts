@@ -343,6 +343,19 @@ export interface WaterDetails {
   color?: "clear" | "pink" | "green" | "not_sure";
   odor?: "none" | "strong" | "not_sure";
 }
+export interface CheckDetails {
+  dilation_cm?: number;
+  dilation_to_cm?: number;
+  effacement_pct?: number;
+  station?: number;
+  weight?: number;
+  weight_unit?: "lb" | "kg";
+}
+export type SentHomeReason = "not_dilated_enough" | "contractions_slowed" | "other";
+export interface SentHomeDetails {
+  reasons?: SentHomeReason[];
+  instructions?: string;
+}
 export interface RecordData {
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
@@ -374,7 +387,7 @@ export interface RecordData {
   /** A moment, or a milestone's photos, a parent also shows to caregivers. Sent as false to take it back. */
   caregivers?: boolean;
   /** A journal entry timing a step of the birth day (lib/birth-day.ts). Its title says which; "other" is her own words. */
-  birth_step?: "left_home" | "checked_in" | "labor" | "other";
+  birth_step?: "left_home" | "checked_in" | "labor" | "check" | "admitted" | "sent_home" | "other";
   /**
    * How her water broke, on its "Water broke" step (TACO: the step's time, then amount, color and odor). `{}` until she
    * picks one; the API keeps it only on a birth step (JournalData.water).
@@ -382,6 +395,10 @@ export interface RecordData {
   water?: WaterDetails;
   /** That water step turned out a false alarm, kept for the doctor rather than deleted. Sent as false to take it back. */
   false_alarm?: boolean;
+  /** A cervix or exam check during labor/hospital visit. Kept on a "check" birth step (JournalData.check). */
+  check?: CheckDetails;
+  /** Why they were sent home and what the care team said to do next. Kept on a "sent_home" birth step (JournalData.sent_home). */
+  sent_home?: SentHomeDetails;
   url?: string;
   topics?: string[];
   source_text?: string;

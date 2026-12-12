@@ -30,7 +30,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
 import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
-import { birthDayDue, recentWater, waterWords } from "../lib/birth-day";
+import { birthDayDue, hospitalCallSheetLines, recentWater, waterWords } from "../lib/birth-day";
 
 /** Contractions read for this screen: a whole long labor, with room to spare, and the days before it that fit. */
 const loadLimit = 500;
@@ -88,7 +88,8 @@ export default function Contractions() {
     // Her water breaking from the last two days, for the call sheet's text (`recentWater`); a false alarm only when
     // there's no real one. Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
     parentHere = unborn && canChangeBaby(b.state.bootstrap, child),
-    water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined;
+    water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined,
+    hospital = parentHere ? hospitalCallSheetLines(b.records, childId, now, timeZone) : [];
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -214,7 +215,7 @@ export default function Contractions() {
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false), falseAlarm: water.data.false_alarm === true } : undefined} />
+    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false), falseAlarm: water.data.false_alarm === true } : undefined} hospital={hospital} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
@@ -350,11 +351,12 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: Listed;
 }
 
 /** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
-function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string; falseAlarm?: boolean } }) {
-  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water), { count } = sheet.stats, { hour, half, trend } = sheet.now;
+function CallSheetCard({ sheet, calls, water, hospital = [] }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string; falseAlarm?: boolean }; hospital?: readonly string[] }) {
+  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water, hospital), { count } = sheet.stats, { hour, half, trend } = sheet.now;
   return <Section title="Hospital call sheet">
     <Card>
       {!!sheet.progress && <Copy numeric kind="label" limit={1.5}>{weeksDays(sheet.progress)}</Copy>}
+      {hospital.map((line) => <Copy key={line} numeric kind="small" limit={1.5}>{line}</Copy>)}
       {/* What's happening now first, as Copy and Share give it; the whole session after, smaller. */}
       {count > 0 && <View style={{ gap: 2 }}>
         <Copy numeric kind="label" limit={1.5}>{`Last hour: ${spreadWords(hour)}`}</Copy>

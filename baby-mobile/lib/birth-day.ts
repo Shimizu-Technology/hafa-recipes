@@ -1,18 +1,62 @@
 import * as Crypto from "expo-crypto";
 import type { BabyRecord, Child, RecordData, RecordWrite } from "./models";
-import { waterWords } from "./water";
 export { chooseWater, waterChoices, waterWords, type WaterKey } from "./water";
+export {
+  activeVisit,
+  birthDayDetail,
+  birthSteps,
+  byInstant,
+  checkExtrasWords,
+  checkSummary,
+  checkWords,
+  chooseDilation,
+  chooseDilationRange,
+  chooseEffacement,
+  chooseStation,
+  commonDilationRanges,
+  convertWeightInput,
+  dilationValues,
+  dilationWords,
+  effacementValues,
+  goingHomeTitle,
+  groupBirthTimeline,
+  hospitalCallSheetLines,
+  hospitalSummaryLines,
+  hospitalVisitSummary,
+  isAdmittedStep,
+  isCheckStep,
+  isFalseAlarm,
+  isSentHomeStep,
+  isWaterStep,
+  latestCheck,
+  latestCheckLine,
+  maternalWeightWords,
+  sentHomeReasons,
+  sentHomeReasonWords,
+  sentHomeSummary,
+  stationValues,
+  stationWords,
+  stepDetailWords,
+  stepTitle,
+  toggleSentHomeReason,
+  waterSummary,
+  waterTitle,
+  type TimelineItem,
+  type VisitGroup,
+  type VisitOutcome,
+} from "./hospital-visit";
+import { birthSteps, isFalseAlarm, isWaterStep, waterTitle } from "./hospital-visit";
 import { birthInstant } from "./birth";
-import { friendlyTime, growthWords, weightText } from "./care-format";
+import { growthWords, weightText } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
-import { recordDay } from "./tracker";
 import { birthEntries } from "./growth-chart";
 import { startingUnit } from "./child-setup";
 
 /**
- * The birth day, timed as it happens (Kami, Dec 9): when they left, checked in and labor started, then the birth itself,
- * which is the baby's own birth date and time, never a step of its own. Each step is a journal entry in the baby's space,
- * so both parents see it and a caregiver never does (journal isn't theirs to read), and it keeps with no signal.
+ * The birth day, timed as it happens (Kami, Dec 9): when they left, checked in, checks, outcomes and labor started,
+ * then the birth itself, which is the baby's own birth date and time, never a step of its own. Each step is a journal
+ * entry in the baby's space, so both parents see it and a caregiver never does (journal isn't theirs to read), and it
+ * keeps with no signal.
  */
 export type BirthStep = NonNullable<RecordData["birth_step"]>;
 export const fixedSteps = [
@@ -20,20 +64,9 @@ export const fixedSteps = [
   { step: "checked_in", title: "Checked in", icon: "business-outline" },
   { step: "labor", title: "Labor started", icon: "pulse-outline" },
 ] as const;
-/** One tap each for the ones most families want. Anything else she types. */
-export const otherSuggestions = ["Water broke", "Epidural", "Pushing started", "Going home"];
-export const waterTitle = "Water broke";
+/** One tap each for common extra moments. "Going home" moved to the Sent home quick action; existing ones still group. */
+export const otherSuggestions = ["Water broke", "Epidural", "Pushing started"];
 const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitle.toLowerCase();
-
-/** The water step: marked so, or one she typed "Water broke" before it was, which has no details yet and can take them now. */
-export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
-
-/** A water step she marked a false alarm (Leon and Kami, Dec 12): kept for the doctor, never taken for the real one. */
-export const isFalseAlarm = (row: Pick<BabyRecord, "kind" | "title" | "data">) => isWaterStep(row) && row.data.false_alarm === true;
-/** "False alarm · Gush, clear or pale": the mark first, then what she chose. Empty for a step that isn't the water. */
-export const waterSummary = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  isWaterStep(row) ? [isFalseAlarm(row) && "False alarm", waterWords(row.data.water)].filter(Boolean).join(" · ") : "";
 
 /**
  * How long the water breaking counts as this labor's: two days. Cleveland Clinic says most providers deliver within 24 to 48
@@ -53,23 +86,35 @@ export function recentWater(records: readonly BabyRecord[], childId: string | nu
 /** From 37 weeks while she's expecting, and once there's a birth day to look back on. */
 export const birthDayDue = (child: Pick<Child, "birth_date"> | null | undefined, week: number | undefined) => !!child && (!!child.birth_date || (week ?? 0) >= 37);
 
-/** Earlier first by the instant, not the text: "…T23:00-04:00" is after "…T01:00Z" (#1023). */
-export const byInstant = (a: string, b: string) => Date.parse(a) - Date.parse(b);
-
-/** This baby's steps, in the order they happened. Two phones logging the same step both show; the first leads. */
-export const birthSteps = (records: readonly BabyRecord[], childId: string) => records
-  .filter((row) => row.kind === "journal" && !!row.data.birth_step && row.child_id === childId)
-  .sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
-
 /** A fixed step logged again, as when both parents tap it: the first leads its row, and these are listed to change too. */
 export const repeatedSteps = (steps: readonly BabyRecord[]) =>
   steps.filter((row, index) => row.data.birth_step !== "other" && steps.findIndex((one) => one.data.birth_step === row.data.birth_step) !== index);
 
 /** A new step, in the baby's space: a family's reaches the other parent. */
-export function stepWrite(child: Pick<Child, "id" | "space_id">, step: BirthStep, at: Date, title: string): RecordWrite {
-  return { id: Crypto.randomUUID(), kind: "journal", title: title.trim().slice(0, 80), body: "", child_id: child.id, occurred_at: at.toISOString(),
-    // The water breaking is marked as such at the tap, so its sheet opens and its details have somewhere to go.
-    data: { birth_step: step, ...(step === "other" && isWaterTitle(title) ? { water: {} } : {}) }, ...(child.space_id ? { space_id: child.space_id } : {}) };
+export function stepWrite(
+  child: Pick<Child, "id" | "space_id">,
+  step: BirthStep,
+  at: Date,
+  title: string,
+  extra?: { body?: string; data?: Partial<RecordData> },
+): RecordWrite {
+  const defaults: RecordData = {
+    birth_step: step,
+    ...(step === "other" && isWaterTitle(title) ? { water: {} } : {}),
+    ...(step === "check" ? { check: {} } : {}),
+    ...(step === "sent_home" ? { sent_home: {} } : {}),
+    ...extra?.data,
+  };
+  return {
+    id: Crypto.randomUUID(),
+    kind: "journal",
+    title: title.trim().slice(0, 80),
+    body: extra?.body ?? "",
+    child_id: child.id,
+    occurred_at: at.toISOString(),
+    data: defaults,
+    ...(child.space_id ? { space_id: child.space_id } : {}),
+  };
 }
 
 /** When the baby was born, to the minute, on her profile's clock. Only when the time is known: a date alone has none to count from. */
@@ -119,11 +164,3 @@ export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, 
   if (startingUnit([...records]) === "metric") return [grams && `${Math.round(grams / 10) / 100} kg`, cm && `${Math.round(cm * 10) / 10} cm`].filter(Boolean).join(" · ");
   return [grams && weightText(grams / 453.59237, "lb"), cm && `${Math.round((cm / 2.54) * 10) / 10} in`].filter(Boolean).join(" · ");
 }
-
-/** Today's one line for the birth day: the latest step she logged, or what it's for. */
-export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined) {
-  const last = steps[steps.length - 1];
-  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), waterSummary(last)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
-}
-/** A step as the timeline says it: its title, with how the water broke when she said. */
-export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data">) => [row.title, waterSummary(row)].filter(Boolean).join(" · ");

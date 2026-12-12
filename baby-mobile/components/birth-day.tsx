@@ -1,32 +1,69 @@
-import { useRef, useState } from "react";
-import { Modal, ScrollView, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { messageFor, type BabyRecord, type Child } from "../lib/models";
+import { messageFor, type BabyRecord, type CheckDetails, type Child, type RecordData, type SentHomeDetails, type SentHomeReason } from "../lib/models";
 import { amendCare, undoSaved } from "../lib/quick-care";
 import { friendlyTime } from "../lib/care-format";
+import { startingUnit } from "../lib/child-setup";
 import { clockIn, keyDate, recordDay } from "../lib/tracker";
-import { birthDayLines, birthSteps, bornAt, bornMeasures, byInstant, chooseWater, fixedSteps, isFalseAlarm, isWaterStep, laborSuggestion, recentWater, stepTitle, stepWrite, waterChoices, waterTitle, waterWords, type BirthStep, type WaterKey } from "../lib/birth-day";
+import {
+  activeVisit,
+  birthDayLines,
+  birthSteps,
+  bornAt,
+  bornMeasures,
+  byInstant,
+  chooseDilation,
+  chooseDilationRange,
+  chooseEffacement,
+  chooseStation,
+  chooseWater,
+  commonDilationRanges,
+  convertWeightInput,
+  dilationValues,
+  effacementValues,
+  fixedSteps,
+  isCheckStep,
+  isFalseAlarm,
+  isWaterStep,
+  laborSuggestion,
+  recentWater,
+  sentHomeReasons,
+  stationValues,
+  stepTitle,
+  stepWrite,
+  toggleSentHomeReason,
+  waterChoices,
+  waterTitle,
+  waterWords,
+  type BirthStep,
+  type WaterKey,
+} from "../lib/birth-day";
 import { waterCall, waterCallRoom, waterCallSources } from "../lib/medical-wording";
 import type { Voice } from "../lib/labor";
+import { CheckPhotos } from "./check-photos";
 import { DateField } from "./date-field";
 import { useMinuteClock } from "./care-glance";
 import { deleteWithUndo } from "./record-menu";
 import { MedicalSource } from "./medical-source";
-import { Button, Card, Chips, Choice, Copy, Grouped, QuietRow, Row, tap, useColors, useToast } from "./ui";
+import { Button, Card, Chips, Choice, Copy, Field, Grouped, PressTarget, QuietRow, Row, fonts, tap, useColors, useToast } from "./ui";
+
+/** Debounce delay before auto-saving typed text (note, weight, instructions) so a killed app doesn't lose them. */
+export const STEP_SAVE_DEBOUNCE_MS = 600;
 
 /**
  * One tap logs a step at this minute, with Undo. Kept on this phone first, so it saves with no signal in the delivery room.
- * Gives the new step's id, so the water breaking can open its sheet straight after.
+ * Gives the new step's id, so Check, Sent home and Water broke can open their sheet straight after.
  */
 export function useBirthDayLog(child: Child | null) {
   const b = useBaby(), toast = useToast(), writing = useRef(false), timeZone = b.state.bootstrap!.profile.timezone;
-  return async (step: BirthStep, title: string, at = new Date()): Promise<string | false> => {
+  return async (step: BirthStep, title: string, at = new Date(), extra?: { body?: string; data?: Partial<RecordData> }): Promise<string | false> => {
     if (!child || writing.current || !title.trim()) return false;
     writing.current = true;
     try {
-      const record = stepWrite(child, step, at, title);
+      const record = stepWrite(child, step, at, title, extra);
       // In the baby's space, not her own journal's: a family's reaches the other parent.
       await b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: [], ...(record.space_id ? { space_id: record.space_id } : {}) });
       const undo = undoSaved(b, record);
@@ -40,16 +77,17 @@ export function useBirthDayLog(child: Child | null) {
 
 /**
  * Left, checked in, labor and the birth: one big row each, the same height logged or not, so a tap only changes its own
- * words. A logged one opens its time to fix (`onEdit`). The birth is the baby's own, added on the birth screen.
+ * words. After "Sent home", Left and Checked in reset for the next trip so she can log leaving again.
  */
 export function BirthDaySteps({ child, onEdit }: { child: Child; onEdit: (row: BabyRecord) => void }) {
   const b = useBaby(), now = useMinuteClock(), log = useBirthDayLog(child), timeZone = b.state.bootstrap!.profile.timezone,
-    steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
+    steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone), visit = activeVisit(steps, born),
     labor = steps.some((row) => row.data.birth_step === "labor"), suggestion = labor ? null : laborSuggestion(b.records, child.id, now);
   return <View style={{ gap: 8 }}>
     <Grouped>
       {fixedSteps.map(({ step, title, icon }) => {
-        const row = steps.find((one) => one.data.birth_step === step);
+        const source = step === "labor" ? steps : (visit?.steps ?? []);
+        const row = source.find((one) => one.data.birth_step === step);
         return <Row key={step} title={title} icon={row ? "checkmark-circle" : icon} numericDetail detailLines={1}
           detail={row ? `${friendlyTime(row.occurred_at, now, timeZone)} · Tap to change` : "Tap when it happens"}
           onPress={() => row ? onEdit(row) : void log(step, title)} />;
@@ -68,18 +106,194 @@ export function BirthDaySteps({ child, onEdit }: { child: Child; onEdit: (row: B
 /** Room under the buttons for what went wrong, kept from the start so a problem never moves them (UI-07). */
 const roomForProblem = "That time couldn’t be saved. Check your connection and try again.";
 
+function parseWeight(text: string): number | null | "invalid" {
+  const clean = text.trim().replace(",", ".");
+  if (!clean) return null;
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(clean)) return "invalid";
+  const value = Number(clean);
+  return Number.isFinite(value) && value > 0 && value <= 1000 ? Math.round(value * 10) / 10 : "invalid";
+}
+
+/** Horizontal multi-select chips for Sent home reasons (UI-01 single row, minHeight 44). */
+function ReasonChips({ selected, onToggle }: { selected: readonly SentHomeReason[]; onToggle: (reason: SentHomeReason) => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions();
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+    {sentHomeReasons.map(({ value, label }) => {
+      const on = selected.includes(value);
+      return <PressTarget
+        key={value}
+        accessibilityRole="checkbox"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: on }}
+        onPress={() => { tap(); onToggle(value); }}
+        style={{
+          minHeight: 44,
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          borderRadius: 999,
+          justifyContent: "center",
+          alignItems: "center",
+          backgroundColor: on ? c.action : c.soft,
+        }}
+      >
+        <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: on ? c.onAction : c.text }}>
+          {label}
+        </Text>
+      </PressTarget>;
+    })}
+  </ScrollView>;
+}
+
 /**
- * A logged step's time, to fix with the minute buttons or the picker, or to delete with Undo. It's a sheet over the page,
- * so opening it, or switching to another step, moves no row she's reaching for (UI-07, #1023). A toast would show behind
- * the sheet, so what went wrong is said in it, under the buttons. The water breaking's also asks amount, color and odor,
- * and, while she's expecting (`call`), when to call in `voice`'s words.
+ * A logged step's sheet: time, step-specific details (Check, Sent home, Water broke), a note on any step, and Delete with
+ * Undo. Uses KeyboardAvoidingView + automaticallyAdjustKeyboardInsets (matching components/sheet.tsx) so focused fields
+ * and Done stay visible above the keyboard on an iPhone SE, and never moves the page behind it (UI-07).
  */
-export function StepEditor({ row, onDone, week, voice = "mine", call = true, logged = false }: { row: BabyRecord; onDone: () => void; week?: number; voice?: Voice; call?: boolean;
+export function StepEditor({ row, onDone, week, voice = "mine", call = true, logged = false, autoFocus = false }: {
+  row: BabyRecord;
+  onDone: () => void;
+  week?: number;
+  voice?: Voice;
+  call?: boolean;
   /** Opened straight after the tap that logged it, over its toast's Undo: the sheet says it's saved, and how to take it back. */
-  logged?: boolean }) {
-  const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState("");
-  // Undo stays as long as its toast does, which is longer with VoiceOver on (`deleteWithUndo`).
+  logged?: boolean;
+  /** Focus the Note field straight away when opened from a row's one-tap Add/Edit note button. */
+  autoFocus?: boolean;
+}) {
+  const b = useBaby(), c = useColors(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, [problem, setProblem] = useState(""),
+    defaultWeightUnit: "lb" | "kg" = startingUnit(b.records) === "metric" ? "kg" : "lb",
+    initialWeightInput = row.data.check?.weight != null ? String(row.data.check.weight) : "",
+    initialWeightUnit: "lb" | "kg" = row.data.check?.weight_unit ?? defaultWeightUnit,
+    initialInstructions = row.data.sent_home?.instructions ?? "",
+    [note, setNote] = useState(row.body),
+    [weightInput, setWeightInput] = useState(initialWeightInput),
+    [weightUnit, setWeightUnit] = useState<"lb" | "kg">(initialWeightUnit),
+    [instructions, setInstructions] = useState(initialInstructions);
+
+  const water = isWaterStep(row),
+    falseAlarm = isFalseAlarm(row),
+    isCheck = isCheckStep(row),
+    isSentHome = row.data.birth_step === "sent_home",
+    said = waterCall(row.data.water, week, voice, falseAlarm),
+    room = waterCallRoom(voice);
+
+  const draftRef = useRef({ note: row.body, weightInput: initialWeightInput, weightUnit: initialWeightUnit, instructions: initialInstructions });
+  const savedRef = useRef({
+    note: row.body.trim(),
+    weight: row.data.check?.weight ?? null as number | null,
+    weightUnit: (row.data.check?.weight_unit ?? null) as "lb" | "kg" | null,
+    instructions: initialInstructions.trim(),
+  });
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  const clearPendingSave = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearPendingSave();
+    };
+  }, []);
+
+  async function persistDraft(strict: boolean): Promise<boolean> {
+    const draft = draftRef.current;
+    const trimmedNote = draft.note.trim();
+    const noteChanged = trimmedNote !== savedRef.current.note;
+
+    let checkWeightChanged = false;
+    let parsedWeight: number | null = savedRef.current.weight;
+    if (isCheck) {
+      const parsed = parseWeight(draft.weightInput);
+      if (parsed === "invalid") {
+        if (strict) {
+          setProblem("Enter a weight greater than 0, or leave it blank.");
+          return false;
+        }
+      } else {
+        parsedWeight = parsed;
+        checkWeightChanged = parsedWeight !== savedRef.current.weight || (parsedWeight !== null && draft.weightUnit !== savedRef.current.weightUnit);
+      }
+    }
+
+    const trimmedInstructions = draft.instructions.trim();
+    const instructionsChanged = isSentHome && trimmedInstructions !== savedRef.current.instructions;
+
+    if (!noteChanged && !checkWeightChanged && !instructionsChanged) return true;
+
+    try {
+      await amendCare(b, row.id, (record) => {
+        let nextData = record.data;
+        if (checkWeightChanged) {
+          const { weight: _w, weight_unit: _u, ...restCheck } = record.data.check ?? {};
+          const nextCheck: CheckDetails = parsedWeight !== null ? { ...restCheck, weight: parsedWeight, weight_unit: draft.weightUnit } : restCheck;
+          nextData = { ...nextData, check: nextCheck };
+        }
+        if (instructionsChanged) {
+          const { instructions: _i, ...restSent } = record.data.sent_home ?? {};
+          const nextSent: SentHomeDetails = trimmedInstructions ? { ...restSent, instructions: trimmedInstructions } : restSent;
+          nextData = { ...nextData, sent_home: nextSent };
+        }
+        return {
+          ...(noteChanged ? { body: trimmedNote } : {}),
+          ...(nextData !== record.data ? { data: nextData } : {}),
+        };
+      });
+      if (noteChanged) savedRef.current.note = trimmedNote;
+      if (checkWeightChanged) {
+        savedRef.current.weight = parsedWeight;
+        savedRef.current.weightUnit = parsedWeight !== null ? draft.weightUnit : null;
+      }
+      if (instructionsChanged) savedRef.current.instructions = trimmedInstructions;
+      return true;
+    } catch (e) {
+      if (mountedRef.current) setProblem(messageFor(e));
+      return false;
+    }
+  }
+
+  const scheduleSave = () => {
+    clearPendingSave();
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void persistDraft(false);
+    }, STEP_SAVE_DEBOUNCE_MS);
+  };
+
+  const onNoteChange = (text: string) => {
+    setNote(text);
+    draftRef.current.note = text;
+    scheduleSave();
+  };
+  const onWeightChange = (text: string) => {
+    setWeightInput(text);
+    draftRef.current.weightInput = text;
+    scheduleSave();
+  };
+  const onInstructionsChange = (text: string) => {
+    setInstructions(text);
+    draftRef.current.instructions = text;
+    scheduleSave();
+  };
+  const onWeightUnitChange = (nextUnit: "lb" | "kg") => {
+    if (nextUnit === weightUnit) return;
+    const converted = convertWeightInput(draftRef.current.weightInput, weightUnit, nextUnit);
+    setWeightUnit(nextUnit);
+    setWeightInput(converted);
+    draftRef.current.weightUnit = nextUnit;
+    draftRef.current.weightInput = converted;
+    clearPendingSave();
+    setProblem("");
+    void persistDraft(false);
+  };
+
   async function remove() {
+    clearPendingSave();
     setProblem("");
     try {
       if (!(await deleteWithUndo(b, toast, [row], row.title, onDone))) setProblem("That couldn’t be deleted. Try again.");
@@ -89,54 +303,229 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     setProblem("");
     void amendCare(b, row.id, () => ({ occurred_at: iso })).catch((e) => setProblem(messageFor(e)));
   };
-  // Each tap saves at once, as the time does; a tap on the one chosen takes it back off.
   const choose = (key: WaterKey, value: string) => {
     setProblem("");
     void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: chooseWater(record.data.water, key, value) } })).catch((e) => setProblem(messageFor(e)));
   };
-  // A false alarm, marked or taken back in one tap. Taken back as false, not left out, or the API keeps the mark it has.
-  // One typed before details gets its empty `water` too, so it stays a water step if its title is changed in Journal.
   const markFalseAlarm = () => {
     setProblem("");
     void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: record.data.water ?? {}, false_alarm: record.data.false_alarm !== true } })).catch((e) => setProblem(messageFor(e)));
   };
-  const water = isWaterStep(row), falseAlarm = isFalseAlarm(row), said = waterCall(row.data.water, week, voice, falseAlarm), room = waterCallRoom(voice);
-  return <Modal transparent animationType="slide" onRequestClose={onDone}>
-    <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
-      {/* The water breaking's is taller: it scrolls on an SE at the largest text, and the others fit as before. */}
-      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-      <Card>
-        <Copy kind="label">{row.title}</Copy>
-        {/* From the sheet's first draw and never changing while it's open, so nothing under it moves (UI-07). */}
-        {logged && <Copy kind="small" tone="muted">Saved. Delete takes it back.</Copy>}
-        <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })} onChange={move} />
-        {water && waterChoices.map(({ key, label, options }) => <View key={key} style={{ gap: 6 }}>
-          <Copy kind="small" tone="muted">{label}</Copy>
-          <Chips label={label} value={row.data.water?.[key] ?? ""} options={options.map(({ value, label: words }) => ({ value, label: words }))} onChange={(value) => choose(key, value)} />
-        </View>)}
-        {/* Kept for the doctor rather than deleted. Only its tick changes, so nothing under it moves (UI-07). */}
-        {water && <Choice label="It was a false alarm" selected={falseAlarm} onPress={markFalseAlarm} />}
-        {/* Under the choices, in room kept for its longest, so it changing never moves Done or Delete (UI-07). */}
-        {water && call && <View>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0, gap: 2 }}>
-            <Copy kind="label">{room.title}</Copy><Copy kind="small">{room.line}</Copy>
+  const updateCheck = (change: (current: CheckDetails | undefined) => CheckDetails) => {
+    setProblem("");
+    void amendCare(b, row.id, (record) => ({ data: { ...record.data, check: change(record.data.check) } })).catch((e) => setProblem(messageFor(e)));
+  };
+  const toggleReason = (reason: SentHomeReason) => {
+    setProblem("");
+    void amendCare(b, row.id, (record) => ({ data: { ...record.data, sent_home: toggleSentHomeReason(record.data.sent_home, reason) } })).catch((e) => setProblem(messageFor(e)));
+  };
+
+  async function finish() {
+    clearPendingSave();
+    setProblem("");
+    if (await persistDraft(true)) onDone();
+  }
+
+  // Dilation chips: single value 0–10 by halves, plus one-tap range chips right underneath (always same 1-row height, UI-07).
+  const curFrom = row.data.check?.dilation_cm;
+  const curTo = row.data.check?.dilation_to_cm;
+  const singleValue = curFrom != null && curTo == null ? String(curFrom) : "";
+  const rangePairs: readonly [number, number][] = curFrom != null && curFrom < 10
+    ? dilationValues.filter((v) => v > curFrom).map((to) => [curFrom, to] as [number, number])
+    : commonDilationRanges;
+  const rangeValue = curFrom != null && curTo != null ? `${curFrom}-${curTo}` : "";
+
+  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={() => void finish()}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", paddingHorizontal: 18, paddingTop: Platform.OS === "ios" ? 54 : 18, paddingBottom: 36 }}
+    >
+      {/* Scrolls cleanly on an SE above the keyboard so focused fields and Done stay reachable. */}
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        <Card>
+          <Copy kind="label">{row.title}</Copy>
+          {/* From the sheet's first draw and never changing while it's open, so nothing under it moves (UI-07). */}
+          {logged && <Copy kind="small" tone="muted">Saved. Delete takes it back.</Copy>}
+          <DateField label="When" value={row.occurred_at} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ latest: new Date() })} onChange={move} />
+
+          {isCheck && <>
+            <View style={{ gap: 6 }}>
+              <Copy kind="small" tone="muted">Dilation (cm)</Copy>
+              <Chips
+                scroll
+                label="Dilation (cm)"
+                value={singleValue}
+                options={dilationValues.map((val) => ({ value: String(val), label: `${val}` }))}
+                onChange={(value) => updateCheck((current) => chooseDilation(current, Number(value)))}
+              />
+            </View>
+            <View style={{ gap: 6 }}>
+              <Copy kind="small" tone="muted">Or a range (cm)</Copy>
+              <Chips
+                scroll
+                label="Dilation range (cm)"
+                value={rangeValue}
+                options={rangePairs.map(([from, to]) => ({ value: `${from}-${to}`, label: `${from}–${to}` }))}
+                onChange={(value) => {
+                  const [from, to] = value.split("-").map(Number);
+                  updateCheck((current) => chooseDilationRange(current, from, to));
+                }}
+              />
+            </View>
+            <View style={{ gap: 6 }}>
+              <Copy kind="small" tone="muted">Effacement % (optional)</Copy>
+              <Chips
+                scroll
+                label="Effacement"
+                value={row.data.check?.effacement_pct != null ? String(row.data.check.effacement_pct) : ""}
+                options={effacementValues.map((val) => ({ value: String(val), label: `${val}%` }))}
+                onChange={(value) => updateCheck((current) => chooseEffacement(current, Number(value)))}
+              />
+            </View>
+            <View style={{ gap: 6 }}>
+              <Copy kind="small" tone="muted">Station (optional)</Copy>
+              <Chips
+                scroll
+                label="Station"
+                value={row.data.check?.station != null ? String(row.data.check.station) : ""}
+                options={stationValues.map((val) => ({ value: String(val), label: val > 0 ? `+${val}` : String(val) }))}
+                onChange={(value) => updateCheck((current) => chooseStation(current, Number(value)))}
+              />
+            </View>
+            <View style={{ gap: 8 }}>
+              <Field
+                label={`Her weight, ${weightUnit} (optional)`}
+                value={weightInput}
+                onChange={onWeightChange}
+                numeric
+                placeholder={weightUnit === "kg" ? "e.g. 85.5" : "e.g. 189"}
+                maxLength={6}
+              />
+              <Chips
+                scroll
+                label="Weight unit"
+                value={weightUnit}
+                options={[{ value: "lb", label: "lb" }, { value: "kg", label: "kg" }]}
+                onChange={(unit) => onWeightUnitChange(unit as "lb" | "kg")}
+              />
+            </View>
+          </>}
+
+          {isSentHome && <>
+            <View style={{ gap: 6 }}>
+              <Copy kind="small" tone="muted">Why sent home (optional)</Copy>
+              <ReasonChips selected={row.data.sent_home?.reasons ?? []} onToggle={toggleReason} />
+            </View>
+            <Field
+              label="What they said to do"
+              value={instructions}
+              onChange={onInstructionsChange}
+              placeholder="Come back when 5-1-1 or water breaks"
+              multiline
+              maxLength={1000}
+            />
+          </>}
+
+          {water && waterChoices.map(({ key, label, options }) => <View key={key} style={{ gap: 6 }}>
+            <Copy kind="small" tone="muted">{label}</Copy>
+            <Chips label={label} value={row.data.water?.[key] ?? ""} options={options.map(({ value, label: words }) => ({ value, label: words }))} onChange={(value) => choose(key, value)} />
+          </View>)}
+          {/* Kept for the doctor rather than deleted. Only its tick changes, so nothing under it moves (UI-07). */}
+          {water && <Choice label="It was a false alarm" selected={falseAlarm} onPress={markFalseAlarm} />}
+          {/* Under the choices, in room kept for its longest, so it changing never moves Done or Delete (UI-07). */}
+          {water && call && <View>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0, gap: 2 }}>
+              <Copy kind="label">{room.title}</Copy><Copy kind="small">{room.line}</Copy>
+            </View>
+            <View accessible style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 2 }}>
+              <Copy kind="label" tone={said.now ? "error" : undefined}>{said.title}</Copy><Copy kind="small">{said.line}</Copy>
+            </View>
+          </View>}
+
+          {/* Every birth-day step can take a note right in its sheet. */}
+          <Field
+            label="Note (optional)"
+            value={note}
+            onChange={onNoteChange}
+            placeholder={isCheck ? "e.g. Still about 2-3cm dilated" : isSentHome ? "Anything else to remember" : "Add a note"}
+            multiline
+            autoFocus={autoFocus}
+          />
+
+          {isCheck && <CheckPhotos row={row} onError={setProblem} />}
+
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button title="Done" onPress={() => void finish()} />
+            <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
           </View>
-          <View accessible style={{ position: "absolute", top: 0, left: 0, right: 0, gap: 2 }}>
-            <Copy kind="label" tone={said.now ? "error" : undefined}>{said.title}</Copy><Copy kind="small">{said.line}</Copy>
+          <View>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}><Copy kind="small" lines={2}>{roomForProblem}</Copy></View>
+            <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}><Copy kind="small" tone="error" lines={2}>{problem}</Copy></View>
           </View>
-        </View>}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Button title="Done" onPress={onDone} />
-          <Button secondary icon="trash-outline" title="Delete" onPress={() => void remove()} />
-        </View>
-        <View>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}><Copy kind="small" lines={2}>{roomForProblem}</Copy></View>
-          <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}><Copy kind="small" tone="error" lines={2}>{problem}</Copy></View>
-        </View>
-        {water && call && <View>{waterCallSources.map(({ source, url }) => <MedicalSource key={url} source={source} url={url} />)}</View>}
-      </Card>
+          {water && call && <View>{waterCallSources.map(({ source, url }) => <MedicalSource key={url} source={source} url={url} />)}</View>}
+        </Card>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+/** Quick sheet for the "Add a note" button: logs a timed note (or custom step) without leaving empty entries on Cancel. */
+export function QuickNoteSheet({ onSave, onDone, autoFocus = false }: {
+  onSave: (title: string, note: string) => Promise<string | false>;
+  onDone: () => void;
+  autoFocus?: boolean;
+}) {
+  const c = useColors(), [note, setNote] = useState(""), [title, setTitle] = useState(""), [problem, setProblem] = useState(""), [saving, setSaving] = useState(false);
+
+  async function save() {
+    if (!note.trim() && !title.trim()) return;
+    setProblem("");
+    setSaving(true);
+    try {
+      const saved = await onSave(title.trim() || "Note", note.trim());
+      if (saved) onDone();
+      else setProblem("That note couldn’t be saved. Try again.");
+    } catch (e) {
+      setProblem(messageFor(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onDone}>
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", paddingHorizontal: 18, paddingTop: Platform.OS === "ios" ? 54 : 18, paddingBottom: 36 }}
+    >
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        <Card>
+          <Copy kind="label">Add a note</Copy>
+          <Field
+            label="Note"
+            value={note}
+            onChange={setNote}
+            placeholder="Cramps, spotting, what the doctor said…"
+            multiline
+            autoFocus={autoFocus}
+          />
+          <Field
+            label="Label (optional)"
+            value={title}
+            onChange={setTitle}
+            placeholder="Note"
+            maxLength={80}
+          />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button title="Save" busy={saving} disabled={!note.trim() && !title.trim()} onPress={() => void save()} />
+            <Button secondary title="Cancel" onPress={onDone} />
+          </View>
+          <View>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}><Copy kind="small" lines={2}>{roomForProblem}</Copy></View>
+            <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}><Copy kind="small" tone="error" lines={2}>{problem}</Copy></View>
+          </View>
+        </Card>
+      </ScrollView>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 
@@ -180,7 +569,7 @@ export function BirthTimeline({ child }: { child: Child }) {
     measures = bornMeasures(b.records, child, timeZone), name = child.name.trim() || "Your baby",
     birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: [`${name} was born`, measures].filter(Boolean).join(" · ") }] : [],
     // A birth with no time known goes last: everything else that day was before it.
-    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: stepTitle(row) })), ...birth]
+    entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
       .sort((one, two) => (one.at && two.at ? byInstant(one.at, two.at) : Number(!one.at) - Number(!two.at)));
   if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
   return <View style={{ gap: 6 }}>

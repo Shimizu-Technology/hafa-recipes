@@ -1,4 +1,5 @@
-import type { WaterDetails } from "./models";
+import type { CheckDetails, SentHomeDetails, WaterDetails } from "./models";
+import { checkWords, sentHomeReasonWords } from "./hospital-visit";
 import { waterWords } from "./water";
 
 /** The parts of a saved entry's data she can read, so a conflict review shows what she's about to replace. */
@@ -15,9 +16,16 @@ function shown(value: unknown) {
 /** How the water broke, as the Birth day row says it, so a conflict review never hides the other parent's choices. */
 export const waterLine = (water: WaterDetails) => `Water: ${waterWords(water) || "nothing chosen yet"}`;
 export const falseAlarmLine = "Marked false alarm";
+export const checkLine = (check: CheckDetails) => `Check: ${checkWords(check) || "nothing entered yet"}`;
+export const sentHomeLine = (sentHome: SentHomeDetails) => {
+  const text = [sentHomeReasonWords(sentHome.reasons), sentHome.instructions?.trim()].filter(Boolean).join(" · ");
+  return `Sent home: ${text || "nothing entered yet"}`;
+};
 export function savedDetails(data: Record<string, unknown> | undefined) {
   return Object.entries(data ?? {}).filter(([key]) => !hidden.has(key))
     .map(([key, value]) => key === "water" && value && typeof value === "object" && !Array.isArray(value) ? { key: "", text: waterLine(value as WaterDetails) }
+      : key === "check" && value && typeof value === "object" && !Array.isArray(value) ? { key: "", text: checkLine(value as CheckDetails) }
+      : key === "sent_home" && value && typeof value === "object" && !Array.isArray(value) ? { key: "", text: sentHomeLine(value as SentHomeDetails) }
       : key === "false_alarm" ? { key: "", text: value === true ? falseAlarmLine : "" } : { key, text: shown(value) })
     .filter(({ text }) => !!text)
     .map(({ key, text }) => (key ? `${label(key)}: ${text}` : text));

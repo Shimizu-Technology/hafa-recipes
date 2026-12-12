@@ -7,11 +7,12 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
 const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Modal: "Modal", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet", MenuButton: "MenuButton" }));
+vi.mock("../components/check-photos", () => ({ CheckPhotos: "CheckPhotos" }));
 vi.mock("@/components/category-picker", () => ({ CategoryPicker: "CategoryPicker" }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++m.n}` }));
@@ -21,8 +22,14 @@ vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("./medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
-const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", QuietRow: "QuietRow", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
-  Section: "Section", tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black" }) }));
+const ui = vi.hoisted(() => () => ({
+  Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", QuietRow: "QuietRow", Field: "Field", Grouped: "Grouped", Icon: "Icon", Notice: "Notice",
+  PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  fonts: { regular: "reg", medium: "med", semibold: "semi", bold: "bold", display: "disp" },
+  radii: { card: 24, grouped: 22 },
+  space: { xs: 4, sm: 8, md: 12, gutter: 16, header: 16, card: 22, section: 26 },
+  tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black", action: "#5A4740", onAction: "#F8F3EE", soft: "#EFE5DC", text: "#5A4740" }),
+}));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
 import BirthDay from "../app/birth-day";
@@ -32,7 +39,12 @@ const expecting = { id: "c", name: "Mia", space_id: "fam", birth_date: null, due
 let renderer: ReactTestRenderer | undefined;
 const all = (type: string) => renderer!.root.findAll((node) => String(node.type) === type);
 const row = (title: string) => (root: ReactTestInstance) => root.findAll((node) => String(node.type) === "Row" && node.props.title === title)[0];
+const stepTarget = (title: string) => (root: ReactTestInstance) =>
+  root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens this step to change" && String(node.props.accessibilityLabel).startsWith(title))[0];
+const noteTarget = (title: string) => (root: ReactTestInstance) =>
+  root.findAll((node) => String(node.type) === "PressTarget" && (node.props.accessibilityLabel === `Add note to ${title}` || node.props.accessibilityLabel === `Edit note on ${title}`))[0];
 const button = (title: string) => (root: ReactTestInstance) => root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+const copyTexts = () => all("Copy").map((node) => node.props.children);
 const press = (find: (root: ReactTestInstance) => ReactTestInstance | undefined) => act(async () => { await find(renderer!.root)!.props.onPress(); });
 const saves = () => (m.baby.state as DeviceState).outbox.filter((one) => one.type === "save") as Extract<DeviceState["outbox"][number], { type: "save" }>[];
 const undo = () => act(async () => { await m.toast.mock.calls.at(-1)![1].onPress(); });
@@ -57,70 +69,81 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new 
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("the birth day screen (Kami, Dec 9)", () => {
-  it("logs each step in one tap, with no signal, at this minute, for both parents, with Undo", async () => {
+  it("shows all six quick actions with no hidden menu, and logs offline for both parents with Undo", async () => {
     await mount();
     expect(all("Copy")[0].props.children).toContain("Both parents see this; caregivers don’t.");
-    await press(row("Left for the hospital"));
+    for (const label of ["Left for hospital", "Checked in", "Check", "Staying", "Sent home", "Add a note"]) {
+      expect(button(label)(renderer!.root)).toBeDefined();
+    }
+    expect(all("MenuButton")).toHaveLength(0);
+    await press(button("Left for hospital"));
     expect(saves()[0]).toMatchObject({ space_id: "fam", record: { kind: "journal", title: "Left for the hospital", child_id: "c", occurred_at: NOW, data: { birth_step: "left_home" } } });
     expect(m.toast.mock.calls[0][0]).toBe("Left for the hospital · 10:30 PM");
-    expect(row("Left for the hospital")(renderer!.root)!.props.detail).toBe("10:30 PM · Tap to change");
+    expect(stepTarget("Left for the hospital")(renderer!.root)).toBeDefined();
     await undo();
-    expect(row("Left for the hospital")(renderer!.root)!.props.detail).toBe("Tap when it happens");
-    await press(row("Checked in"));
+    expect(stepTarget("Left for the hospital")(renderer!.root)).toBeUndefined();
+    await press(button("Checked in"));
     await press(button("Water broke"));
-    await act(async () => { all("Field")[0].props.onChange("Epidural"); });
-    await press(button("Log it now"));
+    await press(button("Done"));
+    await press(button("Add a note"));
+    await act(async () => { all("Field").find((f) => f.props.label === "Note")!.props.onChange("More cramps today"); });
+    await act(async () => { all("Field").find((f) => f.props.label === "Label (optional)")!.props.onChange("Epidural"); });
+    await press(button("Save"));
     expect(m.baby.records.filter((one: BabyRecord) => one.data.birth_step).map((one: BabyRecord) => [one.title, one.data.birth_step]))
       .toEqual(expect.arrayContaining([["Checked in", "checked_in"], ["Water broke", "other"], ["Epidural", "other"]]));
-    expect(all("Field")[0].props.value).toBe("");
     // Nothing is sent from here: it waits in the outbox until there's signal.
     expect(m.baby.state.outbox.every((one: { sent?: boolean }) => !one.sent)).toBe(true);
   });
   it("fixes a time, keeps the steps in order, and deletes with Undo", async () => {
     await mount();
     await press(button("Water broke"));
+    await press(button("Done"));
     await press(button("Epidural"));
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     const field = all("DateField")[0];
     expect(field.props).toMatchObject({ value: NOW, timeZone: "Pacific/Guam" });
     await act(async () => { field.props.onChange("2026-12-09T12:00:00.000Z"); });
     expect(saves().at(-1)!.record).toMatchObject({ title: "Water broke", occurred_at: "2026-12-09T12:00:00.000Z", data: { birth_step: "other" } });
+    await press(button("Done"));
     await act(async () => { vi.setSystemTime(new Date("2026-12-09T12:31:00Z")); });
     await press(button("Pushing started"));
-    expect(all("Row").slice(4).map((node) => node.props.title)).toEqual(["Water broke", "Epidural", "Pushing started"]);
+    const stepLabels = () => renderer!.root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens this step to change").map((n) => n.props.accessibilityLabel.split(".")[0]);
+    expect(stepLabels()).toEqual(["Water broke", "Epidural", "Pushing started"]);
+    await press(stepTarget("Water broke"));
     await press(button("Delete"));
-    expect(all("Row").slice(4).map((node) => node.props.title)).toEqual(["Epidural", "Pushing started"]);
+    expect(stepLabels()).toEqual(["Epidural", "Pushing started"]);
     expect(all("DateField")).toHaveLength(0);
     await undo();
-    expect(all("Row").slice(4).map((node) => node.props.title)).toEqual(["Water broke", "Epidural", "Pushing started"]);
+    expect(stepLabels()).toEqual(["Water broke", "Epidural", "Pushing started"]);
   });
-  it("offers labor's start from the first contraction timed, under the rows", async () => {
+  it("offers labor's start from the first contraction timed, under the buttons", async () => {
     const contraction = (id: string, at: string) => ({ id, kind: "contraction", title: "Contraction", body: "", child_id: "c", occurred_at: at, data: {}, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
     setup("parent", expecting, [contraction("one", "2026-12-09T10:00:00Z"), contraction("two", "2026-12-09T10:07:00Z")]);
     await mount();
-    await expectNothingAboveMoves(renderer!, row("Labor started"), () => button("Labor started 8:00 PM")(renderer!.root)!.props.onPress());
+    await expectNothingAboveMoves(renderer!, button("Labor started"), () => button("Labor started 8:00 PM")(renderer!.root)!.props.onPress());
     expect(saves()[0].record).toMatchObject({ title: "Labor started", occurred_at: "2026-12-09T10:00:00.000Z", data: { birth_step: "labor" } });
     expect(button("Labor started 8:00 PM")(renderer!.root)).toBeUndefined();
   });
   it("links Baby is here to the birth flow, and never saves a birth of its own", async () => {
     await mount();
-    await press(row("Baby is here"));
+    await press(button("Baby is here"));
     expect(m.push).toHaveBeenCalledWith({ pathname: "/birth", params: { id: "c" } });
     expect(m.baby.state.outbox).toHaveLength(0);
   });
-  it("is the parents': a caregiver is told so and gets no steps", async () => {
+  it("is the parents': a caregiver is told so and gets no steps or quick actions", async () => {
     setup("caregiver");
     await mount();
     expect(all("Notice")[0].props.children).toBe("Only a parent can see and change the birth day.");
-    expect(all("Row")).toHaveLength(0);
+    expect(all("Button")).toHaveLength(0);
   });
-  it("never moves what's above a tap: logging, opening a time, or adding a moment (UI-07)", async () => {
+  it("never moves what's above a tap: quick actions, opening a step, or adding a moment (UI-07)", async () => {
     await mount();
-    await expectNothingAboveMoves(renderer!, row("Left for the hospital"), () => row("Left for the hospital")(renderer!.root)!.props.onPress());
-    await expectNothingAboveMoves(renderer!, row("Left for the hospital"), () => row("Left for the hospital")(renderer!.root)!.props.onPress());
+    await expectNothingAboveMoves(renderer!, button("Left for hospital"), () => button("Left for hospital")(renderer!.root)!.props.onPress());
+    await expectNothingAboveMoves(renderer!, button("Left for hospital"), () => button("Left for hospital")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
     expect(all("DateField")).toHaveLength(1);
-    await expectNothingAboveMoves(renderer!, button("Water broke"), () => button("Water broke")(renderer!.root)!.props.onPress());
-    expect(row("Water broke")(renderer!.root)).toBeDefined();
+    await press(button("Done"));
+    await expectNothingAboveMoves(renderer!, button("Water broke"), () => button("Water broke")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(stepTarget("Water broke")(renderer!.root)).toBeDefined();
   });
 });
 
@@ -129,21 +152,19 @@ describe("the birth day's step sheet (#1023)", () => {
     m.reader = true;
     await mount();
     await press(button("Water broke"));
-    await press(row("Water broke"));
     await press(button("Delete"));
-    expect(row("Water broke")(renderer!.root)).toBeUndefined();
+    expect(stepTarget("Water broke")(renderer!.root)).toBeUndefined();
     expect(all("Modal")).toHaveLength(0);
     // Past the 8 seconds a sighted toast stays, still inside VoiceOver's.
     await act(async () => { vi.setSystemTime(new Date(Date.parse(NOW) + 15_000)); });
     await undo();
-    expect(row("Water broke")(renderer!.root)).toBeDefined();
+    expect(stepTarget("Water broke")(renderer!.root)).toBeDefined();
   });
   // The sheet covers the app's toasts, so a problem is said in it, under Done and Delete, in room kept from the start.
   const problem = () => all("Copy").find((node) => node.props.tone === "error");
   it("says inside the sheet when a new time can't be kept, under the buttons, moving nothing (UI-07)", async () => {
     await mount();
     await press(button("Water broke"));
-    await press(row("Water broke"));
     m.toast.mockClear();
     expect(problem()!.props.children).toBe("");
     const commit = m.baby.commit;
@@ -157,7 +178,6 @@ describe("the birth day's step sheet (#1023)", () => {
   it("says inside the sheet when a delete didn't happen, and keeps it open", async () => {
     await mount();
     await press(button("Water broke"));
-    await press(row("Water broke"));
     m.toast.mockClear();
     // Her place in the family changes as she taps: nothing is deleted.
     const commit = m.baby.commit;
@@ -166,15 +186,16 @@ describe("the birth day's step sheet (#1023)", () => {
     await press(button("Delete"));
     expect(problem()!.props.children).toBe("That couldn’t be deleted. Try again.");
     expect(all("Modal")).toHaveLength(1);
-    expect(row("Water broke")(renderer!.root)).toBeDefined();
+    expect(stepTarget("Water broke")(renderer!.root)).toBeDefined();
   });
   it("opens over the page, so switching from a fixed step to one of hers moves nothing (UI-07)", async () => {
     await mount();
-    await press(row("Checked in"));
+    await press(button("Checked in"));
     await press(button("Water broke"));
-    await press(row("Checked in"));
+    await press(button("Done"));
+    await press(stepTarget("Checked in"));
     expect(all("Modal")).toHaveLength(1);
-    await expectNothingAboveMoves(renderer!, row("Water broke"), () => row("Water broke")(renderer!.root)!.props.onPress());
+    await expectNothingAboveMoves(renderer!, stepTarget("Water broke"), () => stepTarget("Water broke")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
     expect(all("DateField")[0].props.value).toBe(NOW);
     expect(all("Modal")).toHaveLength(1);
   });
@@ -182,10 +203,172 @@ describe("the birth day's step sheet (#1023)", () => {
     const step = (id: string, at: string) => ({ id, kind: "journal", title: "Checked in", body: "", child_id: "c", occurred_at: at, data: { birth_step: "checked_in" }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
     setup("parent", expecting, [step("mine", "2026-12-09T11:00:00Z"), step("theirs", "2026-12-09T11:02:00Z")]);
     await mount();
-    const rows = all("Row").filter((node) => node.props.title === "Checked in");
+    const rows = renderer!.root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens this step to change" && String(node.props.accessibilityLabel).startsWith("Checked in"));
     expect(rows).toHaveLength(2);
     await act(async () => { rows[1].props.onPress(); });
     expect(all("DateField")[0].props.value).toBe("2026-12-09T11:02:00Z");
+  });
+});
+
+describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 12)", () => {
+  const chips = (label: string) => all("Chips").find((node) => node.props.label === label)!;
+  const field = (label: string) => all("Field").find((node) => node.props.label === label)!;
+  const reasonChip = (label: string) => renderer!.root.findAll((node) => String(node.type) === "PressTarget" && node.props.accessibilityRole === "checkbox" && node.props.accessibilityLabel === label)[0];
+
+  it("logs a Check with cm range, effacement, station, weight (following unit setting), note, photo slot, and shows Last check prominently without moving buttons (UI-07)", async () => {
+    await mount();
+    await expectNothingAboveMoves(renderer!, button("Check"), () => button("Check")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(all("Modal")).toHaveLength(1);
+    expect(all("CheckPhotos")).toHaveLength(1);
+    // Tap one-tap range 2–3 cm, 60% effaced, -1 station, enter 189 lb weight and note; nothing above Done moves (UI-07).
+    await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Dilation range (cm)").props.onChange("2-3"));
+    await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Effacement").props.onChange("60"));
+    await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Station").props.onChange("-1"));
+    await act(async () => { field("Her weight, lb (optional)").props.onChange("189"); });
+    await act(async () => { field("Note (optional)").props.onChange("Still about 2-3cm dilated"); });
+    await press(button("Done"));
+    expect(all("Modal")).toHaveLength(0);
+    const saved = m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!;
+    expect(saved).toMatchObject({
+      title: "Check",
+      body: "Still about 2-3cm dilated",
+      data: { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3, effacement_pct: 60, station: -1, weight: 189, weight_unit: "lb" } },
+    });
+    // Prominent latest check card + timeline row.
+    expect(copyTexts()).toContain("Last check: 2–3 cm at 10:30 PM");
+    expect(copyTexts()).toContain("60% effaced · -1 station · 189 lb");
+    expect(copyTexts()).toContain("Still about 2-3cm dilated");
+  });
+
+  it("follows metric weight unit when bottles use ml", async () => {
+    const bottle = { id: "b", kind: "feeding", title: "Bottle", body: "", child_id: "c", occurred_at: NOW, data: { method: "bottle", amount: 60, unit: "ml" }, revision: 1, created_at: NOW, updated_at: NOW } as BabyRecord;
+    setup("parent", expecting, [bottle]);
+    await mount();
+    await press(button("Check"));
+    expect(field("Her weight, kg (optional)")).toBeDefined();
+    await act(async () => { field("Her weight, kg (optional)").props.onChange("85.7"); });
+    await press(button("Done"));
+    const saved = m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!;
+    expect(saved.data.check).toEqual({ weight: 85.7, weight_unit: "kg" });
+  });
+
+  it("logs Sent home with reason chips, 'What they said to do' shown plainly, and starts Visit 2 after", async () => {
+    await mount();
+    await press(button("Left for hospital"));
+    await press(button("Checked in"));
+    await expectNothingAboveMoves(renderer!, button("Sent home"), () => button("Sent home")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    await expectNothingAboveMoves(renderer!, button("Done"), () => reasonChip("Not dilated enough").props.onPress());
+    await act(async () => { field("What they said to do").props.onChange("Come back when 5-1-1 or water breaks"); });
+    await act(async () => { field("Note (optional)").props.onChange("Rest and drink water"); });
+    await press(button("Done"));
+    expect(copyTexts()).toContain("Visit 1");
+    expect(copyTexts()).toContain("What they said to do: Come back when 5-1-1 or water breaks");
+    expect(copyTexts()).toContain("Rest and drink water");
+    // After Sent home, tapping Left for hospital logs a new trip (Visit 2)!
+    await act(async () => { vi.setSystemTime(new Date("2026-12-09T16:00:00Z")); });
+    await press(button("Left for hospital"));
+    await press(button("Checked in"));
+    await press(button("Staying"));
+    expect(copyTexts()).toContain("Visit 1");
+    expect(copyTexts()).toContain("Visit 2");
+    expect(m.baby.records.filter((one: BabyRecord) => one.data.birth_step === "left_home")).toHaveLength(2);
+    expect(m.baby.records.some((one: BabyRecord) => one.data.birth_step === "admitted")).toBe(true);
+  });
+
+  it("groups an existing 'Going home' other-step as Visit 1 and allows Visit 2 after it", async () => {
+    const mk = (id: string, at: string, title: string, data: BabyRecord["data"]) =>
+      ({ id, kind: "journal", title, body: "", child_id: "c", occurred_at: at, data, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
+    setup("parent", expecting, [
+      mk("l1", "2026-12-09T10:00:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      mk("i1", "2026-12-09T10:20:00Z", "Checked in", { birth_step: "checked_in" }),
+      mk("g1", "2026-12-09T11:30:00Z", "Going home", { birth_step: "other" }),
+    ]);
+    await mount();
+    expect(copyTexts()).toContain("Visit 1");
+    // Left for hospital is ready for Visit 2!
+    await press(button("Left for hospital"));
+    expect(copyTexts()).toContain("Visit 2");
+  });
+
+  it("lets every birth-day step type take a note in one tap from its row", async () => {
+    const mk = (id: string, at: string, title: string, data: BabyRecord["data"]) =>
+      ({ id, kind: "journal", title, body: "", child_id: "c", occurred_at: at, data, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
+    setup("parent", expecting, [
+      mk("s-left", "2026-12-09T10:00:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      mk("s-in", "2026-12-09T10:20:00Z", "Checked in", { birth_step: "checked_in" }),
+      mk("s-check", "2026-12-09T10:30:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3 } }),
+      mk("s-home", "2026-12-09T11:30:00Z", "Sent home", { birth_step: "sent_home", sent_home: {} }),
+      mk("s-water", "2026-12-09T11:45:00Z", "Water broke", { birth_step: "other", water: {} }),
+      mk("s-other", "2026-12-09T11:50:00Z", "Epidural", { birth_step: "other" }),
+      mk("s-admit", "2026-12-09T12:10:00Z", "Staying (admitted)", { birth_step: "admitted" }),
+    ]);
+    await mount();
+    for (const [id, title] of [
+      ["s-left", "Left for the hospital"],
+      ["s-in", "Checked in"],
+      ["s-check", "Check"],
+      ["s-home", "Sent home"],
+      ["s-water", "Water broke"],
+      ["s-other", "Epidural"],
+      ["s-admit", "Staying (admitted)"],
+    ] as const) {
+      await expectNothingAboveMoves(renderer!, noteTarget(title), () => noteTarget(title)(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+      expect(field("Note (optional)").props.autoFocus).toBe(true);
+      await act(async () => { field("Note (optional)").props.onChange(`Note for ${title}`); });
+      await press(button("Done"));
+      expect(m.baby.records.find((one: BabyRecord) => one.id === id)!.body).toBe(`Note for ${title}`);
+    }
+  });
+
+  it("wraps StepEditor and QuickNoteSheet in KeyboardAvoidingView (iOS padding) and automaticallyAdjustKeyboardInsets ScrollView", async () => {
+    await mount();
+    await press(button("Check"));
+    expect(all("KeyboardAvoidingView")).toHaveLength(1);
+    expect(all("KeyboardAvoidingView")[0].props.behavior).toBe("padding");
+    expect(all("ScrollView").some((node) => node.props.automaticallyAdjustKeyboardInsets === true)).toBe(true);
+    await press(button("Done"));
+
+    await press(button("Add a note"));
+    expect(all("KeyboardAvoidingView")).toHaveLength(1);
+    expect(all("KeyboardAvoidingView")[0].props.behavior).toBe("padding");
+    expect(all("ScrollView").some((node) => node.props.automaticallyAdjustKeyboardInsets === true)).toBe(true);
+    await press(button("Cancel"));
+  });
+
+  it("converts weight (lb <-> kg, one decimal) when tapping the weight unit chip", async () => {
+    await mount();
+    await press(button("Check"));
+    await act(async () => { field("Her weight, lb (optional)").props.onChange("189"); });
+    await act(async () => { chips("Weight unit").props.onChange("kg"); });
+    expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
+    expect(m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!.data.check).toMatchObject({ weight: 85.7, weight_unit: "kg" });
+    await act(async () => { chips("Weight unit").props.onChange("lb"); });
+    expect(field("Her weight, lb (optional)").props.value).toBe("188.9");
+    await press(button("Done"));
+  });
+
+  it("debounces saving weight and note as she types (~600ms), and Done closes cleanly", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    await mount();
+    await press(button("Check"));
+    const savesBeforeTyping = saves().length;
+    await act(async () => {
+      field("Her weight, lb (optional)").props.onChange("189");
+      field("Note (optional)").props.onChange("Still 2-3cm");
+    });
+    // Not saved immediately before debounce elapses.
+    expect(saves().length).toBe(savesBeforeTyping);
+    await act(async () => { vi.advanceTimersByTime(600); });
+    // Saved automatically after 600ms even before Done is tapped.
+    expect(saves().length).toBe(savesBeforeTyping + 1);
+    const saved = m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!;
+    expect(saved.body).toBe("Still 2-3cm");
+    expect(saved.data.check).toMatchObject({ weight: 189, weight_unit: "lb" });
+    // Done closes without queuing a redundant save.
+    await press(button("Done"));
+    expect(all("Modal")).toHaveLength(0);
+    expect(saves().length).toBe(savesBeforeTyping + 1);
   });
 });
 
@@ -226,7 +409,7 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
 
   it("logs at this minute with Undo, opens straight away, and moves nothing above the tap (UI-07)", async () => {
     await mount();
-    await expectNothingAboveMoves(renderer!, button("Water broke"), () => button("Water broke")(renderer!.root)!.props.onPress());
+    await expectNothingAboveMoves(renderer!, button("Water broke"), () => button("Water broke")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
     expect(saves()[0].record).toMatchObject({ title: "Water broke", occurred_at: NOW, data: { birth_step: "other", water: {} } });
     expect(m.toast.mock.calls[0][0]).toBe("Water broke · 10:30 PM");
     expect(all("Modal")).toHaveLength(1);
@@ -257,7 +440,7 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     expect(m.baby.state.outbox.every((one: { sent?: boolean }) => !one.sent)).toBe(true);
     await press(button("Done"));
     expect(all("Modal")).toHaveLength(0);
-    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · Trickle, clear or pale");
+    expect(copyTexts()).toContain("10:30 PM · Trickle, clear or pale");
   });
   it("keeps the time to change, and reopens with its choices, Done and Delete", async () => {
     await mount();
@@ -266,7 +449,7 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     await act(async () => { all("DateField")[0].props.onChange("2026-12-09T12:00:00.000Z"); });
     expect(water()).toMatchObject({ occurred_at: "2026-12-09T12:00:00.000Z", data: { water: { color: "green" } } });
     await press(button("Done"));
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     expect(chips("Color").props.value).toBe("green");
     await press(button("Delete"));
     expect(water()).toBeUndefined();
@@ -310,24 +493,24 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
   it("opens a 'Water broke' typed before, with no details, and takes them now", async () => {
     setup("parent", expecting, [old]);
     await mount();
-    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("9:00 PM · Tap to change");
-    await press(row("Water broke"));
+    expect(copyTexts()).toContain("9:00 PM");
+    await press(stepTarget("Water broke"));
     expect(chips("Amount").props.value).toBe("");
     await choose("Amount", "not_sure");
     expect(saves().at(-1)!.record).toMatchObject({ id: "old", data: { birth_step: "other", water: { amount: "not_sure" } } });
-    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("9:00 PM · Amount not sure");
+    expect(copyTexts()).toContain("9:00 PM · Amount not sure");
   });
   it("marks a 'Water broke' typed before a false alarm, giving it an empty water so a new title in Journal still saves", async () => {
     setup("parent", expecting, [old]);
     await mount();
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     await act(async () => { all("Choice").find((node) => node.props.label === "It was a false alarm")!.props.onPress(); });
     expect(saves().at(-1)!.record).toMatchObject({ id: "old", data: { birth_step: "other", water: {}, false_alarm: true } });
   });
   it("after the birth, keeps its details to change and no call line", async () => {
     setup("parent", { ...expecting, birth_date: "2026-12-09" } as Child, [{ ...old, data: { birth_step: "other", water: { amount: "gush" } } }]);
     await mount();
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     expect(chips("Amount").props.value).toBe("gush");
     expect(call()).toBeUndefined();
     expect(all("MedicalSource")).toHaveLength(0);
@@ -340,7 +523,7 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Amount").props.onChange("gush"));
     expect(saved()).toHaveLength(1);
     await press(button("Done"));
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     expect(saved()).toHaveLength(0);
   });
   it("brings its choices back with Undo after a Delete", async () => {
@@ -352,13 +535,14 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     expect(water()).toBeUndefined();
     await undo();
     expect(water().data.water).toEqual({ amount: "gush", color: "pink" });
-    await press(row("Water broke"));
+    await press(stepTarget("Water broke"));
     expect([chips("Amount").props.value, chips("Color").props.value]).toEqual(["gush", "pink"]);
   });
   it("opens when she types 'Water broke' herself", async () => {
     await mount();
-    await act(async () => { all("Field")[0].props.onChange("water broke"); });
-    await press(button("Log it now"));
+    await press(button("Add a note"));
+    await act(async () => { all("Field").find((f) => f.props.label === "Label (optional)")!.props.onChange("water broke"); });
+    await press(button("Save"));
     expect(saves()[0].record).toMatchObject({ title: "water broke", data: { birth_step: "other", water: {} } });
     expect(all("Chips")).toHaveLength(3);
   });
@@ -372,7 +556,7 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
   it("leaves another step's sheet as it was", async () => {
     await mount();
     await press(button("Epidural"));
-    await press(row("Epidural"));
+    await press(stepTarget("Epidural"));
     expect(all("Chips")).toHaveLength(0);
     expect(call()).toBeUndefined();
   });
@@ -442,14 +626,14 @@ describe("a false alarm (Leon and Kami, Dec 12)", () => {
     await act(async () => { chips("Color").props.onChange("clear"); });
     expect(water().data).toEqual({ birth_step: "other", water: { amount: "trickle", color: "clear" }, false_alarm: true });
     await press(button("Done"));
-    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · False alarm · Trickle, clear or pale");
-    await press(row("Water broke"));
+    expect(copyTexts()).toContain("10:30 PM · False alarm · Trickle, clear or pale");
+    await press(stepTarget("Water broke"));
     await expectNothingAboveMoves(renderer!, button("Delete"), () => mark().props.onPress());
     // Taken back as false, so the API drops the mark rather than keeping it.
     expect(saves().at(-1)!.record.data.false_alarm).toBe(false);
     expect(call()![0]).toEqual(["Call the care team right away", undefined]);
     await press(button("Done"));
-    expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · Trickle, clear or pale");
+    expect(copyTexts()).toContain("10:30 PM · Trickle, clear or pale");
   });
   it("keeps the call-now line before 37 weeks, and with a warning sign chosen", async () => {
     setup("parent", { ...expecting, due_date: "2027-02-01" } as Child);

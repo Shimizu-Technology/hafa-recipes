@@ -1,7 +1,38 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new" }));
 import type { BabyRecord, Child } from "./models";
-import { aboutWords, birthDayDetail, birthDayDue, birthDayLines, birthSteps, bornAt, bornMeasures, laborSuggestion, repeatedSteps, stepWrite } from "./birth-day";
+import {
+  aboutWords,
+  activeVisit,
+  birthDayDetail,
+  birthDayDue,
+  birthDayLines,
+  birthSteps,
+  bornAt,
+  bornMeasures,
+  checkWords,
+  chooseDilation,
+  chooseDilationRange,
+  chooseEffacement,
+  chooseStation,
+  convertWeightInput,
+  dilationWords,
+  groupBirthTimeline,
+  hospitalCallSheetLines,
+  hospitalSummaryLines,
+  isSentHomeStep,
+  laborSuggestion,
+  latestCheck,
+  latestCheckLine,
+  repeatedSteps,
+  sentHomeReasonWords,
+  stepTitle,
+  stepWrite,
+  toggleSentHomeReason,
+} from "./birth-day";
+import { savedDetails } from "./saved-details";
+import { summaryHtml } from "./doctor-summary";
+import { callSheet, callSheetText } from "./contractions";
 
 const row = (id: string, at: string, data: BabyRecord["data"], kind: BabyRecord["kind"] = "journal", title = "Step", child = "c"): BabyRecord =>
   ({ id, kind, title, body: "", child_id: child, occurred_at: at, data, revision: 1, created_at: at, updated_at: at });
@@ -93,5 +124,222 @@ describe("what the hospital measured", () => {
   it("in metric when that's what her bottles use (#1023)", () => {
     const bottle = row("b", "2026-11-03T02:00:00Z", { method: "bottle", amount: 60, unit: "ml" }, "feeding");
     expect(bornMeasures([bottle], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toBe("3.4 kg · 50.8 cm");
+  });
+});
+
+describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 12)", () => {
+  const step = (id: string, at: string, title: string, data: BabyRecord["data"], body = ""): BabyRecord =>
+    ({ id, kind: "journal", title, body, child_id: "c", occurred_at: at, data, revision: 1, created_at: at, updated_at: at });
+
+  it("formats a check with single or range dilation, effacement, station and weight with units", () => {
+    let check = chooseDilationRange(undefined, 2, 3);
+    expect(dilationWords(check)).toBe("2–3 cm");
+    check = chooseEffacement(check, 60);
+    check = chooseStation(check, -1);
+    check = { ...check, weight: 189, weight_unit: "lb" };
+    expect(checkWords(check)).toBe("2–3 cm · 60% effaced · -1 station · 189 lb");
+    expect(savedDetails({ birth_step: "check", check })).toEqual(["Birth step: check", "Check: 2–3 cm · 60% effaced · -1 station · 189 lb"]);
+
+    // Switching to a half-cm single value clears the upper range bound; tapping again clears it.
+    const half = chooseDilation(check, 3.5);
+    expect(dilationWords(half)).toBe("3.5 cm");
+    expect(dilationWords(chooseDilation(half, 3.5))).toBe("");
+    // Metric weight formats in kg, and unit conversion rounds to one decimal.
+    expect(checkWords({ dilation_cm: 4, station: 2, weight: 85.7, weight_unit: "kg" })).toBe("4 cm · +2 station · 85.7 kg");
+    expect(convertWeightInput("189", "lb", "kg")).toBe("85.7");
+    expect(convertWeightInput("85.7", "kg", "lb")).toBe("188.9");
+    expect(convertWeightInput("86", "kg", "lb")).toBe("189.6");
+    expect(convertWeightInput("", "lb", "kg")).toBe("");
+  });
+
+  it("toggles sent-home reasons in canonical order and formats them cleanly", () => {
+    let sent = toggleSentHomeReason(undefined, "contractions_slowed");
+    sent = toggleSentHomeReason(sent, "not_dilated_enough");
+    expect(sent.reasons).toEqual(["not_dilated_enough", "contractions_slowed"]);
+    expect(sentHomeReasonWords(sent.reasons)).toBe("Not dilated enough, contractions slowed");
+    expect(sentHomeReasonWords(sent.reasons, false)).toBe("not dilated enough, contractions slowed");
+    sent = toggleSentHomeReason(sent, "contractions_slowed");
+    expect(sent.reasons).toEqual(["not_dilated_enough"]);
+    expect(savedDetails({ birth_step: "sent_home", sent_home: { ...sent, instructions: "Come back when 5-1-1 or water breaks" } })).toEqual([
+      "Birth step: sent_home",
+      "Sent home: Not dilated enough · Come back when 5-1-1 or water breaks",
+    ]);
+  });
+
+  it("groups two visits including an existing 'Going home' other-step, and resets activeVisit after sent home", () => {
+    const steps = birthSteps([
+      step("left1", "2026-12-12T12:40:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      step("in1", "2026-12-12T13:00:00Z", "Checked in", { birth_step: "checked_in" }),
+      step("chk1", "2026-12-12T13:05:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3 } }),
+      step("home1", "2026-12-12T14:15:00Z", "Going home", { birth_step: "other" }),
+      step("between", "2026-12-12T17:00:00Z", "Note", { birth_step: "other" }, "Contractions picking back up"),
+      step("left2", "2026-12-12T19:30:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      step("in2", "2026-12-12T19:50:00Z", "Checked in", { birth_step: "checked_in" }),
+      step("chk2", "2026-12-12T20:00:00Z", "Check", { birth_step: "check", check: { dilation_cm: 5, effacement_pct: 80, station: -1 } }),
+      step("stay2", "2026-12-12T20:15:00Z", "Staying (admitted)", { birth_step: "admitted" }),
+    ], "c");
+
+    expect(isSentHomeStep(steps[3])).toBe(true);
+    // After Going home alone, no visit is active so she can log Left for hospital again.
+    expect(activeVisit(steps.slice(0, 4))).toBeNull();
+    // During Visit 2 (staying), Visit 2 is active.
+    expect(activeVisit(steps)?.number).toBe(2);
+
+    const grouped = groupBirthTimeline(steps);
+    expect(grouped.map((item) => (item.kind === "visit" ? `Visit ${item.number} (${item.outcome}): ${item.steps.length}` : `Step: ${item.row.id}`))).toEqual([
+      "Visit 1 (sent_home): 4",
+      "Step: between",
+      "Visit 2 (admitted): 4",
+    ]);
+  });
+
+  it("opens a visit on Check -> Sent home, merges duplicate Sent home from two phones, and keeps a real Visit 2", () => {
+    const tz = "Pacific/Guam";
+    // Check -> Sent home with no Left/Checked in is one visit with its dilation.
+    const checkThenHome = birthSteps([
+      step("chk", "2026-12-12T13:00:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3 } }),
+      step("out", "2026-12-12T14:15:00Z", "Sent home", { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"] } }),
+    ], "c");
+    expect(groupBirthTimeline(checkThenHome).map((item) => (item.kind === "visit" ? `Visit ${item.number}:${item.steps.length}` : item.row.id))).toEqual(["Visit 1:2"]);
+    expect(hospitalSummaryLines(checkThenHome, tz, undefined, { mode: "doctor_summary" }).visits).toEqual([
+      "Hospital visit 1: 2–3 cm, sent home Sun 12:15 AM (not dilated enough)",
+    ]);
+
+    // Duplicate Sent home from the other phone (with no steps in between, or within 10 minutes even after a note) joins Visit 1.
+    const dupHome = birthSteps([
+      step("in1", "2026-12-12T13:00:00Z", "Checked in", { birth_step: "checked_in" }),
+      step("chk1", "2026-12-12T13:05:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3 } }),
+      step("out1", "2026-12-12T14:15:00Z", "Sent home", { birth_step: "sent_home", sent_home: {} }),
+      step("note", "2026-12-12T14:18:00Z", "Note", { birth_step: "other" }, "Walking to car"),
+      step("out2", "2026-12-12T14:20:00Z", "Sent home", { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"] } }),
+      // A real second trip still becomes Visit 2.
+      step("left2", "2026-12-12T19:00:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      step("stay2", "2026-12-12T19:30:00Z", "Staying (admitted)", { birth_step: "admitted" }),
+    ], "c");
+    const grouped = groupBirthTimeline(dupHome);
+    expect(grouped.map((item) => (item.kind === "visit" ? `Visit ${item.number} (${item.outcome}): ${item.steps.length}` : `Step: ${item.row.id}`))).toEqual([
+      "Visit 1 (sent_home): 4",
+      "Step: note",
+      "Visit 2 (admitted): 2",
+    ]);
+    expect(hospitalSummaryLines(dupHome, tz, undefined, { mode: "doctor_summary" }).visits).toEqual([
+      "Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sun 12:15 AM (not dilated enough)",
+      "Hospital visit 2: left for hospital Sun 5:00 AM, staying (admitted) Sun 5:30 AM",
+    ]);
+  });
+
+  it("ignores an empty latest check when an earlier check has details, and omits bare empty checks from visit lines", () => {
+    const tz = "Pacific/Guam";
+    const steps = birthSteps([
+      step("in1", "2026-12-12T10:00:00Z", "Checked in", { birth_step: "checked_in" }),
+      step("chk1", "2026-12-12T10:15:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3, weight: 189, weight_unit: "lb" } }),
+      step("empty", "2026-12-12T11:00:00Z", "Check", { birth_step: "check", check: {} }),
+    ], "c");
+    expect(latestCheck(steps)?.id).toBe("chk1");
+    expect(latestCheckLine(steps, tz)).toBe("Last check: 2–3 cm at 8:15 PM");
+    const summary = hospitalSummaryLines(steps, tz);
+    expect(summary.visits).toEqual(["Hospital visit 1: checked in 8:00 PM, 2–3 cm, 189 lb"]);
+    expect(summary.visits[0]).not.toContain("check 9:00 PM");
+
+    // Falls back to the empty check only when no check has details, and omits empty visit lines.
+    const onlyEmpty = birthSteps([step("only", "2026-12-12T11:00:00Z", "Check", { birth_step: "check", check: {} })], "c");
+    expect(latestCheck(onlyEmpty)?.id).toBe("only");
+    expect(hospitalSummaryLines(onlyEmpty, tz).visits).toEqual([]);
+  });
+
+  it("treats 'Going home' as Sent home only before the baby's birth instant, not after", () => {
+    const born = new Date("2026-12-13T08:00:00Z");
+    const beforeBirth = step("before", "2026-12-12T14:15:00Z", "Going home", { birth_step: "other" });
+    const afterBirth = step("after", "2026-12-15T02:00:00Z", "Going home", { birth_step: "other" });
+    expect(isSentHomeStep(beforeBirth, born)).toBe(true);
+    expect(isSentHomeStep(afterBirth, born)).toBe(false);
+    const steps = birthSteps([
+      step("in", "2026-12-13T04:00:00Z", "Checked in", { birth_step: "checked_in" }),
+      step("stay", "2026-12-13T05:00:00Z", "Staying (admitted)", { birth_step: "admitted" }),
+      afterBirth,
+    ], "c");
+    const grouped = groupBirthTimeline(steps, born);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].kind === "visit" && grouped[0].outcome).toBe("admitted");
+  });
+
+  it("renders timeline, doctor summary and call sheet lines from Leon's real night with neutral wording", () => {
+    // Pacific/Guam is UTC+10: Dec 12 (Sat) 11:00 PM = 2026-12-12T13:00:00Z; Dec 13 (Sun) 12:15 AM = 2026-12-12T14:15:00Z.
+    const tz = "Pacific/Guam";
+    const fixture = birthSteps([
+      step("left1", "2026-12-12T12:40:00Z", "Left for the hospital", { birth_step: "left_home" }),
+      step("in1", "2026-12-12T13:00:00Z", "Checked in", { birth_step: "checked_in" }),
+      step(
+        "chk1",
+        "2026-12-12T13:01:00Z",
+        "Check",
+        { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3, weight: 189, weight_unit: "lb" } },
+        "Still about 2-3cm dilated",
+      ),
+      step(
+        "home1",
+        "2026-12-12T14:15:00Z",
+        "Sent home",
+        { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"], instructions: "Come back when 5-1-1 or water breaks" } },
+        "Told to rest and stay hydrated",
+      ),
+    ], "c");
+
+    // Same-day clock for the prominent timeline line.
+    const at11pm = new Date("2026-12-12T13:10:00Z");
+    const chk1 = fixture.find((one) => one.id === "chk1")!;
+    const home1 = fixture.find((one) => one.id === "home1")!;
+    expect(latestCheckLine(fixture.slice(0, 3), tz, at11pm)).toBe("Last check: 2–3 cm at 11:01 PM");
+    expect(stepTitle(chk1)).toBe("Check · 2–3 cm · 189 lb");
+    expect(stepTitle(home1)).toBe("Sent home · Not dilated enough");
+
+    // Doctor summary shows dilation and outcomes only (no her weight), with weekday when day differs from first step.
+    const doctorSummary = hospitalSummaryLines(fixture, tz, undefined, { mode: "doctor_summary" });
+    expect(doctorSummary.latestCheck).toBe("Last check: 2–3 cm at 11:01 PM");
+    expect(doctorSummary.visits).toEqual([
+      "Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sun 12:15 AM (not dilated enough). What they said to do: Come back when 5-1-1 or water breaks",
+    ]);
+
+    // Same-day steps omit weekday; next-day steps show short weekday (e.g. "Sat 1:10 AM").
+    const overnight = hospitalSummaryLines([
+      step("in", "2026-12-11T13:00:00Z", "Checked in", { birth_step: "checked_in" }), // Fri Dec 11 11:00 PM Guam
+      step("chk", "2026-12-11T13:05:00Z", "Check", { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3 } }),
+      step("out", "2026-12-11T15:10:00Z", "Sent home", { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"] } }), // Sat Dec 12 1:10 AM Guam
+    ], tz, undefined, { mode: "doctor_summary" });
+    expect(overnight.visits).toEqual([
+      "Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sat 1:10 AM (not dilated enough)",
+    ]);
+
+    // Doctor summary HTML includes dilation + outcome, excludes her weight, and never judges numbers.
+    const html = summaryHtml({
+      stats: null,
+      child: { name: "Baby", due_date: "2026-12-10" },
+      timezone: tz,
+      prepared: new Date("2026-12-12T14:30:00Z"),
+      questions: [],
+      notes: [],
+      hospitalSteps: fixture,
+    });
+    expect(html).toContain("<h2>Hospital visits &amp; checks</h2>");
+    expect(html).toContain("Last check: 2–3 cm at 11:01 PM");
+    expect(html).toContain("Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sun 12:15 AM (not dilated enough). What they said to do: Come back when 5-1-1 or water breaks");
+    expect(html).not.toContain("189 lb");
+    expect(html).not.toMatch(/early labor|active labor|normal|abnormal|concerning|good progress|slow progress/i);
+
+    // Call sheet keeps her weight alongside dilation + visit history.
+    const callLines = hospitalCallSheetLines(fixture, "c", new Date("2026-12-12T14:30:00Z"), tz);
+    expect(callLines[0]).toBe("Last check: 2–3 cm at Yesterday 11:01 PM (189 lb)");
+    expect(callLines[1]).toContain("189 lb");
+    const blankSheet = callSheet([], { week: 40, day: 2 }, new Date("2026-12-12T14:30:00Z"), tz);
+    const text = callSheetText(blankSheet, "", undefined, callLines);
+    expect(text).toContain("Pregnancy: 40 weeks 2 days");
+    expect(text).toContain("Last check: 2–3 cm at Yesterday 11:01 PM (189 lb)");
+    expect(text).toContain("Hospital visit 1:");
+  });
+
+  it("initializes check and sent_home defaults in stepWrite", () => {
+    expect(stepWrite(child(null), "check", new Date("2026-12-12T13:00:00Z"), "Check").data).toEqual({ birth_step: "check", check: {} });
+    expect(stepWrite(child(null), "sent_home", new Date("2026-12-12T14:15:00Z"), "Sent home").data).toEqual({ birth_step: "sent_home", sent_home: {} });
+    expect(stepWrite(child(null), "admitted", new Date("2026-12-12T20:15:00Z"), "Staying (admitted)").data).toEqual({ birth_step: "admitted" });
   });
 });

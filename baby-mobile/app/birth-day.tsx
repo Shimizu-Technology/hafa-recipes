@@ -1,58 +1,376 @@
 import { useState } from "react";
-import { View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { ScrollView, View } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyTime } from "../lib/care-format";
+import { photoWords, waitingFiles } from "../lib/concerns";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { birthDayLines, birthSteps, bornAt, isWaterStep, otherSuggestions, repeatedSteps, waterSummary } from "../lib/birth-day";
+import {
+  activeVisit,
+  birthDayLines,
+  birthSteps,
+  bornAt,
+  checkExtrasWords,
+  groupBirthTimeline,
+  isAdmittedStep,
+  isCheckStep,
+  isSentHomeStep,
+  isWaterStep,
+  laborSuggestion,
+  latestCheck,
+  latestCheckLine,
+  otherSuggestions,
+  stepDetailWords,
+  type BirthStep,
+  type TimelineItem,
+  type VisitGroup,
+  type VisitOutcome,
+} from "../lib/birth-day";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
-import { BirthDaySteps, StepEditor, useBirthDayLog } from "../components/birth-day";
+import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
-import { Button, Copy, Field, Grouped, Notice, Row, Screen, Section } from "@/components/ui";
+import type { BabyRecord } from "../lib/models";
+import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
+
+const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
+  if (isWaterStep(row)) return "water-outline";
+  if (isCheckStep(row)) return "clipboard-outline";
+  if (isAdmittedStep(row)) return "checkmark-circle-outline";
+  if (isSentHomeStep(row, born)) return "home-outline";
+  if (row.data.birth_step === "left_home") return "car-outline";
+  if (row.data.birth_step === "checked_in") return "business-outline";
+  if (row.data.birth_step === "labor") return "pulse-outline";
+  return "document-text-outline";
+};
+
+const outcomeLabel: Record<VisitOutcome, string> = {
+  admitted: "Staying",
+  sent_home: "Sent home",
+  in_progress: "In progress",
+};
+
+/** One logged birth-day step: tap the row to edit time/details, or tap Add/Edit note in one tap. */
+function StepRow({
+  row,
+  now,
+  timeZone,
+  born,
+  photos,
+  onEdit,
+  onNote,
+}: {
+  row: BabyRecord;
+  now: Date;
+  timeZone: string;
+  born: Date | null;
+  photos: string;
+  onEdit: () => void;
+  onNote: () => void;
+}) {
+  const c = useColors();
+  const time = friendlyTime(row.occurred_at, now, timeZone);
+  const details = stepDetailWords(row, born);
+  const instructions = row.data.sent_home?.instructions?.trim() ?? "";
+  const note = row.body.trim();
+  const subline = [time, details, photos].filter(Boolean).join(" · ");
+
+  return <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.gutter, paddingVertical: 12, gap: 10, minHeight: 60 }}>
+    <PressTarget
+      accessibilityRole="button"
+      accessibilityLabel={[row.title, subline, instructions && `What they said to do: ${instructions}`, note].filter(Boolean).join(". ")}
+      accessibilityHint="Opens this step to change"
+      onPress={onEdit}
+      style={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 44, paddingVertical: 2 }}
+    >
+      <View style={{ paddingTop: 2 }}>
+        <Icon name={stepIcon(row, born)} size={22} color={c.action} />
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Copy kind="label">{row.title}</Copy>
+        <Copy numeric kind="small" tone="muted">{subline}</Copy>
+        {!!instructions && <Copy kind="small">{`What they said to do: ${instructions}`}</Copy>}
+        {!!note && <Copy kind="small" tone="muted">{note}</Copy>}
+      </View>
+    </PressTarget>
+    <PressTarget
+      accessibilityRole="button"
+      accessibilityLabel={note ? `Edit note on ${row.title}` : `Add note to ${row.title}`}
+      onPress={onNote}
+      style={{
+        minHeight: 44,
+        minWidth: 44,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 999,
+        backgroundColor: c.soft,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      <Copy kind="small">{note ? "Edit note" : "Add note"}</Copy>
+    </PressTarget>
+  </View>;
+}
+
+/** Group adjacent standalone steps into one Grouped card so the timeline stays calm and tidy. */
+function timelineBlocks(items: readonly TimelineItem[]): (VisitGroup | { kind: "steps"; rows: BabyRecord[] })[] {
+  const blocks: (VisitGroup | { kind: "steps"; rows: BabyRecord[] })[] = [];
+  for (const item of items) {
+    if (item.kind === "visit") {
+      blocks.push(item);
+      continue;
+    }
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.kind === "steps") prev.rows.push(item.row);
+    else blocks.push({ kind: "steps", rows: [item.row] });
+  }
+  return blocks;
+}
 
 /**
- * The birth day as it happens (Kami, Dec 9): one tap logs each step at this minute, and a logged one opens a sheet to fix
- * its time. Nothing on the page moves when it opens (UI-07). Parents only, as the birth record is.
+ * The birth day as it happens: big one-handed quick actions at the top, latest check prominent, grouped hospital visits
+ * (Visit 1, Visit 2) and one-tap notes on every step. Logging always updates the timeline below the buttons so nothing
+ * being tapped ever moves (UI-07). Parents only, as the birth record is.
  */
 export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
-    [editing, setEditing] = useState<string | null>(edit ?? null), [text, setText] = useState(""), log = useBirthDayLog(child),
-    [justLogged, setJustLogged] = useState<string | null>(null);
+    [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
+    [justLogged, setJustLogged] = useState<string | null>(null),
+    [addingNote, setAddingNote] = useState(false),
+    log = useBirthDayLog(child);
+
   if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
-  // Her own moments, and a fixed step logged twice (both parents tapped it), so the second can be changed here too.
-  const steps = birthSteps(b.records, child.id), repeated = new Set(repeatedSteps(steps)),
-    others = steps.filter((row) => row.data.birth_step === "other" || repeated.has(row)), open = steps.find((row) => row.id === editing),
-    family = familySpaces(bootstrap).some((space) => space.id === child.space_id);
-  // The water breaking opens its sheet straight away, for amount, color and odor, however she logged it.
-  const logOther = async (title: string) => {
-    const id = await log("other", title);
-    if (id && isWaterStep({ kind: "journal", title, data: { birth_step: "other" } })) { setJustLogged(id); setEditing(id); }
-    return id;
+
+  const steps = birthSteps(b.records, child.id),
+    born = bornAt(child, timeZone),
+    visit = activeVisit(steps, born),
+    open = editing ? steps.find((row) => row.id === editing.id) : undefined,
+    family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
+    lastCheck = latestCheck(steps),
+    lastCheckText = latestCheckLine(steps, timeZone, now),
+    lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check) : "",
+    timeline = timelineBlocks(groupBirthTimeline(steps, born)),
+    laborRow = steps.find((row) => row.data.birth_step === "labor"),
+    suggestion = laborRow ? null : laborSuggestion(b.records, child.id, now);
+
+  // Within the current open visit, tapping Left/Checked in/Staying again opens that step to edit; after "Sent home",
+  // `visit` is null so tapping Left for hospital starts Visit 2.
+  const currentLeft = visit?.steps.find((row) => row.data.birth_step === "left_home");
+  const currentCheckedIn = visit?.steps.find((row) => row.data.birth_step === "checked_in");
+  const currentAdmitted = visit?.steps.find((row) => row.data.birth_step === "admitted");
+
+  const openEditor = (row: BabyRecord, focusNote = false) => {
+    setJustLogged(null);
+    setEditing({ id: row.id, focusNote });
   };
-  const add = async () => { if (await logOther(text)) setText(""); };
-  // Who's reading, from what the family has said (`laborView`) and its active parents as last read, as the contraction
-  // screen has them; known at the first draw, so the call line's words never change after the sheet opens (UI-07).
-  const parents = familySpaces(bootstrap).find((space) => space.id === child.space_id)?.parents,
+
+  const logAndOpen = async (step: BirthStep, title: string) => {
+    const created = await log(step, title);
+    if (created) {
+      setJustLogged(created);
+      setEditing({ id: created });
+    }
+    return created;
+  };
+
+  const logOther = async (title: string) => {
+    const created = await log("other", title);
+    if (created && isWaterStep({ kind: "journal", title, data: { birth_step: "other" } })) {
+      setJustLogged(created);
+      setEditing({ id: created });
+    }
+    return created;
+  };
+
+  const parents = familySpaces(bootstrap).find((spaceItem) => spaceItem.id === child.space_id)?.parents,
     members = parents ? parents.map((app_user_id) => ({ app_user_id, role: "parent" as const, status: "active" as const })) : null,
     voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members }).voice,
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
+
   return <Screen title="Birth day" back lowToasts>
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
-    <BirthDaySteps child={child} onEdit={(row) => setEditing(row.id)} />
-    {birthDayLines(steps, bornAt(child, timeZone), child.name).map((line) => <Copy key={line} kind="label">{line}</Copy>)}
-    <Section title="Something else happened">
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {otherSuggestions.map((title) => <Button key={title} secondary title={title} onPress={() => void logOther(title)} />)}
+
+    {/* Six big one-handed quick actions, always above the timeline so logging never moves them (UI-07). */}
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <View style={{ flex: 1 }}>
+          <Button
+            secondary
+            icon={currentLeft ? "checkmark-circle" : "car-outline"}
+            title="Left for hospital"
+            onPress={() => currentLeft ? openEditor(currentLeft) : void log("left_home", "Left for the hospital")}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            secondary
+            icon={currentCheckedIn ? "checkmark-circle" : "business-outline"}
+            title="Checked in"
+            onPress={() => currentCheckedIn ? openEditor(currentCheckedIn) : void log("checked_in", "Checked in")}
+          />
+        </View>
       </View>
-      <Field label="Something else" value={text} onChange={setText} placeholder="What happened" maxLength={80} returnKeyType="done" onSubmit={() => void add()} />
-      <Button secondary icon="time-outline" title="Log it now" disabled={!text.trim()} onPress={() => void add()} />
-      {/* What she's logged goes under the buttons, so a new one never pushes them down. */}
-      {others.length > 0 && <Grouped>{others.map((row) => <Row key={row.id} title={row.title} icon="time-outline" numericDetail detailLines={1}
-        detail={`${friendlyTime(row.occurred_at, now, timeZone)} · ${waterSummary(row) || "Tap to change"}`} onPress={() => setEditing(row.id)} />)}</Grouped>}
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <View style={{ flex: 1 }}>
+          <Button
+            icon="clipboard-outline"
+            title="Check"
+            onPress={() => void logAndOpen("check", "Check")}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            secondary
+            icon={currentAdmitted ? "checkmark-circle" : "checkmark-circle-outline"}
+            title="Staying"
+            onPress={() => currentAdmitted ? openEditor(currentAdmitted) : void log("admitted", "Staying (admitted)")}
+          />
+        </View>
+      </View>
+      <View style={{ flexDirection: "row", gap: space.sm }}>
+        <View style={{ flex: 1 }}>
+          <Button
+            secondary
+            icon="home-outline"
+            title="Sent home"
+            onPress={() => void logAndOpen("sent_home", "Sent home")}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Button
+            secondary
+            icon="create-outline"
+            title="Add a note"
+            onPress={() => setAddingNote(true)}
+          />
+        </View>
+      </View>
+    </View>
+
+    {/* More moments in a single horizontal row (UI-01), above the timeline so taps never move anything (UI-07). */}
+    <View style={{ gap: space.sm }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+        {otherSuggestions.map((title) => (
+          <Button key={title} secondary title={title} onPress={() => void logOther(title)} />
+        ))}
+        <Button
+          secondary
+          icon={laborRow ? "checkmark-circle" : "pulse-outline"}
+          title="Labor started"
+          onPress={() => laborRow ? openEditor(laborRow) : void log("labor", "Labor started")}
+        />
+        <Button
+          secondary
+          icon={child.birth_date ? "checkmark-circle" : "heart-outline"}
+          title="Baby is here"
+          onPress={() => router.push({ pathname: child.birth_date ? "/birth-record" : "/birth", params: { id: child.id } })}
+        />
+      </ScrollView>
+      {!!suggestion && <View style={{ gap: 4 }}>
+        <Button
+          secondary
+          title={`Labor started ${friendlyTime(suggestion, now, timeZone)}`}
+          accessibilityLabel={`Log labor started at ${friendlyTime(suggestion, now, timeZone)}, your first timed contraction`}
+          onPress={() => void log("labor", "Labor started", new Date(suggestion))}
+        />
+        <Copy kind="small" tone="muted">From the first contraction you timed.</Copy>
+      </View>}
+    </View>
+
+    {/* Everything logged goes under the buttons, so logging never shifts any control she's reaching for (UI-07). */}
+    <Section title="Timeline">
+      {!!lastCheck && <PressTarget
+        accessibilityRole="button"
+        accessibilityLabel={[lastCheckText, lastCheckExtra].filter(Boolean).join(". ")}
+        accessibilityHint="Opens the latest check to edit"
+        onPress={() => openEditor(lastCheck)}
+        style={{ borderRadius: radii.card }}
+      >
+        <Card tone="hero">
+          <Copy kind="label" numeric>{lastCheckText}</Copy>
+          {/* Always present so editing effacement, station or weight in the sheet never adds a node above Done (UI-07). */}
+          <Copy kind="small" tone="muted" numeric>{lastCheckExtra || "Tap to edit check details"}</Copy>
+          {!!lastCheck.body.trim() && <Copy kind="small">{lastCheck.body.trim()}</Copy>}
+        </Card>
+      </PressTarget>}
+
+      {timeline.length === 0 ? (
+        <Copy kind="small" tone="muted">Nothing logged yet. Tap any action above when it happens.</Copy>
+      ) : (
+        <View style={{ gap: space.md }}>
+          {timeline.map((block, index) => block.kind === "visit" ? (
+            <View key={`visit-${block.number}`} style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", paddingHorizontal: 4 }}>
+                <Copy kind="label">{`Visit ${block.number}`}</Copy>
+                <Copy kind="small" tone="muted">{outcomeLabel[block.outcome]}</Copy>
+              </View>
+              <Grouped>
+                {block.steps.map((row) => (
+                  <StepRow
+                    key={row.id}
+                    row={row}
+                    now={now}
+                    timeZone={timeZone}
+                    born={born}
+                    photos={photoWords(row, waitingFiles(b.state, row))}
+                    onEdit={() => openEditor(row, false)}
+                    onNote={() => openEditor(row, true)}
+                  />
+                ))}
+              </Grouped>
+            </View>
+          ) : (
+            <Grouped key={`steps-${block.rows[0]?.id ?? index}`}>
+              {block.rows.map((row) => (
+                <StepRow
+                  key={row.id}
+                  row={row}
+                  now={now}
+                  timeZone={timeZone}
+                  born={born}
+                  photos={photoWords(row, waitingFiles(b.state, row))}
+                  onEdit={() => openEditor(row, false)}
+                  onNote={() => openEditor(row, true)}
+                />
+              ))}
+            </Grouped>
+          ))}
+        </View>
+      )}
+
+      {birthDayLines(steps, born, child.name).map((line) => (
+        <Copy key={line} kind="label">{line}</Copy>
+      ))}
     </Section>
-    {!!open && <StepEditor key={open.id} row={open} week={week} voice={voice} call={!child.birth_date} logged={open.id === justLogged} onDone={() => { setEditing(null); setJustLogged(null); }} />}
+
+    {!!open && (
+      <StepEditor
+        key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
+        row={open}
+        week={week}
+        voice={voice}
+        call={!child.birth_date}
+        logged={open.id === justLogged}
+        autoFocus={!!editing?.focusNote}
+        onDone={() => { setEditing(null); setJustLogged(null); }}
+      />
+    )}
+    {addingNote && (
+      <QuickNoteSheet
+        autoFocus
+        onSave={async (title, note) => {
+          const created = await log("other", title, new Date(), { body: note });
+          if (created && isWaterStep({ kind: "journal", title, data: { birth_step: "other" } })) {
+            setJustLogged(created);
+            setEditing({ id: created });
+          }
+          return created;
+        }}
+        onDone={() => setAddingNote(false)}
+      />
+    )}
   </Screen>;
 }
