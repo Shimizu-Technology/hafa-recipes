@@ -33,11 +33,11 @@ import { useMinuteClock } from "../components/care-glance";
 import type { BabyRecord } from "../lib/models";
 import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
 
-const stepIcon = (row: BabyRecord): IconName => {
+const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
   if (isWaterStep(row)) return "water-outline";
   if (isCheckStep(row)) return "clipboard-outline";
   if (isAdmittedStep(row)) return "checkmark-circle-outline";
-  if (isSentHomeStep(row)) return "home-outline";
+  if (isSentHomeStep(row, born)) return "home-outline";
   if (row.data.birth_step === "left_home") return "car-outline";
   if (row.data.birth_step === "checked_in") return "business-outline";
   if (row.data.birth_step === "labor") return "pulse-outline";
@@ -55,6 +55,7 @@ function StepRow({
   row,
   now,
   timeZone,
+  born,
   photos,
   onEdit,
   onNote,
@@ -62,13 +63,14 @@ function StepRow({
   row: BabyRecord;
   now: Date;
   timeZone: string;
+  born: Date | null;
   photos: string;
   onEdit: () => void;
   onNote: () => void;
 }) {
   const c = useColors();
   const time = friendlyTime(row.occurred_at, now, timeZone);
-  const details = stepDetailWords(row);
+  const details = stepDetailWords(row, born);
   const instructions = row.data.sent_home?.instructions?.trim() ?? "";
   const note = row.body.trim();
   const subline = [time, details, photos].filter(Boolean).join(" · ");
@@ -82,7 +84,7 @@ function StepRow({
       style={{ flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 12, minHeight: 44, paddingVertical: 2 }}
     >
       <View style={{ paddingTop: 2 }}>
-        <Icon name={stepIcon(row)} size={22} color={c.action} />
+        <Icon name={stepIcon(row, born)} size={22} color={c.action} />
       </View>
       <View style={{ flex: 1, gap: 3 }}>
         <Copy kind="label">{row.title}</Copy>
@@ -143,13 +145,14 @@ export default function BirthDay() {
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
   const steps = birthSteps(b.records, child.id),
-    visit = activeVisit(steps),
+    born = bornAt(child, timeZone),
+    visit = activeVisit(steps, born),
     open = editing ? steps.find((row) => row.id === editing.id) : undefined,
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     lastCheck = latestCheck(steps),
     lastCheckText = latestCheckLine(steps, timeZone, now),
     lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check) : "",
-    timeline = timelineBlocks(groupBirthTimeline(steps)),
+    timeline = timelineBlocks(groupBirthTimeline(steps, born)),
     laborRow = steps.find((row) => row.data.birth_step === "labor"),
     suggestion = laborRow ? null : laborSuggestion(b.records, child.id, now);
 
@@ -311,6 +314,7 @@ export default function BirthDay() {
                     row={row}
                     now={now}
                     timeZone={timeZone}
+                    born={born}
                     photos={photoWords(row, waitingFiles(b.state, row))}
                     onEdit={() => openEditor(row, false)}
                     onNote={() => openEditor(row, true)}
@@ -326,6 +330,7 @@ export default function BirthDay() {
                   row={row}
                   now={now}
                   timeZone={timeZone}
+                  born={born}
                   photos={photoWords(row, waitingFiles(b.state, row))}
                   onEdit={() => openEditor(row, false)}
                   onNote={() => openEditor(row, true)}
@@ -336,7 +341,7 @@ export default function BirthDay() {
         </View>
       )}
 
-      {birthDayLines(steps, bornAt(child, timeZone), child.name).map((line) => (
+      {birthDayLines(steps, born, child.name).map((line) => (
         <Copy key={line} kind="label">{line}</Copy>
       ))}
     </Section>

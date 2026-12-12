@@ -1,6 +1,6 @@
 import type { BabyRecord, CheckDetails, SentHomeDetails, SentHomeReason } from "./models";
 import { friendlyTime } from "./care-format";
-import { clockIn } from "./tracker";
+import { clockIn, keyDate, recordDay } from "./tracker";
 import { waterWords } from "./water";
 
 /**
@@ -11,6 +11,8 @@ export const waterTitle = "Water broke";
 export const goingHomeTitle = "Going home";
 const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitle.toLowerCase();
 const isGoingHomeTitle = (title: string) => title.trim().toLowerCase() === goingHomeTitle.toLowerCase();
+const sentHomeJoinWindowMs = 10 * 60_000;
+const KG_PER_LB = 0.45359237;
 
 /** Dilation in cm: 0–10 in half-cm steps, plus one-tap ranges like 2–3. */
 export const dilationValues = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10] as const;
@@ -37,9 +39,18 @@ export const waterSummary = (row: Pick<BabyRecord, "kind" | "title" | "data">) =
 export const isCheckStep = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.birth_step === "check";
 /** Staying (admitted) outcome step. */
 export const isAdmittedStep = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.birth_step === "admitted";
-/** Sent home outcome step, including an existing "Going home" other-step from an earlier build. */
-export const isSentHomeStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  row.kind === "journal" && (row.data.birth_step === "sent_home" || (row.data.birth_step === "other" && isGoingHomeTitle(row.title)));
+/**
+ * Sent home outcome step, including an existing "Going home" other-step from an earlier build when it came before the
+ * baby's birth instant. After the birth, "Going home" stays a plain step (normal discharge).
+ */
+export const isSentHomeStep = (
+  row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string },
+  born?: Date | null,
+) =>
+  row.kind === "journal" && (
+    row.data.birth_step === "sent_home" ||
+    (row.data.birth_step === "other" && isGoingHomeTitle(row.title) && (!born || !row.occurred_at || Date.parse(row.occurred_at) < born.getTime()))
+  );
 
 /** Earlier first by the instant, not the text: "…T23:00-04:00" is after "…T01:00Z" (#1023). */
 export const byInstant = (a: string, b: string) => Date.parse(a) - Date.parse(b);
@@ -50,6 +61,17 @@ export const birthSteps = (records: readonly BabyRecord[], childId: string) => r
   .sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
 
 const plainNum = (value: number) => String(Math.round(value * 10) / 10);
+
+/** Convert a typed weight between lb and kg (rounded to one decimal). Blank or invalid text stays unchanged. */
+export function convertWeightInput(text: string, from: "lb" | "kg", to: "lb" | "kg"): string {
+  if (from === to) return text;
+  const clean = text.trim().replace(",", ".");
+  if (!clean || !/^(\d+\.?\d*|\.\d+)$/.test(clean)) return text;
+  const value = Number(clean);
+  if (!Number.isFinite(value) || value <= 0) return text;
+  const converted = from === "lb" ? value * KG_PER_LB : value / KG_PER_LB;
+  return String(Math.round(converted * 10) / 10);
+}
 
 /** "2–3 cm", "2.5 cm", "0 cm", or empty when no dilation was entered. */
 export function dilationWords(check?: CheckDetails) {
@@ -93,8 +115,8 @@ export function sentHomeReasonWords(reasons?: readonly SentHomeReason[], capital
   return capitalized && words ? words.charAt(0).toUpperCase() + words.slice(1) : words;
 }
 export const checkSummary = (row: Pick<BabyRecord, "kind" | "data">) => (isCheckStep(row) ? checkWords(row.data.check) : "");
-export const sentHomeSummary = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  isSentHomeStep(row) ? sentHomeReasonWords(row.data.sent_home?.reasons) : "";
+export const sentHomeSummary = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
+  isSentHomeStep(row, born) ? sentHomeReasonWords(row.data.sent_home?.reasons) : "";
 
 /** One-tap single dilation chip: tapping the selected one clears it; picking a value clears any range upper bound. */
 export function chooseDilation(check: CheckDetails | undefined, value: number): CheckDetails {
@@ -137,32 +159,54 @@ export interface VisitGroup {
 }
 export type TimelineItem = { kind: "step"; row: BabyRecord } | VisitGroup;
 
-const startsVisit = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  row.data.birth_step === "left_home" || row.data.birth_step === "checked_in" || row.data.birth_step === "admitted" || isSentHomeStep(row);
+const startsVisit = (row: BabyRecord, born?: Date | null) =>
+  row.data.birth_step === "left_home" ||
+  row.data.birth_step === "checked_in" ||
+  row.data.birth_step === "check" ||
+  row.data.birth_step === "admitted" ||
+  isSentHomeStep(row, born);
 
 /**
- * Group chronological steps into hospital visits ("Visit 1", "Visit 2") and standalone entries (e.g. an office check or
- * cramps note before leaving, or notes logged between trips). Only "Sent home" (or an existing "Going home" other-step)
- * closes a visit so the next trip starts "Visit 2".
+ * Group chronological steps into hospital visits ("Visit 1", "Visit 2") and standalone entries.
+ * - Left, Checked in, Check, Staying or Sent home with no open visit opens one.
+ * - Only Sent home (or an existing "Going home" before the baby's birth instant) closes a visit.
+ * - A duplicate Sent home with no steps since the last close, or within 10 minutes of the last Sent home, joins that
+ *   closed visit instead of opening a phantom next visit.
  */
-export function groupBirthTimeline(steps: readonly BabyRecord[]): TimelineItem[] {
+export function groupBirthTimeline(steps: readonly BabyRecord[], born?: Date | null): TimelineItem[] {
   const items: TimelineItem[] = [];
   let current: VisitGroup | null = null;
+  let lastClosed: VisitGroup | null = null;
+  let lastSentHomeAt: number | null = null;
+  let stepsSinceClose = 0;
   let visitCount = 0;
+
   for (const row of steps) {
+    const sent = isSentHomeStep(row, born);
     if (current) {
       current.steps.push(row);
-      if (isSentHomeStep(row)) {
+      if (sent) {
         current.outcome = "sent_home";
+        lastClosed = current;
+        lastSentHomeAt = Date.parse(row.occurred_at);
+        stepsSinceClose = 0;
         current = null;
       } else if (isAdmittedStep(row)) {
         current.outcome = "admitted";
       }
       continue;
     }
-    if (startsVisit(row)) {
+    if (
+      sent &&
+      lastClosed &&
+      (stepsSinceClose === 0 || (lastSentHomeAt !== null && Date.parse(row.occurred_at) - lastSentHomeAt <= sentHomeJoinWindowMs))
+    ) {
+      lastClosed.steps.push(row);
+      lastSentHomeAt = Date.parse(row.occurred_at);
+      continue;
+    }
+    if (startsVisit(row, born)) {
       visitCount += 1;
-      const sent = isSentHomeStep(row);
       const visit: VisitGroup = {
         kind: "visit",
         number: visitCount,
@@ -170,99 +214,176 @@ export function groupBirthTimeline(steps: readonly BabyRecord[]): TimelineItem[]
         outcome: sent ? "sent_home" : isAdmittedStep(row) ? "admitted" : "in_progress",
       };
       items.push(visit);
-      if (!sent) current = visit;
+      if (sent) {
+        lastClosed = visit;
+        lastSentHomeAt = Date.parse(row.occurred_at);
+        stepsSinceClose = 0;
+      } else {
+        current = visit;
+        lastClosed = null;
+        lastSentHomeAt = null;
+        stepsSinceClose = 0;
+      }
     } else {
       items.push({ kind: "step", row });
+      if (lastClosed) stepsSinceClose += 1;
     }
   }
   return items;
 }
 
 /** The currently open hospital visit, or null when no visit is in progress (including right after "Sent home"). */
-export function activeVisit(steps: readonly BabyRecord[]): VisitGroup | null {
-  const last = [...groupBirthTimeline(steps)].reverse().find((item): item is VisitGroup => item.kind === "visit");
+export function activeVisit(steps: readonly BabyRecord[], born?: Date | null): VisitGroup | null {
+  const last = [...groupBirthTimeline(steps, born)].reverse().find((item): item is VisitGroup => item.kind === "visit");
   return last && last.outcome !== "sent_home" ? last : null;
 }
 
-/** The most recent check step, in chronological order, or undefined. */
-export const latestCheck = (steps: readonly BabyRecord[]) => steps.filter(isCheckStep).at(-1);
+/** The latest check with details entered, falling back to the latest check only when none have details. */
+export function latestCheck(steps: readonly BabyRecord[]) {
+  const checks = steps.filter(isCheckStep);
+  return checks.filter((row) => !!checkWords(row.data.check)).at(-1) ?? checks.at(-1);
+}
 
-const formatAt = (iso: string, timeZone: string | null | undefined, now?: Date) =>
-  now ? friendlyTime(iso, now, timeZone) : clockIn(new Date(iso), timeZone);
+/** Format a step timestamp: relative when `now` is given, or clock + weekday when the day differs from `baseDay`. */
+function formatAt(iso: string, timeZone: string | null | undefined, now?: Date, baseDay?: string) {
+  if (now) return friendlyTime(iso, now, timeZone);
+  const time = clockIn(new Date(iso), timeZone);
+  if (!baseDay) return time;
+  const day = recordDay(iso, timeZone);
+  if (day === baseDay) return time;
+  const diffDays = Math.abs(Math.round((keyDate(day).getTime() - keyDate(baseDay).getTime()) / 86_400_000));
+  if (diffDays <= 6) {
+    const weekday = keyDate(day).toLocaleDateString("en-US", { weekday: "short" });
+    return `${weekday} ${time}`;
+  }
+  const shortDate = keyDate(day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${shortDate}, ${time}`;
+}
 
 /** "Last check: 2–3 cm at 11:00 PM", or empty when no check has been logged. Neutral wording only. */
-export function latestCheckLine(steps: readonly BabyRecord[], timeZone: string | null | undefined, now?: Date) {
+export function latestCheckLine(steps: readonly BabyRecord[], timeZone: string | null | undefined, now?: Date, baseDay?: string) {
   const row = latestCheck(steps);
   if (!row) return "";
-  const at = formatAt(row.occurred_at, timeZone, now);
+  const at = formatAt(row.occurred_at, timeZone, now, baseDay);
   const dilation = dilationWords(row.data.check);
   if (dilation) return `Last check: ${dilation} at ${at}`;
   const details = checkWords(row.data.check);
   return details ? `Last check: ${details} at ${at}` : `Last check: ${at}`;
 }
 
+export type HospitalSummaryMode = "call_sheet" | "doctor_summary";
+export interface HospitalSummaryOptions {
+  /** "doctor_summary" shows dilation and outcomes only (omits her weight); "call_sheet" keeps full check details. */
+  mode?: HospitalSummaryMode;
+  born?: Date | null;
+  baseDay?: string;
+}
+
 /**
  * Neutral one-line summary of one hospital visit for the doctor summary and call sheet, e.g.:
- * "Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home 12:15 AM (not dilated enough)"
+ * "Hospital visit 1: checked in 11:00 PM, 2–3 cm, sent home Sun 12:15 AM (not dilated enough)"
+ * Bare empty checks are omitted; returns empty string if nothing meaningful can be stated.
  */
-export function hospitalVisitSummary(visit: VisitGroup, timeZone: string | null | undefined, now?: Date) {
-  const at = (row: BabyRecord) => formatAt(row.occurred_at, timeZone, now);
+export function hospitalVisitSummary(
+  visit: VisitGroup,
+  timeZone: string | null | undefined,
+  now?: Date,
+  options: HospitalSummaryOptions = {},
+) {
+  const { mode = "call_sheet", born, baseDay } = options;
+  const at = (row: BabyRecord) => formatAt(row.occurred_at, timeZone, now, baseDay);
   const parts: string[] = [];
   const checkedIn = visit.steps.find((row) => row.data.birth_step === "checked_in");
   const leftHome = visit.steps.find((row) => row.data.birth_step === "left_home");
   if (checkedIn) parts.push(`checked in ${at(checkedIn)}`);
   else if (leftHome) parts.push(`left for hospital ${at(leftHome)}`);
 
-  const checks = visit.steps.filter(isCheckStep);
-  for (const check of checks) {
-    const details = checkWords(check.data.check).replace(/ · /g, ", ");
-    if (details) parts.push(checks.length > 1 ? `${details} at ${at(check)}` : details);
-    else parts.push(`check ${at(check)}`);
+  const checksWithDetails = visit.steps
+    .filter(isCheckStep)
+    .map((row) => ({
+      row,
+      details: mode === "doctor_summary"
+        ? dilationWords(row.data.check)
+        : checkWords(row.data.check).replace(/ · /g, ", "),
+    }))
+    .filter(({ details }) => !!details);
+
+  for (const { row, details } of checksWithDetails) {
+    parts.push(checksWithDetails.length > 1 ? `${details} at ${at(row)}` : details);
   }
 
-  const sentHome = visit.steps.find(isSentHomeStep);
+  const sentHomes = visit.steps.filter((row) => isSentHomeStep(row, born));
   const admitted = visit.steps.find(isAdmittedStep);
   let instructions = "";
-  if (sentHome) {
-    const reasons = sentHomeReasonWords(sentHome.data.sent_home?.reasons, false);
-    parts.push(`sent home ${at(sentHome)}${reasons ? ` (${reasons})` : ""}`);
-    instructions = sentHome.data.sent_home?.instructions?.trim() ?? "";
+  if (sentHomes.length > 0) {
+    const mergedReasons = sentHomeReasons
+      .map((one) => one.value)
+      .filter((value) => sentHomes.some((row) => row.data.sent_home?.reasons?.includes(value)));
+    const reasons = sentHomeReasonWords(mergedReasons, false);
+    parts.push(`sent home ${at(sentHomes[0])}${reasons ? ` (${reasons})` : ""}`);
+    instructions = sentHomes.map((row) => row.data.sent_home?.instructions?.trim() ?? "").find(Boolean) ?? "";
   } else if (admitted) {
     parts.push(`staying (admitted) ${at(admitted)}`);
   }
 
+  if (!parts.length) return "";
   const line = `Hospital visit ${visit.number}: ${parts.join(", ")}`;
   return instructions ? `${line}. What they said to do: ${instructions}` : line;
 }
 
 /** Latest check and hospital visit lines for the doctor summary and call sheet. Neutral facts only. */
-export function hospitalSummaryLines(steps: readonly BabyRecord[], timeZone: string | null | undefined, now?: Date) {
-  const latest = latestCheck(steps);
-  const extras = latest ? checkExtrasWords(latest.data.check) : "";
-  const baseCheck = latestCheckLine(steps, timeZone, now);
-  const latestLine = baseCheck && dilationWords(latest?.data.check) && extras ? `${baseCheck} (${extras.replace(/ · /g, ", ")})` : baseCheck;
-  const visits = groupBirthTimeline(steps)
+export function hospitalSummaryLines(
+  steps: readonly BabyRecord[],
+  timeZone: string | null | undefined,
+  now?: Date,
+  options: HospitalSummaryOptions = {},
+) {
+  const { mode = "call_sheet", born } = options;
+  const baseDay = options.baseDay ?? (!now && steps.length ? recordDay(steps[0].occurred_at, timeZone) : undefined);
+
+  let latestLine = "";
+  if (mode === "doctor_summary") {
+    const latestDil = steps.filter((row) => isCheckStep(row) && !!dilationWords(row.data.check)).at(-1);
+    if (latestDil) {
+      latestLine = `Last check: ${dilationWords(latestDil.data.check)} at ${formatAt(latestDil.occurred_at, timeZone, undefined, baseDay)}`;
+    }
+  } else {
+    const latest = latestCheck(steps);
+    const extras = latest ? checkExtrasWords(latest.data.check) : "";
+    const baseCheck = latestCheckLine(steps, timeZone, now, baseDay);
+    latestLine = baseCheck && dilationWords(latest?.data.check) && extras ? `${baseCheck} (${extras.replace(/ · /g, ", ")})` : baseCheck;
+  }
+
+  const visits = groupBirthTimeline(steps, born)
     .filter((item): item is VisitGroup => item.kind === "visit")
-    .map((visit) => hospitalVisitSummary(visit, timeZone, now));
+    .map((visit) => hospitalVisitSummary(visit, timeZone, now, { mode, born, baseDay }))
+    .filter(Boolean);
   return { latestCheck: latestLine, visits };
 }
 
 /** Additive lines for the contraction call sheet: latest check + hospital visit history, or empty when none exist. */
-export function hospitalCallSheetLines(records: readonly BabyRecord[], childId: string | null, now: Date, timeZone: string | null | undefined): string[] {
+export function hospitalCallSheetLines(
+  records: readonly BabyRecord[],
+  childId: string | null,
+  now: Date,
+  timeZone: string | null | undefined,
+  born?: Date | null,
+): string[] {
   if (!childId) return [];
   const steps = birthSteps(records, childId);
-  const { latestCheck: latest, visits } = hospitalSummaryLines(steps, timeZone, now);
+  const { latestCheck: latest, visits } = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
   return [latest, ...visits].filter(Boolean);
 }
 
 /** Structured details for any birth-day step: water, check, or sent-home reasons. */
-export const stepDetailWords = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
-  waterSummary(row) || checkSummary(row) || sentHomeSummary(row);
+export const stepDetailWords = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
+  waterSummary(row) || checkSummary(row) || sentHomeSummary(row, born);
 
 /** Today's one line for the birth day: the latest step she logged, or what it's for. */
-export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined) {
+export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined, born?: Date | null) {
   const last = steps[steps.length - 1];
-  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), stepDetailWords(last)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
+  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), stepDetailWords(last, born)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
 }
 /** A step as the timeline says it: its title, with check, sent-home or water details when recorded. */
-export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data">) => [row.title, stepDetailWords(row)].filter(Boolean).join(" · ");
+export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data"> & { occurred_at?: string }, born?: Date | null) =>
+  [row.title, stepDetailWords(row, born)].filter(Boolean).join(" · ");

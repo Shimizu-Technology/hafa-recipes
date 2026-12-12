@@ -20,6 +20,7 @@ import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 import { hospitalSummaryLines } from "../lib/hospital-visit";
+import { birthInstant } from "../lib/birth";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
@@ -214,8 +215,8 @@ export default function DoctorSummary() {
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
         {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
-      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth) || (({ latestCheck, visits }) => !!latestCheck || visits.length > 0)(hospitalSummaryLines(rows.hospitalSteps, timezone))) && <Section title="Also on the page">
-        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), (({ latestCheck, visits }) => (latestCheck || visits.length ? "hospital visits & checks" : ""))(hospitalSummaryLines(rows.hospitalSteps, timezone)), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
+      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth) || (({ latestCheck, visits }) => !!latestCheck || visits.length > 0)(hospitalSummaryLines(rows.hospitalSteps, timezone, undefined, { mode: "doctor_summary", born: child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null }))) && <Section title="Also on the page">
+        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), (({ latestCheck, visits }) => (latestCheck || visits.length ? "hospital visits & checks" : ""))(hospitalSummaryLines(rows.hospitalSteps, timezone, undefined, { mode: "doctor_summary", born: child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null })), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
       </Section>}
       {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
         <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>

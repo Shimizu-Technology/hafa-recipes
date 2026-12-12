@@ -7,7 +7,7 @@ import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
 const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -318,6 +318,57 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
       await press(button("Done"));
       expect(m.baby.records.find((one: BabyRecord) => one.id === id)!.body).toBe(`Note for ${title}`);
     }
+  });
+
+  it("wraps StepEditor and QuickNoteSheet in KeyboardAvoidingView (iOS padding) and automaticallyAdjustKeyboardInsets ScrollView", async () => {
+    await mount();
+    await press(button("Check"));
+    expect(all("KeyboardAvoidingView")).toHaveLength(1);
+    expect(all("KeyboardAvoidingView")[0].props.behavior).toBe("padding");
+    expect(all("ScrollView").some((node) => node.props.automaticallyAdjustKeyboardInsets === true)).toBe(true);
+    await press(button("Done"));
+
+    await press(button("Add a note"));
+    expect(all("KeyboardAvoidingView")).toHaveLength(1);
+    expect(all("KeyboardAvoidingView")[0].props.behavior).toBe("padding");
+    expect(all("ScrollView").some((node) => node.props.automaticallyAdjustKeyboardInsets === true)).toBe(true);
+    await press(button("Cancel"));
+  });
+
+  it("converts weight (lb <-> kg, one decimal) when tapping the weight unit chip", async () => {
+    await mount();
+    await press(button("Check"));
+    await act(async () => { field("Her weight, lb (optional)").props.onChange("189"); });
+    await act(async () => { chips("Weight unit").props.onChange("kg"); });
+    expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
+    expect(m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!.data.check).toMatchObject({ weight: 85.7, weight_unit: "kg" });
+    await act(async () => { chips("Weight unit").props.onChange("lb"); });
+    expect(field("Her weight, lb (optional)").props.value).toBe("188.9");
+    await press(button("Done"));
+  });
+
+  it("debounces saving weight and note as she types (~600ms), and Done closes cleanly", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    await mount();
+    await press(button("Check"));
+    const savesBeforeTyping = saves().length;
+    await act(async () => {
+      field("Her weight, lb (optional)").props.onChange("189");
+      field("Note (optional)").props.onChange("Still 2-3cm");
+    });
+    // Not saved immediately before debounce elapses.
+    expect(saves().length).toBe(savesBeforeTyping);
+    await act(async () => { vi.advanceTimersByTime(600); });
+    // Saved automatically after 600ms even before Done is tapped.
+    expect(saves().length).toBe(savesBeforeTyping + 1);
+    const saved = m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!;
+    expect(saved.body).toBe("Still 2-3cm");
+    expect(saved.data.check).toMatchObject({ weight: 189, weight_unit: "lb" });
+    // Done closes without queuing a redundant save.
+    await press(button("Done"));
+    expect(all("Modal")).toHaveLength(0);
+    expect(saves().length).toBe(savesBeforeTyping + 1);
   });
 });
 

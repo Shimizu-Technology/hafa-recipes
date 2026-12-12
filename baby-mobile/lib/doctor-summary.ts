@@ -6,7 +6,7 @@ import { basedOn, type CareStats, type StatsDay } from "./care-stats";
 import { colorWords, diaperTexture, duration, textureOptions, weightText } from "./care-format";
 import { secondsWords } from "./contractions";
 import { kindWord, type BabyRecord, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
-import { hospitalLines } from "./birth";
+import { hospitalLines, birthInstant } from "./birth";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
 import { moreKinds, trackerFor } from "./trackers";
@@ -305,10 +305,11 @@ function birthSection(hospital: HospitalDetails | null | undefined, logs: BabyRe
   const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
   return listSection("Birth", hospitalLines(hospital, unit), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
 }
-/** Latest check and hospital visit history for the doctor summary. Neutral wording only, every word escaped. */
-function hospitalSection(steps: BabyRecord[], timezone: string, letters: number) {
+/** Latest check and hospital visit history for the doctor summary. Shows dilation and outcomes only (no maternal weight). */
+function hospitalSection(steps: BabyRecord[], child: SummaryPage["child"], timezone: string, letters: number) {
   if (!steps.length) return "";
-  const { latestCheck, visits } = hospitalSummaryLines(steps, timezone);
+  const born = child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null;
+  const { latestCheck, visits } = hospitalSummaryLines(steps, timezone, undefined, { mode: "doctor_summary", born });
   const lines = [
     latestCheck && `<li><b>${escape(clipped(latestCheck, letters))}</b></li>`,
     ...visits.map((line) => `<li>${escape(clipped(line, letters))}</li>`),
@@ -370,7 +371,7 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
 ${atBirth && child?.birth_date ? birthSection(child.details?.hospital, logs, limit.letters) : ""}
-${hospitalSection(hospitalSteps, timezone, limit.letters)}
+${hospitalSection(hospitalSteps, child, timezone, limit.letters)}
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}

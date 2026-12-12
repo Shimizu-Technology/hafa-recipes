@@ -3,6 +3,7 @@ from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
 from tests.test_baby_diaper_photos import make_caregiver
+from tests.test_baby_family_attachments import upload  # noqa: F401 - pytest fixture
 
 baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
 API = "/api/v1/baby"
@@ -303,6 +304,30 @@ async def test_a_caregiver_never_sees_checks_weight_or_visit_outcomes(baby_api, 
         assert (await c.get(f"{API}/records/{record_id}", headers=theirs)).status_code != 200
         assert record_id not in listed_ids
         assert record_id not in changed
+
+
+async def test_a_caregiver_cannot_read_a_check_photo_attachment(baby_api, family, upload):  # noqa: F811
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    photo_id = await upload()
+    saved = await c.post(
+        f"{API}/records",
+        headers=mine,
+        json=shared.payload(
+            "journal",
+            title="Check",
+            body="Monitor strip",
+            data={"birth_step": "check", "check": {"dilation_cm": 3}, "attachment_ids": [photo_id]},
+        ),
+    )
+    assert saved.status_code == 200, saved.text
+    # The other parent can read the photo and its metadata.
+    assert (await c.get(f"{API}/attachments/{photo_id}", headers=theirs)).status_code == 200
+    assert (await c.get(f"{API}/attachments/{photo_id}/metadata", headers=theirs)).status_code == 200
+    # Once demoted to caregiver, attachment reads are denied.
+    await make_caregiver(baby_api, family)
+    assert (await c.get(f"{API}/attachments/{photo_id}", headers=theirs)).status_code != 200
+    assert (await c.get(f"{API}/attachments/{photo_id}/metadata", headers=theirs)).status_code != 200
+    assert (await c.get(f"{API}/attachments/{photo_id}/thumbnail", headers=theirs)).status_code != 200
 
 
 async def test_check_and_sent_home_validation(baby_api, family):

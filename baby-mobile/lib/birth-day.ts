@@ -14,6 +14,7 @@ export {
   chooseEffacement,
   chooseStation,
   commonDilationRanges,
+  convertWeightInput,
   dilationValues,
   dilationWords,
   effacementValues,
