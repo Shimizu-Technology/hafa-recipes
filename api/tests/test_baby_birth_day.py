@@ -41,7 +41,63 @@ async def test_a_doctor_question_is_never_a_birth_step(baby_api, family):
     assert edited.status_code == 422, edited.text
 
 
+async def changes_for(c, owner):
+    found = await c.get(f"{API}/changes", headers={"X-Baby-Client": "3", "X-Test-Owner": owner}, params={"cursor": "{}", "access_version": "{}", "limit": 100})
+    assert found.status_code == 200, found.text
+    return {item.get("id"): item for space in found.json()["spaces"] for item in space["items"]}
+
+
+async def test_the_water_breaking_keeps_amount_color_and_odor_for_both_parents(baby_api, family):
+    """TACO (Kami, Dec 12): the step is the time; amount, color and odor are one tap each, changed or cleared later."""
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    # Logged at the tap, before she chooses anything: a water step with nothing picked yet.
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="Water broke", body="", data={"birth_step": "other", "water": {}}))
+    assert saved.status_code == 200 and saved.json()["data"]["water"] == {}, saved.text
+    step = saved.json()
+    chosen = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 1, "data": {"birth_step": "other", "water": {"amount": "gush", "color": "clear", "odor": "not_sure"}}})
+    assert chosen.status_code == 200 and chosen.json()["data"]["water"] == {"amount": "gush", "color": "clear", "odor": "not_sure"}, chosen.text
+    # The other parent's phone reads it, by the record and through sync.
+    assert (await c.get(f"{API}/records/{step['id']}", headers=theirs)).json()["data"]["water"]["amount"] == "gush"
+    assert (await changes_for(c, "other"))[step["id"]]["data"]["water"] == {"amount": "gush", "color": "clear", "odor": "not_sure"}
+    # Changed, and one cleared: the app sends the whole set, so a choice left out is gone.
+    changed = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 2, "data": {"birth_step": "other", "water": {"amount": "trickle", "color": "green"}}})
+    assert changed.status_code == 200 and changed.json()["data"]["water"] == {"amount": "trickle", "color": "green"}, changed.text
+    # An older build's edit (a new time, no `water`) keeps it.
+    older = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 3, "occurred_at": "2026-12-09T15:00:00Z", "data": {}})
+    assert older.status_code == 200 and older.json()["data"] == {**older.json()["data"], "birth_step": "other", "water": {"amount": "trickle", "color": "green"}}, older.text
+    # Only an explicit null takes it off.
+    cleared = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 4, "data": {"birth_step": "other", "water": None}})
+    assert cleared.status_code == 200 and "water" not in cleared.json()["data"] and cleared.json()["data"]["birth_step"] == "other", cleared.text
+
+
+async def test_a_caregiver_never_sees_how_the_water_broke(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="Water broke", body="", data={"birth_step": "other", "water": {"color": "pink"}}))
+    assert saved.status_code == 200, saved.text
+    await make_caregiver(baby_api, family)
+    assert (await c.get(f"{API}/records/{saved.json()['id']}", headers=theirs)).status_code != 200
+    assert saved.json()["id"] not in await changes_for(c, "other")
+
+
+async def test_water_details_are_only_the_choices_and_only_on_a_birth_step(baby_api, family):
+    c, mine = baby_api.client, records.headers(family)
+    for data, said in (({"birth_step": "other", "water": {"amount": "lots"}}, "amount"), ({"birth_step": "other", "water": {"color": "Clear"}}, "color"),
+                       ({"birth_step": "other", "water": {"odor": "sweet"}}, "odor"), ({"birth_step": "other", "water": {"smell": "none"}}, "smell"),
+                       ({"water": {"amount": "gush"}}, "Only a birth-day step can say how the water broke"),
+                       ({"water": {}}, "Only a birth-day step can say how the water broke")):
+        refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", data=data))
+        assert refused.status_code == 422 and said in refused.text, (data, refused.text)
+    refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("question", title="Ask about labor", data={"water": {"amount": "gush"}}))
+    assert refused.status_code == 422, refused.text
+    # Edited onto an entry that isn't a step: refused too (an edit's refusal is the API's general one).
+    note = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="A note"))
+    assert note.status_code == 200, note.text
+    edited = await c.patch(f"{API}/records/{note.json()['id']}", headers=mine, json={"revision": 1, "data": {"water": {"amount": "gush"}}})
+    assert edited.status_code == 422, edited.text
+
+
 def test_an_older_entry_hashes_as_before():
     from app.domains.baby.schemas import JournalData
 
     assert "birth_step" not in JournalData().model_dump(mode="json")
+    assert "water" not in JournalData(birth_step="other").model_dump(mode="json")

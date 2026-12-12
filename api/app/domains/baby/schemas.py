@@ -695,6 +695,16 @@ class PasteOrigin(DomainModel):
         return self
 
 
+class WaterDetails(DomainModel):
+    """How her water broke, as the care team asks on the phone (TACO: the step's time, then amount, color and odor).
+
+    Each is one tap, any of them left out, and "not_sure" is an answer of its own. Labels live in the app.
+    """
+    amount: Literal["gush", "trickle", "not_sure"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    color: Literal["clear", "pink", "green", "not_sure"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    odor: Literal["none", "strong", "not_sure"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class JournalData(DomainModel):
     paste_origin: PasteOrigin | None = Field(default=None, exclude_if=lambda value: value is None)
     just_me: StrictBool = Field(default=False, exclude_if=lambda value: not value)
@@ -713,6 +723,8 @@ class JournalData(DomainModel):
     own_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     # A step of the birth day, timed as it happens ("Left for the hospital"). The title says it; "other" is her own.
     birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The water breaking, logged as a birth step: what she chose of amount, color and odor. {} until she picks one.
+    water: WaterDetails | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def moment_apart(self):
@@ -720,6 +732,8 @@ class JournalData(DomainModel):
             raise ValueError("A moment can't also be a health concern")
         if self.birth_step and (self.moment or self.concern):
             raise ValueError("A birth-day step is its own entry")
+        if self.water is not None and not self.birth_step:
+            raise ValueError("Only a birth-day step can say how the water broke")
         if self.caregivers and not self.moment:
             raise ValueError("Only a moment can be shown to caregivers")
         return self
