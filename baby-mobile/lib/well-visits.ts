@@ -44,16 +44,24 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
  * ones before today newest first (`done`, shown as Past visits). From the events this phone keeps, so it needs no signal and no new API.
  */
 export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
-  const items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId)
-      .flatMap((row) => eventOccurrences(row, birthDate, addDays(todayKey, 399), timeZone)).filter((item) => item.category === "appointment"),
+  // A repeating visit is worked out over the next 400 days. One that doesn't repeat counts on its own date, however far
+  // off, so a 5-year checkup booked today still shows as booked.
+  const until = (row: BabyRecord) => {
+      const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day ? row.data.timezone ?? timeZone : timeZone), 1);
+      return row.data.recurrence || own < year ? year : own;
+    },
+    items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId)
+      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone)).filter((item) => item.category === "appointment"),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
     booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
     done: items.filter((item) => starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }
-/** Lower case, words only, with "2.5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
-const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)\s*(?:\.5|1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();
+/** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
+const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();
+/** Words for a visit about something wrong, or a quick look at one thing, which is never the checkup at that age. */
+const notCheckup = /\b(sick|ill|illness|fever|ear|ears|cold|cough|flu|rash|injury|injured|hurt|vomiting|infection|urgent|emergency|weight check|bilirubin|jaundice|follow ?up|recheck|re check)\b/;
 /** "2 month", "first week": a title's age, if it names one. */
 const ageIn = (title: string) => {
   const words = plain(title), found = words.match(/(\d+½?|½)\s*(day|week|month|year)s?\b/);
@@ -64,17 +72,19 @@ const ageIn = (title: string) => {
  * checkup", "4 month well baby"). Never by its date, so a sick visit near the 2-month mark is never called the 2-month checkup.
  */
 export function sameCheckup(title: string, visit: Pick<WellVisit, "title">) {
-  if (plain(title) === plain(visit.title)) return true;
+  const words = plain(title);
+  if (words === plain(visit.title)) return true;
+  if (notCheckup.test(words)) return false;
   const age = ageIn(title);
-  return !!age && age === ageIn(visit.title) && /\b(well (visit|child|baby|check)|check ?up|check)\b/.test(plain(title));
+  return !!age && age === ageIn(visit.title) && /\b(well (visit|child|baby|check)|check ?up)\b/.test(words);
 }
 /** The visit on the calendar a suggested age already is: the next one booked, else the latest one past. */
 export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<WellVisit, "title">) =>
   visits.booked.find((item) => sameCheckup(item.title, visit)) ?? visits.done.find((item) => sameCheckup(item.title, visit));
-/** "Booked · Jan 18", with the year only when it isn't this one. */
+/** "Booked · Jan 18", or "Done · Jan 18" once the day has passed, with the year only when it isn't this one. */
 export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {
   const key = occurrenceDays(item, timeZone)[0];
-  return `Booked · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
+  return `${key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
 }
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */

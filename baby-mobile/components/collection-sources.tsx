@@ -72,7 +72,7 @@ export function CollectionSources({
           </>
         )}
       </Section>
-      <Section title="Choose saved posts">
+      <Section title="Choose from Saved">
         <Field
           label="Find a saved post"
           clearable
@@ -95,7 +95,7 @@ export function CollectionSources({
           </>
         )}
         {choices.loading && !candidates.length ? (
-          <Loading label="Finding your saved posts…" />
+          <Loading label="Finding what you saved…" />
         ) : (
           candidates.map((row) => (
             <Choice

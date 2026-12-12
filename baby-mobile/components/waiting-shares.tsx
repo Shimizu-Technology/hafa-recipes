@@ -98,7 +98,7 @@ function ConfirmWaiting() {
       setAdding(false);
       if (now.saved) {
         tap("success");
-        toast("Added to your saved posts");
+        toast("Added to Saved");
       }
       // A failure has its own alert, and a share the app can't take gets its own card.
       if (outcome === "gone") setError("That share is no longer on this phone.");
@@ -110,12 +110,12 @@ function ConfirmWaiting() {
     if (!settling.current.waiting.size) return;
     settling.current = { waiting: new Set<string>(), saved: 0 };
     setAdding(false);
-    setError("Your personal space changed while adding it. Check your waiting shares and saved posts. Shares can be added within 30 days.");
+    setError("Your personal space changed while adding it. Check your waiting shares and what you saved. Shares can be added within 30 days.");
     void load();
   }, [generation]);
   if (!owner || !generation) return null;
   if (adding) return <Card style={{ gap: 4 }}>
-    <Copy kind="label">Adding to your saved posts…</Copy>
+    <Copy kind="label">Adding to Saved…</Copy>
     <Copy kind="small" tone="muted">It’s safe on this phone.</Copy>
   </Card>;
   if (!rows.length) return gone || error ? <Card style={{ gap: 12 }}>
@@ -135,7 +135,7 @@ function ConfirmWaiting() {
         alive.current && latest.current.current() && latest.current.owner === owner && latest.current.state.bootstrap?.generation === generation);
       if (!alive.current || latest.current.owner !== owner) return;
       if (latest.current.state.bootstrap?.generation !== generation) {
-        setError(result.claimed.length ? "Your personal space changed. Check your waiting shares and saved posts."
+        setError(result.claimed.length ? "Your personal space changed. Check your waiting shares and what you saved."
           : "This couldn’t be added just now. It’s still on this phone.");
         return;
       }
@@ -164,7 +164,7 @@ function ConfirmWaiting() {
   ]);
   return <Card style={{ gap: 12 }}>
     <View style={{ gap: 4 }}>
-      <Copy kind="heading">{one ? "Add this to your saved posts?" : `Add these ${rows.length} to your saved posts?`}</Copy>
+      <Copy kind="heading">{one ? "Add this to Saved?" : `Add these ${rows.length} to Saved?`}</Copy>
       <Copy kind="small" tone="muted">{one ? "It was kept on this phone without an account." : "They were kept on this phone without an account."}</Copy>
     </View>
     <View style={{ gap: 6 }}>
@@ -182,7 +182,7 @@ function ConfirmWaiting() {
     <Copy kind="small" tone="muted">{`Adding to ${account}. Only you will see ${one ? "it" : "them"}.`}</Copy>
     {!!gone && <Notice>{gone}</Notice>}
     {!!error && <><Notice error>{error}</Notice><Button variant="ghost" title="Try again" onPress={() => { setError(""); void load(); sharesChanged(); }} /></>}
-    <Button title={one ? "Add to my saved posts" : `Add all ${rows.length}`} busy={busy} onPress={() => void add()} />
+    <Button title={one ? "Add to Saved" : `Add all ${rows.length}`} busy={busy} onPress={() => void add()} />
     {one && <Button secondary title="Not mine, remove it" disabled={busy} onPress={() => remove(rows[0].token)} />}
     <Button variant="ghost" title="Not now" disabled={busy} onPress={() => {
       for (const row of rows) notNow.add(`${owner}:${row.token}`);

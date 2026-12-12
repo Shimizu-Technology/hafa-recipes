@@ -163,7 +163,7 @@ describe("a run", () => {
     state = advanceOrganize(state, uuid, now);
     expect(state.outbox).toHaveLength(0);
     expect(state.organizeRun!.finished_at).toBeTruthy();
-    expect(organizeWords(state.organizeRun, 0).body).toBe("Organized 3 of 5 saved posts. 2 are still saved as they were. Suggested categories are waiting in Needs a category.");
+    expect(organizeWords(state.organizeRun, 0).body).toBe("Organized 3 of 5 saved items. 2 are still saved as they were. Suggested categories are waiting in Needs a category.");
     expect(clearOrganize(state).organizeRun).toBeUndefined();
     // Stopped by her, not a limit: it can be offered again at once.
     expect(clearOrganize(state).organizeHeldUntil).toBeUndefined();
@@ -218,11 +218,11 @@ describe("what the review found", () => {
 
 describe("the words", () => {
   it("before a run", () => {
-    expect(organizeWords(undefined, 1).heading).toBe("1 saved post is waiting to be organized");
-    expect(organizeWords(undefined, 23).heading).toBe("23 saved posts are waiting to be organized");
+    expect(organizeWords(undefined, 1).heading).toBe("1 saved item is waiting to be organized");
+    expect(organizeWords(undefined, 23).heading).toBe("23 saved items are waiting to be organized");
   });
   it("when everything worked", () => {
     expect(organizeWords({ started_at: "", total: 4, waiting: [], active: [], organized: 4, attention: [], finished_at: "x" }, 0))
-      .toMatchObject({ heading: "All organized", body: "All 4 saved posts are organized. Suggested categories are waiting in Needs a category." });
+      .toMatchObject({ heading: "All organized", body: "All 4 saved items are organized. Suggested categories are waiting in Needs a category." });
   });
 });

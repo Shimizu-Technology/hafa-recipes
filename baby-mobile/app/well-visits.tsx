@@ -1,6 +1,6 @@
 import { HealthNote } from "../components/health-note";
 import { bodyLimit, overBy, tooLongWords } from "../lib/text-limits";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -11,13 +11,14 @@ import { messageFor, type BabyRecord, type EventOccurrence } from "@/lib/models"
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
+import { keepEvents } from "@/lib/use-events";
 import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { Button, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
@@ -47,7 +48,15 @@ export default function WellVisits() {
     saving = useRef(false),
     // The first-week checkup's date is the one her doctor gives, so she picks it. Until she does, the last day it's due.
     [picked, setPicked] = useState<{ child: string; day: string } | null>(null),
-    firstWeek = picked && picked.child === childId ? picked.day : null;
+    firstWeek = picked && picked.child === childId ? picked.day : null,
+    // Every event is read once on opening, so a visit the other parent booked shows too. Until that's answered, or fails
+    // with no signal, the booked and past lists wait, so they come in at once at the end of the page.
+    [looked, setLooked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void keepEvents(b).catch(() => undefined).finally(() => { if (active) setLooked(true); });
+    return () => { active = false; };
+  }, []);
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId || saving.current) return;
@@ -87,7 +96,10 @@ export default function WellVisits() {
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
-    growth = [...new Map([...pendingRecords(b.state), ...care.all].filter((row) => row.kind === "growth").map((row) => [row.id, row])).values()];
+    // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
+    growth = care.all.filter((row) => row.kind === "growth"),
+    // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
+    measuredAll = !!care.read && !care.incomplete;
   const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: { id: item.event_id, at: item.original_start } });
   /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
   const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
@@ -95,18 +107,19 @@ export default function WellVisits() {
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>
-    {/* Once it's on the calendar, its saved date, read only, in the same place. */}
-    {visit.id === "3-5-days" && (() => {
-      const saved = calendarVisit(pendingRecords(b.state), visit, childId);
-      return <DateField dateOnly label="Checkup date" disabled={!!saved} value={saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
-        onChange={(day) => childId && setPicked({ child: childId, day })} />;
-    })()}
-    {/* A button's height either way, so adding one never pulls the visits under it up. Once booked, it says when and opens the visit. */}
     {(() => {
-      const booked = calendar && bookedVisit(calendar, visit);
-      return booked ? <Button secondary numeric icon="checkmark" title={bookedWords(booked, todayKey, timeZone)} accessibilityLabel={`${bookedWords(booked, todayKey, timeZone)}. Opens the visit.`} onPress={() => openVisit(booked)} />
-        : visitOnCalendar(pendingRecords(b.state), visit, childId) ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
-        : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />;
+      // The calendar visit this age already is, by name (a "Newborn checkup" too), else the exact title's own event.
+      const booked = calendar && bookedVisit(calendar, visit), saved = !booked && calendarVisit(pendingRecords(b.state), visit, childId);
+      return <>
+        {/* Once it's on the calendar, its saved date, read only, in the same place. */}
+        {visit.id === "3-5-days" && <DateField dateOnly label="Checkup date" disabled={!!booked || !!saved}
+          value={booked ? occurrenceDays(booked, timeZone)[0] : saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
+          onChange={(day) => childId && setPicked({ child: childId, day })} />}
+        {/* A button's height either way, so adding one never pulls the visits under it up. Once booked, it says when and opens the visit. */}
+        {booked ? <Button secondary numeric icon="checkmark" title={bookedWords(booked, todayKey, timeZone)} accessibilityLabel={`${bookedWords(booked, todayKey, timeZone)}. Opens the visit.`} onPress={() => openVisit(booked)} />
+          : visitOnCalendar(pendingRecords(b.state), visit, childId) ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
+          : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />}
+      </>;
     })()}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
@@ -126,17 +139,6 @@ export default function WellVisits() {
           <MedicalSource source="American Academy of Pediatrics, well-child visits" url={wellVisits.source.url} />
         </View> : <Copy kind="small" tone="muted">Visit suggestions are unavailable. Your baby’s doctor sets the schedule.</Copy>}
       </Section>
-      {/* Under the ages, so a visit added from one lands below the button she tapped (UI-07). */}
-      {calendar && <Section title="Booked visits">
-        {calendar.booked.length ? <Grouped>{calendar.booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
-          : <Copy kind="small" tone="muted">{`Visits you book for ${child?.name ?? "your baby"} show up here.`}</Copy>}
-      </Section>}
-      {calendar && <Section title="Past visits">
-        {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={`${eventDay(occurrenceDays(item, timeZone)[0], todayKey)} · ${measured(item) ?? "No measurements yet"}`} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
-          : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
-      </Section>}
       <Section title="Shots">
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
         {/* The form opens over the page, so the shots under the button never move for it (UI-07). */}
@@ -162,6 +164,19 @@ export default function WellVisits() {
         <MedicalSource source={wellVisits.vaccine_links.cdc.name} url={wellVisits.vaccine_links.cdc.url} />
         <Copy kind="small">{milestones.non_endorsement}</Copy>
       </Section>
+      {/* Last on the page, under everything she might tap: they come in once events are read, and a past visit's
+          measurements once its logs are, so neither moves anything above them (UI-07). */}
+      {calendar && !looked && <Loading label="Looking for booked visits…" />}
+      {calendar && looked && <Section title="Booked visits">
+        {calendar.booked.length ? <Grouped>{calendar.booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          : <Copy kind="small" tone="muted">{`Visits you book for ${child?.name ?? "your baby"} show up here.`}</Copy>}
+      </Section>}
+      {calendar && looked && <Section title="Past visits">
+        {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={[eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
+      </Section>}
     </>}
     <HealthNote />
   </Screen>;

@@ -453,7 +453,7 @@ export const isParentsVisitLine = (notice: string) => notice.startsWith("Only ")
 export const heldUpgradeNotice = "This phone kept some older changes for you. Open Sync & recovery to choose what to send or keep.";
 export const notSentMessage = "Not sent: you’re no longer in this family.";
 /** Still in the family, but without the access this needs, such as a caregiver with a saved post. */
-export const noFamilyAccessMessage = "Not sent: you can’t add saved posts to this family now.";
+export const noFamilyAccessMessage = "Not sent: you can’t add saved items to this family now.";
 export const leftFamilyNotice = "No longer in this family. Its entries and drafts were removed.";
 /**
  * Leaving or removal. The family's rows go from this phone at once. What's queued for it stops, and says why, to be kept

@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn() }));
+const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
@@ -17,13 +17,14 @@ vi.mock("@/lib/quick-care", () => ({
 vi.mock("@/lib/outbox", () => ({ pendingRecords: () => m.rows }));
 vi.mock("@/lib/visit-titles", () => import("./visit-titles"));
 vi.mock("@/lib/timing", () => import("./timing"));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.careOptions = options; return { all: m.rows, error: "" }; } }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.careOptions = options; return { all: m.care ?? m.rows, error: "", read: m.careRead, incomplete: m.incomplete }; } }));
+vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve() }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/components/ui", () => ({
-  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
   tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
@@ -44,7 +45,7 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const field = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!;
 const devButton = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => String(n.props.accessibilityLabel).startsWith("Development only"));
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); m.keep = undefined; m.care = undefined; m.careRead = true; m.incomplete = false; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("shows reviewed ages and both schedule links in a release build", async () => {
@@ -188,7 +189,8 @@ it("adds the first-week checkup on the date her doctor gives, as an appointment 
   });
   expect(m.logged[0]).toMatchObject({ kind: "event", title: "First-week well visit", child_id: "kid", data: { category: "appointment", all_day: true } });
   expect(m.logged[0].occurred_at).toBe("2027-01-22T14:00:00.000Z");
-  expect(button(renderer!.root).props).toMatchObject({ title: "Booked · Jan 23" });
+  // Its day has passed, so it says Done, never missed or overdue.
+  expect(button(renderer!.root).props).toMatchObject({ title: "Done · Jan 23" });
   // Its saved date, read only, where the picker was.
   expect(date().props).toMatchObject({ value: "2027-01-23", disabled: true });
 });
@@ -276,9 +278,66 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(text).toContain("Visits from before today show up here, with their measurements.");
   });
 
-  it("puts the lists under the suggested ages, so a visit added from one lands below the button (UI-07)", async () => {
+  it("puts the lists last on the page, so a visit added from an age lands below the button (UI-07)", async () => {
     await mount();
     const titles = renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
-    expect(titles.slice(0, 3)).toEqual(["Well visits", "Booked visits", "Past visits"]);
+    expect(titles).toEqual(["Well visits", "Shots", "Vaccine schedules", "Booked visits", "Past visits"]);
+  });
+
+  it("reads every event first, with the lists waiting, then they and the measurements come in without moving anything she might tap (UI-07)", async () => {
+    let done!: () => void;
+    m.keep = new Promise<void>((resolve) => { done = resolve; });
+    m.careRead = false; m.care = [];
+    m.rows = [visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z"),
+      { id: "g1", kind: "growth", title: "", body: "", child_id: "kid", occurred_at: "2027-02-04T00:00:00Z", data: { weight: 9.5, weight_unit: "lb", event_id: "two-week" } }];
+    await mount();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Loading")).toHaveLength(1);
+    expect(section("Past visits")).toBeUndefined();
+    const shotButton = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Record a shot");
+    const schedule = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "MedicalSource").at(-1);
+    for (const find of [shotButton, schedule]) await expectNothingAboveMoves(renderer!, find, async () => {
+      done();
+      await m.keep;
+      renderer!.update(<WellVisits />);
+    });
+    // Before the read answers, a past visit shows its date alone, never a "No measurements yet" that isn't so.
+    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4$/)]]);
+    await expectNothingAboveMoves(renderer!, schedule, async () => { m.careRead = true; m.care = undefined; renderer!.update(<WellVisits />); });
+    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · 9 lb 8 oz$/)]]);
+  });
+
+  it("says No measurements yet only once a whole read finds none", async () => {
+    m.rows = [visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z")];
+    m.incomplete = true;
+    await mount();
+    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4$/)]]);
+    m.incomplete = false;
+    await act(async () => renderer!.update(<WellVisits />));
+    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · No measurements yet$/)]]);
+  });
+
+  it("doesn't bring back a measurement another phone deleted", async () => {
+    const event = visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z");
+    // Still in this phone's copy, but the read (with this phone's own changes) no longer has it.
+    m.rows = [event, { id: "gone", kind: "growth", title: "", body: "", child_id: "kid", occurred_at: "2027-02-04T00:00:00Z", data: { weight: 9.5, weight_unit: "lb", event_id: "two-week" } }];
+    m.care = [event];
+    await mount();
+    expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · No measurements yet$/)]]);
+  });
+
+  it("uses a matched first-week visit's own date, read only, above the Done button", async () => {
+    m.rows = [visit("newborn", "Newborn checkup", "2027-01-24T23:00:00Z")];
+    await mount();
+    const date = renderer!.root.findAll((n) => String(n.type) === "DateField").find((n) => n.props.label === "Checkup date")!;
+    expect(date.props).toMatchObject({ value: "2027-01-25", disabled: true });
+    expect(button("Done · Jan 25")).toBeDefined();
+  });
+
+  it("says when a checkup years away is booked, with its year", async () => {
+    m.rows = [visit("five", "5-year well visit", "2032-01-22T23:00:00Z"), visit("eighteen", "18 month checkup", "2028-07-20T23:00:00Z")];
+    await mount();
+    expect(rows("Booked visits").map(([title]) => title)).toEqual(["18 month checkup", "5-year well visit"]);
+    expect(button("Booked · Jul 21, 2028")).toBeDefined();
+    expect(button("Booked · Jan 23, 2032")).toBeDefined();
   });
 });

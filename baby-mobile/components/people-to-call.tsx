@@ -24,7 +24,7 @@ export function PeopleToCall({ people, roles, change, whoSees, callSheet = true 
       <Field label="Name" capitalize="words" value={one.name ?? ""} maxLength={120} onChange={(name) => change((list) => changePerson(list, one.id, { name }))} />
       <Field label="Phone" purpose="phone" value={one.phone ?? ""} maxLength={40} onChange={(phone) => change((list) => changePerson(list, one.id, { phone }))} />
       <Field label="When to call" placeholder="Emergencies, or office hours" value={one.note ?? ""} maxLength={80} onChange={(note) => change((list) => changePerson(list, one.id, { note }))} />
-      <Choice label="Call button" detail="On Help and the call sheet" selected={one.call} onPress={() => change((list) => changePerson(list, one.id, { call: !list.entries.find((it) => it.id === one.id)?.call }))} />
+      <Choice label="Call button" detail={callSheet ? "On Help and the call sheet" : "On Help"} selected={one.call} onPress={() => change((list) => changePerson(list, one.id, { call: !list.entries.find((it) => it.id === one.id)?.call }))} />
       {callSheet && <Choice label="On the contraction call sheet" selected={people.call_sheet.includes(one.id)} onPress={() => change((list) => toggleOnSheet(list, one.id))} />}
       {callSheet && <Choice label="Where we’ll deliver" selected={deliveryId(people) === one.id} onPress={() => change((list) => toggleDeliveryPlace(list, one.id))} />}
       {!!roles[one.id] && <Copy kind="small" tone="muted">{`Older versions of the app show this as ${olderAs[roles[one.id]]}.`}</Copy>}

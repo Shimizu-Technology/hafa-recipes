@@ -113,7 +113,7 @@ describe("before there's a family", () => {
     expect(text()).toMatch(/couldn’t read/i);
     expect(b.api.createInvite).not.toHaveBeenCalled();
     await press("Try again");
-    expect(text()).toMatch(/1 saved post/);
+    expect(text()).toMatch(/1 saved item/);
     expect(button("Share and get a code")).toBeDefined();
   });
   it("doesn't take a failure part way through the pages as the whole list", async () => {
@@ -128,7 +128,7 @@ describe("before there's a family", () => {
     await open();
     await press("Invite someone");
     expect(text()).toMatch(/Mia’s profile/);
-    expect(text()).toMatch(/1 saved post/);
+    expect(text()).toMatch(/1 saved item/);
     expect(text()).toMatch(/journal/i);
     expect(b.api.createInvite).not.toHaveBeenCalled();
   });

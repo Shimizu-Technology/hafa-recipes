@@ -1330,6 +1330,16 @@ describe("the event's ⋯ menu and Ask", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Book next", "Add a follow-up", "Add to my phone’s calendar"].includes(n.props.title))).toHaveLength(3);
     expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Edit event", "Delete event"].includes(n.props.title))).toHaveLength(0);
   });
+  it("gives a caregiver on a parent's own visit Help alone, with no Edit or ⋯", async () => {
+    const b = setup([{ ...visit({ for_member: "kami", follow_up: "Bring the report" }), space_id: "fam", created_by: "kami" }]);
+    b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1, parents: ["kami"] }], people: { kami: "Kami" } };
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(sheetItem("Help")).toBeDefined();
+    expect(sheetItem("Edit")).toBeUndefined();
+    expect(sheetItem("More actions")).toBeUndefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Only Kami can change their own visits.");
+  });
   it("keeps ⋯ only for an event that kept follow-up words from before, with no Help on an event that isn't a visit", async () => {
     setup([event({ recurrence: null, follow_up: "Bring the report" })]);
     mock.params = { id: "class" };

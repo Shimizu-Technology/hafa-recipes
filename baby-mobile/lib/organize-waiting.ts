@@ -178,14 +178,14 @@ export function clearOrganize(state: DeviceState): DeviceState {
 export const organizeHeld = (state: Pick<DeviceState, "organizeHeldUntil">, now = new Date()) =>
   !!state.organizeHeldUntil && new Date(state.organizeHeldUntil) > now;
 
-const posts = (n: number) => `${n} saved post${n === 1 ? "" : "s"}`;
+const posts = (n: number) => `${n} saved item${n === 1 ? "" : "s"}`;
 /**
  * The words on the card, for each moment of a run. `again` is when a daily limit lets it start again, in words
  * ("1:35 PM tomorrow"); `held` says that moment hasn't come yet.
  */
 export function organizeWords(run: OrganizeRun | undefined, waitingCount: number, { again, held = false }: { again?: string; held?: boolean } = {}) {
   if (!run) return {
-    heading: waitingCount === 1 ? "1 saved post is waiting to be organized" : `${waitingCount} saved posts are waiting to be organized`,
+    heading: waitingCount === 1 ? "1 saved item is waiting to be organized" : `${waitingCount} saved items are waiting to be organized`,
     body: held ? `Today’s processing allowance is used. You can organize ${waitingCount === 1 ? "it" : "them"}${again ? ` after ${again}` : " tomorrow"}.`
       : "Håfa can read each one and add a summary, topics and a suggested category. It goes a few at a time, within your daily allowance.",
   };
@@ -200,7 +200,7 @@ export function organizeWords(run: OrganizeRun | undefined, waitingCount: number
     body: run.paused_until ? "Other posts are being read right now. This continues in a couple of minutes."
       : `${settled} of ${run.total} done. A few go at a time, and it keeps going while the app is open.`,
   };
-  const organized = run.organized === run.total ? (run.total === 1 ? "Your saved post is organized." : `All ${run.total} saved posts are organized.`)
+  const organized = run.organized === run.total ? (run.total === 1 ? "Your saved item is organized." : `All ${run.total} saved items are organized.`)
     : `Organized ${run.organized} of ${posts(run.total)}.`;
   const attention = run.attention.length
     ? ` ${run.attention.length === 1 ? "1 couldn’t be read" : `${run.attention.length} couldn’t be read`} this time. Their originals are kept, and each one’s page has Try again.` : "";

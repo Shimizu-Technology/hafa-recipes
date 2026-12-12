@@ -159,7 +159,7 @@ export function collectionMemberRows(
       id,
       title: row?.title || `${unavailable ? "Unavailable post" : "Saved post"} ${index + 1}`,
       detail: unavailable
-        ? "Not available in your saved posts any more. You can remove it from this draft."
+        ? "Not in Saved any more. You can remove it from this draft."
         : row
           ? "Selected · tap to remove"
           : "Details are not on this device yet. You can still remove this post.",

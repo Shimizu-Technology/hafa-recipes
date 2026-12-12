@@ -20,7 +20,7 @@ export function CategoryPicker({ sourceIds, onClose, onSaved }: {
     if (working.current) return;
     working.current = true; setBusy(true); setError("");
     try {
-      if (!b.online) throw Error("Connect to organize these saved posts. Your selection is kept.");
+      if (!b.online) throw Error("Connect to organize these saved items. Your selection is kept.");
       if (sourceIds.some((id) => b.state.outbox.some((m) => m.type === "save" && m.record.id === id)))
         throw Error("These posts are still syncing. Your selection is kept; try again after they sync.");
       const generation = b.state.bootstrap!.generation,
@@ -44,7 +44,7 @@ export function CategoryPicker({ sourceIds, onClose, onSaved }: {
       </> : <Button secondary title="New category" icon="add" disabled={busy} onPress={() => setCreating(true)} />}
       {history.loading && !history.rows.length && <Loading label="Loading categories…" />}
       {history.rows.map((record) => <Row key={record.id} title={record.title} icon="folder-outline"
-        numericDetail detail={`${record.data.record_ids?.length ?? 0} saved posts`} onPress={() => !busy && void organize(record.id)} />)}
+        numericDetail detail={(record.data.record_ids?.length ?? 0) === 1 ? "1 saved item" : `${record.data.record_ids?.length ?? 0} saved items`} onPress={() => !busy && void organize(record.id)} />)}
       {!!history.error && <><Notice error>{history.error}</Notice><Button secondary title="Try again" onPress={history.refresh} /></>}
       {history.more && <Button secondary title="Load more categories" busy={history.loading} onPress={() => void history.loadMore()} />}
       <Copy kind="small" tone="muted">Posts can belong to more than one category. Existing categories are kept.</Copy>
