@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
@@ -87,6 +87,16 @@ function useAwayFromToday(focused: boolean) {
  * of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
+  return useTodayPhotoStrip(childId, expecting).strip;
+}
+
+/**
+ * The strip, and whether it's her album's row (`albumRow`), decided in the same draw. Today calls it, so its places don't
+ * show a second "Photos & papers" row while the strip is that row, and the two always swap together (#909). With no
+ * baby there's no strip.
+ */
+export function useTodayPhotoStrip(baby: string | undefined, expecting = false): { strip: ReactNode; albumRow: boolean } {
+  const childId = baby ?? "";
   const b = useBaby(), focused = useIsFocused(), away = useAwayFromToday(focused), { chosen, waiting, pending, unkept } = useTodayPhotos(childId),
     child = b.state.bootstrap?.children.find((one) => one.id === childId),
     // Her own removals still on their way, per baby.
@@ -127,9 +137,11 @@ export function TodayPhotoStrip({ childId, expecting = false }: { childId: strin
       setHeld((now) => now.childId === forChild ? { ...now, settled: true, failed: now.failed || failed } : now);
     },
   }), []);
-  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} midChange={unkept || writes.current.has(childId)} />;
+  if (!baby) return { strip: null, albumRow: false };
+  if (next.pager) return { strip: <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} midChange={unkept || writes.current.has(childId)} />, albumRow: false };
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
-    ? <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} /> : null;
+    ? { strip: <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} />, albumRow: true }
+    : { strip: null, albumRow: false };
 }
 
 /** Opens her album for this baby: Photos & papers, where every photo lives. */

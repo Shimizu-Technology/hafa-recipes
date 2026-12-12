@@ -95,7 +95,7 @@ const ui = vi.hoisted(() => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loa
   useToast: () => mock.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-import { TodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";
+import { TodayPhotoStrip, useTodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
 import { canChangeToday, listWith, maxTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
@@ -1191,6 +1191,41 @@ describe("Photos you can find", () => {
     await act(async () => { mock.nav!.back(); });
     expect(photosRow()).toBeUndefined();
     expect(shown()).toEqual(["moment-file"]);
+  });
+  it("tells Today when the strip is the album's row, in the same draw, so its places never show a second Photos & papers (#909)", async () => {
+    /** Today's strip and its places' own row, there only when the strip isn't the album's row. */
+    const WithPlaces = ({ child = "mia" }: { child?: string }) => {
+      const { strip, albumRow } = useTodayPhotoStrip(child || undefined);
+      return <View>{strip}<Below />{!albumRow && <Row title="Photos & papers" />}</View>;
+    };
+    const Row = "Row" as any, named = () => all("Row").filter((n) => n.props.title === "Photos & papers");
+    const account = setup("parent", []);
+    await mount(<WithPlaces />);
+    // None chosen: the strip is the row, and the places leave theirs out. Its detail says it's the strip's.
+    expect(named()).toHaveLength(1);
+    expect(named()[0].props.detail).toBe("Choose photos for Today");
+    // Her other phone chooses one while she's here: the strip holds, and so do the places.
+    act(() => { account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, profile: { ...account.state.bootstrap.profile, today_photos: pick("moment") } } }; });
+    await act(async () => { renderer!.update(<WithPlaces />); });
+    expect(named()).toHaveLength(1);
+    expect(named()[0].props.detail).toBe("Choose photos for Today");
+    // Back on Today, both swap together: the photo, and the places' own row.
+    await act(async () => { mock.focus!(false); });
+    await act(async () => { mock.focus!(true); });
+    expect(tile()).toBeDefined();
+    expect(named()).toHaveLength(1);
+    expect(named()[0].props.detail).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    // A caregiver gets no strip row, so the places keep theirs; with no baby there's no strip at all.
+    setup("caregiver", []);
+    await mount(<WithPlaces />);
+    expect(named()).toHaveLength(1);
+    expect(named()[0].props.detail).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    setup("parent", []);
+    await mount(<WithPlaces child="" />);
+    expect(named()).toHaveLength(1);
+    expect(named()[0].props.detail).toBeUndefined();
   });
   it("knows every sheet and modal the root stack shows over Today (re-review, Dec 11)", () => {
     const layout = readFileSync(new URL("../app/_layout.tsx", import.meta.url), "utf8");

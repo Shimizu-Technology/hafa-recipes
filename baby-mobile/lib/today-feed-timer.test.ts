@@ -19,6 +19,7 @@ const scope = vi.hoisted(() => ({
   toast: vi.fn(),
   push: vi.fn(),
   fontScale: 1,
+  albumRow: false,
   haptic: vi.fn(async () => undefined),
 }));
 vi.mock("react-native", () => ({
@@ -94,7 +95,8 @@ vi.mock("../components/this-week", () => ({ ThisWeek: "ThisWeek", DayOfLife: "Da
 // As the real strip: there only for a baby she chose photos for ("baby" here), so switching babies brings it or takes it.
 vi.mock("../components/today-photos", async () => {
   const { createElement } = await import("react");
-  return { TodayPhotoStrip: ({ childId }: { childId: string }) => childId === "baby" ? createElement("TodayPhotoStrip") : null };
+  // `albumRow`: none chosen, so the strip is her album's "Photos & papers" row.
+  return { useTodayPhotoStrip: (childId?: string) => ({ strip: childId === "baby" ? createElement("TodayPhotoStrip", { albumRow: scope.albumRow }) : null, albumRow: childId === "baby" && scope.albumRow }) };
 });
 vi.mock("@/components/tips", () => ({ BabyAgeCard: "BabyAgeCard", PregnancyHero: "PregnancyHero", TipSection: "TipSection", WeekDetails: "WeekDetails" }));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -151,7 +153,7 @@ const clock = () => find("Text", () => true).map((node) => node.props.children).
 beforeEach(() => {
   vi.useFakeTimers({ now: start });
   vi.clearAllMocks();
-  scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
+  scope.alerts = []; scope.care = []; scope.fontScale = 1; scope.albumRow = false; scope.reads = []; scope.medicine = []; scope.medicineError = ""; scope.refreshed = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     if (!String(args[0]).includes("react-test-renderer is deprecated")) throw Error(String(args[0]));
@@ -760,6 +762,20 @@ it("puts the places above the long week cards, so at the largest text they're a 
     expect(order, `at ${fontScale}x`).toEqual(["Journal", "Care logs", "Photos & papers", "DayOfLife", "BabyAgeCard"]);
   }
   scope.fontScale = 1;
+});
+
+for (const stage of ["born", "expecting"] as const) it(`shows "Photos & papers" once: the places leave theirs out while the strip is the album's row (${stage}, #909)`, async () => {
+  const account = setup();
+  Object.assign(account.state.bootstrap!.children[0], stage === "born" ? { birth_date: "2026-10-15" } : { birth_date: null, due_date: "2027-01-20" });
+  const named = () => renderer!.root.findAll((n) => String(n.type) === "Row" && n.props.title === "Photos & papers");
+  // Photos chosen: the strip shows them, and the places keep their row into the album.
+  await render();
+  expect(named()).toHaveLength(1);
+  // None chosen: the strip is that row, decided in the same draw, so there's no second one further down.
+  scope.albumRow = true;
+  await render();
+  expect(find("TodayPhotoStrip", () => true).map((n) => n.props.albumRow)).toEqual([true]);
+  expect(named()).toHaveLength(0);
 });
 
 it("Try loading care again asks for the medicine too, and a medicine read that failed says so", async () => {
