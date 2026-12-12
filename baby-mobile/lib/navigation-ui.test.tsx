@@ -486,7 +486,7 @@ it("keeps Saved's sync line room tight under search, so organizing never moves t
   // The mock renders a host element: its group is two levels up.
   const group = status[0].parent!.parent!;
   expect(group.props.style).toEqual({ gap: 4 });
-  expect(group.findAll(n => n.props.accessibilityLabel === "Search saved posts").length).toBeGreaterThan(0);
+  expect(group.findAll(n => n.props.accessibilityLabel === "Search Saved").length).toBeGreaterThan(0);
 });
 it("leads Saved's header with one Help, beside Select and the account, and fits at the largest text", async () => {
   await mount(<Library />);
@@ -836,7 +836,7 @@ it("shows All saved as category sections and Not sorted yet; a heading opens its
   expect(checked()).toEqual(["Hospital bag"]);
   expect(sourceView()).toMatchObject({ collectionId: "bag" });
   await press("All saved");
-  const search = renderer!.root.findAllByType("TextInput" as React.ElementType).find(n => n.props.placeholder === "Search saved posts")!;
+  const search = renderer!.root.findAllByType("TextInput" as React.ElementType).find(n => n.props.placeholder === "Search Saved")!;
   await act(async () => search.props.onChangeText("bag"));
   expect(headings()).toEqual([]);
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).length).toBeGreaterThan(0);
@@ -857,7 +857,7 @@ it("orders Saved's chips All saved, For now, Coming up, Needs a category, then h
   expect(sourceView()).toMatchObject({ collectionId: "sleep", uncategorized: false });
   await press("Categories");
   expect(checked()).toEqual(["Categories"]);
-  await press("Hospital bag. 0 saved posts");
+  await press("Hospital bag. 0 saved items");
   expect(checked()).toEqual(["Hospital bag"]);
 });
 it("in Select, ticks only the shelves' rows: For now rests unticked and out of VoiceOver's way, and See all keeps her ticks (#1051 review)", async () => {

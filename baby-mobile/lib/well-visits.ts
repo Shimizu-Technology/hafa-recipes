@@ -1,8 +1,8 @@
 import schedule from "../content/aap_well_visits.json";
 import { canPreview } from "./weekly-content";
-import type { BabyRecord } from "./models";
-import { midnight } from "./events";
-import { dayKey, recordDay } from "./tracker";
+import type { BabyRecord, EventOccurrence } from "./models";
+import { eventOccurrences, midnight, occurrenceDays } from "./events";
+import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
 
@@ -38,6 +38,44 @@ export const visitOnCalendar = (rows: readonly BabyRecord[], visit: Pick<WellVis
 /** The appointment this visit already is on this child's calendar, if it is. */
 export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) =>
   rows.find((row) => row.kind === "event" && row.child_id === childId && row.title === visit.title);
+
+/**
+ * This baby's doctor's visits on the calendar, from the birth on: the ones from today on soonest first (`booked`), and the
+ * ones before today newest first (`done`, shown as Past visits). From the events this phone keeps, so it needs no signal and no new API.
+ */
+export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
+  const items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId)
+      .flatMap((row) => eventOccurrences(row, birthDate, addDays(todayKey, 399), timeZone)).filter((item) => item.category === "appointment"),
+    starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
+  return {
+    booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
+    done: items.filter((item) => starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
+  };
+}
+/** Lower case, words only, with "2.5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
+const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)\s*(?:\.5|1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();
+/** "2 month", "first week": a title's age, if it names one. */
+const ageIn = (title: string) => {
+  const words = plain(title), found = words.match(/(\d+½?|½)\s*(day|week|month|year)s?\b/);
+  return found ? `${found[1]} ${found[2]}` : /\b(first week|newborn)\b/.test(words) ? "first week" : null;
+};
+/**
+ * Whether a calendar visit is this suggested age's checkup: the same name, or the same age and a checkup's words ("2 month
+ * checkup", "4 month well baby"). Never by its date, so a sick visit near the 2-month mark is never called the 2-month checkup.
+ */
+export function sameCheckup(title: string, visit: Pick<WellVisit, "title">) {
+  if (plain(title) === plain(visit.title)) return true;
+  const age = ageIn(title);
+  return !!age && age === ageIn(visit.title) && /\b(well (visit|child|baby|check)|check ?up|check)\b/.test(plain(title));
+}
+/** The visit on the calendar a suggested age already is: the next one booked, else the latest one past. */
+export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<WellVisit, "title">) =>
+  visits.booked.find((item) => sameCheckup(item.title, visit)) ?? visits.done.find((item) => sameCheckup(item.title, visit));
+/** "Booked · Jan 18", with the year only when it isn't this one. */
+export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {
+  const key = occurrenceDays(item, timeZone)[0];
+  return `Booked · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
+}
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */
 export const staysWithBaby = ({ kind, data }: Pick<BabyRecord, "kind" | "data">) => kind === "milestone" || (kind === "custom" && data.label === shotLabel);

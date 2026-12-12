@@ -18,7 +18,7 @@ import { babyLabel, isCaregiver } from "../lib/spaces";
 import { Button, Card, Copy, FilterChips, Grouped, Icon, Loading, Notice, PressTarget, Row, Screen, Section, fonts, radii, useColors, useToast } from "@/components/ui";
 import { HeaderIconButton, HeaderPill, HelpButton, TabActions, headerActions } from "./tab-stack";
 /** Where an older conversation from History searches; new chats always search everything. */
-const scopeLine = { all: "All your entries", library: "Saved posts only", journal: "Journal only", care: "Care logs only" } as const;
+const scopeLine = { all: "All your entries", library: "Saved only", journal: "Journal only", care: "Care logs only" } as const;
 
 /** Starting points on a screen opened for one entry, so the first question is a tap away. */
 export function focusSuggestions(kind: string | undefined, day: boolean) {
@@ -224,7 +224,7 @@ function AskChat({ back }: { back: boolean }) {
               ? "Ask for a summary or find a detail. You will review any proposed changes."
               : focused
               ? "Ask for a summary, find a detail, or draft a question for your doctor. You will review any proposed changes."
-              : "Ask across your saved posts, journal and care logs. Try one of these:"}
+              : "Ask across what you saved, your journal and your care logs. Try one of these:"}
           </Copy>
           {!chat.resolving && <Grouped separatorInset={16}>{starters.map((text) => (
             <PressTarget key={text} accessibilityRole="button" accessibilityLabel={`Use question: ${text}`}

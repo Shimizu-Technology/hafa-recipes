@@ -29,7 +29,7 @@ export default function HealthInformation() {
     <Copy>The health wording has not been reviewed by a clinician. An AI agent checked the public sources on November 7, 2026, at Leon’s request for private family use. That is not a medical review.</Copy>
     <Copy>Sources can change or disagree. The app cannot diagnose, give medicine doses, or tell you that you or your baby are okay. Counts, timers and growth charts keep records; they do not assess health.</Copy>
     <Section title="Public sources">
-      <Copy>Bundled information was written from these public sources. Each card links to its specific sources. Ask may make mistakes: check the original. Saved posts and your own notes have not been medically verified.</Copy>
+      <Copy>Bundled information was written from these public sources. Each card links to its specific sources. Ask may make mistakes: check the original. What you saved and your own notes have not been medically verified.</Copy>
       <Disclosure title="Sources and links">{sources.map(([source, url]) => <MedicalSource key={url} source={source} url={url} />)}</Disclosure>
     </Section>
     <Section title="Private family use">

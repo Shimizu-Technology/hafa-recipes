@@ -5,16 +5,18 @@ import { View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { acceptableDay, dayOfRecord, milestoneInstant, milestones } from "@/lib/milestones";
-import { messageFor } from "@/lib/models";
+import { growthWords } from "../lib/care-format";
+import { dayName as eventDay, eventWhen, occurrenceDays } from "../lib/events";
+import { messageFor, type BabyRecord, type EventOccurrence } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { dayKey, keyDate } from "@/lib/tracker";
+import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { Button, Copy, Empty, Field, Grouped, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
@@ -36,7 +38,8 @@ export default function WellVisits() {
     params = useLocalSearchParams<{ child?: string }>(),
     child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
     // Notes and other custom logs share this kind, so every page is read: a shot must not fall off behind months of them.
-    care = useTodayCare({ kinds: ["custom"], pages: 50, limit: 5000, poll: false, child: childId }),
+    // Growth too, for the measurements each done visit shows.
+    care = useTodayCare({ kinds: ["custom", "growth"], pages: 50, limit: 5000, poll: false, child: childId }),
     shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
     [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false),
@@ -81,7 +84,14 @@ export default function WellVisits() {
   // The visit each shot was given at, named beside its date.
   const visitTitle = useVisitTitles({ records: pendingRecords(b.state), api: b.api }, shots.map((row) => row.data.event_id as string | undefined));
   const notBorn = !child || todayStage(child, today) !== "baby",
-    visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null;
+    visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
+    // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
+    calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
+    growth = [...new Map([...pendingRecords(b.state), ...care.all].filter((row) => row.kind === "growth").map((row) => [row.id, row])).values()];
+  const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: { id: item.event_id, at: item.original_start } });
+  /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
+  const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map((row) => growthWords(row.data as Record<string, unknown>)).filter(Boolean)[0];
   const visitRow = ({ visit, day: visitDay }: { visit: WellVisit; day: string }) => <View key={visit.id} style={{ backgroundColor: c.surface, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
     <Copy kind="label">{visit.title}</Copy>
     <Copy numeric kind="small" tone="muted">{visit.id === "3-5-days" ? "3 to 5 days after birth. Ask your baby’s doctor for the date." : `Around ${dayName(visitDay)}`}</Copy>
@@ -91,10 +101,13 @@ export default function WellVisits() {
       return <DateField dateOnly label="Checkup date" disabled={!!saved} value={saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
         onChange={(day) => childId && setPicked({ child: childId, day })} />;
     })()}
-    {visitOnCalendar(pendingRecords(b.state), visit, childId)
-      // A button's height either way, so adding one never pulls the visits under it up.
-      ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
-      : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />}
+    {/* A button's height either way, so adding one never pulls the visits under it up. Once booked, it says when and opens the visit. */}
+    {(() => {
+      const booked = calendar && bookedVisit(calendar, visit);
+      return booked ? <Button secondary numeric icon="checkmark" title={bookedWords(booked, todayKey, timeZone)} accessibilityLabel={`${bookedWords(booked, todayKey, timeZone)}. Opens the visit.`} onPress={() => openVisit(booked)} />
+        : visitOnCalendar(pendingRecords(b.state), visit, childId) ? <Button secondary disabled icon="checkmark" title="On your calendar" onPress={() => undefined} />
+        : <Button secondary title="Add to calendar" onPress={() => void addVisit(visit, visit.id === "3-5-days" ? firstWeek ?? visitDay : visitDay)} />;
+    })()}
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
@@ -113,6 +126,17 @@ export default function WellVisits() {
           <MedicalSource source="American Academy of Pediatrics, well-child visits" url={wellVisits.source.url} />
         </View> : <Copy kind="small" tone="muted">Visit suggestions are unavailable. Your baby’s doctor sets the schedule.</Copy>}
       </Section>
+      {/* Under the ages, so a visit added from one lands below the button she tapped (UI-07). */}
+      {calendar && <Section title="Booked visits">
+        {calendar.booked.length ? <Grouped>{calendar.booked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={eventWhen(item, todayKey, timeZone)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          : <Copy kind="small" tone="muted">{`Visits you book for ${child?.name ?? "your baby"} show up here.`}</Copy>}
+      </Section>}
+      {calendar && <Section title="Past visits">
+        {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={`${eventDay(occurrenceDays(item, timeZone)[0], todayKey)} · ${measured(item) ?? "No measurements yet"}`} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
+      </Section>}
       <Section title="Shots">
         {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
         {/* The form opens over the page, so the shots under the button never move for it (UI-07). */}

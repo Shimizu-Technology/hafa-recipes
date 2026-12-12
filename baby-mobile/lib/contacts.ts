@@ -544,6 +544,11 @@ export const peopleEditable = (bootstrap: Account) => {
 };
 /** A baby's doctor with a number to call, kept on the baby (`details.doctor`), where the fever line and caregivers read it. */
 export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(child.details?.doctor?.phone);
+/** A baby's doctor is on People to call: a name or either number, so Help stops asking for one (#909 Q7). */
+export const babyDoctorListed = (child: Pick<Child, "details">) => {
+  const doctor = child.details?.doctor;
+  return !!(doctor?.name?.trim() || doctor?.phone?.trim() || doctor?.after_hours_phone?.trim());
+};
 /** Where she plans to deliver is on the list, by name: the marked entry (or the migrated legacy entry). A number isn't needed, since it may have no call button. */
 export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => {
   const people = savedPeople(bootstrap), id = people && deliveryId(people);
@@ -556,13 +561,13 @@ export function pinnedCall(sheet: CallLine[]): CallLine | null {
 }
 /**
  * The one thing worth adding next, as a single quiet line, opening People to call: the list while it's empty, and once a
- * baby's here, their doctor (its Baby's doctor section) until one with a number is saved. Nothing to a caregiver, and
+ * baby's here, their doctor (their card at the top) until one is saved. Nothing to a caregiver, and
  * nothing before the API keeps a list, since People to call is the only place to add either.
  */
 export function nextContactPrompt(bootstrap: Account, today: Date, canChange: (child: Child) => boolean): ContactPrompt | null {
   if (!peopleEditable(bootstrap) || isCaregiver(bootstrap)) return null;
   const people = savedPeople(bootstrap)!,
-    baby = bootstrap!.children.filter(canChange).find((child) => trackerStage(child, today) === "born" && !babyDoctorSaved(child));
+    baby = bootstrap!.children.filter(canChange).find((child) => trackerStage(child, today) === "born" && !babyDoctorListed(child));
   if (baby) return { title: `Add ${babyLabel(baby, bootstrap)}’s doctor`, child: baby.id };
   return people.entries.length ? null : { title: "Add people to call" };
 }

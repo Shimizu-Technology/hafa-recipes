@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { recordedShots, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -59,4 +59,26 @@ it("keeps a milestone and a shot with their baby, and leaves other custom entrie
   expect(staysWithBaby({ kind: "custom", data: { label: "Shot" } })).toBe(true);
   expect(staysWithBaby({ kind: "custom", data: { label: "Bath" } })).toBe(false);
   expect(staysWithBaby({ kind: "journal", data: {} })).toBe(false);
+});
+
+describe("sameCheckup (#909 Q4)", () => {
+  const two = { title: "2-month well visit" }, first = { title: "First-week well visit" };
+  it("matches the same name, or the same age with a checkup's words", () => {
+    expect(sameCheckup("2-month well visit", two)).toBe(true);
+    expect(sameCheckup(" 2-MONTH well visit ", two)).toBe(true);
+    expect(sameCheckup("2 month checkup", two)).toBe(true);
+    expect(sameCheckup("Lani's 2 months check-up", two)).toBe(true);
+    expect(sameCheckup("First week checkup", first)).toBe(true);
+    expect(sameCheckup("Newborn check-up", first)).toBe(true);
+    expect(sameCheckup("2.5 year checkup", { title: "2½-year well visit" })).toBe(true);
+    expect(sameCheckup("2 1/2 year well child", { title: "2½-year well visit" })).toBe(true);
+  });
+  it("never matches by date or a nearby age alone", () => {
+    expect(sameCheckup("Sick visit", two)).toBe(false);
+    expect(sameCheckup("2-month shots", two)).toBe(false);
+    expect(sameCheckup("4 month checkup", two)).toBe(false);
+    expect(sameCheckup("12 month checkup", { title: "1-month well visit" })).toBe(false);
+    expect(sameCheckup("2.5 year checkup", { title: "5-year well visit" })).toBe(false);
+    expect(sameCheckup("2 month old not feeling well", two)).toBe(false);
+  });
 });

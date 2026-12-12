@@ -28,7 +28,8 @@ vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
-import DoctorSummary from "../app/doctor-summary";
+import DoctorSummary, { mineLabel } from "../app/doctor-summary";
+import { trackers } from "./trackers";
 
 const row = (id: string, kind: BabyRecord["kind"], body: string, title = "") => ({ ...optimisticRecord({ id, kind, title, body, child_id: "baby", occurred_at: new Date(Date.now() - 3_600_000).toISOString(), data: {} }), revision: 1 });
 const secret = row("private", "journal", "So tired and scared tonight", "Tuesday night"), question = row("q", "question", "Is this rash fine?", "Rash"), note = row("n", "feeding", "Spit up after");
@@ -168,11 +169,20 @@ describe("naming the doctor", () => {
 });
 describe("her own logs", () => {
   const pressure = { ...optimisticRecord({ id: "bp", kind: "custom", title: "118/76", body: "", child_id: null, occurred_at: new Date(Date.now() - 3_600_000).toISOString(), data: { label: "Blood pressure" } }), revision: 1 };
-  const include = () => renderer!.root.findAll((n) => String(n.type) === "Switch").find((n) => n.props.accessibilityLabel === "Include my own logs");
+  const include = () => renderer!.root.findAll((n) => String(n.type) === "Switch").find((n) => n.props.accessibilityLabel === mineLabel);
   const sections = () => renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
   beforeEach(() => {
     const read = mock.baby.api.records;
     mock.baby.api.records = vi.fn(async (filters: any) => { const answer = await read(filters); return filters.kinds.includes("custom") ? { ...answer, items: [...answer.items, pressure], total: answer.total + 1 } : answer; });
+  });
+  it("say what they add: every kind of log about her (#909 Q8)", async () => {
+    // Each tracker about her, by a word of its name, so a new one can't be added without the switch saying so.
+    const words: Record<string, string> = { "How I’m feeling": "how I’m feeling", "My weight": "weight", "Blood pressure": "blood pressure", "My vitamins & medicine": "vitamins and medicine" };
+    expect(trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.label).sort()).toEqual(Object.keys(words).sort());
+    for (const word of Object.values(words)) expect(mineLabel).toContain(word);
+    await mount();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain(mineLabel);
+    expect(JSON.stringify(renderer!.toJSON())).toContain("Entries only you can see (marked Just me) start unticked");
   });
   it("stay off a born baby's page until she switches them on, then go in their own Mom section", async () => {
     await mount();

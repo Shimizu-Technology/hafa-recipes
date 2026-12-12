@@ -3,13 +3,14 @@ import { useSaveBeforeReload } from "../lib/offline-account";
 import { View, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { contactDestination, contactProblem, contactRoute, contactsShared, doctorDestination, doctorDraftHere, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withDoctorDrafts, withPeopleDraft, doctorFrom, type DoctorDraft, type DoctorEdit, type DoctorField, type PeopleDraft } from "../lib/contacts";
+import { contactDestination, contactProblem, contactRoute, contactsShared, deliveryMatters, doctorDestination, doctorDraftHere, draftHere, mayHold, mergedPeople, peopleDestination, peopleProblem, peopleToSend, purgeEndedFamilies, samePeople, savedPeople, withCareContacts, withDoctorDrafts, withPeopleDraft, doctorFrom, type DoctorDraft, type DoctorEdit, type DoctorField, type PeopleDraft } from "../lib/contacts";
 import { accessConfirmed } from "../lib/family-access";
 import { ApiError, ContactsChanged } from "../lib/api";
 import { messageFor, type CareContactsState, type Child, type People, type PersonRole } from "@/lib/models";
 import { withSavedChild } from "../lib/child-today";
 import { sameSpace } from "../lib/child-setup";
 import { babyLabel, canChangeBaby, rowFence } from "../lib/spaces";
+import { profileToday } from "../lib/timing";
 import { Button, Card, Copy, Field, Notice, Screen, useToast } from "@/components/ui";
 import { PeopleToCall } from "../components/people-to-call";
 
@@ -34,9 +35,9 @@ const answerFits = (held: Child | undefined, sent: Child, result: Child) =>
   !!held && held.space_id === sent.space_id && held.generation === sent.generation && result.revision > held.revision;
 
 /**
- * Everyone she'd call, in one place, opened from Help's Edit and from Settings: the list Help and the contraction call
- * sheet read, and each baby's doctor, kept on the baby (`details.doctor`) so caregivers, the fever alert and the doctor
- * summary have it too. Opened for one baby's doctor (`doctor`), that comes first.
+ * Everyone she'd call, in one place, opened from Help's Edit and from Settings: each baby's doctor at the top, as a card
+ * like the people's, kept on the baby (`details.doctor`) so caregivers, the fever alert and the doctor summary have it too,
+ * then the list Help and the contraction call sheet read. Opened for one baby's doctor (`doctor`), that card comes first.
  */
 export default function PeopleScreen() {
   const b = useBaby(), toast = useToast(), generation = b.state.bootstrap!.generation,
@@ -262,12 +263,12 @@ export default function PeopleScreen() {
       </View>
     </View>;
   };
+  // One card per baby, at the top of the list, in place of a form of its own at the bottom (#909 Q7).
   const babyDoctors = babies.length > 0 && <View style={{ gap: 12 }}>
-    <Copy kind="label">Baby’s doctor</Copy>
-    <Copy kind="small" tone="muted">Kept with the baby, so anyone helping with them sees it on Help, and the fever alert calls it.</Copy>
     {/* The baby it was opened for first, then the rest in their usual order. */}
     {[...babies.filter((child) => child.id === forDoctor), ...babies.filter((child) => child.id !== forDoctor)].map((child) => <Card key={child.id} tone="soft">
       <Copy kind="label">{`${babyLabel(child, b.state.bootstrap)}’s doctor`}</Copy>
+      <Copy kind="small" tone="muted">{`Kept with ${babyLabel(child, b.state.bootstrap)}, so anyone helping sees it on Help, and the fever alert calls it.`}</Copy>
       {/* Still while it saves, so nothing typed then is lost. */}
       <Field label="Doctor’s name" capitalize="words" value={shownField(child, liveDoctor(child), "name")} maxLength={120} autoFocus={forDoctor === child.id} disabled={busy} onChange={typeDoctor(child, "name")} />
       {doctorClash(child, "name")}
@@ -284,10 +285,11 @@ export default function PeopleScreen() {
   const { fontScale } = useWindowDimensions(), action = (shownPeople || babies.length > 0) && <Button title="Save" size="lg" busy={busy} onPress={() => void save()} />;
   // Docked, in reach of a thumb. At large text it would take half the screen, so it goes at the end.
   return <Screen title="People to call" back footer={fontScale < 1.5 ? action : undefined}>
-    {!!forDoctor && babyDoctors}
-    {shownPeople ? <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees} />
+    {babyDoctors}
+    {/* The contraction call sheet and where she'll deliver only matter until the baby's here, and again in a next pregnancy. */}
+    {shownPeople ? <PeopleToCall people={shownPeople} roles={roles} change={changePeople} whoSees={whoSees}
+      callSheet={deliveryMatters(b.state.bootstrap, profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       : <Notice>The people to call can’t be changed right now. Help still shows the numbers saved before.</Notice>}
-    {!forDoctor && babyDoctors}
     {fontScale >= 1.5 && action}
   </Screen>;
 }

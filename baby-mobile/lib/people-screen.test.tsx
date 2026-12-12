@@ -55,8 +55,12 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => view.unmount()); vi.unstubAllGlobals(); });
 
-it("shows the list on its own, with no doctor or delivery boxes, saying which an older build shows", () => {
-  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call", "Doctor’s name", "Office phone", "After hours or emergency (optional)"]);
+it("shows the baby's doctor card first, then the list, with no doctor or delivery boxes of its own, saying which an older build shows", () => {
+  expect(view.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label)).toEqual(["Doctor’s name", "Office phone", "After hours or emergency (optional)", "Name", "Phone", "When to call", "Name", "Phone", "When to call", "Name", "Phone", "When to call"]);
+  // Marked as the baby's doctor, in a card like the people's, with no separate "Baby's doctor" form (#909 Q7).
+  const card = view.root.findAll((n) => String(n.type) === "Card")[0];
+  expect(card.findAll((n) => String(n.type) === "Copy")[0].props.children).toBe("Noa’s doctor");
+  expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).not.toContain("Baby’s doctor");
   expect(fields("Name").map((n) => n.props.value)).toEqual(["Dr. Sheih", "Dr. Sheih", "Guam Memorial"]);
   const words = view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children);
   expect(words).toContain("Older versions of the app show this as where you plan to deliver.");
@@ -762,6 +766,32 @@ describe("each baby's doctor, kept on the baby", () => {
     expect(fields("Doctor’s name")[0].props.value).toBe("Dr. Lee");
     expect(discardButtons()).toHaveLength(0);
     expect(f.doctors).toBeUndefined();
+  });
+});
+
+describe("the contraction call sheet's choices (#909 Q7)", () => {
+  const reopen = async () => { await act(async () => view.unmount()); await act(async () => { view = create(<PeopleScreen />); }); };
+  const choices = () => view.root.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label);
+  it("are shown while a baby is on the way", () => {
+    expect(choices()).toContain("On the contraction call sheet");
+    expect(choices()).toContain("Where we’ll deliver");
+    expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain("Contraction call sheet order");
+  });
+  it("are hidden once the baby is born, keeping what they hold, and come back for a next pregnancy", async () => {
+    const kai = { id: "k", name: "Kai", revision: 4, birth_date: "2026-11-01", space_id: "f", details: {} };
+    f.boot = { ...f.boot, children: [kai] };
+    await reopen();
+    expect(choices()).not.toContain("On the contraction call sheet");
+    expect(choices()).not.toContain("Where we’ll deliver");
+    expect(choices()).toContain("Call button");
+    expect(view.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).not.toContain("Contraction call sheet order");
+    f.careContacts.mockImplementation(async (body: any) => care(4, body.people));
+    await type("When to call", 0, "Office hours only");
+    await press("Save");
+    expect(f.careContacts.mock.calls[0][0].people.call_sheet).toEqual(["doctor", "doctor-after-hours"]);
+    f.boot = { ...f.boot, children: [kai, { id: "e2", name: "Baby two", due_date: "2030-01-01" }] };
+    await reopen();
+    expect(choices()).toContain("On the contraction call sheet");
   });
 });
 

@@ -305,12 +305,12 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "mine", spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "caregiver", generation: 1 }] };
   mock.params = { id: "class" };
   await mount(EventDetail);
-  // Not "Edit", which they can't (#1051 review): the phone's calendar is all there is, behind More actions.
+  // Not "Edit", which they can't (#1051 review): the phone's calendar is all there is, a button on the page (#909 Q9).
   expect(sheetItem("Edit")).toBeUndefined();
-  await act(async () => { await sheetItem("More actions").props.onPress(); });
+  expect(sheetItem("More actions")).toBeUndefined();
   expect(sheetItem("Edit event")).toBeUndefined();
   expect(sheetItem("Delete event")).toBeUndefined();
-  expect(sheetItem("Add to my phone’s calendar")).toBeDefined();
+  expect(found("Button", (p) => p.title === "Add to my phone’s calendar")).toBeDefined();
   // With no phone calendar there's nothing to do, so no button at all.
   await act(async () => renderer!.unmount());
   mock.phone.available = false;
@@ -318,6 +318,7 @@ it("shows a caregiver the birth record on the calendar but not Edit or Delete (#
     await mount(EventDetail);
     expect(sheetItem("Edit")).toBeUndefined();
     expect(sheetItem("More actions")).toBeUndefined();
+    expect(found("Button", (p) => p.title === "Add to my phone’s calendar")).toBeUndefined();
   } finally { mock.phone.available = true; }
 });
 it("deletes the event when all future starts from its first date, and ends it from a later one", async () => {
@@ -1081,11 +1082,13 @@ describe("any event works", () => {
 
 describe("adding to the phone's calendar", () => {
   const open = async () => { setup([event({ recurrence: null }, "e")]); mock.params = { id: "e" }; await mount(EventDetail); };
-  const buttons = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget" && String(n.props.accessibilityLabel).startsWith("Add to my phone’s calendar"));
+  // A button on the page, with what's copied under it, not behind More actions (#909 Q9).
+  const buttons = () => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Add to my phone’s calendar");
+  const tapAdd = () => act(async () => { await buttons()[0].props.onPress(); await Promise.resolve(); });
   beforeEach(() => { mock.phone = { available: true, added: [], result: "saved" }; });
   it("is one tap, and says so when it's saved", async () => {
     await open();
-    await menu("Add to my phone’s calendar");
+    await tapAdd();
     expect(mock.phone.added).toEqual([{ title: "from-helper" }]);
     expect(mock.toast).toHaveBeenCalledWith("Added to your phone’s calendar.");
   });
@@ -1093,7 +1096,7 @@ describe("adding to the phone's calendar", () => {
     for (const result of ["canceled", "done"]) {
       await open();
       mock.phone.result = result; mock.toast.mockClear();
-      await menu("Add to my phone’s calendar");
+      await tapAdd();
       expect(mock.toast).not.toHaveBeenCalled();
       await act(async () => renderer!.unmount());
     }
@@ -1101,7 +1104,7 @@ describe("adding to the phone's calendar", () => {
   it("says so plainly when the sheet won't open", async () => {
     mock.phone.result = "unavailable";
     await open();
-    await menu("Add to my phone’s calendar");
+    await tapAdd();
     expect(mock.toast).toHaveBeenCalledWith("Your phone’s calendar couldn’t open.");
   });
   it("isn't there on a binary without it", async () => {
@@ -1317,15 +1320,29 @@ it.each([false, true])("hides postpartum weeks on an unattached shared visit and
 describe("the event's ⋯ menu and Ask", () => {
   const labels = () => renderer!.root.findAll((n) => String(n.type) === "Modal")[0]!.findAll((n) => String(n.type) === "PressTarget")
     .map((n) => String(n.props.accessibilityLabel).split(". ")[0]).filter((label) => label !== "Close menu" && label !== "Cancel");
-  it("holds the phone's calendar behind More actions beside Edit, and keeps Book next and a follow-up on the page under Next steps", async () => {
+  it("puts the phone's calendar on a visit's page, with Help and Edit in the header and no ⋯, and keeps Book next and a follow-up under Next steps (#909 Q9)", async () => {
     setup([visit({ follow_up: "Bring the report" })]);
     mock.params = { id: "class" };
     await mount(EventDetail);
+    expect(sheetItem("Help")).toBeDefined();
     expect(sheetItem("Edit")).toBeDefined();
+    expect(sheetItem("More actions")).toBeUndefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Book next", "Add a follow-up", "Add to my phone’s calendar"].includes(n.props.title))).toHaveLength(3);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Edit event", "Delete event"].includes(n.props.title))).toHaveLength(0);
+  });
+  it("keeps ⋯ only for an event that kept follow-up words from before, with no Help on an event that isn't a visit", async () => {
+    setup([event({ recurrence: null, follow_up: "Bring the report" })]);
+    mock.params = { id: "class" };
+    await mount(EventDetail);
+    expect(sheetItem("Help")).toBeUndefined();
     expect(sheetItem("More actions")).toBeDefined();
-    expect(labels()).toEqual(["Add to my phone’s calendar"]);
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Book next", "Add a follow-up"].includes(n.props.title))).toHaveLength(2);
-    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && ["Edit event", "Delete event", "Add to my phone’s calendar"].includes(n.props.title))).toHaveLength(0);
+    await act(async () => { await sheetItem("More actions").props.onPress(); });
+    expect(labels()).toEqual(["Make a follow-up calendar item"]);
+    await act(async () => renderer!.unmount());
+    setup([event({ recurrence: null })]);
+    await mount(EventDetail);
+    expect(sheetItem("More actions")).toBeUndefined();
+    expect(sheetItem("Edit")).toBeDefined();
   });
   it("floats Ask about this event only with the new Ask, which can open an event", async () => {
     const b = setup([visit()]);
@@ -1392,7 +1409,8 @@ describe("Next steps on a visit (D3a)", () => {
     setup([visit()]);
     mock.params = { id: "class" };
     await mount(EventDetail);
-    expect(types()).toEqual(["VisitSections", "Book next", "Add a follow-up"]);
+    // Add to my phone's calendar sits under the visit's card; Next steps stay last.
+    expect(types()).toEqual(["Add to my phone’s calendar", "VisitSections", "Book next", "Add a follow-up"]);
   });
   it("makes a follow-up an all-day reminder from this visit, reminding that morning once reminders are on, and Save keeps the link", async () => {
     const row = { ...event({ category: "appointment", recurrence: null }, "checkup"), title: "2 month checkup", child_id: "baby" };

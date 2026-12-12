@@ -808,7 +808,7 @@ describe("choosing who they'll be", () => {
     const choices = () => all("Choice").filter((n) => ["Parent", "Caregiver"].includes(n.props.label));
     expect(choices().map((n) => n.props.selected)).toEqual([false, false]);
     expect(choices()[0].props.detail).toMatch(/^Full access/);
-    expect(choices()[0].props.detail).toMatch(/saved posts/);
+    expect(choices()[0].props.detail).toMatch(/saved items/);
     expect(choices()[0].props.detail).toMatch(/Ask/);
     expect(choices()[1].props.detail).toMatch(/^Logs care only/);
     expect(choices()[1].props.detail).toMatch(/can’t use Ask/i);
