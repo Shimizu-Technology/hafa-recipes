@@ -506,7 +506,8 @@ function babyDoctors(bootstrap: Account) {
   for (const child of bootstrap?.children ?? []) {
     const doctor = child.details?.doctor;
     if (!dialable(doctor)) continue;
-    const key = digitsIn(doctor.phone!), found = groups.get(key);
+    // Both numbers: a doctor may have only an after-hours one, and two babies sharing an office line may have different after-hours ones.
+    const key = `${digitsIn(doctor.phone ?? "")}:${digitsIn(doctor.after_hours_phone ?? "")}`, found = groups.get(key);
     if (found) found.names.push(babyLabel(child, bootstrap));
     else groups.set(key, { names: [babyLabel(child, bootstrap)], contact: doctor });
   }
@@ -544,11 +545,9 @@ export const peopleEditable = (bootstrap: Account) => {
 };
 /** A baby's doctor with a number to call, kept on the baby (`details.doctor`), where the fever line and caregivers read it. */
 export const babyDoctorSaved = (child: Pick<Child, "details">) => !!dialUrl(child.details?.doctor?.phone);
-/** A baby's doctor is on People to call: a name or either number, so Help stops asking for one (#909 Q7). */
-export const babyDoctorListed = (child: Pick<Child, "details">) => {
-  const doctor = child.details?.doctor;
-  return !!(doctor?.name?.trim() || doctor?.phone?.trim() || doctor?.after_hours_phone?.trim());
-};
+/** A baby's doctor Help can call: the office or the after-hours number. A name alone still asks for one (#909 Q7). */
+export const babyDoctorListed = (child: Pick<Child, "details">) =>
+  !!(dialUrl(child.details?.doctor?.phone) || dialUrl(child.details?.doctor?.after_hours_phone));
 /** Where she plans to deliver is on the list, by name: the marked entry (or the migrated legacy entry). A number isn't needed, since it may have no call button. */
 export const deliveryListed = (bootstrap: Pick<Bootstrap, "contacts" | "care_contacts"> | null | undefined) => {
   const people = savedPeople(bootstrap), id = people && deliveryId(people);
