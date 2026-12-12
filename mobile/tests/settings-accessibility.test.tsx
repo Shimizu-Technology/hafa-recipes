@@ -277,6 +277,18 @@ describe('SettingsScreen accessibility', () => {
     expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
   });
 
+  it('discards the widget’s pending edits before signing out, and says so when they can’t be removed', async () => {
+    mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
+    mocks.clearGroceryWidgetSession.mockRejectedValue(new Error('app group unavailable'));
+    await deleteAccount();
+    // Discarding the deleted owner first is what stops the sign-out retirement from archiving its edits.
+    expect(mocks.clearGroceryWidgetSession).toHaveBeenCalledWith(false, 'owner-a');
+    expect(order(mocks.clearGroceryWidgetSession)).toBeLessThan(order(mocks.signOut));
+    expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
+    expect(mocks.signOut).toHaveBeenCalled();
+    expect(alerted()).toEqual([['Account Deleted', 'Some data saved on this device could not be removed. Uninstall Håfa Recipes to clear it.']]);
+  });
+
   it('says the account was deleted but this phone wasn’t fully cleared when sign-out fails too', async () => {
     mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
     mocks.clearAllOfflineGroceryData.mockRejectedValue(new Error('storage full'));

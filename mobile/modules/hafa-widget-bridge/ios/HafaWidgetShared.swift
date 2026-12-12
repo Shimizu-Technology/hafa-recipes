@@ -516,6 +516,12 @@ final class HafaWidgetStore {
     return try containerURL().appendingPathComponent("grocery-pending-owner-\(name).json")
   }
 
+  // A discarded owner is a deleted account: it never gets an archive again, whichever runs first.
+  private func discardedURL(_ owner: String) throws -> URL {
+    let name = owner.utf8.map { String(format: "%02x", $0) }.joined()
+    return try containerURL().appendingPathComponent("grocery-pending-discarded-\(name)")
+  }
+
   private func writeArchive(_ pending: [HafaWidgetPendingMutation], to url: URL) throws {
     if pending.isEmpty {
       if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -526,8 +532,11 @@ final class HafaWidgetStore {
   }
 
   private func archiveUnlocked(owner: String) throws {
-    let pending = try readUnlocked().pending
     let url = try pendingURL(owner)
+    if FileManager.default.fileExists(atPath: try discardedURL(owner).path) {
+      return try writeArchive([], to: url)
+    }
+    let pending = try readUnlocked().pending
     let existing = (try? decoder.decode([HafaWidgetPendingMutation].self, from: Data(contentsOf: url))) ?? []
     let ids = Set(pending.map { $0.id })
     try writeArchive(existing.filter { !ids.contains($0.id) } + pending, to: url)
@@ -554,6 +563,10 @@ final class HafaWidgetStore {
 
   func discardPending(owner: String) throws {
     try withFileLock {
+      let marker = try discardedURL(owner)
+      if !FileManager.default.fileExists(atPath: marker.path) {
+        try Data().write(to: marker, options: [.atomic])
+      }
       let url = try pendingURL(owner)
       if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }

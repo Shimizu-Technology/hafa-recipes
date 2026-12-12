@@ -322,11 +322,10 @@ export default function SettingsScreen() {
                       await erase('clearVerifiedOwnerOnAccountDelete', () =>
                         sessionId ? endVerifiedAccountSession(sessionId) : clearVerifiedAccountOwner());
                       await erase('clearOnboardingOnAccountDelete', clearAccountOnboarding);
-                      await clearGroceryWidgetSession(false, appUserId).catch((error) =>
-                        captureError(error instanceof Error ? error : new Error(String(error)), {
-                          tags: { operation: 'clearGroceryWidgetOnAccountDelete' },
-                        }),
-                      );
+                      // Discarding marks the owner deleted on the device, so the later sign-out never archives its
+                      // pending widget edits.
+                      await erase('clearGroceryWidgetOnAccountDelete', () =>
+                        clearGroceryWidgetSession(false, appUserId));
 
                       // Remove token getter FIRST
                       api.setTokenGetter(null);

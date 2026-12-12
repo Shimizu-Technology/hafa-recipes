@@ -38,7 +38,7 @@ vi.mock('@/lib/api', () => ({ api: apiMock }));
 vi.mock('@/lib/apiConfig', () => ({ API_BASE_URL: 'https://api.example.com' }));
 
 import {
-  bindGroceryWidgetIdentity,
+  bindGroceryWidgetIdentity, clearGroceryWidgetSession,
   parseStoredGroceryWidgetSession,
   shouldRenewGroceryWidgetSession,
   synchronizeGroceryWidget,
@@ -211,4 +211,15 @@ it.each([1, 2])('retires a configured capability when foreground publication exp
    expect(bridge.flushPending).not.toHaveBeenCalled();
    expect(secureValues.has(SESSION_KEY)).toBe(false);
  } finally { release(); await offlineRecipes.clear(); }
+});
+
+it('discards a deleted owner\'s widget edits under both keys, and reports a failed discard',async()=>{
+ await offlineRecipes.bindSubject('clerk-user-one');await offlineRecipes.verify('clerk-user-one','owner-a');
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);
+ await clearGroceryWidgetSession(false,'owner-a');
+ // Native discard marks each key deleted, so the sign-out retirement that follows never archives it.
+ expect(bridge.discardPending.mock.calls.map(args=>(args as unknown[])[0])).toEqual(['owner-a','legacy-scope:gacct_EO0nnVrx2oEWi5C9zi10HtyA']);
+ bridge.discardPending.mockRejectedValueOnce(new Error('app group unavailable'));
+ await expect(clearGroceryWidgetSession(false,'owner-a')).rejects.toThrow('app group unavailable');
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);await offlineRecipes.clear();
 });
