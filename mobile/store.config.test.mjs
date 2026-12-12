@@ -45,6 +45,8 @@ describe('App Store release metadata', () => {
     expect(config.apple.review.demoUsername).toBe(environment.APP_REVIEW_EMAIL);
     expect(config.apple.review.notes).toContain('does not provide persistent background audio');
     expect(config.apple.review.notes).toContain('The share extension starts the import');
+    expect(config.apple.review.notes).toContain('New recipes start as Public by default');
+    expect(config.apple.review.notes).toContain("Can't reach sign-in right now");
     expect(config.apple.advisory).toBeUndefined();
   });
 
@@ -81,5 +83,7 @@ describe('App Store release metadata', () => {
     expect(APP_DESCRIPTION.length).toBeLessThanOrEqual(4000);
     expect(RELEASE_NOTES.length).toBeLessThanOrEqual(4000);
     expect(RELEASE_NOTES.trim().length).toBeGreaterThanOrEqual(10);
+    const { notes } = buildStoreConfig({ environment, listing }).apple.review;
+    expect(notes.length).toBeLessThanOrEqual(4000);
   });
 });
