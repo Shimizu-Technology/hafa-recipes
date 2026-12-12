@@ -32,7 +32,7 @@ export function SpacingChart({ points, summary, now, timeZone }: { points: reado
     lifted = false;
   }
   return <View style={{ borderRadius: radii.card, backgroundColor: c.surface, paddingHorizontal: 12, paddingVertical: 10, gap: 4 }}>
-    <Copy kind="small" tone="muted" limit={1.5}>Minutes apart, last 2 hours</Copy>
+    <Copy kind="small" tone="muted" limit={1.5}>{drawn.some((point) => point.strong) ? "Minutes apart, last 2 hours · ringed: marked strong" : "Minutes apart, last 2 hours"}</Copy>
     <View accessible accessibilityRole="image" accessibilityLabel={summary} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height }}>
       {width > 0 && <Svg width={width} height={height}>
         {ticks.map((tick) => <Line key={tick} x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} stroke={c.outline} strokeWidth={0.5} />)}
@@ -40,7 +40,9 @@ export function SpacingChart({ points, summary, now, timeZone }: { points: reado
         <SvgText x={left} y={height - text * 0.4} fontSize={text} fontFamily={fonts.regular} fill={c.muted} textAnchor="start">{clockIn(new Date(begin), timeZone)}</SvgText>
         <SvgText x={width - right} y={height - text * 0.4} fontSize={text} fontFamily={fonts.regular} fill={c.muted} textAnchor="end">Now</SvgText>
         <Path d={path} fill="none" stroke={c.accentText} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        {/* One she marked strong is a ring around its dot: marked, in the same quiet colour, never a warning. */}
         {drawn.map((point) => <Circle key={point.at} cx={x(point.at)} cy={y(point.apart / 60)} r={3} fill={c.accentText} />)}
+        {drawn.filter((point) => point.strong).map((point) => <Circle key={`s${point.at}`} cx={x(point.at)} cy={y(point.apart / 60)} r={6.5} fill="none" stroke={c.accentText} strokeWidth={1.5} />)}
       </Svg>}
     </View>
   </View>;

@@ -411,6 +411,9 @@ export interface RecordData {
   count?: number;
   session_actions?: SessionAction[];
   end_set?: EndSet;
+  /** A contraction: how strong it felt and where she was, her own notes, both optional. Sent as null to clear (ContractionData). */
+  strength?: "mild" | "medium" | "strong" | null;
+  position?: "up" | "lying" | null;
   type?: "wet" | "dirty" | "both" | "dry";
   /** A poo's colour, as the API stores it. */
   color?: "black" | "green" | "yellow" | "brown" | "red" | "white" | null;

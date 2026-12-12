@@ -4,12 +4,13 @@ import { SectionList, Share, Text, View, useWindowDimensions } from "react-nativ
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sessions, sinceLastContraction, spreadWords, trendWords, weeksDays, withGaps, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sessions, sinceLastContraction, spreadWords, trendWords, weeksDays, withGaps, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
 import { breakSpoken, breakWords, fixHint, hourGroups, hourOpen, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
 import { SpacingChart } from "../components/contraction-chart";
+import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl, unsureLine } from "@/lib/medical-wording";
-import { careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
+import { amendCare, careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
@@ -116,7 +117,13 @@ export default function Contractions() {
       toast("Alert dismissed.", { label: "Undo", onPress: () => void laborAlert.undo().catch((e) => toast(messageFor(e))) });
     } catch (e) { toast(messageFor(e)); }
   };
-  const toggle = () => running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, {}, new Date())), "Started");
+  // A new one starts where she last said she was, so she isn't asked each time.
+  const toggle = () => { const where = stickyPosition(rows); return running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, where ? { position: where } : {}, new Date())), "Started"); };
+  /** Her note on one, kept on its record. Quiet: no toast, and Start and Stop never move for it. */
+  const note = (row: BabyRecord, change: { strength?: Strength | null; position?: Position | null }) =>
+    void amendCare(b, row.id, (record) => ({ data: { ...record.data, ...change } })).catch((e) => toast(messageFor(e)));
+  // The notes are about the newest one: its position while it's timing, and how strong once it's stopped.
+  const noted = running ?? rows[0], strengthOpen = !!noted && !running && lasted(noted) !== undefined;
   const elapsed = running ? secondsWords((now.getTime() - new Date(running.occurred_at).getTime()) / 1000) : "";
   const apartNow = running ? runningGap(rows, running) : undefined;
   const recent = !running ? sinceLastContraction(rows, now) : null;
@@ -158,6 +165,9 @@ export default function Contractions() {
       {!!guidance && <Notice>{guidance}</Notice>}
       {/* Under the notice, so nothing above it moves for it, and always there, so it never moves anything either. */}
       <Copy kind="small" tone="muted" limit={1.5}>{timingHint}</Copy>
+      {/* Her notes on the newest one, in room that's always kept: a Stop shows "How strong?" without moving anything. */}
+      <ContractionNotes strength={noted?.data.strength} position={noted?.data.position} strengthShown={strengthOpen} positionShown={!!noted}
+        onStrength={(strength) => noted && note(noted, { strength })} onPosition={(position) => noted && note(noted, { position })} />
       {/* One line each, so a second phone's timer never pushes this session's numbers off the first screen. */}
       {others.map((row) => {
         const seconds = (now.getTime() - new Date(row.occurred_at).getTime()) / 1000;
@@ -244,7 +254,8 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: 
         <Copy kind="small" tone="muted" limit={1.5}>{tile.label}</Copy>
       </View>)}
     </View>
-    {few && <Copy kind="small" tone="muted" align="center" limit={1.5}>{`Averages start at 3 contractions`}</Copy>}
+    {few && <Copy kind="small" tone="muted" align="center" limit={1.5}>{`Averages start at ${fewestForAverage} contractions`}</Copy>}
+    {!!strongWords(hour) && <Copy numeric kind="small" align="center" limit={1.5}>{strongWords(hour)}</Copy>}
     <Copy numeric kind="small" align="center" limit={1.5}>{`Last 30 min: ${compact(half)}`}</Copy>
     {!!trend && <Copy kind="small" align="center" limit={1.5}>{trendWords[trend]}</Copy>}
     <Copy kind="small" tone="muted" align="center" limit={1.5}>Spacing is measured start to start</Copy>
@@ -308,9 +319,9 @@ function HourList({ hours, opened, onToggle, render }: { hours: HourGroup[]; ope
 /** One contraction: when it began and how far from the one before on the left, how long it lasted on the right. One tap opens its times to fix. */
 function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: Listed; at: string; now: Date }) {
   const c = useColors(), length = seconds !== undefined ? clockWords(seconds) : isContractionTiming(record, now) ? "Timing" : "No end",
-    short = seconds !== undefined && seconds < shortSeconds;
+    short = seconds !== undefined && seconds < shortSeconds, strength = record.data.strength ? strengthWords[record.data.strength] : "";
   return <PressTarget accessibilityRole="button" accessibilityHint="Opens its times to fix" onPress={() => router.push({ pathname: "/edit", params: { id: record.id, kind: record.kind } })}
-    accessibilityLabel={[at, seconds !== undefined ? `${secondsWords(seconds)} long` : length === "Timing" ? "timing now" : "no end time", short ? "short, worth checking" : "", apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(", ")}
+    accessibilityLabel={[at, seconds !== undefined ? `${secondsWords(seconds)} long` : length === "Timing" ? "timing now" : "no end time", strength && `marked ${strength.toLowerCase()}`, short ? "short, worth checking" : "", apart === undefined ? "" : `${secondsWords(apart)} apart`].filter(Boolean).join(", ")}
     style={{ minHeight: 52, paddingVertical: 8, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.surface }}>
     <View style={{ flex: 1, gap: 1 }}>
       <Copy numeric kind="label">{at}</Copy>
@@ -318,7 +329,7 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: Listed;
     </View>
     <View style={{ alignItems: "flex-end", gap: 1 }}>
       <Copy numeric kind={seconds !== undefined ? "label" : "small"} tone={seconds !== undefined ? undefined : "muted"}>{length}</Copy>
-      {short && <Copy kind="small" tone="muted">short?</Copy>}
+      {(!!strength || short) && <Copy kind="small" tone="muted">{[strength, short ? "short?" : ""].filter(Boolean).join(" · ")}</Copy>}
     </View>
   </PressTarget>;
 }
@@ -332,6 +343,7 @@ function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallL
       {/* What's happening now first, as Copy and Share give it; the whole session after, smaller. */}
       {count > 0 && <View style={{ gap: 2 }}>
         <Copy numeric kind="label">{`Last hour: ${spreadWords(hour)}`}</Copy>
+        {!!notesWords(hour) && <Copy numeric kind="small">{`Last hour notes: ${notesWords(hour)}`}</Copy>}
         <Copy numeric kind="small">{`Last 30 minutes: ${spreadWords(half)}`}</Copy>
         {!!trend && <Copy kind="small">{trendWords[trend]}</Copy>}
         <Copy kind="small" tone="muted">Spacing is measured start to start.</Copy>

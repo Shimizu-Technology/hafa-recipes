@@ -139,7 +139,18 @@ export function spread(rows: readonly BabyRecord[]): Spread {
 export interface Window extends Spread {
   /** From the first start to the last end in the window, in minutes, at most the window's length. */
   timedMinutes: number;
+  /** Her notes in the window: how many she marked at all and how many strong, and where she was for those she said. */
+  marked: number;
+  strong: number;
+  up: number;
+  lying: number;
 }
+export type Strength = NonNullable<RecordData["strength"]>;
+export type Position = NonNullable<RecordData["position"]>;
+export const strengthWords: Record<Strength, string> = { mild: "Mild", medium: "Medium", strong: "Strong" };
+export const positionWords: Record<Position, string> = { up: "Up and moving", lying: "Lying down" };
+/** Where she was for the next one: what she last picked, on the newest contraction, so she isn't asked each time. */
+export const stickyPosition = (newestFirst: readonly BabyRecord[]): Position | undefined => newestFirst[0]?.data.position ?? undefined;
 /**
  * The stopped contractions that started in the `ms` before `now` (a start exactly `ms` ago counts), newest first. One still
  * being timed, or never stopped, isn't in it: it has no length, and its start alone would skew the spacing.
@@ -149,8 +160,13 @@ export function inWindow(newestFirst: readonly BabyRecord[], now: Date, ms: numb
   return newestFirst.filter((row) => { const at = time(row.occurred_at); return at >= from && at <= until && lasted(row) !== undefined && !isContractionTiming(row, now); });
 }
 export function windowStats(newestFirst: readonly BabyRecord[], now: Date, ms: number, until = now.getTime()): Window {
-  const rows = inWindow(newestFirst, now, ms, until), ends = rows.map((row) => new Date(row.data.end_at!).getTime());
-  return { ...spread(rows), timedMinutes: rows.length ? Math.min(ms, Math.max(...ends) - time(rows[rows.length - 1].occurred_at)) / minute : 0 };
+  const rows = inWindow(newestFirst, now, ms, until), ends = rows.map((row) => new Date(row.data.end_at!).getTime()),
+    count = (keep: (row: BabyRecord) => boolean) => rows.filter(keep).length;
+  return {
+    ...spread(rows), timedMinutes: rows.length ? Math.min(ms, Math.max(...ends) - time(rows[rows.length - 1].occurred_at)) / minute : 0,
+    marked: count((row) => !!row.data.strength), strong: count((row) => row.data.strength === "strong"),
+    up: count((row) => row.data.position === "up"), lying: count((row) => row.data.position === "lying"),
+  };
 }
 
 export type Trend = "closer" | "farther" | "same";
@@ -233,6 +249,18 @@ export const coverage = (count: number) => `Summary covers the last ${count} con
  */
 export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], incomplete: boolean) =>
   incomplete && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
+/** "Strong: 4 of 16", once she's marked any in the window. */
+export const strongWords = ({ marked, strong, count }: Window) => marked ? `Strong: ${strong} of ${count}` : "";
+/** Where she was, from the ones she said: "lying down", "mostly up and moving", or both. Nothing if she said for none. */
+export function whereWords({ up, lying }: Pick<Window, "up" | "lying">) {
+  if (!up && !lying) return "";
+  if (!up || !lying) return lying ? "lying down" : "up and moving";
+  return lying > up ? "mostly lying down" : up > lying ? "mostly up and moving" : "some up and moving, some lying down";
+}
+/** "4 of 16 marked strong; mostly lying down", for the call: her notes, said back as counts. */
+export function notesWords(window: Window) {
+  return [window.marked ? `${window.strong} of ${window.count} marked strong` : "", whereWords(window)].filter(Boolean).join("; ");
+}
 /** "1 break over 20 min left out", for the session's spacing. */
 export const breaksLeftOut = (breaks: number) => breaks ? `${breaks} break${breaks === 1 ? "" : "s"} over ${stretchBreakMs / 60_000} min left out` : "";
 /** The whole session in one line, after the last hour: its count, then its averages, breaks left out of the spacing. */
@@ -252,6 +280,7 @@ export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: str
     // A false alarm is said as one, and only when there's no real one to give (`recentWater`).
     water && `${water.falseAlarm ? "Possible water break (false alarm)" : "Water broke"}: ${[water.at, water.words].filter(Boolean).join(", ")}`,
     count > 0 && `Last hour: ${spreadWords(hour)}`,
+    count > 0 && !!notesWords(hour) && `Last hour notes: ${notesWords(hour)}`,
     count > 0 && `Last 30 minutes: ${spreadWords(half)}`,
     trend && trendWords[trend],
     count > 0 && "Spacing is measured start to start.",

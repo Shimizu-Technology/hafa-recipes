@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callSheet, callSheetText, clockWords, fewestForAverage, nowStats, ownContractions, sessionStats, spreadWords, stretchBreakMs, trendOf, trendWords, windowStats, withGaps } from "./contractions";
+import { callSheet, callSheetText, clockWords, fewestForAverage, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
 import { breakSpoken, breakWords, hourGroups, hourLabel, hourOpen, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
 import { leonNow, leonRows, leonTimeZone } from "./contraction-fixtures";
 import { optimisticRecord, type BabyRecord } from "./models";
@@ -212,5 +212,59 @@ describe("words", () => {
     const all = [callSheetText(sheet), beside.rule, beside.timing, timingHint, fixHint, ...Object.values(trendWords), spacingSummary(spacingPoints(rows, leonNow)),
       ...hourGroups(rows, leonTimeZone).flatMap((group) => [group.header, group.spoken]), spreadWords({ count: 2 }), callSheetText(callSheet(rows.slice(0, 2), null, leonNow, leonTimeZone))].join("\n");
     expect(all).not.toMatch(/not yet|\bmet\b|not met|too early|too soon|keep waiting|no need|don’t need|don't need|you’re okay|you are okay|normal|fine|✓|✔/i);
+  });
+});
+
+describe("her notes: how strong, and where she was (item 7)", () => {
+  it("counts the strong ones and where she was in the window, and words them as counts, never a reading", async () => {
+    const { leonLaterNow, leonLaterRows } = await import("./contraction-fixtures");
+    const rows = leonLaterRows(), hour = windowStats(rows, leonLaterNow, 60 * minute);
+    expect([hour.count, hour.marked, hour.strong, hour.up, hour.lying]).toEqual([13, 2, 2, 0, 0]);
+    expect(strongWords(hour)).toBe("Strong: 2 of 13");
+    expect(notesWords(hour)).toBe("2 of 13 marked strong");
+    // Unmarked, there's nothing to say.
+    expect(strongWords(windowStats(leonRows(), leonNow, 60 * minute))).toBe("");
+    expect(notesWords(windowStats(leonRows(), leonNow, 60 * minute))).toBe("");
+  });
+  it("says where she was from the ones she said", () => {
+    expect(whereWords({ up: 0, lying: 0 })).toBe("");
+    expect(whereWords({ up: 0, lying: 5 })).toBe("lying down");
+    expect(whereWords({ up: 3, lying: 0 })).toBe("up and moving");
+    expect(whereWords({ up: 1, lying: 12 })).toBe("mostly lying down");
+    expect(whereWords({ up: 9, lying: 2 })).toBe("mostly up and moving");
+    expect(whereWords({ up: 2, lying: 2 })).toBe("some up and moving, some lying down");
+    const rows = list([row("a", 0, 40), row("b", 4, 40), row("c", 8, 40), row("d", 12, 40)]).map((one, index) => ({ ...one, data: { ...one.data, position: index ? "lying" as const : "up" as const, ...(index < 2 ? { strength: "strong" as const } : {}) } }));
+    expect(notesWords(windowStats(rows, now, 60 * minute))).toBe("2 of 4 marked strong; mostly lying down");
+  });
+  it("keeps 8:28 to 8:46 PM, 17:57, as spacing, not a break", async () => {
+    const { leonLaterRows } = await import("./contraction-fixtures");
+    const gaps = withGaps(leonLaterRows()), at846 = gaps.find((gap) => gap.record.id === "dec12-later-1")!;
+    expect([at846.apart, at846.breakBefore]).toEqual([17 * 60 + 57, undefined]);
+    expect(sessionStats(leonLaterRows()).breaks).toBe(1);
+  });
+  it("adds the strong count to its hour's header, rings them on the chart, and gives the call sheet her notes", async () => {
+    const { leonLaterNow, leonLaterRows, leonTimeZone: zone } = await import("./contraction-fixtures");
+    const rows = leonLaterRows(), groups = hourGroups(rows, zone);
+    expect(groups[0].header).toMatch(/^8–9 PM · 13 contractions · about \d:\d\d apart · about 0:\d\d long · 2 strong$/);
+    expect(groups[0].spoken).toMatch(/, 2 marked strong$/);
+    expect(groups[1].header).not.toContain("strong");
+    const points = spacingPoints(rows, leonLaterNow);
+    expect(points.filter((point) => point.strong).map((point) => point.apart)).toEqual([17 * 60 + 57, 5 * 60]);
+    expect(spacingSummary(points)).toMatch(/, 2 marked strong$/);
+    const text = callSheetText(callSheet(rows, { week: 40, day: 2 }, leonLaterNow, zone));
+    expect(text.split("\n").slice(2, 4)).toEqual([expect.stringMatching(/^Last hour: 13 contractions, about \d min \d+ sec apart, about \d+ sec long$/), "Last hour notes: 2 of 13 marked strong"]);
+    expect(text).not.toMatch(/not yet|\bmet\b|severe|worse|normal|fine|should/i);
+  });
+  it("starts the next one where she last said she was", () => {
+    expect(stickyPosition([])).toBeUndefined();
+    const rows = list([row("new", 0, 40), row("old", 5, 40)]);
+    expect(stickyPosition(rows)).toBeUndefined();
+    expect(stickyPosition([{ ...rows[0], data: { ...rows[0].data, position: "lying" } }, rows[1]])).toBe("lying");
+    // Cleared on the newest: cleared for the next.
+    expect(stickyPosition([{ ...rows[0], data: { ...rows[0].data, position: null } }, { ...rows[1], data: { ...rows[1].data, position: "up" } }])).toBeUndefined();
+  });
+  it("keeps her notes through an edit of a timed contraction on this phone", () => {
+    const stored = { data: { end_at: "2026-12-12T10:00:40.000Z", session_actions: [{ id: "s", action: "finish" as const, at: "2026-12-12T10:00:40.000Z" }] } };
+    expect(withTimerEnd({ end_at: "x", strength: "strong", position: "up" }, stored)).toMatchObject({ strength: "strong", position: "up", end_at: "2026-12-12T10:00:40.000Z" });
   });
 });

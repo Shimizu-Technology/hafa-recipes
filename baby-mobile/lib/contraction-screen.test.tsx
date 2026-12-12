@@ -37,7 +37,7 @@ vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/feed-timer", () => import("./feed-timer"));
 vi.mock("@/lib/running-feed", () => ({ finishTimer: vi.fn() }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => (scope.careOptions = options, { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() }) }));
-const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
+const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("@/components/tab-stack", () => ({ HelpButton: "HelpButton" }));
@@ -2262,4 +2262,106 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
     const card = renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Last hour:"))[0].parent!;
     expect(card.findAll((n) => String(n.type) === "Copy").every((n) => n.props.limit === 1.5)).toBe(true);
   });
+});
+
+describe("her notes after Stop: how strong, and where she was (item 7)", () => {
+  const chips = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Chips" && n.props.label === label)[0];
+  /** Whether a set of chips can be seen and tapped: its row is kept unseen and untouchable until it has something to say. */
+  const shown = (label: string) => {
+    for (let node = chips(label).parent; node; node = node.parent) if (node.props.accessibilityElementsHidden || node.props.pointerEvents === "none") return false;
+    return true;
+  };
+  const savedData = () => saves().map((m) => m.record.data);
+  const pick = (label: string, value: string) => act(async () => { chips(label).props.onChange(value); });
+
+  it("keeps the room for How strong? from the start, shows it after Stop, and moves nothing above it or Start", async () => {
+    setup();
+    await mount();
+    expect(chips("How strong")).toBeDefined();
+    expect(shown("How strong")).toBe(false);
+    expect(shown("Where you were")).toBe(false);
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    // While it's timing: where she is, not yet how strong.
+    expect(shown("Where you were")).toBe(true);
+    expect(shown("How strong")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    const slot = () => { const t = target("Start") ?? target("Stop")!; return { index: t.parent!.children.indexOf(t as any), style: JSON.stringify(t.props.style) }; };
+    const before = slot();
+    await expectNothingAboveMoves(renderer!, () => chips("How strong"), async () => { await target("Stop")!.props.onPress(); });
+    await refresh();
+    expect(slot()).toEqual(before);
+    expect(shown("How strong")).toBe(true);
+    expect(chips("How strong").props.options.map((o: { label: string }) => o.label)).toEqual(["Mild", "Medium", "Strong"]);
+    expect(chips("Where you were").props.options.map((o: { label: string }) => o.label)).toEqual(["Up and moving", "Lying down"]);
+    // Nothing chosen is fine, and Start is right there for the next one.
+    expect(chips("How strong").props.value).toBe("");
+    expect(target("Start")).toBeDefined();
+  });
+  it("sets, changes and clears strength in one tap each, on that contraction, with no toast in the way", async () => {
+    setup();
+    await mount();
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    const toasts = scope.toast.mock.calls.length;
+    await pick("How strong", "strong"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBe("strong");
+    expect(chips("How strong").props.value).toBe("strong");
+    expect(listed()[0].props.accessibilityLabel).toContain("45 sec long, marked strong");
+    expect(words()).toContain("Strong");
+    await pick("How strong", "medium"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBe("medium");
+    // The chosen one again clears it.
+    await pick("How strong", "medium"); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.strength).toBeNull();
+    expect(chips("How strong").props.value).toBe("");
+    expect(scope.toast.mock.calls.length).toBe(toasts);
+    // Its stop stayed its own change, and the end it gave stands.
+    expect(stops()).toHaveLength(1);
+    expect(pendingRecords(scope.account.state)[0].data.end_at).toBe(new Date(start.getTime() + 45_000).toISOString());
+    expect(savedData().at(-1)).toMatchObject({ strength: null });
+  });
+  it("starts the next one where she last said she was, so she isn't asked each time", async () => {
+    setup();
+    await mount();
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    await pick("Where you were", "lying"); await refresh();
+    await act(async () => { vi.advanceTimersByTime(45_000); });
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(4 * 60_000); });
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    const newest = pendingRecords(scope.account.state)[0];
+    expect(newest.data).toMatchObject({ position: "lying" });
+    expect(chips("Where you were").props.value).toBe("lying");
+    // Changed: the one after follows the change.
+    await pick("Where you were", "up"); await refresh();
+    await act(async () => target("Stop")!.props.onPress()); await refresh();
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await act(async () => target("Start")!.props.onPress()); await refresh();
+    expect(pendingRecords(scope.account.state)[0].data.position).toBe("up");
+  });
+  it("shows her marks as counts in the last hour, the hour's header and the call sheet, and nothing extra without them", async () => {
+    const { leonLaterNow, leonLaterRows } = await import("./contraction-fixtures");
+    vi.setSystemTime(leonLaterNow);
+    const b = setup();
+    b.state = { ...b.state, records: leonLaterRows() };
+    await mount();
+    expect(words()).toContain("Strong: 2 of 13");
+    expect(words()).toMatch(/8–9 PM · 13 contractions · about \d:\d\d apart · about 0:\d\d long · 2 strong/);
+    expect(words()).toContain("Last hour notes: 2 of 13 marked strong");
+    await act(async () => { button("Copy")[0].props.onPress(); });
+    const text = scope.copy.mock.lastCall![0];
+    expect(text).toContain("\nLast hour notes: 2 of 13 marked strong\n");
+    expect(rowsShown().filter((row) => String(row.props.accessibilityLabel).includes("marked strong"))).toHaveLength(2);
+    expect(words()).not.toMatch(/not yet|\bmet\b|worse|normal|fine/i);
+    expect(text).not.toMatch(/severe|worse/i);
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, records: leonRows() };
+    vi.setSystemTime(leonNow);
+    await mount();
+    expect(words()).not.toMatch(/Strong: |marked strong|Last hour notes/);
+  });
+  const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
+  let leonRows: typeof import("./contraction-fixtures").leonRows, leonNow: Date;
+  beforeEach(async () => { ({ leonRows, leonNow } = await import("./contraction-fixtures")); });
 });

@@ -51,10 +51,12 @@ export interface HourGroup {
   key: string;
   /** "7–8 PM". */
   label: string;
-  /** "7–8 PM · 14 contractions · about 3:50 apart · about 0:44 long". */
+  /** "7–8 PM · 14 contractions · about 3:50 apart · about 0:44 long · 3 strong". */
   header: string;
   spoken: string;
   stats: Spread;
+  /** How many she marked strong in this hour. */
+  strong: number;
   items: HourItem[];
   /** A break between this hour's oldest and the next older hour's newest. */
   breakAfter?: Break;
@@ -96,10 +98,11 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
       { hour: h, key } = hourIn(time(record), timeZone);
     let group = groups[groups.length - 1];
     if (group?.key !== key) {
-      group = { key, label: hourLabel(h), header: "", spoken: "", stats: { count: 0 }, items: [], pinned: !groups.length, gaps: [], rows: [] };
+      group = { key, label: hourLabel(h), header: "", spoken: "", stats: { count: 0 }, strong: 0, items: [], pinned: !groups.length, gaps: [], rows: [] };
       groups.push(group);
     }
     group.rows.push(record);
+    if (record.data.strength === "strong") group.strong++;
     if (apart !== undefined) group.gaps.push(apart);
     if (index < keepShown) group.pinned = true;
     group.items.push({ kind: "row", key: record.id, row: { record, seconds: lasted(record), apart } });
@@ -115,8 +118,8 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
       stats = { count, averageSeconds: lengths.averageSeconds, averageApart: count >= fewestForAverage && gaps.length >= fewestForAverage - 1 ? mean(gaps) : undefined };
     return {
       ...group, stats,
-      header: [group.label, plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${clockWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${clockWords(stats.averageSeconds)} long`].filter(Boolean).join(" · "),
-      spoken: [group.label.replace("–", " to "), plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${secondsWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${secondsWords(stats.averageSeconds)} long`].filter(Boolean).join(", "),
+      header: [group.label, plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${clockWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${clockWords(stats.averageSeconds)} long`, group.strong ? `${group.strong} strong` : ""].filter(Boolean).join(" · "),
+      spoken: [group.label.replace("–", " to "), plural(count, "contraction"), stats.averageApart === undefined ? "" : `about ${secondsWords(stats.averageApart)} apart`, stats.averageSeconds === undefined ? "" : `about ${secondsWords(stats.averageSeconds)} long`, group.strong ? `${group.strong} marked strong` : ""].filter(Boolean).join(", "),
     };
   });
 }
@@ -124,7 +127,7 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
 export const hourOpen = (group: Pick<HourGroup, "key" | "pinned">, opened: Readonly<Record<string, boolean>>) => group.pinned || !!opened[group.key];
 
 /** One point on the spacing chart: when a contraction started, and how far apart from the one before it (start to start). */
-export interface SpacingPoint { at: number; apart: number; seconds?: number; afterBreak: boolean }
+export interface SpacingPoint { at: number; apart: number; seconds?: number; afterBreak: boolean; strong: boolean }
 /**
  * The stopped contractions of the last `ms`, oldest first, each with its spacing from the one before. The first after a
  * break starts a new line, with no spacing drawn across the break.
@@ -133,7 +136,7 @@ export function spacingPoints(newestFirst: readonly BabyRecord[], now: Date, ms 
   const rows = inWindow(newestFirst, now, ms);
   return rows.slice(0, -1).map((record, index) => {
     const older = rows[index + 1];
-    return { at: time(record), apart: (time(record) - time(older)) / 1000, seconds: lasted(record), afterBreak: isBreak(record, older) };
+    return { at: time(record), apart: (time(record) - time(older)) / 1000, seconds: lasted(record), afterBreak: isBreak(record, older), strong: record.data.strength === "strong" };
   }).reverse();
 }
 /** How the chart's spacing moved, from its first third to its last: words for VoiceOver, as the line reads. */
@@ -143,7 +146,8 @@ export function spacingSummary(points: readonly SpacingPoint[]) {
   const third = Math.max(1, Math.floor(drawn.length / 3)), first = mean(drawn.slice(0, third).map((p) => p.apart)), last = mean(drawn.slice(-third).map((p) => p.apart)),
     change = (last - first) / first,
     way = change <= -trendShare ? "getting closer" : change >= trendShare ? "getting farther apart" : "about steady";
-  return `Spacing over the last 2 hours, ${way}: from about ${secondsWords(first)} to about ${secondsWords(last)} apart`;
+  const strong = points.filter((point) => point.strong).length;
+  return `Spacing over the last 2 hours, ${way}: from about ${secondsWords(first)} to about ${secondsWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
 }
 
 /** Under Start and Stop's notice: what makes a length right. */

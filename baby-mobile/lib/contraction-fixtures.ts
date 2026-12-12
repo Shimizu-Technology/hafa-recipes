@@ -28,3 +28,21 @@ export function leonRows(child = "baby"): BabyRecord[] {
       occurred_at: new Date(start).toISOString(), data: { end_at: new Date(start + seconds * 1000).toISOString() } }), revision: 1 };
   }).reverse();
 }
+
+/**
+ * The same night, a little later (Leon, Dec 12): five more, two marked strong. 8:28 to 8:46 PM is 17:57, under the
+ * 20-minute break, so it's spacing, not a break. [start, seconds long, strength].
+ */
+export const leonLaterNow = new Date("2026-12-12T11:00:00.000Z");
+export const leonLaterTimes: readonly (readonly [string, number, "strong" | undefined])[] = [
+  ["20:28:03", 32, undefined], ["20:46:00", 57, "strong"], ["20:50:00", 44, undefined], ["20:55:00", 58, "strong"], ["20:58:00", 11, undefined],
+];
+/** All 40, newest first: the 35 above, then these five with her marks. */
+export function leonLaterRows(child = "baby"): BabyRecord[] {
+  const later = leonLaterTimes.map(([clock, seconds, strength], index) => {
+    const start = guam(clock);
+    return { ...optimisticRecord({ id: `dec12-later-${index}`, kind: "contraction", title: "Contraction", body: "", child_id: child,
+      occurred_at: new Date(start).toISOString(), data: { end_at: new Date(start + seconds * 1000).toISOString(), ...(strength ? { strength } : {}) } }), revision: 1 };
+  }).reverse();
+  return [...later, ...leonRows(child)];
+}
