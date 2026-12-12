@@ -94,6 +94,8 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
     {family && <>
       {family.role === "parent" && <>
+        {/* On Today the two choices sat above the box with nothing saying what they were for (#909). */}
+        <Copy kind="label">{kind === "journal" ? "Who sees this note?" : "Who sees your question?"}</Copy>
         <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
         <Choice label={series ? "Share with the family on this repeating visit" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
       </>}

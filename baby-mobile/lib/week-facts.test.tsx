@@ -12,7 +12,7 @@ vi.mock("@/lib/weekly-content", async () => {
   return { ...real, weekContent: (week: number, options: { preview?: boolean } = {}) => real.weekContent(week, { ...options, from: real.batches.map((batch) => ({ ...batch, approved: mock.approved })) }),
     ageContent: (age: BabyAge, options: { preview?: boolean } = {}) => real.ageContent(age, { ...options, from: real.ageBatches.map((batch) => ({ ...batch, approved: mock.approved })) }) };
 });
-import { AgeFacts, WeekFacts } from "../components/week-facts";
+import { AgeFacts, WeekFacts, factTextLimit } from "../components/week-facts";
 import { ageBatches, batches, type BabyAge } from "./weekly-content";
 
 const week35 = batches[0].weeks.find((week) => week.week === 35)!;
@@ -145,4 +145,14 @@ it("shows AAP’s whole-body shaking warning with the week-3 jitteriness fact", 
   await act(async () => { renderer = create(<AgeFacts age={{ unit: "week", age: 3 }} />); });
   expect(words()).toContain("jerky or jittery");
   expect(words()).toContain("If your baby’s whole body is shaking, call their doctor.");
+});
+
+it("keeps each fact's words whole at the largest text on an SE: they grow to twice their size, no further (#909)", async () => {
+  mock.approved = true;
+  await act(async () => { renderer = create(<AgeFacts age={{ unit: "week", age: 3 }} />); });
+  const fact = renderer!.root.findAll((n) => String(n.type) === "Copy" && String(n.props.children).includes("jerky or jittery"));
+  expect(fact.map((n) => n.props.limit)).toEqual([factTextLimit]);
+  // "Movements" at body size (17) and twice that fits the card's text width on a 375pt SE (gutters and card padding off).
+  expect(factTextLimit).toBe(2);
+  expect("Movements".length * 0.6 * 17 * factTextLimit).toBeLessThanOrEqual(375 - 2 * 16 - 2 * 22);
 });

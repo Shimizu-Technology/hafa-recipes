@@ -437,6 +437,19 @@ describe("family visit capture", () => {
     family("parent", false); await mount(<Page visit={visit} />);
     expect(all("Choice").filter((n) => n.props.label === "Keep to myself")[1].props.selected).toBe(true);
   });
+  it("says what the two choices are for, above them, so on Today they don't read as a stray pair of boxes (#909)", async () => {
+    family("parent", true); await mount(<Page visit={visit} />);
+    const copies = all("Copy").map((n) => n.props.children);
+    expect(copies).toContain("Who sees your question?");
+    expect(copies).toContain("Who sees this note?");
+    // Each heading sits just before its own choices.
+    const tree = JSON.stringify(renderer!.toJSON());
+    expect(tree.indexOf("Who sees your question?")).toBeLessThan(tree.indexOf("Keep to myself"));
+    await act(async () => renderer!.unmount());
+    // A caregiver has no choice to make, so no heading either.
+    family("caregiver", true); await mount(<Page visit={visit} />);
+    expect(all("Copy").map((n) => n.props.children)).not.toContain("Who sees your question?");
+  });
   // An event's own notes, which a visit no longer has (D3a), on an event that isn't an appointment.
   it("follows a change to where her new entries start until she taps the note's own choice", async () => {
     const b = family("parent", false); await mount(<EventNotes event={visit} />);

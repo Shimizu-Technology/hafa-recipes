@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import type { BabyRecord, RecordData, RecordPage } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, gone: new Set<string>() }));
+const m = vi.hoisted(() => ({ baby: null as any, gone: new Set<string>(), push: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../lib/use-gallery", () => ({
   settledRecords: (state: { records: BabyRecord[] }) => state.records,
@@ -16,7 +16,7 @@ vi.mock("../lib/use-gallery", () => ({
 }));
 vi.mock("../lib/use-care-summary", () => ({ useDeleted: () => m.gone }));
 vi.mock("../lib/changes", () => ({ readAccessKey: () => "" }));
-vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading", Screen: "Screen" }));
+vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Empty: "Empty", Grouped: "Grouped", Loading: "Loading", Row: "Row", Screen: "Screen" }));
 vi.mock("@/components/header-search", () => ({ HeaderSearch: "HeaderSearch" }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));
@@ -74,9 +74,36 @@ describe("Search everything (D6)", () => {
     expect(shown()).toEqual(["w", "visit"]);
     expect(all("RecordRow").map((n) => n.props.pending)).toEqual([true, false]);
     expect(line()).toBe("Notes, questions, visits, logs, firsts and shots.");
-    await type("moment");
+    // A word that names no place in the app, so the empty state is the answer.
+    await type("swaddle");
     expect(shown()).toEqual([]);
     expect(all("Empty")[0].props.title).toBe("No matches");
+  });
+
+  it("finds the app's own places by everyday words, above her entries, with no No matches under them (#909)", async () => {
+    m.baby.api.search = vi.fn(async () => page([]));
+    await act(async () => { renderer = create(<Search />); });
+    // No baby yet: there's no album to open.
+    await type("photos");
+    expect(all("Row")).toEqual([]);
+    m.baby.state.bootstrap.children = [{ id: "mia", name: "Mia", birth_date: "2026-11-20" }];
+    await rerender();
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Photos & papers"]);
+    expect(all("Empty")).toEqual([]);
+    // The album opens on the baby, as Today's row does.
+    await act(async () => all("Row")[0].props.onPress());
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia" } });
+    await type("doctor");
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Doctor summary"]);
+    // Offline too: the places are on the phone.
+    m.baby.online = false;
+    await type("911");
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Help"]);
+    await type("swaddle");
+    expect(all("Row")).toEqual([]);
+    expect(all("Empty")[0].props.title).toBe("No matches");
+    // The line under the box stops at one and a half times its size, so at the largest text the matches stay above the keyboard.
+    expect(all("Copy").filter((n) => n.props.kind === "small" && n.props.limit === 1.5)).toHaveLength(2);
   });
 
   it("keeps reading while pages come back short, then offers Load more", async () => {
@@ -132,7 +159,7 @@ describe("Search everything (D6)", () => {
     let answer: (p: RecordPage) => void = () => undefined;
     m.baby.api.search = vi.fn(() => new Promise<RecordPage>((done) => { answer = done; }));
     await act(async () => { renderer = create(<Search />); });
-    await type("fever");
+    await type("swaddle");
     await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
     expect(line()).toBe("Håfa is slow. Showing what’s on this phone for now.");
     expect(all("Empty")[0].props).toMatchObject({ title: "No matches", body: "Nothing on this phone matches yet. Still waiting on Håfa." });

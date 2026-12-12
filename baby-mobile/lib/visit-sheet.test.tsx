@@ -32,7 +32,7 @@ afterEach(async () => { await act(async () => renderer?.unmount()); renderer = u
 
 it("opens each button's form on the date shown, and closes once on Save", async () => {
   await open("numbers");
-  expect(all("Copy")[0].props.children).toBe("Numbers");
+  expect(all("Copy")[0].props.children).toBe("Measurements");
   const numbers = all("VisitMeasurements")[0];
   expect(numbers.props).toMatchObject({ visit: { id: "visit", occurred_at: "2026-12-01T00:00:00.000Z" }, at: "2026-12-01T00:00:00Z", adding: true });
   await act(async () => { numbers.props.onSaved(); numbers.props.onSaved(); });

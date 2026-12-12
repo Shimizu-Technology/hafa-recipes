@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AccessibilityInfo, Alert, Platform, View } from "react-native";
+import { AccessibilityInfo, Alert, Platform, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type Child, type RecordData } from "@/lib/models";
@@ -8,6 +8,9 @@ import { againData, checkWords, medicineDetail, medicineLines, type MedicineLine
 import { timeAgo } from "@/lib/care-format";
 import { undoGrace, undoShown } from "../lib/running-feed";
 import { Button, Card, Copy, PressTarget, tap, useToast } from "./ui";
+
+/** At large text the two buttons stack and stop at twice their size, so "Log again" and "Daily check" never break mid-word (#909). */
+export const medicineTextLimit = 2;
 
 /** A second dose this soon after the last is far more likely a double tap or a second parent than a plan, so it asks first. */
 export const doseRecheck = 30 * 60_000;
@@ -28,7 +31,7 @@ function anotherDose(line: MedicineLine, last: BabyRecord, now: Date) {
  * again exactly as it was entered last time. Nothing here works out a dose or says when the next one is due.
  */
 export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRecord[]; now: Date }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone,
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap!.profile.timezone, stacked = useWindowDimensions().fontScale >= 1.5,
     lines = medicineLines(rows, child.id, b.state.medicineChecks, now, timeZone),
     [busy, setBusy] = useState(""),
     // A ref, not state, so two taps in the same frame cannot both log a dose.
@@ -72,13 +75,14 @@ export function MedicineToday({ child, rows, now }: { child: Child; rows: BabyRe
           {!!check && <Copy kind="small">{check}</Copy>}
         </PressTarget>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <View style={{ flexGrow: 2, flexBasis: 160 }}>
-            <Button size="lg" icon="add" title={line.last ? "Log again" : "Log now"} busy={busy === line.name}
+          {/* Side by side they share the row, so "Daily check" stays on one line beside "Log again" on an SE. */}
+          <View style={{ flexGrow: 1, flexBasis: stacked ? "100%" : 140 }}>
+            <Button size="lg" icon="add" title={line.last ? "Log again" : "Log now"} busy={busy === line.name} maxFontSizeMultiplier={medicineTextLimit}
               accessibilityLabel={`Log ${line.name}${dose ? `, ${dose}` : ""}, now`} onPress={() => void again(line)} />
           </View>
-          <View style={{ flexGrow: 1, flexBasis: 120 }}>
-            <Button secondary size="lg" title={line.check ? "Daily ✓" : "Daily"} accessibilityLabel={`${line.name} daily check${line.check ? ", on" : ", off"}`}
-              onPress={() => settings(line)} />
+          <View style={{ flexGrow: 1, flexBasis: stacked ? "100%" : 140 }}>
+            <Button secondary size="lg" title={line.check ? "Daily check ✓" : "Daily check"} maxFontSizeMultiplier={medicineTextLimit}
+              accessibilityLabel={`${line.name} daily check${line.check ? ", on" : ", off"}`} onPress={() => settings(line)} />
           </View>
         </View>
       </Card>;

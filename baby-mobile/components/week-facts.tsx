@@ -15,6 +15,12 @@ function PreviewToggle({ preview, onPress, noun }: { preview: boolean; onPress: 
 }
 
 /**
+ * The facts sit in a card with padding on both sides, so at the largest text a long word ("Movements") broke in two on an
+ * SE. Twice the size still reads large, and keeps every word whole (#909).
+ */
+export const factTextLimit = 2;
+
+/**
  * This week's size and three facts, on the week card. They come only from an approved batch. Until one covers this week
  * she sees the line below and no fact or number; a development build can look ahead, and a release build can't.
  */
@@ -43,7 +49,7 @@ export function WeekFacts({ week, waiting = true }: { week: number;
       <Copy kind="small" tone="muted">Comparisons are rough illustrations, not your baby’s measurements.</Copy>
     </View>
     <View style={{ gap: 8 }}>
-      {content.facts.map((fact) => <Copy key={fact.text}>{fact.text}</Copy>)}
+      {content.facts.map((fact) => <Copy key={fact.text} limit={factTextLimit}>{fact.text}</Copy>)}
     </View>
     <HealthNote />
     <Disclosure title="Sources">
@@ -72,10 +78,10 @@ export function AgeFacts({ age }: { age: BabyAge }) {
     {toggle}
     {previewing && <Copy kind="label" tone="error">Development only. Not reviewed by a doctor.</Copy>}
     <View style={{ gap: 8 }}>
-      {content.items.map((item) => <Copy key={item.text}>{item.text}</Copy>)}
+      {content.items.map((item) => <Copy key={item.text} limit={factTextLimit}>{item.text}</Copy>)}
     </View>
-    <Copy kind="small" tone="muted">{batch.note.text}</Copy>
-    <Copy kind="small" tone="muted">These ages count from birth. If your baby was born early, ask your doctor about adjusted age.</Copy>
+    <Copy kind="small" tone="muted" limit={factTextLimit}>{batch.note.text}</Copy>
+    <Copy kind="small" tone="muted" limit={factTextLimit}>These ages count from birth. If your baby was born early, ask your doctor about adjusted age.</Copy>
     <MedicalSource source="AAP, adjusted age" url="https://www.healthychildren.org/English/ages-stages/baby/preemie/Pages/Preemie-Milestones.aspx" />
     <HealthNote />
     <Disclosure title="Sources">
