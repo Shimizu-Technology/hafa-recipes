@@ -33,7 +33,7 @@ import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
 import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
-import { birthDayDue, hospitalCallSheetLines, recentWater, waterWords } from "../lib/birth-day";
+import { birthDayDue, bornAt, hospitalCallSheetLines, recentWater, waterWords } from "../lib/birth-day";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. Older days come a page at a time. */
 const loadLimit = 500;
@@ -132,7 +132,11 @@ export default function Contractions() {
     // there's no real one. Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
     parentHere = unborn && canChangeBaby(b.state.bootstrap, child),
     water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined,
-    hospital = parentHere ? hospitalCallSheetLines(b.records, childId, now, timeZone) : [];
+    // When she was born, so a "Going home" after the birth is never read as being sent home (as Birth day and the doctor
+    // summary read it). The hospital lines change by the minute at most, so they're worked out once a minute.
+    born = child ? bornAt(child, timeZone) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second; the records through the state
+    hospital = useMemo(() => parentHere ? hospitalCallSheetLines(b.records, childId, minute, timeZone, born) : [], [parentHere, childId, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox]);
   // Reset during render, not after it, so the older days' read never runs once for the new baby with the old cursor.
   if (pagedFor !== childId) {
     setPagedFor(childId);

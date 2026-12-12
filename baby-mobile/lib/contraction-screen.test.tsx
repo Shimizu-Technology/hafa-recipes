@@ -2822,3 +2822,14 @@ it("shows each row's time alone just after midnight, as its hour header says whi
   const shown = renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix")[0].findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children));
   expect(shown.slice(1).filter(Boolean).every((text) => !/\d (min|sec)/.test(text) && /\d\u00A0(min|sec)/.test(text))).toBe(true);
 });
+
+it("works out the call sheet's hospital lines once a minute, not every second (#1097)", async () => {
+  const b = setup();
+  b.state = { ...b.state, records: [ended("a", 2, 40), ended("b", 7, 40), ended("c", 12, 40)] };
+  await mount();
+  const card = () => renderer!.root.findAll((n) => (n.type as { name?: string })?.name === "CallSheetCard")[0];
+  const before = card().props.hospital;
+  expect(Array.isArray(before)).toBe(true);
+  for (let tick = 0; tick < 3; tick++) { await act(async () => { vi.advanceTimersByTime(1000); }); await refresh(); }
+  expect(card().props.hospital).toBe(before);
+});
