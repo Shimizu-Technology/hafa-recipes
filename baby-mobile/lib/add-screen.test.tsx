@@ -133,15 +133,15 @@ describe("Add", () => {
     await act(async () => past.props.onPress());
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/journal", params: { filter: "all", at: expect.any(String) } });
   });
-  it("has a quiet See all photos under Keep's tiles that opens this baby's album, and moves no tile (Leon, Dec 10)", async () => {
+  it("has a quiet Photos & papers under Keep's tiles that opens this baby's album, and moves no tile (Leon, Dec 10)", async () => {
     const b = setup([{ ...newborn, space_id: "fam" }]);
     const spaces = (role: string) => ({ ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] }) as DeviceState["bootstrap"];
     b.state.bootstrap = spaces("parent");
     await mount();
-    const link = () => renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "See all photos");
+    const link = () => renderer!.root.findAllByType("QuietRow" as React.ElementType).find((n) => n.props.title === "Photos & papers");
     // Drawn after every tile in Keep's row, so nothing above a tile is new.
     const keep = ["Photo", "Note", ...keepItems.map((item) => item.label), "Visit"], drawn = renderer!.root.findAll((n) => ["Pressable", "QuietRow"].includes(String(n.type))),
-      at = drawn.findIndex((n) => n.props.title === "See all photos");
+      at = drawn.findIndex((n) => n.props.title === "Photos & papers");
     for (const label of keep) expect(drawn.indexOf(tile(label)!), label).toBeLessThan(at);
     // Anyone who can open the album has it, so a role that changes underneath neither adds nor takes it away.
     for (const label of keep) await expectNothingAboveMoves(renderer!, () => tile(label), async () => {
@@ -152,7 +152,7 @@ describe("Add", () => {
     await expectNothingAboveMoves(renderer!, () => tile("Photo"), async () => { link()!.props.onPress(); });
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "baby" } });
   });
-  it("leaves See all photos out with no baby yet, since there's no album to open", async () => {
+  it("leaves Photos & papers out with no baby yet, since there's no album to open", async () => {
     setup([]);
     await mount();
     expect(renderer!.root.findAllByType("QuietRow" as React.ElementType).map((n) => n.props.title)).toEqual(["Your journal"]);

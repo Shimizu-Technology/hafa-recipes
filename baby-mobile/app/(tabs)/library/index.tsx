@@ -29,7 +29,7 @@ import { acceptMessage, acceptSuggestions, createsCategory, decidable, decisionE
 
 export default function Library() {
   const b = useBaby();
-  // At the largest text the pill becomes an icon, as on Ask, so Help, Select and the account fit beside the title on an SE.
+  // At the largest text the pill becomes an icon, as on Ask, so the word Help, Select and the account fit beside the title on an SE.
   const large = useWindowDimensions().fontScale >= 1.5;
   const [q, setQ] = useState(""), [view, setView] = useState("all"), [collection, setCollection] = useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
