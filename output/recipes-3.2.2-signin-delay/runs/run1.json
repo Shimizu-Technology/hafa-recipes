@@ -1,36 +1,32 @@
 {
- "label": "run1-ios185",
- "press_returned_s": 0.68,
- "save_password_dismissed_s": 5.5,
+ "label": "run1",
+ "press_returned_s": 0.69,
+ "save_password_dismissed_s": 4.4,
  "first_seen_s": {
   "sign-in": 1.0,
-  "other": 3.4,
-  "save-password": 4.3,
-  "library": 8.8
+  "save-password": 3.3,
+  "other": 7.1,
+  "library": 8.0
  },
- "library_s": 8.8,
+ "library_s": 8.0,
  "preparing_window_s": null,
- "polls": 5,
- "signed_out": false,
+ "polls": 4,
+ "signed_out": true,
  "events": [
   [
    1.0,
    "sign-in"
   ],
   [
-   3.4,
-   "other"
-  ],
-  [
-   4.3,
+   3.3,
    "save-password"
   ],
   [
-   7.9,
+   7.1,
    "other"
   ],
   [
-   8.8,
+   8.0,
    "library"
   ]
  ]

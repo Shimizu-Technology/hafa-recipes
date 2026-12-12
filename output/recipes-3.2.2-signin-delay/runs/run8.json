@@ -1,36 +1,40 @@
 {
- "label": "run8-ios185",
+ "label": "run8",
  "press_returned_s": 0.7,
- "save_password_dismissed_s": 5.5,
+ "save_password_dismissed_s": 4.1,
  "first_seen_s": {
-  "sign-in": 1.0,
-  "other": 3.5,
-  "save-password": 4.4,
-  "library": 8.7
+  "sign-in": 1.1,
+  "preparing": 1.9,
+  "save-password": 2.9,
+  "other": 6.5,
+  "library": 7.4
  },
- "library_s": 8.7,
- "preparing_window_s": null,
+ "library_s": 7.4,
+ "preparing_window_s": [
+  1.9,
+  1.9
+ ],
  "polls": 5,
  "signed_out": true,
  "events": [
   [
-   1.0,
+   1.1,
    "sign-in"
   ],
   [
-   3.5,
-   "other"
+   1.9,
+   "preparing"
   ],
   [
-   4.4,
+   2.9,
    "save-password"
   ],
   [
-   7.9,
+   6.5,
    "other"
   ],
   [
-   8.7,
+   7.4,
    "library"
   ]
  ]

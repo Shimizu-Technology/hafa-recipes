@@ -1,0 +1,37 @@
+{
+ "label": "run4",
+ "press_returned_s": 0.73,
+ "save_password_dismissed_s": 4.2,
+ "first_seen_s": {
+  "sign-in": 1.1,
+  "save-password": 3.0,
+  "other": 6.7,
+  "library": 7.6
+ },
+ "library_s": 7.6,
+ "preparing_window_s": null,
+ "polls": 5,
+ "signed_out": true,
+ "events": [
+  [
+   1.1,
+   "sign-in"
+  ],
+  [
+   2.0,
+   "sign-in"
+  ],
+  [
+   3.0,
+   "save-password"
+  ],
+  [
+   6.7,
+   "other"
+  ],
+  [
+   7.6,
+   "library"
+  ]
+ ]
+}
