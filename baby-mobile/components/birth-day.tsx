@@ -114,7 +114,7 @@ function parseWeight(text: string): number | null | "invalid" {
   if (!clean) return null;
   if (!/^(\d+\.?\d*|\.\d+)$/.test(clean)) return "invalid";
   const value = Number(clean);
-  return Number.isFinite(value) && value > 0 && value <= 1000 ? Math.round(value * 10) / 10 : "invalid";
+  return Number.isFinite(value) && value > 0 && value <= 1000 ? value : "invalid";
 }
 
 /** Horizontal multi-select chips for Sent home reasons (UI-01 single row, minHeight 44). */
@@ -167,7 +167,8 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     defaultWeightUnit: WeightUnit = startingUnit(b.records) === "metric" ? "kg" : "lb",
     initialWeightInput = row.data.check?.weight != null ? String(row.data.check.weight) : "",
     initialWeightUnit: WeightUnit = row.data.check?.weight_unit ?? defaultWeightUnit,
-    initialWeightDraft = initWeightDraft(initialWeightInput, initialWeightUnit),
+    initialWeightDraft = switchWeightDraftUnit(initWeightDraft(initialWeightInput, initialWeightUnit),
+      initialWeightInput ? b.state.checkDisplayUnits?.[row.id] ?? initialWeightUnit : initialWeightUnit),
     initialInstructions = row.data.sent_home?.instructions ?? "",
     [note, setNote] = useState(row.body),
     [weightDraft, setWeightDraft] = useState(initialWeightDraft),
@@ -206,11 +207,18 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     };
   }, []);
 
-  async function persistDraft(strict: boolean): Promise<boolean> {
+  const saves = useRef(Promise.resolve(true));
+  function persistDraft(strict: boolean) {
+    // A dismissal must wait for a preceding autosave before comparing the last saved values.
+    saves.current = saves.current.then(() => saveCurrentDraft(strict));
+    return saves.current;
+  }
+
+  async function saveCurrentDraft(strict: boolean): Promise<boolean> {
     const draft = draftRef.current;
     const trimmedNote = draft.note.trim();
-    const targetWeightInput = draft.weight.input;
-    const targetWeightUnit = draft.weight.unit;
+    const targetWeightInput = draft.weight.origin?.input ?? "";
+    const targetWeightUnit = draft.weight.origin?.unit ?? draft.weight.unit;
     const noteChanged = trimmedNote !== savedRef.current.note;
 
     let checkWeightChanged = false;
@@ -231,9 +239,19 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     const trimmedInstructions = draft.instructions.trim();
     const instructionsChanged = isSentHome && trimmedInstructions !== savedRef.current.instructions;
 
-    if (!noteChanged && !checkWeightChanged && !instructionsChanged) return true;
-
     try {
+      if (isCheck) {
+        const display = parsedWeight !== null && draft.weight.unit !== targetWeightUnit ? draft.weight.unit : undefined;
+        if (b.latest().checkDisplayUnits?.[row.id] !== display) {
+          await b.commit((state) => {
+            const units = { ...state.checkDisplayUnits };
+            if (display) units[row.id] = display;
+            else delete units[row.id];
+            return { ...state, checkDisplayUnits: units };
+          });
+        }
+      }
+      if (!noteChanged && !checkWeightChanged && !instructionsChanged) return true;
       await amendCare(b, row.id, (record) => {
         let nextData = record.data;
         if (checkWeightChanged) {

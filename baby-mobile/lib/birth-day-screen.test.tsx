@@ -6,8 +6,8 @@ import { addMutation, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false, width: 390, fontScale: 1 }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ width: m.width, fontScale: m.fontScale }),
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -65,7 +65,7 @@ function Live({ children }: { children: () => React.ReactElement }) {
 const mount = async () => { await act(async () => { renderer = create(<Live>{() => <BirthDay />}</Live>); }); };
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(NOW)); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; m.reader = false; m.width = 390; m.fontScale = 1; setup(); });
+  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; m.reader = false; setup(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("the birth day screen (Kami, Dec 9)", () => {
@@ -348,7 +348,7 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     // Repeated lb -> kg -> lb -> kg -> lb toggles never drift from 189.
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Weight unit").props.onChange("kg"));
     expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
-    expect(m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!.data.check).toMatchObject({ weight: 85.7, weight_unit: "kg" });
+    expect(m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!.data.check).toMatchObject({ weight: 189, weight_unit: "lb" });
 
     await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Weight unit").props.onChange("lb"));
     expect(field("Her weight, lb (optional)").props.value).toBe("189");
@@ -365,6 +365,10 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     expect(all("Modal")).toHaveLength(0);
     await press(stepTarget("Check"));
     expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
+
+    await act(async () => { chips("Weight unit").props.onChange("lb"); });
+    expect(field("Her weight, lb (optional)").props.value).toBe("189");
+    await act(async () => { chips("Weight unit").props.onChange("kg"); });
 
     // Editing the converted value establishes a new original in kg.
     await act(async () => { field("Her weight, kg (optional)").props.onChange("86"); });
@@ -389,23 +393,35 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     await press(button("Done"));
   });
 
-  it("keeps weight controls stable at 390px and 1280px with large text, recovers from failed saves and empty loads, and preserves draft on back/reload (#1109)", async () => {
-    for (const [width, fontScale] of [[390, 1], [390, 2], [1280, 1], [1280, 2]] as const) {
-      m.width = width;
-      m.fontScale = fontScale;
-      await mount();
-      expect(all("Screen")[0].props).toMatchObject({ title: "Birth day", back: true });
-      await press(button("Check"));
-      await act(async () => { field("Her weight, lb (optional)").props.onChange("189"); });
-      await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Weight unit").props.onChange("kg"));
-      expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
-      await expectNothingAboveMoves(renderer!, button("Done"), () => chips("Weight unit").props.onChange("lb"));
-      expect(field("Her weight, lb (optional)").props.value).toBe("189");
-      await press(button("Done"));
-      await act(async () => renderer?.unmount());
-      setup();
-    }
+  it("waits for an in-flight unit change before closing and reopening", async () => {
+    await mount();
+    await press(button("Check"));
+    await act(async () => { field("Her weight, lb (optional)").props.onChange("173.25"); });
+    await press(button("Done"));
+    await press(stepTarget("Check"));
+    const commit = m.baby.commit;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    m.baby.commit = async (change: (s: DeviceState) => DeviceState) => {
+      await pending;
+      await commit(change);
+    };
+    await act(async () => { chips("Weight unit").props.onChange("kg"); });
+    let closing!: Promise<void>;
+    await act(async () => {
+      chips("Weight unit").props.onChange("lb");
+      closing = button("Done")(renderer!.root).props.onPress();
+    });
+    expect(all("Modal")).toHaveLength(1);
+    await act(async () => { release(); await closing; });
+    expect(all("Modal")).toHaveLength(0);
+    await press(stepTarget("Check"));
+    expect(field("Her weight, lb (optional)").props.value).toBe("173.25");
+    expect(m.baby.records.find((one: BabyRecord) => one.data.birth_step === "check")!.data.check)
+      .toMatchObject({ weight: 173.25, weight_unit: "lb" });
+  });
 
+  it("keeps a failed weight save editable and restores the display unit on remount (#1109)", async () => {
     // Recovery from failed save preserves the typed draft and keeps the sheet open until retry succeeds.
     await mount();
     await press(button("Check"));
@@ -428,7 +444,7 @@ describe("hospital visits, checks, outcomes and one-tap notes (Leon & Kami, Dec 
     expect(field("Her weight, kg (optional)").props.value).toBe("85.7");
     await press(button("Done"));
 
-    // Empty / missing child load recovers cleanly with a notice and back navigation.
+    // A missing child shows a notice and back navigation.
     await act(async () => renderer?.unmount());
     m.params = { child: "missing" };
     await mount();

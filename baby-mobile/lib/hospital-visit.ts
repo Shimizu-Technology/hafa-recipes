@@ -63,7 +63,7 @@ export const birthSteps = (records: readonly BabyRecord[], childId: string) => r
 const plainNum = (value: number) => String(Math.round(value * 10) / 10);
 
 /** Convert a typed weight between lb and kg (rounded to one decimal). Blank or invalid text stays unchanged. */
-export function convertWeightInput(text: string, from: "lb" | "kg", to: "lb" | "kg"): string {
+export function convertWeightInput(text: string, from: WeightUnit, to: WeightUnit): string {
   if (from === to) return text;
   const clean = text.trim().replace(",", ".");
   if (!clean || !/^(\d+\.?\d*|\.\d+)$/.test(clean)) return text;
@@ -91,11 +91,7 @@ export function initWeightDraft(input: string, unit: WeightUnit): WeightDraft {
 
 /** Update the weight input; any non-empty edit establishes a new original in the current unit, and clearing drops it. */
 export function editWeightDraft(draft: WeightDraft, input: string): WeightDraft {
-  return {
-    input,
-    unit: draft.unit,
-    origin: input.trim() ? { input, unit: draft.unit } : null,
-  };
+  return initWeightDraft(input, draft.unit);
 }
 
 /** Toggle lb/kg while preserving the original typed weight: returning to the origin unit restores the exact typed value. */
