@@ -45,7 +45,7 @@ DISCOVER AND ORGANIZE
 AI can make mistakes. Review extracted ingredients, directions, allergens, temperatures, and food-safety guidance before cooking.
 
 Made in Guam by Shimizu Technology.`;
-const RELEASE_NOTES = `• Signing in is faster. Your recipe library now opens within a few seconds, instead of waiting on "Preparing your recipe library".
+const RELEASE_NOTES = `• Signing in is faster. Your recipe library opens sooner, with much less time on "Preparing your recipe library".
 • Deleting your account also clears the grocery list widget's unsent changes from your phone, and tells you if something couldn't be removed.`;
 
 function requiredEnvironmentValue(environment, name) {
