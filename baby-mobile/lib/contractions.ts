@@ -131,12 +131,16 @@ export const coverage = (count: number) => `Summary covers the last ${count} con
  */
 export const sessionCutOff = (newestFirst: readonly BabyRecord[], session: readonly BabyRecord[], incomplete: boolean) =>
   incomplete && session.length > 0 && session[session.length - 1].id === newestFirst[newestFirst.length - 1]?.id;
-/** The same plain text for Copy and for Share. */
-export function callSheetText(sheet: CallSheet, symptoms = "") {
+/**
+ * The same plain text for Copy and for Share. `water` is her water breaking from the last two days (`recentWater`), as
+ * the care team asks it: when, then what she chose of amount, color and odor.
+ */
+export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: string; words: string }) {
   const { count, averageSeconds, averageApart } = sheet.stats;
   return [
     "Contraction timing",
     sheet.progress && `Pregnancy: ${sheet.progress.week} weeks${sheet.progress.day ? ` ${sheet.progress.day} day${sheet.progress.day === 1 ? "" : "s"}` : ""}`,
+    water && `Water broke: ${[water.at, water.words].filter(Boolean).join(", ")}`,
     sheet.began && `Timing began: ${sheet.began}`,
     sheet.partial ? coverage(count) : count ? `Since then: ${count} contraction${count === 1 ? "" : "s"}` : "No contractions timed yet",
     averageSeconds !== undefined && `Average length: ${secondsWords(averageSeconds)}`,

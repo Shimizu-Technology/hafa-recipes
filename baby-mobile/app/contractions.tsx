@@ -26,9 +26,9 @@ import { CallContact, PinnedCall } from "@/components/call-contact";
 import { MedicalSource } from "@/components/medical-source";
 import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
-import { BirthDaySteps } from "@/components/birth-day";
+import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
-import { birthDayDue } from "../lib/birth-day";
+import { birthDayDue, recentWater, waterWords } from "../lib/birth-day";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. */
 const loadLimit = 500;
@@ -78,7 +78,9 @@ export default function Contractions() {
     alertRows = ownContractions(b.records, childId),
     laborAlert = useLaborAlert(unborn ? childId : null, alertRows, now),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
-    pinned = pinnedCall(calls);
+    pinned = pinnedCall(calls),
+    // Her water breaking from the last two days, for the call sheet's text (`recentWater`).
+    water = unborn ? recentWater(b.records, childId, minute) : undefined;
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -171,13 +173,15 @@ export default function Contractions() {
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
     </View>
+    {/* The water breaking, at any week: under this session, so the timer and its numbers never move for it. Parents only. */}
+    {!!child && unborn && canChangeBaby(b.state.bootstrap, child) && <WaterRow child={child} week={week} voice={family.voice} />}
     {/* From 37 weeks: when they left and checked in, one tap each, under this session so the timer never moves for it. */}
     {!!child && unborn && birthDayDue(child, week) && canChangeBaby(b.state.bootstrap, child) && <Section title="Birth day">
       <BirthDaySteps child={child} onEdit={(row) => router.push({ pathname: "/birth-day", params: { child: child.id, edit: row.id } })} />
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard sheet={sheet} calls={calls} />
+    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, minute, timeZone), words: waterWords(water.data.water, false) } : undefined} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
@@ -237,8 +241,8 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: ReturnT
 }
 
 /** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
-function CallSheetCard({ sheet, calls }: { sheet: CallSheet; calls: CallLine[] }) {
-  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms), { count, averageSeconds, averageApart } = sheet.stats;
+function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string } }) {
+  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water), { count, averageSeconds, averageApart } = sheet.stats;
   return <Section title="Hospital call sheet">
     <Card>
       {!!sheet.progress && <Copy numeric kind="label">{weeksDays(sheet.progress)}</Copy>}
