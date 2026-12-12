@@ -21,7 +21,7 @@ vi.mock("../components/care-glance", () => ({ useMinuteClock: () => new Date(NOW
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("./medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("../components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
-const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
+const ui = vi.hoisted(() => () => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", QuietRow: "QuietRow", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen",
   Section: "Section", tap: () => undefined, useToast: () => m.toast, useColors: () => ({ scrim: "black" }) }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
@@ -466,18 +466,86 @@ describe("a false alarm (Leon and Kami, Dec 12)", () => {
     await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
     expect(all("Copy")[0].props.children).toBe("Nov 1, 2:19 PM · Water broke · False alarm · Gush");
   });
-  it("on the contraction screen's row, makes way for the real one, named in the row's one line, which then logs and opens", async () => {
-    await act(async () => { renderer = create(<Live>{() => <WaterRow child={expecting} week={38} voice="mine" />}</Live>); });
-    const waterRow = row("Water broke");
+});
+
+
+describe("the contraction screen's false alarm row (Leon and Kami, Dec 12)", () => {
+  const mark = () => all("Choice").find((node) => node.props.label === "It was a false alarm")!;
+  const waterRow = row("Water broke");
+  const scareRow = (root: ReactTestInstance) => root.findAll((node) => String(node.type) === "QuietRow")[0];
+  const scareStep = (id: string, at: string, extra: BabyRecord["data"] = {}) =>
+    ({ id, kind: "journal", title: "Water broke", body: "", child_id: "c", occurred_at: at, data: { birth_step: "other", water: {}, false_alarm: true, ...extra }, revision: 1, created_at: "", updated_at: "" }) as BabyRecord;
+  const mountRow = () => act(async () => { renderer = create(<Live>{() => <WaterRow child={expecting} week={30} voice={{ name: "Kami" }} />}</Live>); });
+
+  it("comes under the Water broke row once the sheet she marked it in closes, never while it's open, and moves nothing above (UI-07)", async () => {
+    await mountRow();
     await press(waterRow);
     await expectNothingAboveMoves(renderer!, waterRow, () => mark().props.onPress(), { ignore: ["Modal"] });
+    // Still under her finger: nothing new on the page yet.
+    expect(scareRow(renderer!.root)).toBeUndefined();
+    await expectNothingAboveMoves(renderer!, waterRow, () => button("Done")(renderer!.root)!.props.onPress());
+    expect(scareRow(renderer!.root)!.props).toMatchObject({ title: "False alarm · 10:30 PM", detail: "Tap to change" });
+    // The Water broke row is ready for a real one, with nothing about the scare in its line.
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "Tap when it happens", icon: "water-outline" });
+    const json = JSON.stringify(renderer!.toJSON());
+    expect(json.indexOf("Water broke")).toBeLessThan(json.indexOf("False alarm · 10:30 PM"));
+  });
+  it("opens that entry's sheet, in the same voice and week, to fix the time and add details", async () => {
+    setup("parent", expecting, [scareStep("s", "2026-12-09T11:00:00Z")]);
+    await mountRow();
+    await press(scareRow);
+    expect(all("Modal")).toHaveLength(1);
+    expect(all("DateField")[0].props.value).toBe("2026-12-09T11:00:00Z");
+    expect(mark().props.selected).toBe(true);
+    // 30 weeks: a scare still gets the call-now line, by her name on this phone.
+    const shown = renderer!.root.findAll((node) => String(node.type) === "View" && node.props.accessible)[0];
+    expect(shown.findAll((node) => String(node.type) === "Copy")[0].props.children).toBe("Call Kami’s care team now");
+    await act(async () => { all("DateField")[0].props.onChange("2026-12-09T10:45:00.000Z"); });
+    await act(async () => { all("Chips")[0].props.onChange("trickle"); });
+    expect(m.baby.records.find((one: BabyRecord) => one.id === "s")).toMatchObject({ occurred_at: "2026-12-09T10:45:00.000Z", data: { water: { amount: "trickle" }, false_alarm: true } });
     await press(button("Done"));
-    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "Tap when it happens · False alarm 10:30 PM", icon: "water-outline" });
-    await act(async () => { vi.setSystemTime(new Date(Date.parse(NOW) + 60 * 60_000)); });
+    expect(scareRow(renderer!.root)!.props.title).toBe("False alarm · 8:45 PM");
+    expect(saves()).toHaveLength(2);
+  });
+  it("goes once it's unmarked, and the Water broke row shows it as the water breaking", async () => {
+    setup("parent", expecting, [scareStep("s", "2026-12-09T11:00:00Z", { water: { amount: "gush" } })]);
+    await mountRow();
+    await press(scareRow);
+    await act(async () => { mark().props.onPress(); });
+    expect(scareRow(renderer!.root)).toBeDefined();
+    await press(button("Done"));
+    expect(scareRow(renderer!.root)).toBeUndefined();
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "9:00 PM · Gush", icon: "checkmark-circle" });
+  });
+  it("goes once it's deleted, as its sheet closes, and comes back with Undo", async () => {
+    setup("parent", expecting, [scareStep("s", "2026-12-09T11:00:00Z")]);
+    await mountRow();
+    await press(scareRow);
+    await press(button("Delete"));
+    expect(all("Modal")).toHaveLength(0);
+    expect(scareRow(renderer!.root)).toBeUndefined();
+    expect(waterRow(renderer!.root)!.props.detail).toBe("Tap when it happens");
+    await undo();
+    expect(scareRow(renderer!.root)!.props.title).toBe("False alarm · 9:00 PM");
+  });
+  it("stays beside a real one, which leads the Water broke row; a real one logged after it moves nothing above", async () => {
+    setup("parent", expecting, [scareStep("s", "2026-12-09T11:00:00Z")]);
+    await mountRow();
     await expectNothingAboveMoves(renderer!, waterRow, () => waterRow(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
-    expect(new Set(saves().filter((one) => one.record.title === "Water broke").map((one) => one.record.id)).size).toBe(2);
     expect(mark().props.selected).toBe(false);
     await press(button("Done"));
-    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "11:30 PM · Tap to add details", icon: "checkmark-circle" });
+    expect(waterRow(renderer!.root)!.props).toMatchObject({ detail: "10:30 PM · Tap to add details", icon: "checkmark-circle" });
+    expect(scareRow(renderer!.root)!.props.title).toBe("False alarm · 9:00 PM");
+    // Each opens its own entry.
+    await press(waterRow);
+    expect(mark().props.selected).toBe(false);
+    await press(button("Done"));
+    await press(scareRow);
+    expect(mark().props.selected).toBe(true);
+  });
+  it("leaves out one from before the last two days, as the Water broke row does", async () => {
+    setup("parent", expecting, [scareStep("old", "2026-12-07T10:00:00Z")]);
+    await mountRow();
+    expect(scareRow(renderer!.root)).toBeUndefined();
   });
 });

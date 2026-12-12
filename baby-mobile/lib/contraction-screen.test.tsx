@@ -2097,6 +2097,22 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     await act(async () => button("Copy")[0].props.onPress());
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
   });
+  it("gives a caregiver neither the Water broke row nor its false alarm row, and moves nothing above them when a false alarm comes (Leon and Kami, Dec 12)", async () => {
+    const b = setup();
+    const scare = water("s", 1, { birth_step: "other", water: {}, false_alarm: true });
+    await mount();
+    // Both rows are WaterRow's: the false alarm's sits under the Water broke row, under the timer and this session's numbers.
+    await expectNothingAboveMoves(renderer!, () => waterRow()[0], () => { b.state = { ...b.state, records: [scare] }; renderer!.update(<Both />); });
+    const text = json();
+    expect(text.indexOf("Start")).toBeLessThan(text.indexOf("WaterRow"));
+    expect(text.indexOf("Spacing is measured")).toBeLessThan(text.indexOf("WaterRow"));
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam" }] } as DeviceState["bootstrap"] };
+    await mount();
+    expect(waterRow()).toHaveLength(0);
+    expect(json()).not.toContain("False alarm");
+  });
   it("moves nothing above it when one is logged (UI-07)", async () => {
     const b = setup();
     await mount();
