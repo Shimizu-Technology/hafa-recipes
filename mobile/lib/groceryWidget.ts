@@ -386,16 +386,10 @@ export function publishConfirmedGrocerySnapshot(snapshot: GrocerySnapshot): Prom
   });
 }
 
-export function clearGroceryWidgetSession(revokeWithApp = false, deletedOwner?: string): Promise<void> {
+export function clearGroceryWidgetSession(revokeWithApp = false): Promise<void> {
   return serializeWidgetState(async guard => {
     if (!HafaWidgetBridge.isAvailable) return;
     const stored = await loadStoredSession();
-    guard();
-    if (deletedOwner) {
-      await HafaWidgetBridge.discardPending(deletedOwner);
-      const scope = await groceryAccountScope(deletedOwner); guard();
-      await HafaWidgetBridge.discardPending(legacyOwner(scope));
-    }
     guard();
     if (revokeWithApp && stored) {
       await api.revokeGroceryWidgetCredential(stored.credentialId).catch(() => undefined);
@@ -403,6 +397,31 @@ export function clearGroceryWidgetSession(revokeWithApp = false, deletedOwner?: 
     await HafaWidgetBridge.clearSession(true).catch(() => false);
     await deleteStoredSession();
   });
+}
+
+/**
+ * Account deletion (#1093). Every step runs even when one fails, and none stops when the account's scope retires under
+ * it (a 401 for the deleted account does that), so nothing of the deleted account's widget is left behind unnoticed.
+ * Discarding marks the owner deleted natively, so a retirement before or after can't keep its pending edits. Rejects
+ * with the first failure, for the deletion's warning.
+ */
+export function eraseDeletedAccountGroceryWidget(owner: string): Promise<void> {
+  const erase = async () => {
+    if (!HafaWidgetBridge.isAvailable) return;
+    let failure: unknown;
+    const step = async (job: () => Promise<unknown>) => {
+      try { await job(); } catch (error) { failure ??= error; }
+    };
+    await step(() => HafaWidgetBridge.discardPending(owner));
+    await step(async () => HafaWidgetBridge.discardPending(legacyOwner(await groceryAccountScope(owner))));
+    await step(() => HafaWidgetBridge.clearSession(true));
+    await step(() => deleteStoredSession());
+    if (failure !== undefined) throw failure;
+  };
+  // In turn with the other widget writes, but outside their scope guard.
+  const result = widgetStateQueue.then(erase, erase);
+  widgetStateQueue = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 export function subscribeToGroceryWidgetRefresh(listener: () => void): () => void {

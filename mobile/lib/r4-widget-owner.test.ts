@@ -38,7 +38,7 @@ vi.mock('@/lib/api', () => ({ api: apiMock }));
 vi.mock('@/lib/apiConfig', () => ({ API_BASE_URL: 'https://api.example.com' }));
 
 import {
-  bindGroceryWidgetIdentity,
+  bindGroceryWidgetIdentity, clearGroceryWidgetSession, eraseDeletedAccountGroceryWidget,
   parseStoredGroceryWidgetSession,
   shouldRenewGroceryWidgetSession,
   synchronizeGroceryWidget,
@@ -211,4 +211,43 @@ it.each([1, 2])('retires a configured capability when foreground publication exp
    expect(bridge.flushPending).not.toHaveBeenCalled();
    expect(secureValues.has(SESSION_KEY)).toBe(false);
  } finally { release(); await offlineRecipes.clear(); }
+});
+
+it('discards a deleted owner\'s widget edits under both keys, and reports a failed discard',async()=>{
+ await offlineRecipes.bindSubject('clerk-user-one');await offlineRecipes.verify('clerk-user-one','owner-a');
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);
+ await eraseDeletedAccountGroceryWidget('owner-a');
+ // Native discard marks each key deleted, so the sign-out retirement that follows never archives it.
+ expect(bridge.discardPending.mock.calls.map(args=>(args as unknown[])[0])).toEqual(['owner-a','legacy-scope:gacct_EO0nnVrx2oEWi5C9zi10HtyA']);
+ bridge.discardPending.mockRejectedValueOnce(new Error('app group unavailable'));
+ await expect(eraseDeletedAccountGroceryWidget('owner-a')).rejects.toThrow('app group unavailable');
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);await offlineRecipes.clear();
+});
+
+it('runs every deletion step when one fails, and reports the first failure',async()=>{
+ await offlineRecipes.bindSubject('clerk-user-one');await offlineRecipes.verify('clerk-user-one','owner-a');
+ bridge.discardPending.mockReset().mockRejectedValueOnce(new Error('first discard failed')).mockResolvedValue(undefined);
+ bridge.clearSession.mockClear().mockRejectedValueOnce(new Error('keychain locked'));
+ secureValues.set(SESSION_KEY,'stored');
+ await expect(eraseDeletedAccountGroceryWidget('owner-a')).rejects.toThrow('first discard failed');
+ expect(bridge.discardPending).toHaveBeenCalledTimes(2);
+ expect(bridge.clearSession).toHaveBeenCalledWith(true);
+ expect(secureValues.has(SESSION_KEY)).toBe(false);
+ // A failed local clear alone is reported too, never swallowed.
+ bridge.clearSession.mockRejectedValueOnce(new Error('keychain locked'));
+ await expect(eraseDeletedAccountGroceryWidget('owner-a')).rejects.toThrow('keychain locked');
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);bridge.clearSession.mockReset().mockResolvedValue(true);await offlineRecipes.clear();
+});
+
+it('finishes a deletion\'s discards when the deleted account\'s scope retires mid-way',async()=>{
+ await offlineRecipes.bindSubject('clerk-user-one');await offlineRecipes.verify('clerk-user-one','owner-a');
+ let release!:()=>void;
+ bridge.discardPending.mockReset().mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve;})).mockResolvedValue(undefined);
+ const erasing=eraseDeletedAccountGroceryWidget('owner-a');
+ await vi.waitFor(()=>expect(bridge.discardPending).toHaveBeenCalledTimes(1));
+ // A 401 for the deleted account retires its scope while the first discard is under way.
+ const retired=offlineRecipes.clear();
+ release(); await erasing; await retired;
+ expect(bridge.discardPending.mock.calls.map(args=>(args as unknown[])[0])).toEqual(['owner-a','legacy-scope:gacct_EO0nnVrx2oEWi5C9zi10HtyA']);
+ bridge.discardPending.mockReset().mockResolvedValue(undefined);
 });
