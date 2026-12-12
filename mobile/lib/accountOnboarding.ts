@@ -97,6 +97,9 @@ let verifiedOwner: string | null = null;
 let verifiedEpoch = 0;
 let verifiedWrites: Promise<unknown> = Promise.resolve();
 const verifiedListeners = new Set<() => void>();
+// Sessions signed out or deleted on this phone. Clerk never reuses a session id, so none is verified again, whatever
+// account check finishes late while sign-out or deletion is still under way.
+const endedSessions = new Set<string>();
 const ownerKey = (sessionId: string, userId: string) => `${sessionId}:${userId}`;
 
 function setVerifiedOwner(next: string | null): void {
@@ -124,9 +127,10 @@ export function getVerifiedAccountOwner(): string | null {
 /** Offline access is safe only after this exact session and owner passed the API boundary. */
 export async function rememberVerifiedAccountOwner(sessionId: string, userId: string): Promise<void> {
   if (!sessionId || !userId) throw new Error('A verified account identity is required');
+  if (endedSessions.has(sessionId)) return;
   const epoch = verifiedEpoch;
   await inOrder(async () => {
-    if (epoch !== verifiedEpoch) return;
+    if (epoch !== verifiedEpoch || endedSessions.has(sessionId)) return;
     await SecureStore.setItemAsync(
       VERIFIED_OWNER_KEY,
       JSON.stringify({ sessionId, userId }),
@@ -138,7 +142,7 @@ export async function rememberVerifiedAccountOwner(sessionId: string, userId: st
 
 /** Loads this phone's verified owner; true only for this exact session and owner. */
 export async function hasVerifiedAccountOwner(sessionId: string, userId: string): Promise<boolean> {
-  if (!sessionId || !userId) return false;
+  if (!sessionId || !userId || endedSessions.has(sessionId)) return false;
   const epoch = verifiedEpoch;
   return inOrder(async () => {
     const stored = await SecureStore.getItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS);
@@ -156,7 +160,7 @@ export async function hasVerifiedAccountOwner(sessionId: string, userId: string)
       }
       if (!exactOwner) await SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS).catch(() => undefined);
     }
-    if (epoch !== verifiedEpoch) return false;
+    if (epoch !== verifiedEpoch || endedSessions.has(sessionId)) return false;
     setVerifiedOwner(exactOwner ? ownerKey(sessionId, userId) : null);
     return exactOwner;
   });
@@ -170,4 +174,13 @@ export function clearVerifiedAccountOwner(): Promise<void> {
   verifiedEpoch += 1;
   setVerifiedOwner(null);
   return inOrder(() => SecureStore.deleteItemAsync(VERIFIED_OWNER_KEY, SECURE_STORE_OPTIONS));
+}
+
+/**
+ * Sign-out and account deletion: revokes offline access as above, and for this session for good, so a check that
+ * succeeds before the session is gone can't verify it again (#1094 review).
+ */
+export function endVerifiedAccountSession(sessionId: string): Promise<void> {
+  endedSessions.add(sessionId);
+  return clearVerifiedAccountOwner();
 }

@@ -100,6 +100,8 @@ vi.mock('@/lib/accountOnboarding', () => ({
   beginAccountOnboarding: vi.fn(),
   clearAccountOnboarding: vi.fn(),
   clearVerifiedAccountOwner: mocks.clearVerifiedOwner,
+  // Sign-out ends the session's offline access; the same mock keeps the order checks below.
+  endVerifiedAccountSession: mocks.clearVerifiedOwner,
   failAccountOnboarding: vi.fn(),
   getAccountOnboardingState: () => mocks.onboarding,
   getVerifiedAccountOwner: () => null,
@@ -164,6 +166,7 @@ describe('AccountAccessGate recovery security step', () => {
   it('ends offline access and forgets the saved account before clearing anything at sign-out, and signs out last', async () => {
     const renderer = await signOutFromSecurityStep();
     try {
+      expect(mocks.clearVerifiedOwner).toHaveBeenCalledWith('sess_recovered_owner');
       expect(order(mocks.clearVerifiedOwner)).toBeLessThan(order(mocks.forgetSignedIn));
       expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
       expect(order(mocks.markMigrationSignedOut)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));

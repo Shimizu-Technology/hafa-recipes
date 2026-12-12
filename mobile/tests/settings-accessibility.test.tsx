@@ -123,7 +123,8 @@ vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: mocks.clearGr
 vi.mock('@/lib/pantryWrites', () => ({ clearPendingPantry: mocks.clearPendingPantry }));
 vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: mocks.clearDrafts } }));
 vi.mock('@/lib/accountAccess', () => ({ hasDurableSignInMethod: () => true }));
-vi.mock('@/lib/accountOnboarding', () => ({ clearAccountOnboarding: mocks.clearAccountOnboarding, clearVerifiedAccountOwner: mocks.clearVerifiedAccountOwner }));
+vi.mock('@/lib/accountOnboarding', () => ({ clearAccountOnboarding: mocks.clearAccountOnboarding, clearVerifiedAccountOwner: mocks.clearVerifiedAccountOwner,
+  endVerifiedAccountSession: mocks.clearVerifiedAccountOwner }));
 vi.mock('@/hooks/useTimerSound', () => ({
   TIMER_SOUNDS: [
     { id: 'default', label: 'Default', description: 'Pleasant notification sound' },
@@ -230,6 +231,7 @@ describe('SettingsScreen accessibility', () => {
     const renderer = await renderSettings();
     await act(async () => touchables(renderer).find(node => textOf(node).includes('Sign Out'))!.props.onPress());
     await act(async () => pressAlertButton('Sign Out'));
+    expect(mocks.clearVerifiedAccountOwner).toHaveBeenCalledWith('sess-1');
     expect(order(mocks.clearVerifiedAccountOwner)).toBeLessThan(order(mocks.forgetSignedIn));
     expect(order(mocks.forgetSignedIn)).toBeLessThan(order(mocks.markMigrationSignedOut));
     expect(order(mocks.markMigrationSignedOut)).toBeLessThan(order(mocks.clearAllOfflineGroceryData));

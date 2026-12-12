@@ -118,8 +118,11 @@ function PrivateRecipes() {
 const tree = () => React.createElement(QueryClientProvider, { client },
   React.createElement(AccountAccessGate, null, React.createElement(PrivateRecipes)));
 
+// A signed-out session is never verified again (#1094), so each test signs in with its own.
+let runs = 0, session = '';
 beforeEach(async () => {
-  Object.assign(mocks.auth, { isLoaded: true, isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' });
+  session = `sess_new_${++runs}`;
+  Object.assign(mocks.auth, { isLoaded: true, isSignedIn: true, sessionId: session, userId: 'user_new' });
   mocks.user = { externalAccounts: [], passwordEnabled: true, updatePassword: vi.fn() };
   mocks.mounts.count = 0;
   mocks.failVerifiedWrites = false;
@@ -220,7 +223,7 @@ it('opens the library once the account check answers, even when /me/identity ret
   expect(preparing()).toBe(true);
   await answer(1, succeed);
   expect(library()).toHaveLength(1);
-  expect(mocks.secure.get(VERIFIED)).toBe(JSON.stringify({ sessionId: 'sess_new', userId: 'user_new' }));
+  expect(mocks.secure.get(VERIFIED)).toBe(JSON.stringify({ sessionId: session, userId: 'user_new' }));
 });
 
 it('waits for the final owner’s answer, not the intermediate re-check', async () => {
@@ -283,7 +286,7 @@ describe('another session’s or user’s answer never opens the gate', () => {
     await answer(0, succeed);
     expect(library()).toHaveLength(1);
 
-    await rerender({ sessionId: 'sess_2' });
+    await rerender({ sessionId: `${session}_2` });
     expect(library()).toHaveLength(0);
     expect(pending()).toBe(1);
     await answerOpen(succeed);
@@ -292,7 +295,7 @@ describe('another session’s or user’s answer never opens the gate', () => {
 
   it('a direct sess_1 → sess_2 switch ignores a late sess_1 answer', async () => {
     await signIn();
-    await rerender({ sessionId: 'sess_2' });
+    await rerender({ sessionId: `${session}_2` });
     expect(answers).toHaveLength(2);
     await answer(0, succeed, 1);
     expect(library()).toHaveLength(0);
@@ -427,7 +430,7 @@ it('signing out while the re-check is in flight leaves the gate neither stuck cl
   expect(preparing()).toBe(false);
   await answerOpen(succeed);
 
-  await rerender({ isSignedIn: true, sessionId: 'sess_3', userId: 'user_new' });
+  await rerender({ isSignedIn: true, sessionId: `${session}_3`, userId: 'user_new' });
   expect(pending()).toBe(1);
   expect(library()).toHaveLength(0);
   expect(preparing()).toBe(true);

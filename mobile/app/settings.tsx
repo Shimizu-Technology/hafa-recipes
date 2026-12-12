@@ -27,7 +27,7 @@ import { clearAccountChatStorage } from '@/lib/chatDrafts';
 import { CLERK_ENVIRONMENT, markMigrationSignedOut } from '@/lib/clerkMigration';
 import { clearGroceryWidgetSession } from '@/lib/groceryWidget';
 import { hasDurableSignInMethod } from '@/lib/accountAccess';
-import { clearAccountOnboarding, clearVerifiedAccountOwner } from '@/lib/accountOnboarding';
+import { clearAccountOnboarding, clearVerifiedAccountOwner, endVerifiedAccountSession } from '@/lib/accountOnboarding';
 import { useTimerSoundPreference, TIMER_SOUNDS, TimerSoundOption, playTimerSoundPreview } from '@/hooks/useTimerSound';
 import { useTTSVoice, TTS_VOICES, TTSVoice } from '@/hooks/useTTS';
 import { useTextSize, TEXT_SIZE_LABELS, TextSizeOption } from '@/hooks/useTextSize';
@@ -219,8 +219,8 @@ export default function SettingsScreen() {
             // migration so a future production build cannot sign it back in.
             try {
               if (!sessionId) throw new Error('Clerk session is unavailable');
-              // Offline access ends first, before any step below can clear caches and re-check this account.
-              await clearVerifiedAccountOwner();
+              // Offline access ends first and for good, before any step below can clear caches and re-check this account.
+              await endVerifiedAccountSession(sessionId);
               await forgetSignedIn();
               await markMigrationSignedOut(sessionId);
               await clearAccountOnboarding();
@@ -319,7 +319,8 @@ export default function SettingsScreen() {
                       if (sessionId) {
                         await markMigrationSignedOut(sessionId).catch(() => undefined);
                       }
-                      await erase('clearVerifiedOwnerOnAccountDelete', clearVerifiedAccountOwner);
+                      await erase('clearVerifiedOwnerOnAccountDelete', () =>
+                        sessionId ? endVerifiedAccountSession(sessionId) : clearVerifiedAccountOwner());
                       await erase('clearOnboardingOnAccountDelete', clearAccountOnboarding);
                       await clearGroceryWidgetSession(false, appUserId).catch((error) =>
                         captureError(error instanceof Error ? error : new Error(String(error)), {

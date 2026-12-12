@@ -1428,6 +1428,8 @@ class ApiClient {
       if (scope === this.authScope && scope.userId && status && [401, 403, 409, 410].includes(status)) {
         // Offline access ends before the recipe clear makes the gate check this account again.
         const { clearVerifiedAccountOwner } = await import('./accountOnboarding');
+        // The import yields, so an account switch in between leaves the new account's access alone.
+        if (scope !== this.authScope) throw error;
         const revoked = clearVerifiedAccountOwner().catch(() => undefined);
         await offlineRecipes.clear().catch(() => undefined);
         await revoked;

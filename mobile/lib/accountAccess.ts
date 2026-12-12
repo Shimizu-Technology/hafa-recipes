@@ -34,7 +34,8 @@ export function classifyAccountAccessError(error: unknown): AccountAccessError {
   if (status === 409 && detail === 'Account recovery required') {
     return { status, detail, kind: 'recovery' };
   }
-  if (status === 401 || status === 403 || status === 409) {
+  // The same refusals that end offline access in `getCurrentUserIdentity`.
+  if (status === 401 || status === 403 || status === 409 || status === 410) {
     return { status, detail, kind: 'identity' };
   }
   return { status, detail, kind: 'network' };

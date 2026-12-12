@@ -20,6 +20,7 @@ import {
   beginAccountOnboarding,
   clearAccountOnboarding,
   clearVerifiedAccountOwner,
+  endVerifiedAccountSession,
   failAccountOnboarding,
   getAccountOnboardingState,
   getVerifiedAccountOwner,
@@ -121,22 +122,21 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
     });
   }, [refused]);
 
+  // A boolean, not the Clerk user object, so a new user reference alone never re-runs the remember.
+  const durableMethod = userLoaded && (durableOwner === owner || hasDurableSignInMethod(user));
   useEffect(() => {
-    if (
-      !owner || !sessionId || !userId || !accountAccess.isSuccess ||
-      !userLoaded || !(durableOwner === owner || hasDurableSignInMethod(user))
-    ) return;
+    if (!owner || !sessionId || !userId || !accountAccess.isSuccess || !durableMethod) return;
     void rememberVerifiedAccountOwner(sessionId, userId).catch((error: unknown) => {
       captureError(error instanceof Error ? error : new Error(String(error)), {
         tags: { operation: 'persistVerifiedAccountOwner' },
       });
     });
-  }, [owner, sessionId, userId, accountAccess.isSuccess, userLoaded, user, durableOwner]);
+  }, [owner, sessionId, userId, accountAccess.isSuccess, durableMethod]);
 
   const securelySignOut = useCallback(async () => {
     if (!sessionId) throw new Error('The current account session is unavailable');
-    // Offline access ends first, before any step below can clear caches and re-check this account.
-    await clearVerifiedAccountOwner();
+    // Offline access ends first and for good, before any step below can clear caches and re-check this account.
+    await endVerifiedAccountSession(sessionId);
     await forgetSignedIn();
     await markMigrationSignedOut(sessionId);
     await clearGroceryWidgetSession(true).catch((error: unknown) => {
