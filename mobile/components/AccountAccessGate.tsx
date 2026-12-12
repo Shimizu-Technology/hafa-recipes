@@ -1,5 +1,5 @@
 import { privateRecipeDrafts } from '@/lib/privateRecipeDrafts';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View as RNView } from 'react-native';
 import { useAuth, useClerk, useUser } from '@clerk/expo';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,18 +42,6 @@ import { recipeScope } from '@/lib/recipeQueryScope';
 import { captureError } from '@/lib/sentry';
 import { inspectOAuthCallback, MOBILE_OAUTH_CALLBACK_URL } from '@/lib/socialAuthentication';
 
-/**
- * One exact owner (`sessionId:userId`) whose count check passed. It's honored for one moment only: the
- * re-check after the bootstrap retire, when /me/identity records the first recipe owner on this phone
- * (`onRetire(previous)` with `previous === null`).
- */
-type BootstrapPass = { owner: string; retired: boolean };
-
-/** True only while that bootstrap re-check is running for the same owner and nothing blocks the gate. */
-function bootstrapRecheckExempt(pass: BootstrapPass | null, owner: string | null, blocked: boolean): boolean {
-  return !!pass && pass.retired && !!owner && pass.owner === owner && !blocked;
-}
-
 /** Keep production private screens and widgets behind one verified owner boundary. */
 export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   const colors = useColors();
@@ -77,11 +65,10 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   const [verifiedOwner, setVerifiedOwner] = useState<string | null>(null);
   const [restorationError, setRestorationError] = useState<unknown>(null);
   const [restorationAttempt, setRestorationAttempt] = useState(0);
-  const pass = useRef<BootstrapPass | null>(null);
-  // The count answer already cached when the current owner arrived; it was earned by someone else.
-  const inherited = useRef<{ owner: string | null; answer: number }>({ owner: null, answer: 0 });
   const production = CLERK_ENVIRONMENT === 'production';
   const signedInProduction = production && isLoaded && !!isSignedIn;
+  // The exact Clerk owner this gate checks; null until both IDs exist, and then nothing opens.
+  const owner = signedInProduction && sessionId && userId ? `${sessionId}:${userId}` : null;
   const correctOnboardingOwner = onboarding.status === 'idle' ||
     (onboarding.sessionId === sessionId && onboarding.userId === userId);
 
@@ -105,50 +92,15 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
 
   // The count key carries the recipe owner scope. /me/identity's first answer on a new install retires that scope
   // and cancels this check mid-flight; following the scope asks again under the new owner instead of waiting for
-  // Clerk's next update to re-render the gate (~50 s after a password sign-in, Dec 12).
+  // Clerk's next update to re-render the gate (~50 s after a password sign-in, Dec 12). The gate stays closed
+  // while it asks: no answer from another scope, session or user opens it.
   useSyncExternalStore(offlineRecipes.subscribe, recipeScope, recipeScope);
   const accountAccess = useQuery({
-    queryKey: recipeKeys.count(),
+    queryKey: [...recipeKeys.count(), owner],
     queryFn: () => api.getRecipeCount(),
-    enabled: signedInProduction && !!sessionId && restoredSessionId === sessionId && onboarding.status === 'idle',
+    enabled: !!owner && restoredSessionId === sessionId && onboarding.status === 'idle',
     staleTime: 30_000,
   });
-
-  const rawFailure = restorationError
-    ? classifyAccountAccessError(restorationError)
-    : onboarding.status === 'failed'
-    ? classifyAccountAccessError(onboarding.error)
-    : accountAccess.isError
-      ? classifyAccountAccessError(accountAccess.error)
-      : null;
-  // A previously verified exact session keeps its offline grocery access. Identity
-  // rejections are never bypassed, even if this device was verified before.
-  const verifiedOfflineOwner = !restorationError && canUseVerifiedAccountOffline(
-    rawFailure,
-    !!sessionId && !!userId && verifiedOwner === `${sessionId}:${userId}`,
-  );
-  const failure = verifiedOfflineOwner ? null : rawFailure;
-
-  // The bootstrap pass. Anything that blocks the gate or changes the owner drops it during this render, so no
-  // later render (a retry, a sign-out's cache clear) can reuse it.
-  const owner = signedInProduction && sessionId && userId ? `${sessionId}:${userId}` : null;
-  const blocked = !owner || onboarding.status !== 'idle' || !correctOnboardingOwner || !!failure;
-  if (pass.current && (blocked || pass.current.owner !== owner)) pass.current = null;
-  // A pass needs a check answered while this owner was current, not the cached answer an earlier session left.
-  if (inherited.current.owner !== owner) inherited.current = { owner, answer: accountAccess.dataUpdatedAt };
-  const passedCheck = !!owner && !blocked && restoredSessionId === sessionId && accountAccess.isSuccess &&
-    accountAccess.dataUpdatedAt !== inherited.current.answer;
-  useLayoutEffect(() => {
-    if (passedCheck && owner && pass.current?.owner !== owner) pass.current = { owner, retired: false };
-  }, [passedCheck, owner]);
-  // Only the first retire from no recipe owner is the bootstrap; a retire from a real owner (a switch or a
-  // revocation, as in offlineStorage) or a second retire ends the pass before the gate re-renders.
-  useLayoutEffect(() => offlineRecipes.onRetire((previous) => {
-    const current = pass.current;
-    if (!current) return;
-    pass.current = previous === null && !current.retired ? { ...current, retired: true } : null;
-  }), []);
-  const exempt = bootstrapRecheckExempt(pass.current, owner, blocked);
 
   useEffect(() => {
     if (
@@ -170,8 +122,6 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
 
   const securelySignOut = useCallback(async () => {
     if (!sessionId) throw new Error('The current account session is unavailable');
-    // Before any cache or recipe-owner clear can re-key the count check.
-    pass.current = null;
     await forgetSignedIn();
     await markMigrationSignedOut(sessionId);
     await clearVerifiedAccountOwner();
@@ -298,11 +248,26 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   // Guests and development builds retain their existing navigation behavior.
   if (!signedInProduction) return <>{children}</>;
 
-  const loading = onboarding.status === 'pending' ||
+  const rawFailure = restorationError
+    ? classifyAccountAccessError(restorationError)
+    : onboarding.status === 'failed'
+    ? classifyAccountAccessError(onboarding.error)
+    : accountAccess.isError
+      ? classifyAccountAccessError(accountAccess.error)
+      : null;
+  // A previously verified exact session keeps its offline grocery access. Identity
+  // rejections are never bypassed, even if this device was verified before.
+  const verifiedOfflineOwner = !restorationError && canUseVerifiedAccountOffline(
+    rawFailure,
+    !!sessionId && !!userId && verifiedOwner === `${sessionId}:${userId}`,
+  );
+  const failure = verifiedOfflineOwner ? null : rawFailure;
+
+  const loading = !owner || onboarding.status === 'pending' ||
     (restoredSessionId !== sessionId && !restorationError) ||
-    (accountAccess.isPending && !exempt) || !userLoaded;
+    accountAccess.isPending || !userLoaded;
   const needsConnection = !loading && !failure && !verifiedOfflineOwner &&
-    durableSessionId !== sessionId && !hasDurableSignInMethod(user);
+    (!sessionId || durableSessionId !== sessionId) && !hasDurableSignInMethod(user);
 
   if (!correctOnboardingOwner || failure || needsConnection || loading) {
     const recovery = !correctOnboardingOwner || failure?.kind === 'recovery' || failure?.kind === 'identity';

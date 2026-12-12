@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   alert: vi.fn(),
   auth: {} as { isLoaded: boolean; isSignedIn: boolean; sessionId: string | null; userId: string | null },
   getRecipeCount: vi.fn(),
-  onboarding: { current: { status: 'idle' } as Record<string, unknown>, listeners: new Set<() => void>() },
+  idle: { status: 'idle' as const },
   mounts: { count: 0 },
   rememberOwner: vi.fn(),
   signOut: vi.fn(),
@@ -69,14 +69,11 @@ vi.mock('@/lib/accountOnboarding', () => ({
   clearAccountOnboarding: vi.fn(async () => undefined),
   clearVerifiedAccountOwner: vi.fn(async () => undefined),
   failAccountOnboarding: vi.fn(),
-  getAccountOnboardingState: () => mocks.onboarding.current,
+  getAccountOnboardingState: () => mocks.idle,
   hasVerifiedAccountOwner: vi.fn(async () => false),
   rememberVerifiedAccountOwner: mocks.rememberOwner,
   restoreAccountOnboarding: vi.fn(async () => undefined),
-  subscribeToAccountOnboarding: (listener: () => void) => {
-    mocks.onboarding.listeners.add(listener);
-    return () => { mocks.onboarding.listeners.delete(listener); };
-  },
+  subscribeToAccountOnboarding: () => () => undefined,
 }));
 vi.mock('@/lib/api', () => ({ api: { getRecipeCount: mocks.getRecipeCount, setTokenGetter: vi.fn() } }));
 vi.mock('@/lib/clerkMigration', () => ({
@@ -98,7 +95,7 @@ vi.mock('@/lib/socialAuthentication', () => ({ inspectOAuthCallback: vi.fn(), MO
 
 import { offlineRecipes } from '@/lib/offlineRecipes';
 import { shouldRetryAccountRequest } from '@/lib/accountAccess';
-import { bindRecipeQueryClient } from '@/lib/recipeQueryScope';
+import { bindRecipeQueryClient, scopedRecipeKey } from '@/lib/recipeQueryScope';
 import { AccountAccessGate } from './AccountAccessGate';
 
 // React Query publishes results on a timer, so let one pass along with the promise chains.
@@ -122,7 +119,6 @@ const tree = () => React.createElement(QueryClientProvider, { client },
 beforeEach(() => {
   Object.assign(mocks.auth, { isLoaded: true, isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' });
   mocks.mounts.count = 0;
-  mocks.onboarding.current = { status: 'idle' };
   mocks.alert.mockReset();
   mocks.rememberOwner.mockReset().mockResolvedValue(undefined);
   mocks.signOut.mockReset().mockResolvedValue(undefined);
@@ -134,7 +130,7 @@ afterEach(async () => {
 });
 
 /** A fresh install right after a password sign-in: the subject is bound and no owner is known yet. */
-async function signIn() {
+async function signIn(prefill?: (cache: QueryClient) => void) {
   answers = [];
   mocks.getRecipeCount.mockImplementation(() => new Promise((resolve, reject) => {
     const answer: Answer = {
@@ -151,6 +147,7 @@ async function signIn() {
   await offlineRecipes.bindSubject(null);
   // AuthTokenSync binds the new subject before the gate mounts.
   await offlineRecipes.bindSubject('user_new');
+  prefill?.(client);
   renderer = createRoot({ textComponentTypes: ['Text'] });
   await act(async () => {
     renderer!.render(tree());
@@ -198,11 +195,12 @@ async function openThenBootstrap() {
   await identityAnswers();
   expect(pending()).toBeGreaterThan(0);
 }
+const preparing = () => showing('Preparing your recipe library');
 
 it('opens the library once the account check answers, even when /me/identity retires the first check (Dec 12, ~45 s wait)', async () => {
   await signIn();
   expect(mocks.getRecipeCount).toHaveBeenCalledTimes(1);
-  expect(showing('Preparing your recipe library')).toBe(true);
+  expect(preparing()).toBe(true);
 
   // The first check is still in flight when its scope is retired; its late answer belongs to the retired owner.
   await identityAnswers();
@@ -211,27 +209,10 @@ it('opens the library once the account check answers, even when /me/identity ret
   // No Clerk update arrives here. The gate asks again under the new owner by itself, and still waits for that answer.
   expect(mocks.getRecipeCount.mock.calls.length).toBeGreaterThan(1);
   expect(library()).toHaveLength(0);
-  expect(showing('Preparing your recipe library')).toBe(true);
+  expect(preparing()).toBe(true);
   await answer(1, succeed);
   expect(library()).toHaveLength(1);
   expect(mocks.rememberOwner).toHaveBeenCalledWith('sess_new', 'user_new');
-});
-
-it('keeps the open library mounted while the new owner is checked again', async () => {
-  await openThenBootstrap();
-  const opened = library()[0];
-  expect(showing('Preparing your recipe library')).toBe(false);
-  expect(library()[0]).toBe(opened);
-  await answer(1, succeed);
-  expect(library()[0]).toBe(opened);
-  expect(mocks.mounts.count).toBe(1);
-});
-
-it('still closes the library when the new owner’s check is refused', async () => {
-  await openThenBootstrap();
-  await answer(1, refuse(401));
-  expect(library()).toHaveLength(0);
-  expect(showing('Your recipe library needs reconnecting')).toBe(true);
 });
 
 it('waits for the final owner’s answer, not the intermediate re-check', async () => {
@@ -241,13 +222,102 @@ it('waits for the final owner’s answer, not the intermediate re-check', async 
   expect(answers).toHaveLength(3);
   await answer(0, succeed, 2);
   expect(library()).toHaveLength(0);
-  expect(showing('Preparing your recipe library')).toBe(true);
+  expect(preparing()).toBe(true);
   await answer(2, succeed);
   expect(library()).toHaveLength(1);
 });
 
-describe('a refused re-check revokes the bootstrap pass', () => {
-  it.each([401, 403, 409])('%i, then Try Again held pending: private screens stay closed until it succeeds', async (status) => {
+it('fails closed on the fast path: private screens unmount for the bootstrap re-check and reopen when it answers', async () => {
+  await openThenBootstrap();
+  expect(library()).toHaveLength(0);
+  expect(preparing()).toBe(true);
+  await answerOpen(succeed);
+  expect(library()).toHaveLength(1);
+});
+
+it('still closes the library when the new owner’s check is refused', async () => {
+  await openThenBootstrap();
+  await answerOpen(refuse(401));
+  expect(library()).toHaveLength(0);
+  expect(showing('Your recipe library needs reconnecting')).toBe(true);
+});
+
+describe('a recipe-owner clear before any owner was recorded', () => {
+  it('closes for a /me/identity refusal (its 401/403/409/410 clears offline recipes)', async () => {
+    await signIn();
+    await answer(0, succeed);
+    expect(library()).toHaveLength(1);
+
+    await act(async () => { await offlineRecipes.clear(); await settle(); });
+    expect(library()).toHaveLength(0);
+    expect(preparing()).toBe(true);
+    await answerOpen(refuse(401));
+    expect(library()).toHaveLength(0);
+    expect(showing('Your recipe library needs reconnecting')).toBe(true);
+  });
+
+  it('closes during a Settings sign-out, which clears offline data before Clerk signs out', async () => {
+    await signIn();
+    await answer(0, succeed);
+    const mounted = mocks.mounts.count;
+
+    await act(async () => { await offlineRecipes.clear(); await settle(); });
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+    await rerender({ isSignedIn: false, sessionId: null, userId: null });
+    expect(preparing()).toBe(false);
+  });
+});
+
+describe('another session’s or user’s answer never opens the gate', () => {
+  it('a direct sess_1 → sess_2 switch ignores the cached sess_1 answer', async () => {
+    await signIn();
+    await answer(0, succeed);
+    expect(library()).toHaveLength(1);
+
+    await rerender({ sessionId: 'sess_2' });
+    expect(library()).toHaveLength(0);
+    expect(pending()).toBe(1);
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+
+  it('a direct sess_1 → sess_2 switch ignores a late sess_1 answer', async () => {
+    await signIn();
+    await rerender({ sessionId: 'sess_2' });
+    expect(answers).toHaveLength(2);
+    await answer(0, succeed, 1);
+    expect(library()).toHaveLength(0);
+    expect(preparing()).toBe(true);
+    await answer(1, succeed);
+    expect(library()).toHaveLength(1);
+  });
+
+  it('a different user under the same session waits for its own check', async () => {
+    await signIn();
+    await answer(0, succeed);
+    await rerender({ userId: 'user_other' });
+    expect(library()).toHaveLength(0);
+    expect(pending()).toBe(1);
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+
+  it('a missing session id stays closed, even with a successful count already cached', async () => {
+    mocks.auth.sessionId = null;
+    await signIn((cache) => {
+      const count = scopedRecipeKey(['recipes', 'count', undefined]);
+      cache.setQueryData(count, { count: 0 });
+      cache.setQueryData([...count, null], { count: 0 });
+    });
+    expect(library()).toHaveLength(0);
+    expect(preparing()).toBe(true);
+    expect(answers).toHaveLength(0);
+  });
+});
+
+describe('a refused re-check keeps private screens closed', () => {
+  it.each([401, 403, 409])('%i, then Try Again held pending: closed until it succeeds', async (status) => {
     await openThenBootstrap();
     await answerOpen(refuse(status));
     expect(library()).toHaveLength(0);
@@ -256,14 +326,14 @@ describe('a refused re-check revokes the bootstrap pass', () => {
     await act(async () => { button('Try Again').props.onPress(); await settle(); });
     expect(pending()).toBe(1);
     expect(library()).toHaveLength(0);
-    expect(showing('Preparing your recipe library')).toBe(true);
+    expect(preparing()).toBe(true);
     expect(mocks.mounts.count).toBe(mounted);
 
     await answerOpen(succeed);
     expect(library()).toHaveLength(1);
   });
 
-  it.each([401, 403, 409])('%i, then the recipe owner is cleared: private screens stay closed until a check succeeds', async (status) => {
+  it.each([401, 403, 409])('%i, then the recipe owner is cleared: closed until a check succeeds', async (status) => {
     await openThenBootstrap();
     await answerOpen(refuse(status));
     const mounted = mocks.mounts.count;
@@ -312,47 +382,6 @@ describe('signing out from the refusal screen', () => {
   });
 });
 
-describe('a pass never carries over to another session or user', () => {
-  it.each([
-    ['a missing session id', [{ sessionId: null }, { sessionId: 'sess_new' }]],
-    ['a different user under the same session', [{ userId: 'user_other' }]],
-    ['a new session', [{ sessionId: 'sess_2' }]],
-    ['signing out and back in without unmounting', [
-      { isSignedIn: false, sessionId: null, userId: null },
-      { isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' },
-    ]],
-  ] as const)('%s', async (_name, changes) => {
-    await signIn();
-    await answer(0, succeed);
-    expect(library()).toHaveLength(1);
-    for (const change of changes) await rerender(change);
-
-    // The bootstrap retire now has to be checked like any other.
-    await identityAnswers();
-    expect(pending()).toBeGreaterThan(0);
-    expect(library()).toHaveLength(0);
-    expect(showing('Preparing your recipe library')).toBe(true);
-    await answerOpen(succeed);
-    expect(library()).toHaveLength(1);
-  });
-});
-
-it('drops the pass when account setup takes over this session, even after it returns to idle', async () => {
-  await openThenBootstrap();
-  const setup = (state: Record<string, unknown>) => act(async () => {
-    mocks.onboarding.current = state;
-    mocks.onboarding.listeners.forEach((listener) => listener());
-    await settle();
-  });
-  await setup({ status: 'pending', sessionId: 'sess_new', userId: 'user_new' });
-  expect(library()).toHaveLength(0);
-  await setup({ status: 'idle' });
-  expect(pending()).toBeGreaterThan(0);
-  expect(library()).toHaveLength(0);
-  await answerOpen(succeed);
-  expect(library()).toHaveLength(1);
-});
-
 it('closes for a mid-session owner change until the new owner’s check succeeds', async () => {
   await openThenBootstrap();
   await answerOpen(succeed);
@@ -361,7 +390,7 @@ it('closes for a mid-session owner change until the new owner’s check succeeds
   await identityAnswers('owner_other');
   expect(pending()).toBeGreaterThan(0);
   expect(library()).toHaveLength(0);
-  expect(showing('Preparing your recipe library')).toBe(true);
+  expect(preparing()).toBe(true);
   await answerOpen(succeed);
   expect(library()).toHaveLength(1);
 });
@@ -389,13 +418,13 @@ it('signing out while the re-check is in flight leaves the gate neither stuck cl
   // AuthTokenSync clears the query cache at the sign-out boundary.
   await act(async () => { client.clear(); });
   await rerender({ isSignedIn: false, sessionId: null, userId: null });
-  expect(showing('Preparing your recipe library')).toBe(false);
+  expect(preparing()).toBe(false);
   await answerOpen(succeed);
 
   await rerender({ isSignedIn: true, sessionId: 'sess_3', userId: 'user_new' });
   expect(pending()).toBe(1);
   expect(library()).toHaveLength(0);
-  expect(showing('Preparing your recipe library')).toBe(true);
+  expect(preparing()).toBe(true);
   await answerOpen(succeed);
   expect(library()).toHaveLength(1);
 });
