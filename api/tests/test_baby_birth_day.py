@@ -96,8 +96,66 @@ async def test_water_details_are_only_the_choices_and_only_on_a_birth_step(baby_
     assert edited.status_code == 422, edited.text
 
 
+async def test_a_false_alarm_is_kept_beside_the_water_for_both_parents(baby_api, family):
+    """Kami and Leon, Dec 12: a scare is marked, not deleted, for the doctor. Build 79's edits keep the mark."""
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="Water broke", body="", data={"birth_step": "other", "water": {"amount": "trickle"}}))
+    assert saved.status_code == 200 and "false_alarm" not in saved.json()["data"], saved.text
+    step = saved.json()
+    marked = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 1, "data": {"birth_step": "other", "water": {"amount": "trickle"}, "false_alarm": True}})
+    assert marked.status_code == 200 and marked.json()["data"]["false_alarm"] is True, marked.text
+    assert (await c.get(f"{API}/records/{step['id']}", headers=theirs)).json()["data"]["false_alarm"] is True
+    assert (await changes_for(c, "other"))[step["id"]]["data"]["false_alarm"] is True
+    # Build 79 on the other phone: a new choice sends the whole `water` and no mark; a new time sends no data at all.
+    chosen = await c.patch(f"{API}/records/{step['id']}", headers=theirs, json={"revision": 2, "data": {"birth_step": "other", "water": {"amount": "trickle", "color": "clear"}}})
+    assert chosen.status_code == 200 and chosen.json()["data"]["false_alarm"] is True and chosen.json()["data"]["water"] == {"amount": "trickle", "color": "clear"}, chosen.text
+    moved = await c.patch(f"{API}/records/{step['id']}", headers=theirs, json={"revision": 3, "occurred_at": "2026-12-09T15:00:00Z"})
+    assert moved.status_code == 200 and moved.json()["data"]["false_alarm"] is True, moved.text
+    older = await c.patch(f"{API}/records/{step['id']}", headers=theirs, json={"revision": 4, "data": {}})
+    assert older.status_code == 200 and older.json()["data"]["false_alarm"] is True, older.text
+    # Unmarked by sending false, which is stored as nothing.
+    unmarked = await c.patch(f"{API}/records/{step['id']}", headers=mine, json={"revision": 5, "data": {"birth_step": "other", "water": {"amount": "trickle", "color": "clear"}, "false_alarm": False}})
+    assert unmarked.status_code == 200 and "false_alarm" not in unmarked.json()["data"], unmarked.text
+    assert "false_alarm" not in (await changes_for(c, "other"))[step["id"]]["data"]
+
+
+async def test_a_water_broke_typed_before_it_had_details_can_be_a_false_alarm(baby_api, family):
+    c, mine = baby_api.client, records.headers(family)
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title=" water broke ", body="", data={"birth_step": "other", "false_alarm": True}))
+    assert saved.status_code == 200 and saved.json()["data"]["false_alarm"] is True, saved.text
+
+
+async def test_a_caregiver_never_sees_a_false_alarm(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    saved = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="Water broke", body="", data={"birth_step": "other", "water": {}, "false_alarm": True}))
+    assert saved.status_code == 200, saved.text
+    await make_caregiver(baby_api, family)
+    assert (await c.get(f"{API}/records/{saved.json()['id']}", headers=theirs)).status_code != 200
+    assert saved.json()["id"] not in await changes_for(c, "other")
+
+
+async def test_only_the_water_breaking_can_be_a_false_alarm(baby_api, family):
+    c, mine = baby_api.client, records.headers(family)
+    said = "Only the water breaking can be marked a false alarm"
+    for title, data in (("Water broke", {"false_alarm": True}), ("A note", {"false_alarm": True}), ("Epidural", {"birth_step": "other", "false_alarm": True}),
+                        ("Labor started", {"birth_step": "labor", "false_alarm": True})):
+        refused = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title=title, data=data))
+        assert refused.status_code == 422 and said in refused.text, (title, data, refused.text)
+    for kind, data in (("question", {"false_alarm": True}), ("diaper", {"type": "wet", "false_alarm": True}), ("custom", {"label": "Shot", "false_alarm": True})):
+        refused = await c.post(f"{API}/records", headers=mine, json=shared.payload(kind, data=data))
+        assert refused.status_code == 422, (kind, refused.text)
+    assert (await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", data={"birth_step": "other", "water": {}, "false_alarm": "yes"}))).status_code == 422
+    # Edited onto a step that isn't the water: refused too.
+    step = await c.post(f"{API}/records", headers=mine, json=shared.payload("journal", title="Epidural", data={"birth_step": "other"}))
+    assert step.status_code == 200, step.text
+    edited = await c.patch(f"{API}/records/{step.json()['id']}", headers=mine, json={"revision": 1, "data": {"birth_step": "other", "false_alarm": True}})
+    assert edited.status_code == 422, edited.text
+
+
 def test_an_older_entry_hashes_as_before():
     from app.domains.baby.schemas import JournalData
 
     assert "birth_step" not in JournalData().model_dump(mode="json")
     assert "water" not in JournalData(birth_step="other").model_dump(mode="json")
+    assert JournalData(birth_step="other", water={}).model_dump(mode="json") == JournalData(birth_step="other", water={}, false_alarm=False).model_dump(mode="json")
+    assert "false_alarm" not in JournalData(birth_step="other", water={"amount": "gush"}).model_dump(mode="json")
