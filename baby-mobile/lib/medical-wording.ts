@@ -24,19 +24,14 @@ export function contractionGuidance(pregnancyWeek: number | undefined, voice: "m
     const name = voice.name;
     return preterm
       ? `Before 37 weeks, don’t wait if ${name} has any signs of preterm labor. Call ${name}’s care team right away or go to the hospital. Signs include ${pretermSigns} or ${name}’s water breaking with a gush or trickle.`
-      : `${unsureLine(voice)} Go to the hospital if ${name}’s water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
+      : `If labor might have started and you aren’t sure, call ${name}’s care team. Go to the hospital if ${name}’s water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
   }
   if (voice === "neutral") return preterm
     ? `Before 37 weeks, don’t wait if there are any signs of preterm labor. Call the care team right away or go to the hospital. Signs include ${pretermSigns} or the water breaking with a gush or trickle.`
-    : `${unsureLine(voice)} Go to the hospital if the water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.`;
+    : "If labor might have started and you aren’t sure, call the care team. Go to the hospital if the water breaks without contractions, there’s heavy bleeding or constant severe pain, or the baby moves less.";
   return preterm
     ? `Before 37 weeks, don’t wait if you have any signs of preterm labor. Call your care team right away or go to the hospital. Signs include ${pretermSigns} or your water breaking with a gush or trickle.`
-    : `${unsureLine(voice)} Go to the hospital if your water breaks without contractions, you bleed heavily, have constant severe pain, or your baby moves less.`;
-}
-/** The full-term guidance's first line, said again beside her rule and her numbers, so they never stand alone. */
-export function unsureLine(voice: "mine" | "neutral" | { name: string } = "mine") {
-  if (typeof voice === "object") return `If labor might have started and you aren’t sure, call ${voice.name}’s care team.`;
-  return voice === "neutral" ? "If labor might have started and you aren’t sure, call the care team." : "If you think you’re in labor or aren’t sure, call your care team.";
+    : "If you think you’re in labor or aren’t sure, call your care team. Go to the hospital if your water breaks without contractions, you bleed heavily, have constant severe pain, or your baby moves less.";
 }
 export const contractionSourceUrl = "https://www.acog.org/womens-health/faqs/how-to-tell-when-labor-begins";
 

@@ -517,20 +517,3 @@ describe("a contraction another phone deleted (no change-fetching, #979)", () =>
     expect(account.state.records.map((r) => r.id)).toEqual(["kept"]);
   });
 });
-
-it("reads nothing while skipped, then a page before the time it's given, kept in this phone's records (contraction timer's earlier days)", async () => {
-  const old = { ...care("old-contraction", "baby", "2026-11-20T03:00:00Z"), kind: "contraction" as const, data: { end_at: "2026-11-20T03:00:45Z" } };
-  const transport = vi.fn(async (_url: string) => Response.json({ items: [old], total: 1, has_more: false }));
-  const account = setup(transport);
-  let before: string | undefined;
-  function Older() { result = useTodayCare({ kinds: ["contraction"], child: "baby", limit: 500, pages: 5, poll: false, occurred_to: before, skip: !before }); return null; }
-  await act(async () => { renderer = TestRenderer.create(React.createElement(Older)); });
-  expect(transport).not.toHaveBeenCalled();
-  expect(result.read).toBe(false);
-  before = "2026-12-01T00:00:00Z";
-  await act(async () => renderer!.update(React.createElement(Older)));
-  expect(transport).toHaveBeenCalledTimes(1);
-  expect(new URL(transport.mock.calls[0][0]).searchParams.get("occurred_to")).toBe(before);
-  expect(result.all.map((row) => row.id)).toEqual(["old-contraction"]);
-  expect(account.state.records.map((row) => row.id)).toContain("old-contraction");
-});

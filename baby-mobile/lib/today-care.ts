@@ -43,14 +43,12 @@ export const glanceLimit = 100;
 export const carePollMs = 15_000;
 
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
-export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, skip = false }: {
+export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
-  /** Reads nothing until it's false: a read only some taps ask for (the contraction timer's earlier days). */
-  skip?: boolean;
 } = {}) {
   const b = useBaby(),
     childId = child === undefined ? b.state.selectedChild : child,
-    key = JSON.stringify([b.owner, b.state.bootstrap?.generation, b.api.lease(), childId, occurred_from, occurred_to, poll, kinds, skip]),
+    key = JSON.stringify([b.owner, b.state.bootstrap?.generation, b.api.lease(), childId, occurred_from, occurred_to, poll, kinds]),
     // With change-fetching, the provider's own pass says when there's something to read.
     timed = poll && !spacesLive(b.state.bootstrap),
     tick = b.changeTick ?? 0;
@@ -180,7 +178,6 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
   }, [tick]);
   useFocusEffect(useCallback(() => {
-    if (skip) return;
     active.current = true;
     local.current = {
       key,
@@ -196,7 +193,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       }
     }, carePollMs) : undefined;
     return () => { active.current = false; request.current++; looking.current = false; clearInterval(timer); };
-  }, [key, timed, skip]));
+  }, [key, timed]));
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.
     merged = todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),

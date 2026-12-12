@@ -1,15 +1,14 @@
 import { HealthNote } from "../components/health-note";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { SectionList, Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, weeksDays, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
-import { breakSpoken, breakWords, daysPerPage, earlierGroups, fixHint, hourGroups, hourOpen, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
-import { SpacingChart } from "../components/contraction-chart";
+import { breakSpoken, breakWords, earlierGroups, fixHint, hourGroups, hourOpen, shortSeconds, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
 import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
-import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl, unsureLine } from "@/lib/medical-wording";
+import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidance, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl } from "@/lib/medical-wording";
 import { amendCare, careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
@@ -33,15 +32,8 @@ import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
 import { birthDayDue, recentWater, waterWords } from "../lib/birth-day";
 
-/** Contractions read for this screen: a whole long labor, with room to spare. Older days come a page at a time. */
+/** Contractions read for this screen: a whole long labor, with room to spare, and the days before it that fit. */
 const loadLimit = 500;
-/** The newest read and every older page she's opened, newest first, each row as this phone has it now. */
-function withHistory(rows: readonly BabyRecord[], olderIds: readonly string[], records: readonly BabyRecord[], childId: string | null) {
-  if (!olderIds.length) return rows;
-  const have = new Set(rows.map((row) => row.id)), byId = new Map(records.map((row) => [row.id, row]));
-  const extra = olderIds.flatMap((id) => { const row = byId.get(id); return row && !have.has(id) ? [row] : []; });
-  return ownContractions([...rows, ...extra], childId);
-}
 /** A line kept for its room while it has nothing to say: unseen, and skipped by VoiceOver. */
 const unseen = (hidden: boolean) => (hidden ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" as const } : {});
 /** The room the unseen clock and spacing lines take under Start or Stop, each with its gap, at the size they grow to. */
@@ -72,15 +64,8 @@ export default function Contractions() {
     // Timed together, with a break of over 2 hours between sessions. Only this one is counted and averaged.
     session = currentSession(rows, now),
     cutOff = sessionCutOff(rows, session, care.incomplete),
-    // Older days than the newest 500, read only when she asks for them ("Show earlier days"), a page at a time, and never
-    // polled: they don't change under her. What each page read is kept, so every page she's opened stays.
-    [olderBefore, setOlderBefore] = useState<string>(),
-    older = useTodayCare({ kinds: ["contraction"], limit: loadLimit, pages: loadLimit / 100, child: childId, occurred_to: olderBefore, poll: false, skip: !olderBefore }),
-    [olderIds, setOlderIds] = useState<readonly string[]>([]),
-    // Every contraction loaded, newest first, for the earlier lists and the call sheet's first today. The now numbers use this session's only.
-    history = withHistory(rows, olderIds, b.records, childId),
-    sheet = callSheet(session, progress, now, timeZone, cutOff, history),
-    [daysShown, setDaysShown] = useState(daysPerPage),
+    // Every contraction read (the newest 500), for the earlier lists and the call sheet's first today. The now numbers use this session's only.
+    sheet = callSheet(session, progress, now, timeZone, cutOff, rows),
     // On her partner's phone, timing for her: "Kami's contractions", and the guidance about her. Only when that's
     // been said; until then, everyday words.
     family = useLaborFamily(child), support = family.support,
@@ -149,20 +134,9 @@ export default function Contractions() {
   const drawnDown = unseenBelow(fontScale, !running, !subline) / 2;
   const listed = (gap: Listed) => <SessionRow key={gap.record.id} gap={gap} at={friendlyTime(gap.record.occurred_at, minute, timeZone)} now={now} />,
     hours = hourGroups(session, timeZone),
-    points = spacingPoints(session, now),
     toggleHour = (key: string) => setOpened((was) => ({ ...was, [key]: !was[key] })),
-    earlier = earlierGroups(history, session, now, timeZone),
-    // More days than show, or more on the API than was read: the button shows the next 7, reading the next page if it needs to.
-    moreOnApi = olderBefore ? older.incomplete : care.incomplete,
-    showEarlierDays = () => {
-      if (daysShown >= earlier.days.length && moreOnApi && history.length) setOlderBefore(history[history.length - 1].occurred_at);
-      setDaysShown((shown) => shown + daysPerPage);
-    };
-  // Each page she's asked for stays, as its rows (kept fresh in this phone's records) by id.
-  useEffect(() => {
-    if (!older.read || !older.all.length) return;
-    setOlderIds((ids) => { const known = new Set(ids), fresh = older.all.filter((row) => !known.has(row.id)).map((row) => row.id); return fresh.length ? [...ids, ...fresh] : ids; });
-  }, [older.read, older.all]);
+    // Earlier days are the ones the newest 500 reach: bounded, and each one closed to a line until she opens it.
+    earlier = earlierGroups(rows, session, now, timeZone);
   // Started and Stopped, with Undo, sit at the bottom edge rather than over this session's numbers.
   return <Screen title={support?.name ? `${support.name}’s contractions` : "Contractions"} back compactTitle={small} lowToasts
     action={<HelpButton />}>
@@ -204,11 +178,9 @@ export default function Contractions() {
       {/* What needs her, such as "Sign-in needed to sync", above this session's numbers, never under a long list. Under every
           Stop, so one showing up never moves a button she's about to tap. */}
       <SyncStatus only="alerts" />
-      <NowCard now={sheet.now} rule={rule} rows={session} at={now} unsure={unsureLine(family.voice)} />
+      <NowCard now={sheet.now} rule={rule} />
       {/* Being offline already has its one calm line, under this session's list. */}
       {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
-      {/* Only once there's a pattern to draw, so it takes no room before. */}
-      <SpacingChart points={points} summary={spacingSummary(points)} now={now} timeZone={timeZone} />
       {/* One line: when this session began, and how far along. */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", columnGap: 12, marginTop: 4 }}>
         <Copy numeric kind="label">{!session.length ? "This session" : cutOff ? coverage(session.length) : `Timing began ${sheet.began}`}</Copy>
@@ -227,10 +199,9 @@ export default function Contractions() {
         opened={opened} onToggle={toggleHour} render={listed} />
     </Section>}
     {earlier.days.length > 0 && <Section title="Earlier days">
-      <FoldList folds={earlier.days.slice(0, daysShown).map((day) => ({ key: day.key, summary: day.summary, spoken: day.spoken, pinned: day.pinned,
+      <FoldList folds={earlier.days.map((day) => ({ key: day.key, summary: day.summary, spoken: day.spoken, pinned: day.pinned,
         items: day.stretches.flatMap((stretch): FoldItem[] => [{ kind: "label", key: `l:${stretch.key}`, words: stretch.summary, spoken: stretch.spoken }, ...stretch.items]) }))}
         opened={opened} onToggle={toggleHour} render={listed} />
-      {(daysShown < earlier.days.length || moreOnApi) && <Button secondary title={older.loading ? "Loading…" : "Show earlier days"} disabled={older.loading} onPress={showEarlierDays} />}
     </Section>}
     {/* The water breaking, at any week: under this session, so the timer and its numbers never move for it. Parents only. */}
     {!!child && unborn && canChangeBaby(b.state.bootstrap, child) && <WaterRow child={child} week={week} voice={family.voice} />}
@@ -265,8 +236,8 @@ const compact = ({ count, averageApart, averageSeconds }: Spread) => !count ? "n
  * spacing moved since the hour before. Under them her rule, with the same window of her timing beside it in the same units,
  * and the line to call if she isn't sure. It reports them and never says what they mean.
  */
-function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: NowStats; rule: LaborRule | null; rows: readonly BabyRecord[]; at: Date; unsure: string }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), beside = rule ? ruleBeside(rule, rows, at) : null,
+function NowCard({ now: { hour, half, trend }, rule }: { now: NowStats; rule: LaborRule | null }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
     few = hour.count > 0 && hour.averageApart === undefined && hour.averageSeconds === undefined,
     tiles = [
       { label: "Timed", value: String(hour.count), spoken: `${hour.count} timed` },
@@ -286,14 +257,8 @@ function NowCard({ now: { hour, half, trend }, rule, rows, at, unsure }: { now: 
     <Copy numeric kind="small" align="center" limit={1.5}>{`Last 30 min: ${compact(half)}`}</Copy>
     {!!trend && <Copy kind="small" align="center" limit={1.5}>{trendWords[trend]}</Copy>}
     <Copy kind="small" tone="muted" align="center" limit={1.5}>Spacing is measured start to start</Copy>
-    {/* What the timer checks her contractions against, always there so she knows, with her own numbers beside it in the
-        same units: no tick, colour or "met". Changed in her doctor's note below. */}
-    {!!rule && !!beside && <View style={{ gap: 2, borderTopWidth: 1, borderColor: c.border, paddingTop: 6 }}>
-      <Copy numeric kind="small" tone="muted" align="center" limit={1.5}>{ruleLine(rule)}</Copy>
-      <Copy numeric kind="small" align="center" limit={1.5}>{beside.rule}</Copy>
-      <Copy numeric kind="small" align="center" limit={1.5}>{beside.timing}</Copy>
-      <Copy kind="small" align="center" limit={1.5}>{unsure}</Copy>
-    </View>}
+    {/* What the timer checks her contractions against: always there, so she knows. Changed in her doctor's note below. */}
+    {!!rule && <Copy numeric kind="small" tone="muted" align="center" limit={1.5}>{ruleLine(rule)}</Copy>}
   </View>;
 }
 

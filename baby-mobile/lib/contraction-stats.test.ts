@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { callSheet, callSheetText, clockWords, currentSession, fewestForAverage, firstToday, notesWords, nowStats, ownContractions, sessionStats, spreadWords, stickyPosition, stretchBreakMs, strongWords, trendOf, trendWords, whereWords, windowStats, withGaps, withTimerEnd } from "./contractions";
-import { breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourLabel, hourOpen, spanLabel, stretchWords, keepShown, ruleBeside, spacingPoints, spacingSummary, timingHint, fixHint } from "./contraction-stats";
+import { breakSpoken, breakWords, earlierGroups, hourGroups, hourLabel, hourOpen, spanLabel, stretchWords, keepShown, timingHint, fixHint } from "./contraction-stats";
 import { leonNow, leonRows, leonTimeZone } from "./contraction-fixtures";
 import { optimisticRecord, type BabyRecord } from "./models";
-import { defaultRule } from "./labor-rule";
 
 const base = new Date("2026-12-12T10:00:00.000Z").getTime(), minute = 60_000;
 /** A contraction `ago` minutes before `base`, `seconds` long (none: never stopped), by `who`. */
@@ -137,27 +136,6 @@ describe("hours", () => {
   });
 });
 
-describe("her rule beside her numbers", () => {
-  it("gives the rule and the same window of her timing in the same units, and nothing about whether one meets the other", () => {
-    const words = ruleBeside(defaultRule, leonRows(), leonNow);
-    expect(words).toEqual({ rule: "Your rule: 5 min apart · 1 min long · for 1 hour.", timing: "Last hour: 3:32 apart · 0:39 long · 54 min timed." });
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).rule).toBe("Your rule: 3 min apart · 1 min long · for 2 hours.");
-    expect(ruleBeside({ apart_min: 3, long_min: 1, hours: 2 }, leonRows(), leonNow).timing).toMatch(/^Last 2 hours: \d:\d\d apart · 0:\d\d long · \d+ min timed\.$/);
-    expect(ruleBeside(defaultRule, [], leonNow).timing).toBe("Last hour: 0 contractions timed, too few to average.");
-  });
-});
-
-describe("the spacing chart", () => {
-  it("plots the last 2 hours' spacing, with a break as a gap in the line, and says which way it went", () => {
-    const points = spacingPoints(leonRows(), leonNow);
-    // 6:23 PM is the edge, so 6:55 is the first in it, and the first point is 6:59:30, 4:30 after it.
-    expect(points[0]).toMatchObject({ afterBreak: false, apart: 270 });
-    expect(points.at(-1)).toMatchObject({ apart: 120 });
-    expect(spacingSummary(points)).toMatch(/^Spacing over the last 2 hours, getting closer: from about 4 min \d+ sec to about 2 min( \d+ sec)? apart$/);
-    expect(spacingSummary([])).toBe("Spacing over the last 2 hours: too few to show a pattern");
-  });
-});
-
 describe("Leon's phone, Dec 12 at 8:23 PM", () => {
   const rows = leonRows(), sheet = callSheet(rows, { week: 40, day: 2 }, leonNow, leonTimeZone);
   it("was 5:28 apart before: the session's span over its gaps, the break and all", () => {
@@ -209,8 +187,8 @@ describe("Leon's phone, Dec 12 at 8:23 PM", () => {
 
 describe("words", () => {
   it("never reassure, never judge against her rule, and never say 'not yet' or 'met'", () => {
-    const rows = leonRows(), sheet = callSheet(rows, { week: 40, day: 2 }, leonNow, leonTimeZone), beside = ruleBeside(defaultRule, rows, leonNow);
-    const all = [callSheetText(sheet), beside.rule, beside.timing, timingHint, fixHint, ...Object.values(trendWords), spacingSummary(spacingPoints(rows, leonNow)),
+    const rows = leonRows(), sheet = callSheet(rows, { week: 40, day: 2 }, leonNow, leonTimeZone);
+    const all = [callSheetText(sheet), timingHint, fixHint, ...Object.values(trendWords),
       ...hourGroups(rows, leonTimeZone).flatMap((group) => [group.header, group.spoken]), spreadWords({ count: 2 }), callSheetText(callSheet(rows.slice(0, 2), null, leonNow, leonTimeZone))].join("\n");
     expect(all).not.toMatch(/not yet|\bmet\b|not met|too early|too soon|keep waiting|no need|don’t need|don't need|you’re okay|you are okay|normal|fine|✓|✔/i);
   });
@@ -243,15 +221,12 @@ describe("her notes: how strong, and where she was (item 7)", () => {
     expect([at846.apart, at846.breakBefore]).toEqual([17 * 60 + 57, undefined]);
     expect(sessionStats(leonLaterRows()).breaks).toBe(1);
   });
-  it("adds the strong count to its hour's header, rings them on the chart, and gives the call sheet her notes", async () => {
+  it("adds the strong count to its hour's header and gives the call sheet her notes", async () => {
     const { leonLaterNow, leonLaterRows, leonTimeZone: zone } = await import("./contraction-fixtures");
     const rows = leonLaterRows(), groups = hourGroups(rows, zone);
     expect(groups[0].header).toMatch(/^8–9 PM · 13 contractions · about \d:\d\d apart · about 0:\d\d long · 2 strong$/);
     expect(groups[0].spoken).toMatch(/, 2 marked strong$/);
     expect(groups[1].header).not.toContain("strong");
-    const points = spacingPoints(rows, leonLaterNow);
-    expect(points.filter((point) => point.strong).map((point) => point.apart)).toEqual([17 * 60 + 57, 5 * 60]);
-    expect(spacingSummary(points)).toMatch(/, 2 marked strong$/);
     const text = callSheetText(callSheet(rows, { week: 40, day: 2 }, leonLaterNow, zone));
     expect(text.split("\n").slice(2, 4)).toEqual([expect.stringMatching(/^Last hour: 13 contractions, about \d min \d+ sec apart, about \d+ sec long$/), "Last hour notes: 2 of 13 marked strong"]);
     expect(text).not.toMatch(/not yet|\bmet\b|severe|worse|normal|fine|should/i);
@@ -311,7 +286,6 @@ describe("every contraction, earlier ones included (item 8)", () => {
     // With nothing going now, the newest stretch is open and stays open; the rest are closed.
     expect(groups.days.map((day) => day.pinned)).toEqual([true, false, false, false]);
     expect(groups.days[0].stretches[0].pinned).toBe(true);
-    expect(daysPerPage).toBe(7);
     // On a Los Angeles clock (18 hours behind Guam) every stretch starts a day earlier or so, and Dec 11's 1:10 PM joins
     // the midnight one on Dec 10: the family's zone decides the day, never the phone's.
     expect(earlierGroups(rows, [], leonNow, "America/Los_Angeles").days.map((day) => day.summary)).toEqual([

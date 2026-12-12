@@ -1,6 +1,5 @@
 import type { BabyRecord } from "./models";
-import type { LaborRule } from "./labor-rule";
-import { clockWords, fewestForAverage, inWindow, isBreak, lasted, plural, secondsWords, sessions, spread, trendShare, windowStats, withGaps, type Spread } from "./contractions";
+import { clockWords, fewestForAverage, isBreak, lasted, plural, secondsWords, sessions, spread, withGaps, type Spread } from "./contractions";
 import { keyDate, recordDay, zoneParts } from "./tracker";
 
 /**
@@ -9,33 +8,11 @@ import { keyDate, recordDay, zoneParts } from "./tracker";
  * each one as it was saved. The screen doesn't merge two phones' timings of one contraction, so neither does this.
  */
 
-const minute = 60_000, hour = 60 * minute;
+const minute = 60_000;
 const time = (row: BabyRecord) => new Date(row.occurred_at).getTime();
 const mean = (values: readonly number[]) => values.reduce((total, value) => total + value, 0) / values.length;
 /** A length under this gets a quiet "short?" so it can be checked. It still counts. */
 export const shortSeconds = 20;
-/** The chart's reach: the last 2 hours. */
-export const chartMs = 2 * hour;
-
-/** "1 hour", "2 hours". */
-const hoursWords = (hours: number) => plural(hours, "hour");
-/** "Last hour", "Last 2 hours". */
-export const lastWords = (hours: number) => hours === 1 ? "Last hour" : `Last ${hoursWords(hours)}`;
-/**
- * Her rule and the same window of her timing, side by side, in the same units: two lines, and nothing that says whether one
- * meets the other. Always shown with the line to call if she isn't sure.
- */
-export function ruleBeside(rule: LaborRule, newestFirst: readonly BabyRecord[], now: Date) {
-  const window = windowStats(newestFirst, now, rule.hours * hour);
-  const numbers = window.averageApart === undefined || window.averageSeconds === undefined
-    ? `${plural(window.count, "contraction")} timed, too few to average`
-    : `${clockWords(window.averageApart)} apart · ${clockWords(window.averageSeconds)} long · ${Math.round(window.timedMinutes)} min timed`;
-  return {
-    rule: `Your rule: ${rule.apart_min} min apart · ${rule.long_min} min long · for ${hoursWords(rule.hours)}.`,
-    timing: `${lastWords(rule.hours)}: ${numbers}.`,
-  };
-}
-
 /** One line of the timer's list: a contraction, with the gap back to the one before unless that was a break. */
 export interface Listed { record: BabyRecord; seconds?: number; apart?: number }
 /** What sits between two contractions after a break. */
@@ -126,30 +103,6 @@ export function hourGroups(newestFirst: readonly BabyRecord[], timeZone?: string
 /** Whether an hour shows its contractions: a pinned one always; another as she left it on this visit, closed to start. */
 export const hourOpen = (group: Pick<HourGroup, "key" | "pinned">, opened: Readonly<Record<string, boolean>>) => group.pinned || !!opened[group.key];
 
-/** One point on the spacing chart: when a contraction started, and how far apart from the one before it (start to start). */
-export interface SpacingPoint { at: number; apart: number; seconds?: number; afterBreak: boolean; strong: boolean }
-/**
- * The stopped contractions of the last `ms`, oldest first, each with its spacing from the one before. The first after a
- * break starts a new line, with no spacing drawn across the break.
- */
-export function spacingPoints(newestFirst: readonly BabyRecord[], now: Date, ms = chartMs): SpacingPoint[] {
-  const rows = inWindow(newestFirst, now, ms);
-  return rows.slice(0, -1).map((record, index) => {
-    const older = rows[index + 1];
-    return { at: time(record), apart: (time(record) - time(older)) / 1000, seconds: lasted(record), afterBreak: isBreak(record, older), strong: record.data.strength === "strong" };
-  }).reverse();
-}
-/** How the chart's spacing moved, from its first third to its last: words for VoiceOver, as the line reads. */
-export function spacingSummary(points: readonly SpacingPoint[]) {
-  const drawn = points.filter((point) => !point.afterBreak);
-  if (drawn.length < fewestForAverage) return "Spacing over the last 2 hours: too few to show a pattern";
-  const third = Math.max(1, Math.floor(drawn.length / 3)), first = mean(drawn.slice(0, third).map((p) => p.apart)), last = mean(drawn.slice(-third).map((p) => p.apart)),
-    change = (last - first) / first,
-    way = change <= -trendShare ? "getting closer" : change >= trendShare ? "getting farther apart" : "about steady";
-  const strong = points.filter((point) => point.strong).length;
-  return `Spacing over the last 2 hours, ${way}: from about ${secondsWords(first)} to about ${secondsWords(last)} apart${strong ? `, ${strong} marked strong` : ""}`;
-}
-
 /** Under Start and Stop's notice: what makes a length right. */
 export const timingHint = "Tap Start when it begins and Stop when it fully eases.";
 /** Over the list: a row opens its times in one tap. */
@@ -221,5 +174,3 @@ export function earlierGroups(newestFirst: readonly BabyRecord[], current: reado
   }
   return { today: stretches.filter((one) => one.day === today), days };
 }
-/** How many earlier days show at first, and how many more each "Show earlier days" adds. */
-export const daysPerPage = 7;
