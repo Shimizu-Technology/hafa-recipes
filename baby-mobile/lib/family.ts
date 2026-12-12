@@ -38,7 +38,7 @@ export function whatBecomesShared(rows: readonly BabyRecord[], babies: readonly 
     ...babies.map((name) => `${name}’s profile`),
     ...counted(going.filter((row) => careLogs.has(row.kind)).length, "care log"),
     ...counted(of("event"), "calendar event"),
-    ...counted(of("source"), "saved post"),
+    ...counted(of("source"), "saved item"),
     ...counted(of("collection"), "category", "categories"),
     ...counted(of("question"), "doctor question"),
     ...counted(of("routine"), "list"),

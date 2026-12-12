@@ -83,28 +83,28 @@ describe("the card", () => {
   it("names the account, and adds this exact share to it with no other step", async () => {
     w.rows = [row()];
     await mount();
-    expect(text()).toContain("Add this to your saved posts?");
+    expect(text()).toContain("Add this to Saved?");
     expect(text()).toContain("Adding to kami@example.com. Only you will see it.");
     expect(text()).toContain("Link from tiktok.com");
     expect(text()).toContain("kept until");
-    await press("Add to my saved posts");
+    await press("Add to Saved");
     expect(w.claim).toHaveBeenCalledExactlyOnceWith("a:1", "owner", 3);
     // She's said it's hers, and it isn't saved yet.
     expect(w.toast).not.toHaveBeenCalled();
-    expect(text()).toContain("Adding to your saved posts…");
+    expect(text()).toContain("Adding to Saved…");
     await act(async () => { claimSettled("a:1", "saved"); });
-    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to your saved posts");
-    expect(text()).not.toContain("Adding to your saved posts…");
+    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to Saved");
+    expect(text()).not.toContain("Adding to Saved…");
   });
   it("ends an old Adding card and ignores its success after a personal reset", async () => {
     w.rows = [row()];
     await mount();
-    await press("Add to my saved posts");
+    await press("Add to Saved");
     w.baby.state.bootstrap.generation = 4;
     await act(async () => { latestRender(); });
-    expect(text()).not.toContain("Adding to your saved posts…");
+    expect(text()).not.toContain("Adding to Saved…");
     expect(text()).toContain("Your personal space changed");
-    expect(text()).toContain("Add to my saved posts");
+    expect(text()).toContain("Add to Saved");
     await act(async () => { claimSettled("a:1", "saved"); });
     expect(w.toast).not.toHaveBeenCalled();
   });
@@ -112,19 +112,19 @@ describe("the card", () => {
     w.rows = [row()];
     w.claim.mockImplementationOnce(async () => { claimSettled("a:1", "saved"); return "claimed"; });
     await mount();
-    await press("Add to my saved posts");
-    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to your saved posts");
-    expect(text()).not.toContain("Adding to your saved posts…");
+    await press("Add to Saved");
+    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to Saved");
+    expect(text()).not.toContain("Adding to Saved…");
   });
   it("settles earlier successful claims when a later claim throws", async () => {
     w.rows = [row(), row({ token: "b:1" })];
     w.claim.mockResolvedValueOnce("claimed").mockRejectedValueOnce(Error("store unavailable"));
     await mount();
     await press("Add all 2");
-    expect(text()).toContain("Adding to your saved posts…");
+    expect(text()).toContain("Adding to Saved…");
     await act(async () => { claimSettled("a:1", "saved"); });
-    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to your saved posts");
-    expect(text()).not.toContain("Adding to your saved posts…");
+    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to Saved");
+    expect(text()).not.toContain("Adding to Saved…");
   });
   it("buffers an early save while a later claim is pending, then reports the partial failure", async () => {
     w.rows = [row(), row({ token: "b:1" })];
@@ -139,19 +139,19 @@ describe("the card", () => {
     expect(renderer!.root.findAll(node => (node.type as unknown) === "Button" && node.props.title === "Add all 2")[0].props.busy).toBe(true);
     expect(text()).not.toContain("couldn’t be added");
     await act(async () => { reject(Error("store unavailable")); });
-    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to your saved posts");
+    expect(w.toast).toHaveBeenCalledExactlyOnceWith("Added to Saved");
     expect(text()).toContain("Some of this couldn’t be added just now. It’s still on this phone.");
-    expect(text()).not.toContain("Adding to your saved posts…");
+    expect(text()).not.toContain("Adding to Saved…");
     expect(renderer!.root.findAll(node => (node.type as unknown) === "Button" && node.props.title === "Add all 2")[0].props.busy).toBe(false);
   });
   it("doesn't say Added for a share that turns out not to fit, or that couldn't be written", async () => {
     for (const outcome of ["blocked", "failed"] as const) {
       w.rows = [row({ token: `${outcome}:1` })];
       await mount();
-      await press("Add to my saved posts");
+      await press("Add to Saved");
       await act(async () => { claimSettled(`${outcome}:1`, outcome); });
       expect(w.toast).not.toHaveBeenCalled();
-      expect(text()).not.toContain("Adding to your saved posts…");
+      expect(text()).not.toContain("Adding to Saved…");
       await act(async () => renderer!.unmount());
       renderer = undefined;
     }
@@ -171,7 +171,7 @@ describe("the card", () => {
     w.rows = [row({ token: "old:1" })]; w.claim.mockResolvedValueOnce("expired");
     await mount();
     w.rows = [];
-    await press("Add to my saved posts");
+    await press("Add to Saved");
     expect(text()).toContain("That share’s 30 days are up. It can’t be added any more.");
     expect(w.toast).not.toHaveBeenCalled();
     await press("OK");
@@ -180,7 +180,7 @@ describe("the card", () => {
   it("says it's still here if it couldn't be added, and isn't told it was", async () => {
     w.rows = [row()]; w.claim.mockResolvedValueOnce("refused");
     await mount();
-    await press("Add to my saved posts");
+    await press("Add to Saved");
     expect(text()).toContain("It’s still on this phone.");
     expect(w.toast).not.toHaveBeenCalled();
   });
@@ -189,7 +189,7 @@ describe("the card", () => {
     await mount();
     w.baby = { ...w.baby, state: { bootstrap: { generation: 4 } } };
     // The tap's closure still says 3, and the latest account says 4.
-    const tap = renderer!.root.findAll((node) => (node.type as unknown) === "Button" && node.props.title === "Add to my saved posts")[0].props.onPress;
+    const tap = renderer!.root.findAll((node) => (node.type as unknown) === "Button" && node.props.title === "Add to Saved")[0].props.onPress;
     await act(async () => latestRender());
     await act(async () => { await tap(); });
     expect(w.claim).not.toHaveBeenCalled();
@@ -219,7 +219,7 @@ describe("the card", () => {
   it("several get a count, a remove on each row, and Add all", async () => {
     w.rows = [row({ token: "m:1" }), row({ token: "m:2", kind: "photo", count: 2, host: undefined })];
     await mount();
-    expect(text()).toContain("Add these 2 to your saved posts?");
+    expect(text()).toContain("Add these 2 to Saved?");
     expect(text()).toContain("Only you will see them.");
     await press("Add all 2");
     expect(w.claim.mock.calls.map((call) => call[0])).toEqual(["m:1", "m:2"]);
@@ -235,7 +235,7 @@ describe("the card", () => {
     w.rows = [row({ token: "s:1" })];
     await mount();
     await act(async () => { await revokeShareSession(); });
-    await press("Add to my saved posts");
+    await press("Add to Saved");
     expect(w.claim).not.toHaveBeenCalled();
   });
 });
@@ -295,7 +295,7 @@ it("ends the whole Adding batch if one transient failure stops its drain", async
   w.rows = [row({ token: "batch-failure:1" }), row({ token: "batch-failure:2" })];
   await mount(); await press("Add all 2");
   await act(async () => { claimSettled("batch-failure:1", "failed"); });
-  expect(text()).not.toContain("Adding to your saved posts…");
+  expect(text()).not.toContain("Adding to Saved…");
   expect(text()).toContain("still on this phone");
   expect(w.toast).not.toHaveBeenCalled();
 });
@@ -346,5 +346,5 @@ it("offers Retry while retaining already visible waiting rows", async () => {
   w.readError = true; await act(async () => { sharesChanged(); });
   expect(text()).toContain("Link from tiktok.com"); expect(text()).toContain("couldn’t be read");
   w.readError = false; await press("Try again");
-  expect(text()).toContain("Add to my saved posts"); expect(text()).not.toContain("couldn’t be read");
+  expect(text()).toContain("Add to Saved"); expect(text()).not.toContain("couldn’t be read");
 });

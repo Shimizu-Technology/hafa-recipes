@@ -9,19 +9,20 @@ import type { KindPref, ReminderKind } from "@/lib/models";
 import { askToNotify, useNotifyStatus } from "@/lib/reminder-permission";
 import { kindsFor, quietWindow, remindersOn, savePrefs, shownPrefs, turnOn } from "@/lib/reminder-prefs";
 
-const words: Partial<Record<ReminderKind, { title: string; detail: string }>> = {
+// `spoken` is the switch's name for VoiceOver when the title alone ("Saved") wouldn't say what it turns on.
+const words: Partial<Record<ReminderKind, { title: string; detail: string; spoken?: string }>> = {
   feed_interval: { title: "Feed reminder", detail: "Hours after the last feed, logged on any phone" },
   event: { title: "Event reminders", detail: "At the times set on each event" },
   running_timer: { title: "Running timers", detail: "A feed or sleep timer that’s been left on" },
   pregnancy_week: { title: "New week", detail: "The morning a new pregnancy week starts" },
   visit_prep: { title: "Visit questions", detail: "The evening before a visit you’ve saved questions for" },
-  import: { title: "Saved posts", detail: "When a post you saved has finished" },
+  import: { title: "Saved", spoken: "Saved items reminders", detail: "When a post you saved has finished" },
   family_news: { title: "Family news", detail: "When someone in your family tells you labor has started or the baby is here. On unless you turn it off, and it comes through quiet hours" },
 };
 const hourChoices = ["1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6"];
 const hourLabel = (hours: string) => (hours === "1" ? "1 hour" : `${hours} hours`);
 
-function Line({ title, detail, on, onChange }: { title: string; detail?: string; on: boolean; onChange: (on: boolean) => void }) {
+function Line({ title, spoken, detail, on, onChange }: { title: string; spoken?: string; detail?: string; on: boolean; onChange: (on: boolean) => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
   // At the largest sizes a long name needs the whole row, so the switch goes under it.
   const stacked = fontScale >= 2;
@@ -30,7 +31,7 @@ function Line({ title, detail, on, onChange }: { title: string; detail?: string;
       <Text key={fontScale} maxFontSizeMultiplier={0} style={{ ...typeScale.headline, fontFamily: fonts.semibold, color: c.text }}>{title}</Text>
       {!!detail && <Copy kind="small" tone="muted">{detail}</Copy>}
     </View>
-    <Switch accessibilityLabel={title} value={on} onValueChange={onChange} trackColor={{ true: c.action }} />
+    <Switch accessibilityLabel={spoken ?? title} value={on} onValueChange={onChange} trackColor={{ true: c.action }} />
   </View>;
 }
 
@@ -70,7 +71,7 @@ export default function Reminders() {
     {newsWaiting && <Grouped><Row title="Turn on notifications" detail="So family news reaches this phone, not just the app"
       icon="notifications-outline" onPress={() => void allowNews()} /></Grouped>}
     <Grouped separatorInset={16}>
-      {kinds.map((kind) => <Line key={kind} title={words[kind]!.title} detail={words[kind]!.detail} on={kind === "feed_interval" ? !!feed?.enabled || choosingHours : !!prefs.kinds[kind]?.enabled}
+      {kinds.map((kind) => <Line key={kind} title={words[kind]!.title} spoken={words[kind]!.spoken} detail={words[kind]!.detail} on={kind === "feed_interval" ? !!feed?.enabled || choosingHours : !!prefs.kinds[kind]?.enabled}
         onChange={(value) => {
           if (kind !== "feed_interval") return void (value ? on(kind) : off(kind));
           // It has no default: on takes effect once she's chosen the hours, or goes back to the hours she chose before.

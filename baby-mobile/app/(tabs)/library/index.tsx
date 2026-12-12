@@ -142,11 +142,11 @@ export default function Library() {
         disabled={listingCategories || !history.rows.length} onPress={() => { setSelecting(!selecting); setSelected([]); }} />} />)} />
     {/* The sync line's room is kept, tight under search, so organizing's "syncing" never moves the card she tapped. */}
     <View style={{ gap: 4 }}>
-      <HeaderSearch value={q} onChange={setQ} placeholder="Search saved posts" />
+      <HeaderSearch value={q} onChange={setQ} placeholder="Search Saved" />
       <SyncStatus reserve />
     </View>
     <ChildFilter scroll />
-    <FilterChips value={collection ? `topic:${collection}` : view} label="Saved posts" options={[
+    <FilterChips value={collection ? `topic:${collection}` : view} label="Saved" options={[
       { label: "All saved", value: "all" },
       ...(context ? [{ label: "For now", value: "now" }, { label: "Coming up", value: "upcoming" }] : []),
       { label: "Needs a category", value: "inbox" },
@@ -161,19 +161,19 @@ export default function Library() {
     {chooseFor.length > 0 && !organizing && <Button secondary title="Choose another category" icon="folder-outline"
       onPress={() => { setSelected(chooseFor); setOrganizing(true); }} />}
     {listingCategories ? <>
-      {categories.rows.map((r) => <Row key={r.id} title={r.title} detail={`${r.data.record_ids?.length ?? 0} saved posts`}
+      {categories.rows.map((r) => <Row key={r.id} title={r.title} detail={(r.data.record_ids?.length ?? 0) === 1 ? "1 saved item" : `${r.data.record_ids?.length ?? 0} saved items`}
         icon="folder-outline" onPress={() => openCategory(r.id)} />)}
-      {!categories.rows.length && !categories.loading && <Copy tone="muted">Select saved posts to create your first category.</Copy>}
+      {!categories.rows.length && !categories.loading && <Copy tone="muted">Select saved items to create your first category.</Copy>}
       {categories.loading && <Loading label="Loading categories…" />}
       {!!categories.error && <><Notice error>{categories.error}</Notice><Button secondary title="Try loading categories again" onPress={categories.refresh} /></>}
       {categories.more && <Button secondary title="Load more categories" busy={categories.loading} onPress={() => void categories.loadMore()} />}
-      <Button secondary title="Organize saved posts" onPress={() => chooseView("all")} />
+      <Button secondary title="Organize Saved" onPress={() => chooseView("all")} />
     </> : <>
       {category && <Button variant="ghost" title={`Edit category: ${category.title}`} icon="pencil-outline"
         onPress={() => router.push({ pathname: "/edit", params: { kind: "collection", id: category.id } })} />}
       {category && askV2Active(b.state.bootstrap) && <Button variant="ghost" title="Ask about this category" icon="sparkles-outline"
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: category.id } })} />}
-      {!!history.error && <><Notice error>{history.error} Saved posts already on this device remain available.</Notice>
+      {!!history.error && <><Notice error>{history.error} What you saved on this device is still here.</Notice>
         <Button secondary title="Try loading posts again" onPress={history.refresh} busy={history.loading} /></>}
       {suggested.length > 0 && <Button secondary icon="checkmark-done-outline" busy={deciding === "all"} disabled={!!deciding || selecting}
         title={suggested.length === 1 ? "Accept suggestion" : `Accept all ${suggested.length} suggestions`}
@@ -186,7 +186,7 @@ export default function Library() {
           onSeeAll={() => chooseView("now")} />
       </View>}
       <SavedSelection.Provider value={selecting ? { selected, toggle } : null}>
-      {history.loading && !rows.length ? <Loading label="Loading saved posts…" /> : shelves && grouped.sections.length ? (
+      {history.loading && !rows.length ? <Loading label="Loading Saved…" /> : shelves && grouped.sections.length ? (
         // A section's See all and Sort do nothing while she selects, so a stray tap can't drop what she's ticked.
         <SavedSections sections={grouped.sections} unsorted={grouped.unsorted} pending={pending} onOpenCategory={selecting ? () => undefined : openCategory}
           onSeeUnsorted={selecting ? () => undefined : () => chooseView("inbox")} extra={(record) => decidable(b.state, record) && <SuggestionLine record={record} busy={!!deciding || selecting}
@@ -203,12 +203,12 @@ export default function Library() {
         </Grouped>
       ) : <Empty title={q ? "No matching posts" : view === "now" ? "Nothing for right now yet" : view === "upcoming" ? "Nothing coming up yet"
         : view === "inbox" ? "You’re caught up." : "Tips you save from TikTok and other apps land here"}
-        body={q ? "Try another phrase. Search includes text inside saved posts." : timed
-          ? "Saved tips that mention a pregnancy week or baby age show up here. You can add timing to any saved post."
+        body={q ? "Try another phrase. Search includes text inside what you saved." : timed
+          ? "Saved tips that mention a pregnancy week or baby age show up here. You can add timing to any saved item."
           : view === "inbox"
           ? "New saves stay here until you choose a category. Your organized posts are in All saved."
           : "In TikTok, Instagram or any app, tap Share and choose Håfa Baby. Or paste a link. You can sort it into a category later."}
-        action={<Button secondary title={view === "inbox" ? "See all saved posts" : "Save a post"}
+        action={<Button secondary title={view === "inbox" ? "See all Saved" : "Save a post"}
           onPress={() => view === "inbox" ? chooseView("all") : router.push({ pathname: "/edit", params: { kind: "source" } })} />} />}
       </SavedSelection.Provider>
       {history.more && !history.error && !(shelves && grouped.sections.length) && <Button secondary title="Load more posts" busy={history.loading} onPress={() => void history.loadMore()} />}

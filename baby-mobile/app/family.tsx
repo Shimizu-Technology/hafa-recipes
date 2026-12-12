@@ -49,8 +49,8 @@ type Role = "parent" | "caregiver";
 /** Nothing is picked for her: which access someone gets is a decision, so the invite waits until she makes it. */
 function RoleChoice({ role, onChange, disabled }: { role: Role | null; onChange: (role: Role) => void; disabled?: boolean }) {
   return <Section title="Choose their access">
-    <Choice label="Parent" detail="Full access. Sees and changes everything shared, including saved posts, uses Ask, and can invite others" selected={role === "parent"} disabled={disabled} onPress={() => onChange("parent")} />
-    <Choice label="Caregiver" detail="Logs care only, and sees the calendar. Can’t see saved posts or doctor questions, can’t use Ask, and can’t change a baby’s profile" selected={role === "caregiver"} disabled={disabled} onPress={() => onChange("caregiver")} />
+    <Choice label="Parent" detail="Full access. Sees and changes everything shared, including saved items, uses Ask, and can invite others" selected={role === "parent"} disabled={disabled} onPress={() => onChange("parent")} />
+    <Choice label="Caregiver" detail="Logs care only, and sees the calendar. Can’t see saved items or doctor questions, can’t use Ask, and can’t change a baby’s profile" selected={role === "caregiver"} disabled={disabled} onPress={() => onChange("caregiver")} />
     {!role && <Copy kind="small" tone="muted">Choose one to continue.</Copy>}
   </Section>;
 }
@@ -149,7 +149,7 @@ function Invite({ onBack }: { onBack: () => void }) {
         {whatBecomesShared(going, bootstrap.children.map((child) => child.name)).map((line) => <Copy key={line}>{line}</Copy>)}
         <Copy kind="small" tone="muted">Everyone you invite as a parent can see and change these, and each parent’s Ask can use them when AI is on.</Copy>
       </Section>
-      {!!movable.length && <Section title={movable.some(isMoment) ? "Saved posts, categories and moments" : "Saved posts and categories"}>
+      {!!movable.length && <Section title={movable.some(isMoment) ? "Saved items, categories and moments" : "Saved items and categories"}>
         <Copy kind="small" tone="muted">Untick any you’d rather keep to yourself.</Copy>
         {movable.map((row) => <Choice key={row.id} label={row.kind === "source" ? sourceTitle(row) : row.title} selected={!justMe.includes(row.id)} onPress={() => setJustMe((now) => now.includes(row.id) ? now.filter((id) => id !== row.id) : [...now, row.id])} />)}
       </Section>}
@@ -291,14 +291,14 @@ function InFamily() {
       <Grouped>{members.map((member) => <Row key={member.app_user_id} title={member.display_name || "Family member"} detail={member.role === "parent" ? "Parent" : "Caregiver"} icon="person-outline" onPress={() => undefined} />)}</Grouped>
       {parent && members.filter((member) => member.app_user_id !== b.owner).map((member) => <Button key={member.app_user_id} variant="ghost" title={`Remove ${member.display_name || "this person"}`} disabled={busy}
         onPress={() => Alert.alert(`Remove ${member.display_name || "this person"}?`, member.role === "parent"
-          ? "They’re a parent here. They lose the family’s baby, logs, saved posts and calendar right away, and only an invite from a parent here brings them back. Their Ask chats that used family entries are deleted, and their reminders for this family stop. What they logged stays, and so does their personal journal. Codes nobody has used yet stop working, and you can send new ones. If their phone is offline, its copy clears the next time it connects."
+          ? "They’re a parent here. They lose the family’s baby, logs, saved items and calendar right away, and only an invite from a parent here brings them back. Their Ask chats that used family entries are deleted, and their reminders for this family stop. What they logged stays, and so does their personal journal. Codes nobody has used yet stop working, and you can send new ones. If their phone is offline, its copy clears the next time it connects."
           : "They lose access right away, and what they logged stays. Codes nobody has used yet stop working, and you can send new ones. If their phone is offline, its copy clears the next time it connects.", [
           { text: "Keep them", style: "cancel" },
           { text: "Remove", style: "destructive", onPress: () => void run(() => b.api.removeMember(family.id, member.app_user_id, fence), familyActionProblem) },
         ])} />)}
     </Section>}
     {!parent && <Section title="You’re helping as a caregiver">
-      <Copy>You can log care and see the calendar. Saved posts and doctor questions stay with the parents, and a parent changes a baby’s profile. Ask isn’t part of helping, and your own chats are kept for if you leave.</Copy>
+      <Copy>You can log care and see the calendar. Saved items and doctor questions stay with the parents, and a parent changes a baby’s profile. Ask isn’t part of helping, and your own chats are kept for if you leave.</Copy>
     </Section>}
     {parent && !unread && members !== null && <RoleChoice role={role} onChange={setRole} disabled={busy} />}
     {parent && !unread && members !== null && <Section title="Invite">
@@ -309,7 +309,7 @@ function InFamily() {
       {invites.map((row) => <Button key={row.id} variant="ghost" title={`Cancel the code sent ${friendlyDay(row.expires_at, -7)}`} disabled={busy} onPress={() => void run(() => b.api.revokeInvite(family.id, row.id, fence))} />)}
     </Section>}
     {last ? <Section title="Delete this family">
-      <Copy>You’re the last parent, so leaving would leave nobody to look after this. Deleting it erases its babies, logs and saved posts for everyone. It can’t be undone. Your own journal and space stay.</Copy>
+      <Copy>You’re the last parent, so leaving would leave nobody to look after this. Deleting it erases its babies, logs and saved items for everyone. It can’t be undone. Your own journal and space stay.</Copy>
       <Button secondary title="Export my Baby data" icon="download-outline" disabled={busy} onPress={() => void run(async () => { await exportFile(() => b.api.export(), b.latest, b.owner); })} />
       <Button variant="destructive" title="Delete this family" disabled={busy} onPress={() => Alert.alert("Delete this family for good?", "Export anything you want to keep first. This can’t be undone.", [
         { text: "Keep it", style: "cancel" },

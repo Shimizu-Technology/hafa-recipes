@@ -31,12 +31,12 @@ afterEach(async () => { await act(async () => renderer?.unmount()); renderer = u
 
 it("offers to organize what's waiting, and starts on one tap", async () => {
   await mount();
-  expect(text()).toContain("2 saved posts are waiting to be organized");
+  expect(text()).toContain("2 saved items are waiting to be organized");
   await act(async () => { await button("Organize all 2").props.onPress(); });
   expect(w.baby.state.outbox.map((m: any) => m.record_id)).toEqual(["a", "b"]);
   expect(w.baby.sync).toHaveBeenCalled();
   renderer!.update(<OrganizeWaiting />);
-  expect(text()).toContain("Organizing 2 saved posts");
+  expect(text()).toContain("Organizing 2 saved items");
   expect(button("Stop after these")).toBeTruthy();
 });
 it("does nothing when she keeps AI off", async () => {
@@ -66,7 +66,7 @@ it("after the daily limit, says when instead of offering a tap the API would ref
   const until = new Date(Date.now() + 20 * 3600_000).toISOString();
   await w.baby.commit((s: DeviceState) => ({ ...s, organizeHeldUntil: until }));
   await mount();
-  expect(text()).toContain("2 saved posts are waiting to be organized");
+  expect(text()).toContain("2 saved items are waiting to be organized");
   expect(text()).toContain("Today’s processing allowance is used. You can organize them after");
   expect(button("Organize all 2")).toBeUndefined();
   await act(async () => renderer!.unmount());
@@ -84,7 +84,7 @@ it("looks again when a waiting post reaches this phone after the first look", as
   w.pages = [{ items: [post("a")], has_more: false }];
   w.baby.records = [post("a")];
   await act(async () => { renderer!.update(<OrganizeWaiting />); });
-  expect(text()).toContain("1 saved post is waiting to be organized");
+  expect(text()).toContain("1 saved item is waiting to be organized");
 });
 it("tries again after a look that failed, instead of waiting for a pull to refresh", async () => {
   vi.useFakeTimers();
@@ -94,7 +94,7 @@ it("tries again after a look that failed, instead of waiting for a pull to refre
   expect(renderer!.toJSON()).toBeNull();
   fail = false;
   await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
-  expect(text()).toContain("1 saved post is waiting to be organized");
+  expect(text()).toContain("1 saved item is waiting to be organized");
   vi.useRealTimers();
 });
 it("carries a run on from the app root when an import finishes", async () => {
@@ -115,7 +115,7 @@ describe("resting while Saved is in Select (#1009)", () => {
     await mount();
     const reads = w.baby.api.records.mock.calls.length;
     await rest(true);
-    expect(text()).toContain("2 saved posts are waiting to be organized");
+    expect(text()).toContain("2 saved items are waiting to be organized");
     expect(button("Organize all 2").props.disabled).toBe(true);
     await rest(false);
     expect(button("Organize all 2").props.disabled).toBe(false);
@@ -126,7 +126,7 @@ describe("resting while Saved is in Select (#1009)", () => {
     await mount();
     await act(async () => { await button("Organize all 2").props.onPress(); });
     await rest(true);
-    expect(text()).toContain("Organizing 2 saved posts");
+    expect(text()).toContain("Organizing 2 saved items");
     expect(button("Stop after these").props.disabled).toBe(true);
     await rest(false);
     expect(button("Stop after these").props.disabled).toBe(false);

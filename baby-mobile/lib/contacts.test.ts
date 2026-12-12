@@ -132,6 +132,14 @@ describe("where they show", () => {
     const doctor = { name: "Dr. Lee", phone: "(671) 555-0102" }, same = { name: "Dr. Lee", phone: "671-555-0102" };
     expect(callLines(account({ children: [{ ...born, details: { doctor } }, { ...expecting, details: { doctor: same } }] }), today).map((line) => line.heading)).toEqual(["Kai and Noa’s doctor"]);
   });
+  it("shows a baby's doctor with only an after-hours number, without breaking Help", () => {
+    const late = { name: "Dr. Lee", after_hours_phone: "671-555-0199" };
+    expect(callLines(account({ children: [{ ...born, details: { doctor: late } }] }), today).map((line) => [line.heading, line.contact])).toEqual([["Kai’s doctor", late]]);
+  });
+  it("keeps each baby's after-hours number when two share an office line", () => {
+    const one = { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: "671-555-0199" }, two = { name: "Dr. Lee", phone: "671-555-0102", after_hours_phone: "671-555-0188" };
+    expect(callLines(account({ children: [{ ...born, details: { doctor: one } }, { ...expecting, details: { doctor: two } }] }), today).map((line) => line.contact)).toEqual([one, two]);
+  });
   it("asks for nothing before the API keeps a list, since People to call is the only place to add one", () => {
     expect(nextContactPrompt(account({ children: [expecting] }), today, change)).toBeNull();
     expect(nextContactPrompt(account({ children: [born] }), today, change)).toBeNull();

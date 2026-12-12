@@ -25,6 +25,8 @@ import { birthInstant } from "../lib/birth";
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
 type Dates = { from: string; to: string };
+/** What "my own logs" adds to a baby's page: her vitamins and medicine, weight, blood pressure and how she's feeling. */
+export const mineLabel = "Add my own vitamins and medicine, weight, blood pressure and how I’m feeling";
 const rangeLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
@@ -222,9 +224,10 @@ export default function DoctorSummary() {
         <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>
         {herList(rows.her)}
       </Section>}
+      {/* Says what it adds: every log about her (`rows.her`), the four trackers whose `about` is "her" (#909 Q8). */}
       {!!child?.birth_date && <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}>
-        <View style={{ flex: 1, minWidth: 0 }}><Copy kind="label">Include my own logs</Copy></View>
-        <Switch accessibilityLabel="Include my own logs" value={mineOnPage} onValueChange={(on) => setMineFor(on ? childId : null)} trackColor={{ true: c.action }} />
+        <View style={{ flex: 1, minWidth: 0 }}><Copy kind="label">{mineLabel}</Copy></View>
+        <Switch accessibilityLabel={mineLabel} value={mineOnPage} onValueChange={(on) => setMineFor(on ? childId : null)} trackColor={{ true: c.action }} />
       </View>}
       {!!child?.birth_date && mineOnPage && <Section title="Mom">
         {rows.her.length ? <>
@@ -233,7 +236,7 @@ export default function DoctorSummary() {
         </> : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
       </Section>}
       <Section title="Your journal">
-        <Copy kind="small" tone="muted">Only what you tick goes on the page. Entries marked Just me start unticked.</Copy>
+        <Copy kind="small" tone="muted">Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them.</Copy>
         {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
       </Section>
     </>}

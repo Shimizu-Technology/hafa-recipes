@@ -54,6 +54,13 @@ describe("Reminders", () => {
     expect(tree.indexOf("SyncStatus")).toBeLessThan(tree.indexOf(labels()[0]));
     expect(tree.lastIndexOf("SyncStatus")).toBeGreaterThan(tree.indexOf(labels().at(-1)!));
   });
+  it("titles saved-post reminders Saved, and names the switch so VoiceOver says what it turns on (#909 Q10)", async () => {
+    account();
+    await render();
+    expect(JSON.stringify(view.toJSON())).toContain("\"Saved\"");
+    expect(labels()).toContain("Saved items reminders");
+    expect(labels()).not.toContain("Saved");
+  });
   it("with the flag off there's nothing to turn on", async () => {
     const b = account();
     b.state.bootstrap.reminders = undefined;

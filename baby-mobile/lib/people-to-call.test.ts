@@ -62,12 +62,14 @@ describe("Help and the call sheet", () => {
     expect(nextContactPrompt(withList(list([])), today, () => true)).toEqual({ title: "Add people to call" });
     expect(nextContactPrompt(withList(list([hospital])), today, () => true)).toBeNull();
   });
-  it("once a baby's here, asks for their doctor, opening that baby's, until one with a number is saved on the baby", () => {
+  it("once a baby's here, asks for their doctor, opening that baby's, until one with a number is saved on the baby (#909 Q7)", () => {
     const kai = { id: "k", name: "Kai", revision: 1, birth_date: "2026-11-01" }, born = (people: People, details = {}) => ({ ...withList(people), children: [{ ...kai, details }] }) as Bootstrap;
     expect(nextContactPrompt(born(list([clinic, hospital])), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
     // Someone added to the list isn't the baby's doctor: only the baby's own doctor counts.
     expect(nextContactPrompt(born(list([clinic, { id: "l", name: "Dr. Lee", phone: "671-555-0102", call: true }])), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
+    // A name alone can't be called, so it still asks. Either number is enough.
     expect(nextContactPrompt(born(list([clinic]), { doctor: { name: "Dr. Lee" } }), today, () => true)).toEqual({ title: "Add Kai’s doctor", child: "k" });
+    expect(nextContactPrompt(born(list([clinic]), { doctor: { after_hours_phone: "671-555-0199" } }), today, () => true)).toBeNull();
     expect(nextContactPrompt(born(list([clinic]), { doctor: { name: "Dr. Lee", phone: "671-555-0102" } }), today, () => true)).toBeNull();
     // Nothing to someone who can't change the baby, or before the API keeps a list.
     expect(nextContactPrompt(born(list([clinic])), today, () => false)).toBeNull();

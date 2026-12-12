@@ -18,7 +18,7 @@ import { useUpcomingEvents } from "@/lib/use-events";
 import { parentsVisit, parentsVisitLine, visitAfter, visitFollowUps, visitMember } from "@/lib/visits";
 import { familySpaces, generationOf, isCaregiver } from "../../lib/spaces";
 import { askV2Active } from "../../lib/ask-sources";
-import { headerActions } from "../../components/tab-stack";
+import { CareActions, headerActions } from "../../components/tab-stack";
 import { ActionSheet, AskButton, MenuButton, type MenuAction } from "../../components/detail-chrome";
 import { EditButton } from "../../components/record-menu";
 import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine } from "@/lib/phone-calendar";
@@ -85,23 +85,26 @@ export default function EventDetail() {
     if (!b.latest().drafts[slot]) return;
     router.push({ pathname: "/edit", params: { draft: slot, kind: "event" } });
   }
-  // Edit opens the editor, where Delete is (#1054). What else she can do is behind More actions beside it; Book next stays on the page.
+  // Edit opens the editor, where Delete is (#1054). Adding it to her phone's calendar and Book next are buttons on the page (#909 Q9);
+  // More actions is left only for an event that kept follow-up words from before.
   const actions: MenuAction[] = [
-    ...(phoneCalendarAvailable() ? [{ title: "Add to my phone’s calendar", icon: "phone-portrait-outline" as const, detail: phoneEventLine(row, shown, today), onPress: () => void addToPhone() }] : []),
     // A visit has Add a follow-up under Next steps; an event that kept follow-up words from before keeps it here.
     ...(medical && !appointment && row.data.follow_up && holdsSpace(b.state.bootstrap, row.space_id, row.generation) ? [{ title: "Make a follow-up calendar item", icon: "arrow-redo-outline" as const, onPress: () => void followUp(row).catch((e) => toast(messageFor(e))) }] : []),
   ];
+  const headerButtons = (actions.length > 0 || !parentsOnly) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+    {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
+    {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
+  </View>;
   const askable = !isCaregiver(b.state.bootstrap) && medical && askV2Active(b.state.bootstrap);
   // A visit holds the questions field. On iOS 26 the keyboard scrolls it into view without the drag that settles a large
   // title, which then stops halfway under Back and Edit with no bar behind it, so a visit keeps the bar's own title.
   return <Screen title={eventKindName(shown) || "Event"} back compactTitle={medical && appointment}
     floating={askable && <AskButton hint="Opens Ask about this event, with a switch to everything"
       onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: row.id } })} />}>
-    {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, so theirs is only "More actions", and nothing to do shows no button. */}
-    <Stack.Screen options={actions.length || !parentsOnly ? headerActions(<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      {actions.length > 0 && <MenuButton label="More actions" onPress={() => setMenu(true)} />}
-      {!parentsOnly && <EditButton onPress={() => repeating && !birthRecord ? setAsking(true) : edit()} />}
-    </View>) : { unstable_headerRightItems: () => [], headerRight: () => null }} />
+    {/* Edit, in words, for whoever can change it. A caregiver on a birth record can't, and nothing to do shows no button.
+        A visit has Help before it, as the care pages do (#909 Q9), so a caregiver on a parent's visit still has Help. */}
+    <Stack.Screen options={appointment ? headerActions(<CareActions action={headerButtons} />)
+      : headerButtons ? headerActions(headerButtons) : { unstable_headerRightItems: () => [], headerRight: () => null }} />
     <ActionSheet visible={menu} title={shown.title} actions={actions} onClose={() => setMenu(false)} />
     <ActionSheet visible={asking} title="This event repeats. What should change?" actions={scopes} cancelTitle="Keep as it is" onClose={() => setAsking(false)} />
     {pending && <Notice>Saved on this phone. It will sync when a connection is available.</Notice>}
@@ -125,6 +128,11 @@ export default function EventDetail() {
       {(!medicalVisit(row.data) || medical) && !appointment && !!row.body && <Copy>{row.body}</Copy>}
       {!!b.state.bootstrap!.reminders?.push && !!row.data.reminder_minutes?.length && <Copy kind="small" tone="muted">{`Reminder: ${row.data.reminder_minutes.map((minutes) => reminderName(minutes, shown.all_day)).join(", ")}`}</Copy>}
     </Card>
+    {/* On the page, not behind More actions, where nobody found it (#909 Q9). What goes, and what doesn't, under it. */}
+    {phoneCalendarAvailable() && <View style={{ gap: 6 }}>
+      <Button secondary icon="phone-portrait-outline" title="Add to my phone’s calendar" onPress={() => void addToPhone()} />
+      <Copy kind="small" tone="muted">{phoneEventLine(row, shown, today)}</Copy>
+    </View>}
     {theirs && <Copy kind="small" tone="muted">{parentsVisitLine(b.state.bootstrap, row.space_id)}</Copy>}
     {/* A visit's note from before the form stopped asking for one: read here, and changed from Edit while it has words. */}
     {medical && appointment && !!row.body.trim() && <View style={{ gap: 4 }}><Copy kind="label">Note</Copy><Copy>{row.body}</Copy></View>}

@@ -76,7 +76,7 @@ export default function PrivacyData() {
         <Button variant="ghost" title="Read privacy details" onPress={() => router.push("/privacy")} />
         <Choice label="Automatically organize posts I share" selected={profile.auto_process_shares === true}
           disabled={busy || !profile.ai_consent}
-          detail={profile.ai_consent ? "New shared posts process automatically. Existing saved posts are kept as they are."
+          detail={profile.ai_consent ? "New shared posts process automatically. Existing saved items are kept as they are."
             : "Allow AI processing above to enable this. Saving originals always works."}
           onPress={() => {
             const save = () => void run(async () => {

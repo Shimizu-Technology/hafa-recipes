@@ -113,7 +113,7 @@ describe("before there's a family", () => {
     expect(text()).toMatch(/couldn’t read/i);
     expect(b.api.createInvite).not.toHaveBeenCalled();
     await press("Try again");
-    expect(text()).toMatch(/1 saved post/);
+    expect(text()).toMatch(/1 saved item/);
     expect(button("Share and get a code")).toBeDefined();
   });
   it("doesn't take a failure part way through the pages as the whole list", async () => {
@@ -128,7 +128,7 @@ describe("before there's a family", () => {
     await open();
     await press("Invite someone");
     expect(text()).toMatch(/Mia’s profile/);
-    expect(text()).toMatch(/1 saved post/);
+    expect(text()).toMatch(/1 saved item/);
     expect(text()).toMatch(/journal/i);
     expect(b.api.createInvite).not.toHaveBeenCalled();
   });
@@ -808,7 +808,7 @@ describe("choosing who they'll be", () => {
     const choices = () => all("Choice").filter((n) => ["Parent", "Caregiver"].includes(n.props.label));
     expect(choices().map((n) => n.props.selected)).toEqual([false, false]);
     expect(choices()[0].props.detail).toMatch(/^Full access/);
-    expect(choices()[0].props.detail).toMatch(/saved posts/);
+    expect(choices()[0].props.detail).toMatch(/saved items/);
     expect(choices()[0].props.detail).toMatch(/Ask/);
     expect(choices()[1].props.detail).toMatch(/^Logs care only/);
     expect(choices()[1].props.detail).toMatch(/can’t use Ask/i);

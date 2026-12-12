@@ -23,7 +23,7 @@ describe("reading a code", () => {
 describe("what Create family will share", () => {
   it("lists babies, care, events, saved posts and categories", () => {
     expect(whatBecomesShared([row("diaper"), row("feeding"), row("event"), row("source"), row("source"), row("collection"), row("question"), row("routine")], ["Mia"])).toEqual([
-      "Mia’s profile", "2 care logs", "1 calendar event", "2 saved posts", "1 category", "1 doctor question", "1 list",
+      "Mia’s profile", "2 care logs", "1 calendar event", "2 saved items", "1 category", "1 doctor question", "1 list",
     ]);
   });
   it("leaves out journal entries, her own logs and anything chosen as Just me", () => {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { recordedShots, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { babyVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -59,4 +59,48 @@ it("keeps a milestone and a shot with their baby, and leaves other custom entrie
   expect(staysWithBaby({ kind: "custom", data: { label: "Shot" } })).toBe(true);
   expect(staysWithBaby({ kind: "custom", data: { label: "Bath" } })).toBe(false);
   expect(staysWithBaby({ kind: "journal", data: {} })).toBe(false);
+});
+
+describe("sameCheckup (#909 Q4)", () => {
+  const two = { title: "2-month well visit" }, first = { title: "First-week well visit" };
+  it("matches the same name, or the same age with a checkup's words", () => {
+    expect(sameCheckup("2-month well visit", two)).toBe(true);
+    expect(sameCheckup(" 2-MONTH well visit ", two)).toBe(true);
+    expect(sameCheckup("2 month checkup", two)).toBe(true);
+    expect(sameCheckup("Lani's 2 months check-up", two)).toBe(true);
+    expect(sameCheckup("First week checkup", first)).toBe(true);
+    expect(sameCheckup("Newborn check-up", first)).toBe(true);
+    expect(sameCheckup("2.5 year checkup", { title: "2½-year well visit" })).toBe(true);
+    expect(sameCheckup("2 1/2 year well child", { title: "2½-year well visit" })).toBe(true);
+  });
+  it("never matches by date or a nearby age alone", () => {
+    expect(sameCheckup("Sick visit", two)).toBe(false);
+    expect(sameCheckup("2-month shots", two)).toBe(false);
+    expect(sameCheckup("4 month checkup", two)).toBe(false);
+    expect(sameCheckup("12 month checkup", { title: "1-month well visit" })).toBe(false);
+    expect(sameCheckup("2.5 year checkup", { title: "5-year well visit" })).toBe(false);
+    expect(sameCheckup("2 month old not feeling well", two)).toBe(false);
+    expect(sameCheckup("2,5 year checkup", { title: "5-year well visit" })).toBe(false);
+  });
+  it("matches a decimal comma as a half", () => {
+    expect(sameCheckup("2,5 year checkup", { title: "2½-year well visit" })).toBe(true);
+  });
+  it("never calls a check of one thing, or a sick visit, the checkup", () => {
+    const newborn = { title: "First-week well visit" };
+    for (const title of ["Newborn weight check", "Newborn bilirubin check", "Newborn jaundice check", "Newborn jaundice checkup", "Newborn weight check-up"]) expect(sameCheckup(title, newborn)).toBe(false);
+    for (const title of ["2 month ear check", "2 month fever check", "2 month sick checkup", "2 month checkup follow-up", "2 month cough check up", "2 month rash checkup", "2 month ill visit checkup"]) expect(sameCheckup(title, two)).toBe(false);
+    expect(sameCheckup("2 month checkup", two)).toBe(true);
+    expect(sameCheckup("2 month well check", two)).toBe(true);
+  });
+});
+
+describe("babyVisits (#909 Q4)", () => {
+  const event = (id: string, occurred_at: string, data: object = {}) => ({ id, kind: "event", title: id, body: "", child_id: "kid", occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
+  it("counts a visit that doesn't repeat on its own date, however far off, and a repeating one over the next 400 days", () => {
+    const visits = babyVisits([event("five-year", "2032-01-22T23:00:00Z"), event("monthly", "2027-03-20T23:00:00Z", { recurrence: { frequency: "monthly" } })], "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
+    expect(visits.booked.filter((item) => item.event_id === "five-year")).toHaveLength(1);
+    const monthly = visits.booked.filter((item) => item.event_id === "monthly");
+    expect(monthly.length).toBeGreaterThanOrEqual(13);
+    expect(monthly.length).toBeLessThanOrEqual(14);
+  });
 });
