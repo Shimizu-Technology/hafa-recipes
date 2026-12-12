@@ -2,16 +2,20 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
 // The real React Query client and offline recipe authority; only Clerk, the API and native modules are stand-ins.
 const mocks = vi.hoisted(() => ({
+  alert: vi.fn(),
+  auth: {} as { isLoaded: boolean; isSignedIn: boolean; sessionId: string | null; userId: string | null },
   getRecipeCount: vi.fn(),
-  idle: { status: 'idle' as const },
-  rememberOwner: vi.fn(async () => undefined),
+  onboarding: { current: { status: 'idle' } as Record<string, unknown>, listeners: new Set<() => void>() },
+  mounts: { count: 0 },
+  rememberOwner: vi.fn(),
+  signOut: vi.fn(),
 }));
 
 function host(name: string) {
@@ -30,20 +34,20 @@ vi.mock('@react-native-async-storage/async-storage', () => {
 });
 vi.mock('react-native', () => ({
   ActivityIndicator: host('ActivityIndicator'),
-  Alert: { alert: vi.fn() },
+  Alert: { alert: mocks.alert },
   StyleSheet: { create: <T,>(styles: T) => styles },
   TouchableOpacity: host('TouchableOpacity'),
   View: host('NativeView'),
 }));
 vi.mock('@expo/vector-icons/Ionicons', () => ({ default: host('Ionicons') }));
 vi.mock('expo-web-browser', () => ({ openAuthSessionAsync: vi.fn() }));
-// A password sign-in: Clerk publishes the session once and doesn't update again until its next token refresh.
+// A password sign-in: Clerk publishes the session and doesn't update again until its next token refresh.
 vi.mock('@clerk/expo', () => {
-  const auth = { getToken: vi.fn(), isLoaded: true, isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' };
   const user = { externalAccounts: [], passwordEnabled: true };
+  const getToken = vi.fn();
   return {
-    useAuth: () => auth,
-    useClerk: () => ({ signOut: vi.fn() }),
+    useAuth: () => ({ ...mocks.auth, getToken }),
+    useClerk: () => ({ signOut: mocks.signOut }),
     useUser: () => ({ isLoaded: true, user }),
   };
 });
@@ -62,26 +66,33 @@ vi.mock('@/hooks/useRecipes', async () => {
 });
 vi.mock('@/lib/accountOnboarding', () => ({
   beginAccountOnboarding: vi.fn(),
-  clearAccountOnboarding: vi.fn(),
-  clearVerifiedAccountOwner: vi.fn(),
+  clearAccountOnboarding: vi.fn(async () => undefined),
+  clearVerifiedAccountOwner: vi.fn(async () => undefined),
   failAccountOnboarding: vi.fn(),
-  getAccountOnboardingState: () => mocks.idle,
+  getAccountOnboardingState: () => mocks.onboarding.current,
   hasVerifiedAccountOwner: vi.fn(async () => false),
   rememberVerifiedAccountOwner: mocks.rememberOwner,
   restoreAccountOnboarding: vi.fn(async () => undefined),
-  subscribeToAccountOnboarding: () => () => undefined,
+  subscribeToAccountOnboarding: (listener: () => void) => {
+    mocks.onboarding.listeners.add(listener);
+    return () => { mocks.onboarding.listeners.delete(listener); };
+  },
 }));
 vi.mock('@/lib/api', () => ({ api: { getRecipeCount: mocks.getRecipeCount, setTokenGetter: vi.fn() } }));
 vi.mock('@/lib/clerkMigration', () => ({
   CLERK_ENVIRONMENT: 'production',
   getOrCreateInstallationId: vi.fn(),
-  markMigrationSignedOut: vi.fn(),
+  markMigrationSignedOut: vi.fn(async () => undefined),
   onboardProductionAccount: vi.fn(),
 }));
 vi.mock('@/lib/groceryWidget', () => ({ clearGroceryWidgetSession: vi.fn(async () => {}) }));
-vi.mock('@/lib/offlineStorage', () => ({ clearAllOfflineGroceryData: vi.fn() }));
-vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn() }));
-vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: vi.fn() } }));
+// As in production, clearing offline data retires the recipe owner too.
+vi.mock('@/lib/offlineStorage', async () => {
+  const { offlineRecipes } = await import('@/lib/offlineRecipes');
+  return { clearAllOfflineGroceryData: vi.fn(() => offlineRecipes.clear()) };
+});
+vi.mock('@/lib/signInFallback', () => ({ forgetSignedIn: vi.fn(async () => undefined) }));
+vi.mock('@/lib/privateRecipeDrafts', () => ({ privateRecipeDrafts: { clearAll: vi.fn(async () => undefined) } }));
 vi.mock('@/lib/sentry', () => ({ captureError: vi.fn() }));
 vi.mock('@/lib/socialAuthentication', () => ({ inspectOAuthCallback: vi.fn(), MOBILE_OAUTH_CALLBACK_URL: 'x://cb' }));
 
@@ -95,47 +106,98 @@ const settle = async () => {
   for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-type Answer = { resolve: (value: { count: number }) => void; reject: (error: unknown) => void };
+type Answer = { resolve: (value: { count: number }) => void; reject: (error: unknown) => void; settled: boolean };
 let renderer: ReturnType<typeof createRoot> | null = null;
+let client: QueryClient;
 let answers: Answer[] = [];
 
+/** Private screens; counts every mount so a remount mid sign-out can't hide between polls. */
+function PrivateRecipes() {
+  React.useEffect(() => { mocks.mounts.count += 1; }, []);
+  return React.createElement('PrivateRecipes');
+}
+const tree = () => React.createElement(QueryClientProvider, { client },
+  React.createElement(AccountAccessGate, null, React.createElement(PrivateRecipes)));
+
+beforeEach(() => {
+  Object.assign(mocks.auth, { isLoaded: true, isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' });
+  mocks.mounts.count = 0;
+  mocks.onboarding.current = { status: 'idle' };
+  mocks.alert.mockReset();
+  mocks.rememberOwner.mockReset().mockResolvedValue(undefined);
+  mocks.signOut.mockReset().mockResolvedValue(undefined);
+});
 afterEach(async () => {
   if (renderer) await act(async () => renderer!.unmount());
   renderer = null;
   mocks.getRecipeCount.mockReset();
-  mocks.rememberOwner.mockClear();
 });
 
 /** A fresh install right after a password sign-in: the subject is bound and no owner is known yet. */
 async function signIn() {
   answers = [];
-  mocks.getRecipeCount.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: shouldRetryAccountRequest, networkMode: 'always' } } });
+  mocks.getRecipeCount.mockImplementation(() => new Promise((resolve, reject) => {
+    const answer: Answer = {
+      resolve: (value) => { answer.settled = true; resolve(value); },
+      reject: (error) => { answer.settled = true; reject(error); },
+      settled: false,
+    };
+    answers.push(answer);
+  }));
+  client = new QueryClient({ defaultOptions: { queries: {
+    retry: shouldRetryAccountRequest, retryDelay: 0, networkMode: 'always',
+  } } });
   bindRecipeQueryClient(client);
   await offlineRecipes.bindSubject(null);
   // AuthTokenSync binds the new subject before the gate mounts.
   await offlineRecipes.bindSubject('user_new');
   renderer = createRoot({ textComponentTypes: ['Text'] });
   await act(async () => {
-    renderer!.render(React.createElement(QueryClientProvider, { client },
-      React.createElement(AccountAccessGate, null, React.createElement('PrivateRecipes'))));
+    renderer!.render(tree());
     await settle();
   });
 }
 
+const rerender = (auth: Partial<typeof mocks.auth> = {}) => act(async () => {
+  Object.assign(mocks.auth, auth);
+  renderer!.render(tree());
+  await settle();
+});
 /** /me/identity answers: its first owner on this phone retires every recipe query, in flight or not. */
-const identityAnswers = () => act(async () => {
-  await offlineRecipes.verify('user_new', 'owner_durable');
+const identityAnswers = (owner = 'owner_durable') => act(async () => {
+  await offlineRecipes.verify('user_new', owner);
   await settle();
 });
 const answer = (from: number, settleWith: (pending: Answer) => void, to?: number) => act(async () => {
   answers.slice(from, to).forEach(settleWith);
   await settle();
 });
+/** Settle every open check, including the retries React Query starts for retryable errors. */
+const answerOpen = (settleWith: (pending: Answer) => void) => act(async () => {
+  for (let round = 0; round < 5; round += 1) {
+    answers.filter((open) => !open.settled).forEach(settleWith);
+    await settle();
+  }
+});
+const pending = () => answers.filter((open) => !open.settled).length;
+const succeed = ({ resolve }: Answer) => resolve({ count: 0 });
+const refuse = (status: number) => ({ reject }: Answer) => reject({ response: { status, data: { detail: 'Refused' } } });
 const library = () => renderer!.container.queryAll((node) => node.type === 'PrivateRecipes');
 const showing = (text: string) => renderer!.container.queryAll(
   (node) => node.type === 'Text' && node.props.children === text,
 ).length > 0;
+const button = (title: string) => renderer!.container.queryAll(
+  (node) => node.type === 'Button' && node.props.title === title,
+)[0];
+
+/** The fast path: the first check answers before /me/identity, then the bootstrap re-check is in flight. */
+async function openThenBootstrap() {
+  await signIn();
+  await answer(0, succeed);
+  expect(library()).toHaveLength(1);
+  await identityAnswers();
+  expect(pending()).toBeGreaterThan(0);
+}
 
 it('opens the library once the account check answers, even when /me/identity retires the first check (Dec 12, ~45 s wait)', async () => {
   await signIn();
@@ -144,38 +206,196 @@ it('opens the library once the account check answers, even when /me/identity ret
 
   // The first check is still in flight when its scope is retired; its late answer belongs to the retired owner.
   await identityAnswers();
-  await answer(0, ({ resolve }) => resolve({ count: 0 }), 1);
+  await answer(0, succeed, 1);
 
   // No Clerk update arrives here. The gate asks again under the new owner by itself, and still waits for that answer.
   expect(mocks.getRecipeCount.mock.calls.length).toBeGreaterThan(1);
   expect(library()).toHaveLength(0);
   expect(showing('Preparing your recipe library')).toBe(true);
-  await answer(1, ({ resolve }) => resolve({ count: 0 }));
+  await answer(1, succeed);
   expect(library()).toHaveLength(1);
   expect(mocks.rememberOwner).toHaveBeenCalledWith('sess_new', 'user_new');
 });
 
 it('keeps the open library mounted while the new owner is checked again', async () => {
-  await signIn();
-  await answer(0, ({ resolve }) => resolve({ count: 0 }));
+  await openThenBootstrap();
   const opened = library()[0];
-  expect(opened).toBeDefined();
-
-  await identityAnswers();
-  expect(mocks.getRecipeCount.mock.calls.length).toBeGreaterThan(1);
   expect(showing('Preparing your recipe library')).toBe(false);
   expect(library()[0]).toBe(opened);
-  await answer(1, ({ resolve }) => resolve({ count: 0 }));
+  await answer(1, succeed);
   expect(library()[0]).toBe(opened);
+  expect(mocks.mounts.count).toBe(1);
 });
 
 it('still closes the library when the new owner’s check is refused', async () => {
-  await signIn();
-  await answer(0, ({ resolve }) => resolve({ count: 0 }));
-  expect(library()).toHaveLength(1);
-
-  await identityAnswers();
-  await answer(1, ({ reject }) => reject({ response: { status: 401, data: { detail: 'Invalid token' } } }));
+  await openThenBootstrap();
+  await answer(1, refuse(401));
   expect(library()).toHaveLength(0);
   expect(showing('Your recipe library needs reconnecting')).toBe(true);
+});
+
+it('waits for the final owner’s answer, not the intermediate re-check', async () => {
+  await signIn();
+  await identityAnswers();
+  // 0: the retired first check, 1: the re-check before the owner was saved, 2: the re-check under the saved owner.
+  expect(answers).toHaveLength(3);
+  await answer(0, succeed, 2);
+  expect(library()).toHaveLength(0);
+  expect(showing('Preparing your recipe library')).toBe(true);
+  await answer(2, succeed);
+  expect(library()).toHaveLength(1);
+});
+
+describe('a refused re-check revokes the bootstrap pass', () => {
+  it.each([401, 403, 409])('%i, then Try Again held pending: private screens stay closed until it succeeds', async (status) => {
+    await openThenBootstrap();
+    await answerOpen(refuse(status));
+    expect(library()).toHaveLength(0);
+    const mounted = mocks.mounts.count;
+
+    await act(async () => { button('Try Again').props.onPress(); await settle(); });
+    expect(pending()).toBe(1);
+    expect(library()).toHaveLength(0);
+    expect(showing('Preparing your recipe library')).toBe(true);
+    expect(mocks.mounts.count).toBe(mounted);
+
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+
+  it.each([401, 403, 409])('%i, then the recipe owner is cleared: private screens stay closed until a check succeeds', async (status) => {
+    await openThenBootstrap();
+    await answerOpen(refuse(status));
+    const mounted = mocks.mounts.count;
+
+    await act(async () => { await offlineRecipes.clear(); await settle(); });
+    expect(pending()).toBeGreaterThan(0);
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+});
+
+describe('signing out from the refusal screen', () => {
+  async function signOutFromRefusal() {
+    await openThenBootstrap();
+    await answerOpen(refuse(401));
+    const mounted = mocks.mounts.count;
+    await act(async () => { button('Sign Out').props.onPress(); });
+    const [, , buttons] = mocks.alert.mock.calls.at(-1)!;
+    await act(async () => {
+      buttons.find((choice: { text: string }) => choice.text === 'Sign Out Anyway').onPress();
+      await settle();
+    });
+    return mounted;
+  }
+
+  it('never remounts private screens while a slow sign-out runs', async () => {
+    mocks.signOut.mockReturnValue(new Promise(() => undefined));
+    const mounted = await signOutFromRefusal();
+    expect(mocks.signOut).toHaveBeenCalled();
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+  });
+
+  it('never remounts private screens when sign-out fails, and opens only after a new check succeeds', async () => {
+    mocks.signOut.mockRejectedValue(new Error('offline'));
+    const mounted = await signOutFromRefusal();
+    expect(mocks.alert).toHaveBeenLastCalledWith('Could Not Sign Out', 'offline');
+    expect(library()).toHaveLength(0);
+    expect(mocks.mounts.count).toBe(mounted);
+
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+});
+
+describe('a pass never carries over to another session or user', () => {
+  it.each([
+    ['a missing session id', [{ sessionId: null }, { sessionId: 'sess_new' }]],
+    ['a different user under the same session', [{ userId: 'user_other' }]],
+    ['a new session', [{ sessionId: 'sess_2' }]],
+    ['signing out and back in without unmounting', [
+      { isSignedIn: false, sessionId: null, userId: null },
+      { isSignedIn: true, sessionId: 'sess_new', userId: 'user_new' },
+    ]],
+  ] as const)('%s', async (_name, changes) => {
+    await signIn();
+    await answer(0, succeed);
+    expect(library()).toHaveLength(1);
+    for (const change of changes) await rerender(change);
+
+    // The bootstrap retire now has to be checked like any other.
+    await identityAnswers();
+    expect(pending()).toBeGreaterThan(0);
+    expect(library()).toHaveLength(0);
+    expect(showing('Preparing your recipe library')).toBe(true);
+    await answerOpen(succeed);
+    expect(library()).toHaveLength(1);
+  });
+});
+
+it('drops the pass when account setup takes over this session, even after it returns to idle', async () => {
+  await openThenBootstrap();
+  const setup = (state: Record<string, unknown>) => act(async () => {
+    mocks.onboarding.current = state;
+    mocks.onboarding.listeners.forEach((listener) => listener());
+    await settle();
+  });
+  await setup({ status: 'pending', sessionId: 'sess_new', userId: 'user_new' });
+  expect(library()).toHaveLength(0);
+  await setup({ status: 'idle' });
+  expect(pending()).toBeGreaterThan(0);
+  expect(library()).toHaveLength(0);
+  await answerOpen(succeed);
+  expect(library()).toHaveLength(1);
+});
+
+it('closes for a mid-session owner change until the new owner’s check succeeds', async () => {
+  await openThenBootstrap();
+  await answerOpen(succeed);
+  expect(library()).toHaveLength(1);
+
+  await identityAnswers('owner_other');
+  expect(pending()).toBeGreaterThan(0);
+  expect(library()).toHaveLength(0);
+  expect(showing('Preparing your recipe library')).toBe(true);
+  await answerOpen(succeed);
+  expect(library()).toHaveLength(1);
+});
+
+describe('a network error on the re-check', () => {
+  const networkError = ({ reject }: Answer) => reject(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }));
+
+  it('closes to the offline message when this owner was never verified', async () => {
+    mocks.rememberOwner.mockRejectedValue(new Error('keychain locked'));
+    await openThenBootstrap();
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(0);
+    expect(showing('We couldn’t reach your recipes')).toBe(true);
+  });
+
+  it('stays open offline for the verified owner', async () => {
+    await openThenBootstrap();
+    await answerOpen(networkError);
+    expect(library()).toHaveLength(1);
+  });
+});
+
+it('signing out while the re-check is in flight leaves the gate neither stuck closed nor open for the next session', async () => {
+  await openThenBootstrap();
+  // AuthTokenSync clears the query cache at the sign-out boundary.
+  await act(async () => { client.clear(); });
+  await rerender({ isSignedIn: false, sessionId: null, userId: null });
+  expect(showing('Preparing your recipe library')).toBe(false);
+  await answerOpen(succeed);
+
+  await rerender({ isSignedIn: true, sessionId: 'sess_3', userId: 'user_new' });
+  expect(pending()).toBe(1);
+  expect(library()).toHaveLength(0);
+  expect(showing('Preparing your recipe library')).toBe(true);
+  await answerOpen(succeed);
+  expect(library()).toHaveLength(1);
 });

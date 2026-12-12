@@ -1,13 +1,22 @@
 """One timed fresh-install password sign-in. Never prints snapshots or credentials.
 
-usage: python3 -I signin_run.py <agent-device> <app-path> <label> <out-dir>
+usage: SIM_UDID=<simulator udid> python3 -I signin_run.py <agent-device> <app-path> <label> <out-dir>
 """
 import json, os, re, subprocess, sys, time
 
 AD, APP, LABEL, OUT = sys.argv[1:5]
 BUNDLE = 'com.shimizutechnology.recipeextractor'
 ACCOUNT = os.path.expanduser('~/.local/state/hafa-recipes/app-review-demo-account.txt')
-LOADGATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'loadgate.sh')
+LOAD_LIMIT = 20
+
+
+def load_gate(limit_s=540):
+    """Wait for the one-minute load to drop under LOAD_LIMIT before a native step."""
+    waited = 0
+    while os.getloadavg()[0] >= LOAD_LIMIT:
+        assert waited < limit_s, f'load still {os.getloadavg()[0]:.1f} after {waited}s'
+        time.sleep(15)
+        waited += 15
 
 
 def ad(*args, stdin=None, timeout=60):
@@ -53,11 +62,11 @@ def ref(tree, pattern):
 
 
 log = {'label': LABEL}
-assert subprocess.run([LOADGATE]).returncode == 0, 'load gate'
+load_gate()
 stage('reinstall')
 code, _ = ad('reinstall', BUNDLE, APP, timeout=480)
 assert code == 0, 'reinstall'
-assert subprocess.run([LOADGATE]).returncode == 0, 'load gate'
+load_gate()
 stage('open')
 ad('open', BUNDLE, '--relaunch', timeout=120)
 assert wait_for('Sign in to save your recipes', 90), 'guest library'
