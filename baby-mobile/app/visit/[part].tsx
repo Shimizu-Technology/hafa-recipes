@@ -11,7 +11,7 @@ import { VisitNumbers } from "@/components/visit-numbers";
 import { VisitShots } from "@/components/visit-shots";
 import { VisitSaid } from "@/components/visit-sections";
 
-const titles = { numbers: "Numbers", shots: "Shots", said: "What they said" } as const;
+const titles = { numbers: "Measurements", shots: "Shots", said: "What they said" } as const;
 
 /**
  * One of a visit's buttons, in a sheet over its page (`/visit/shots?id=…&at=…`), so the page never moves. Save

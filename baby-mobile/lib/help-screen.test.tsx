@@ -15,7 +15,7 @@ vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", QuietRow: "Q
 vi.mock("../components/ui", () => ({ Copy: "Copy", Icon: "Icon", PressTarget: "PressTarget", fonts: {}, useColors: () => ({}) }));
 vi.mock("@/components/disclosure", () => import("../components/disclosure"));
 vi.mock("@/components/medical-source", () => import("../components/medical-source"));
-import Help from "../app/help";
+import Help, { helpTextLimit } from "../app/help";
 import { cdcUrgentClosing, cdcUrgentOpening, cdcUrgentSigns, cdcWarningSignsSource, cdcWarningSignsUrl, helpLines } from "./medical-wording";
 
 let renderer: ReactTestRenderer | undefined;
@@ -219,8 +219,21 @@ it("has a short How to after every number and warning sign, each folded until sh
   expect(tree.indexOf("How to use Håfa Baby")).toBeLessThan(tree.indexOf("HealthNote"));
   const topic = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityLabel === title)[0];
   expect(["Log a feed, diaper or sleep", "Take back what you just saved", "Change or delete something", "Time contractions", "Call someone",
-    "Get ready for a checkup", "Share with your family", "Make the words bigger"].every((title) => !!topic(title))).toBe(true);
+    "Get ready for a checkup", "Share with your family", "Make the words bigger", "Give vitamin D or a medicine", "See what someone else logged",
+    "Add a photo", "Find a photo or a paper", "Write down a checkup", "Find anything"].every((title) => !!topic(title))).toBe(true);
   expect(copy()).not.toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
   await act(async () => topic("Change or delete something").props.onPress());
   expect(copy()).toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
+});
+
+it("keeps every number's name and button whole at the largest text: they grow to twice their size, no further (#909)", async () => {
+  await signedIn({ contacts: hasContacts, children: [{ ...expecting, details: { doctor: { name: "Dr. Santos (pediatrician)", phone: "671-555-0142" } } }] });
+  expect(helpTextLimit).toBe(2);
+  expect(buttons().map((n) => n.props.maxFontSizeMultiplier)).toEqual(buttons().map(() => helpTextLimit));
+  const labels = renderer!.root.findAll((n) => String(n.type) === "Copy" && n.props.kind === "label");
+  for (const name of ["People to call", "988 Suicide & Crisis Lifeline", "Call 911 now for these baby emergency signs"]) {
+    expect(labels.find((n) => n.props.children === name)?.props.limit, name).toBe(helpTextLimit);
+  }
+  // A person's name over their button, from People to call.
+  expect(labels.filter((n) => n.props.limit === helpTextLimit).length).toBeGreaterThan(3);
 });

@@ -3,8 +3,9 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" }, realLog: false }));
-vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform, AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+const scope = vi.hoisted(() => ({ account: null as any, push: vi.fn(), toast: vi.fn(), logCare: vi.fn(), undo: vi.fn(), alert: vi.fn(), platform: { OS: "ios" }, realLog: false, fontScale: 1 }));
+vi.mock("react-native", () => ({ View: "View", Alert: { alert: scope.alert }, Platform: scope.platform, AccessibilityInfo: { isScreenReaderEnabled: async () => false },
+  useWindowDimensions: () => ({ fontScale: scope.fontScale }) }));
 vi.mock("../lib/running-feed", () => ({ undoShown: (reader: boolean) => (reader ? 20_000 : 8000), undoGrace: 500 }));
 vi.mock("expo-router", () => ({ router: { push: scope.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -20,7 +21,7 @@ vi.mock("@/lib/quick-care", async () => {
     logCare: (...args: Parameters<typeof real.logCare>) => (scope.realLog ? real.logCare(...args) : scope.logCare(...args)), holdCreate: real.holdCreate };
 });
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", PressTarget: "PressTarget", tap: vi.fn(), useToast: () => scope.toast }));
-import { MedicineToday } from "../components/medicine-today";
+import { MedicineToday, medicineTextLimit } from "../components/medicine-today";
 
 const family = "f", child = { id: "baby" } as Child, now = new Date("2026-12-20T18:00:00.000Z");
 const given = (over: Partial<BabyRecord> = {}): BabyRecord => ({ ...optimisticRecord({ id: "d1", kind: "medicine", title: "Vitamin D", body: "", child_id: "baby", occurred_at: "2026-12-20T17:00:00.000Z", data: { name: "Vitamin D", dose: "1 dropper" } as never }), revision: 1, space_id: family, created_by: "them", ...over });
@@ -62,6 +63,8 @@ it("a daily check shows whether it was logged today, and its button opens the ch
   await act(async () => { view = create(<MedicineToday child={child} rows={[given()]} now={now} />); });
   expect(words()).toContain("Logged today");
   const daily = buttons()[1];
+  // Says what it is: "Daily" alone read as a schedule (#909).
+  expect(daily.props.title).toBe("Daily check ✓");
   expect(daily.props.accessibilityLabel).toBe("Vitamin D daily check, on");
   await act(async () => { daily.props.onPress(); });
   expect(scope.push).toHaveBeenCalledWith({ pathname: "/medicine-check", params: { child: "baby", name: "Vitamin D" } });
@@ -156,4 +159,17 @@ describe("a dose held while its Undo shows, with the provider's render-time stat
     expect(action.until).toBe(Date.now() + 8000);
     expect(live.outbox[0]).toMatchObject({ type: "save", held_create: true, hold_until: new Date(action.until + 500).toISOString() });
   });
+});
+
+it("at the largest text stacks Log again over Daily check and stops them at twice their size, so neither breaks mid-word (#909)", async () => {
+  setup();
+  scope.fontScale = 3.1;
+  await act(async () => { view = create(<MedicineToday child={child} rows={[given()]} now={now} />); });
+  expect(buttons().map((n) => [n.props.title, n.props.maxFontSizeMultiplier])).toEqual([["Log again", medicineTextLimit], ["Daily check", medicineTextLimit]]);
+  expect(buttons().map((n) => n.parent!.props.style.flexBasis)).toEqual(["100%", "100%"]);
+  // "Daily check" at a large button's 17pt, twice over, fits a full-width button on a 375pt SE.
+  expect("Daily check".length * 0.6 * 17 * medicineTextLimit).toBeLessThanOrEqual(375 - 2 * 16 - 2 * 18 - 2 * 20);
+  scope.fontScale = 1;
+  await act(async () => { view.update(<MedicineToday child={child} rows={[given()]} now={now} />); });
+  expect(buttons().map((n) => n.parent!.props.style.flexBasis)).toEqual([140, 140]);
 });

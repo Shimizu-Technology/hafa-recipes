@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Stack } from "expo-router";
+import { Stack, router } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
@@ -7,9 +7,10 @@ import { readAccessKey } from "../lib/changes";
 import { settledRecords, stillThere } from "../lib/use-gallery";
 import { useDeleted } from "../lib/use-care-summary";
 import { byDay, readMatches, searchKinds, searchPage, searchRows } from "../lib/search";
+import { placesFor } from "../lib/app-places";
 import { dayKey, keyDate } from "../lib/tracker";
-import { profileToday } from "../lib/timing";
-import { Button, Copy, Empty, Grouped, Loading, Screen } from "@/components/ui";
+import { careChild, profileToday } from "../lib/timing";
+import { Button, Copy, Empty, Grouped, Loading, Row, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { RecordRow } from "@/components/record-row";
 import { CareActions, headerActions } from "@/components/tab-stack";
@@ -24,6 +25,8 @@ const statusLines = {
   slow: "Håfa is slow. Showing what’s on this phone for now.",
   online: "Notes, questions, visits, logs, firsts and shots.",
 };
+/** At the largest text the line under the box filled the screen above the keyboard, so the matches were out of sight (#909). */
+const statusLimit = 1.5;
 const longestStatus = Object.values(statusLines).reduce((a, b) => (b.length > a.length ? b : a));
 /**
  * How long a read may take before the phone's own matches show. A server that hangs rather than refusing would otherwise
@@ -98,6 +101,8 @@ export default function Search() {
     days = byDay(rows, timezone),
     waiting = !!query && !onPhone && !answered,
     more = !onPhone && answered && found.more,
+    // The screens her words name, above her entries, so "photos" or "doctor" goes somewhere (#909). They're on the phone, so offline too.
+    places = query ? placesFor(query, bootstrap, careChild(b.state)?.id) : [],
     label = (day: string) => day.slice(0, 4) === today.slice(0, 4) ? dayTitle(day, today)
       : keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (
@@ -107,13 +112,19 @@ export default function Search() {
       {/* As tall as its longest words at any text size, so going offline swaps them and moves nothing below. */}
       <View>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0 }}>
-          <Copy kind="small">{longestStatus}</Copy>
+          <Copy kind="small" limit={statusLimit}>{longestStatus}</Copy>
         </View>
         <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-          <Copy kind="small" tone="muted">{statusLines[offline ? "offline" : failed ? "failed" : late ? "slow" : "online"]}</Copy>
+          <Copy kind="small" tone="muted" limit={statusLimit}>{statusLines[offline ? "offline" : failed ? "failed" : late ? "slow" : "online"]}</Copy>
         </View>
       </View>
-      {!query ? <Empty icon="search" title="Search everything" body="Find a note, a doctor question, a visit, a log, a first or a shot." />
+      {places.length > 0 && <View style={{ gap: 8 }}>
+        <Copy kind="small" tone="muted">In the app</Copy>
+        <Grouped>
+          {places.map((place) => <Row key={place.title} title={place.title} detail={place.detail} onPress={() => router.push(place.href)} />)}
+        </Grouped>
+      </View>}
+      {!query ? <Empty icon="search" title="Search everything" body="Find a note, a doctor question, a visit, a log, a first or a shot, or a place in the app, like Photos." />
         : waiting && !rows.length ? <Loading label="Searching…" />
         : rows.length ? days.map(({ day, rows: dayRows }) => (
           <View key={day} style={{ gap: 8 }}>
@@ -125,6 +136,8 @@ export default function Search() {
         ))
         // A batch that read only entries matched by a flag isn't the end while the API has more.
         : more ? <Empty icon="search" title="No matches yet" body="None in the entries read so far. Load more to look further back." />
+        // A place above is the answer, so no "No matches" under it.
+        : places.length ? null
         : <Empty icon="search" title="No matches" body={offline || failed ? "Nothing on this phone matches. Try again once you’re online."
             : late ? "Nothing on this phone matches yet. Still waiting on Håfa." : "Try a different word."}
             action={<Button secondary title="Clear search" onPress={() => setQ("")} />} />}

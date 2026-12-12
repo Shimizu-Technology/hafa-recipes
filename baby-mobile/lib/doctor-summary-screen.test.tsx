@@ -36,7 +36,7 @@ let renderer: ReactTestRenderer | undefined;
 const choices = () => renderer!.root.findAll((n) => String(n.type) === "Choice");
 
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === title);
-const totals = () => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Totals from synced records");
+const totals = () => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Totals");
 const rangeChips = () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Summary range")!;
 const footerButton = () => button("Share PDF")!;
 const notices = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);

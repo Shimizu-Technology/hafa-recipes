@@ -104,6 +104,7 @@ import { ApiError } from "./api";
 import { emptyState, optimisticRecord } from "./models";
 import { getDockedFooterHeight } from "./bottom-overlay";
 import { recordMenuTitle } from "../components/record-menu";
+import { TabActions } from "../components/tab-stack";
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: "journal" | "feeding" | "question" | "source" | "sleep") => optimisticRecord({
   id, kind, title: id, body: `Observation ${id}`, child_id: null, data: {}, occurred_at: "2026-10-30T00:00:00Z",
@@ -1182,4 +1183,20 @@ it("#977 round 2: names a concern's unfinished draft by its baby, so two babies'
   expect(drafts.some((t: string) => t.startsWith("Something I’m worried about · Ana"))).toBe(true);
   expect(drafts.some((t: string) => t.startsWith("Something I’m worried about · Bea"))).toBe(true);
   expect(drafts.some((t: string) => t.startsWith("A thought"))).toBe(true);
+});
+
+it("keeps the word Help on Today's header at the largest text, and folds it to the circle where the bar is shared (#909)", async () => {
+  mock.fontScale = 3.1;
+  const word = () => renderer!.root.findAll(n => String(n.type) === "Text" && n.props.children === "Help");
+  const helps = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Help");
+  // Today's header has only Help and the account circle, so a grandparent at the largest text still reads "Help".
+  await mount(<TabActions />);
+  expect(word().length).toBeGreaterThan(0);
+  expect(helps()).toHaveLength(1);
+  await act(async () => renderer!.unmount());
+  // Beside another action (Saved's Select, Tracker's search) it stays the circle, so the bar fits an SE.
+  await mount(<TabActions action={<React.Fragment />} />);
+  expect(word()).toHaveLength(0);
+  expect(helps()).toHaveLength(1);
+  mock.fontScale = 1;
 });

@@ -182,7 +182,7 @@ export default function DoctorSummary() {
       {waiting > 0 && <SyncStatus />}
       <Button secondary title="Try again" busy={retrying} onPress={() => void retry()} />
     </>}
-    {ready && stats ? <Section title="Totals from synced records">
+    {ready && stats ? <Section title="Totals">
       <Card>
         <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
         <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
@@ -199,7 +199,7 @@ export default function DoctorSummary() {
           <Copy kind="small" tone="muted">{`Source: ${newbornReferenceSource}`}</Copy>
         </PressTarget>
       </>}
-    </Section> : !problem && !why && <Copy kind="small" tone="muted">Checking synced records…</Copy>}
+    </Section> : !problem && !why && <Copy kind="small" tone="muted">Adding up your logs…</Copy>}
     {!!rows && <>
       <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
         {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}

@@ -44,7 +44,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", Icon: "Icon", But
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
   get undoSettle() { return scope.settle; }, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
-import { QuickLog, quickTarget } from "../components/quick-log";
+import { QuickLog, quickTarget, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
@@ -1927,4 +1927,33 @@ describe("a panel's times and notes never move what she's reaching for (UI-07, #
     await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More"));
     scope.fontScale = 1;
   });
+});
+
+it.each([
+  ["Breastfeed", ["Left", "Right", "Both"], "Which side?"],
+  ["Bottle", ["Breast milk", "Formula"], "Bottle"],
+  ["Diaper", ["Pee", "Poo", "Both", "Dry"], "Diaper"],
+])("at the largest text on an SE, %s's choices keep each word whole and in the panel's first screen (#909)", async (tile, choices, title) => {
+  setup();
+  scope.fontScale = 3.12; scope.width = 375;
+  scope.thumbReach = true;
+  await mount();
+  await press(tile);
+  const text = (word: string) => renderer!.root.findAll((n) => String(n.type) === "Text" && [n.props.children].flat().join("") === word);
+  for (const choice of choices) {
+    const label = text(choice).at(-1)!;
+    expect(label.props.maxFontSizeMultiplier, choice).toBe(twoAcrossTextLimit);
+    // Each word of a half-width choice fits its tile on the SE: the panel less its padding and the gap, halved, less the tile's padding.
+    const longest = Math.max(...choice.split(" ").map((word) => word.length));
+    expect(longest * 0.6 * 18 * twoAcrossTextLimit, choice).toBeLessThanOrEqual((375 - 2 * 16 - 2 * 12 - 8) / 2 - 2 * 6);
+  }
+  // The panel's title no longer fills the first screen and pushes the choices below it.
+  const heading = renderer!.root.findAll((n) => String(n.type) === "Text" && [n.props.children].flat()[0] === title)[0];
+  expect(heading.props.maxFontSizeMultiplier).toBe(statusTextLimit);
+  // The bottle's amount and its line stop growing at the same size, so its milks are in sight too.
+  if (tile === "Bottle") {
+    const amount = renderer!.root.findAll((n) => String(n.type) === "Text" && / (mL|oz)$/.test(n.props.accessibilityLabel ?? ""));
+    expect(amount).toHaveLength(1);
+    expect(amount[0].props.maxFontSizeMultiplier).toBe(statusTextLimit);
+  }
 });

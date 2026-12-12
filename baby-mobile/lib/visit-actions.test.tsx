@@ -47,7 +47,7 @@ it("decides the buttons by whom the visit is for: a born baby's from the birth d
 
 it("shows a baby's checkup four buttons in the order things happen, two across, opening their sheets", async () => {
   await mount();
-  expect(titles()).toEqual(["Numbers", "Shots", "What they said", "Photo of a paper"]);
+  expect(titles()).toEqual(["Measurements", "Shots", "What they said", "Photo of a paper"]);
   const rows = all("View").filter((n) => n.props.style?.flexDirection);
   expect(rows.map((n) => [n.props.style.flexDirection, n.findAll((child) => String(child.type) === "Button").length])).toEqual([["row", 2], ["row", 2]]);
   await act(async () => { all("Button")[1].props.onPress(); });
@@ -61,14 +61,14 @@ it("stacks them one under another at large text", async () => {
 it("shows her own visit her Numbers first, then What they said and Photo of a paper, opening her numbers sheet", async () => {
   m.baby.owner = "kami";
   await mount({ ...checkup, child_id: null, data: { ...checkup.data, for_member: "kami" }, created_by: "leon" });
-  expect(titles()).toEqual(["Numbers", "What they said", "Photo of a paper"]);
+  expect(titles()).toEqual(["Measurements", "What they said", "Photo of a paper"]);
   expect(all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.findAll((child) => String(child.type) === "Button").length)).toEqual([2, 1]);
   await act(async () => { all("Button")[0].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "numbers", id: "visit", at: checkup.occurred_at } });
   // One made before visits named whose they are is its maker's.
   await act(async () => renderer!.unmount());
   await mount({ ...checkup, child_id: null, created_by: "kami" });
-  expect(titles()[0]).toBe("Numbers");
+  expect(titles()[0]).toBe("Measurements");
 });
 it("gives Leon no Numbers on a visit he booked for Kami, nor on hers from before, since her numbers are hers alone", async () => {
   m.baby.owner = "leon";
@@ -107,7 +107,7 @@ it.each([1, 1.5])("on a baby's checkup still to come, puts A's line in Numbers a
   const hidden = all("View").filter((n) => n.props.style?.opacity === 0);
   expect(hidden).toHaveLength(1);
   expect(hidden[0].props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", pointerEvents: "none" });
-  expect(hidden[0].findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Numbers", "Shots"]);
+  expect(hidden[0].findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Measurements", "Shots"]);
   const line = all("Copy");
   expect(line.map((n) => [n.props.children, n.props.limit])).toEqual([["Measurements and shots open on the day of the visit.", 2]]);
   // What they said and Photo of a paper are there to use before the day, laid out as on any other day.

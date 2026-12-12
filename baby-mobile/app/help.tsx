@@ -21,7 +21,16 @@ const howTo = [
   { title: "Get ready for a checkup", steps: "Open Tracker, then Doctor summary: one page with your questions, notes and daily totals." },
   { title: "Share with your family", steps: "On Today, tap the circle at the top right, then Family, to invite a partner or a caregiver." },
   { title: "Make the words bigger", steps: "Håfa Baby uses your phone’s text size. On iPhone: Settings, then Display & Brightness, then Text Size." },
+  { title: "Give vitamin D or a medicine", steps: "The first time, tap Add, then Medicine. Type its name and dose, then Save. After that, tap Log again on its card on Today. Daily check shows whether it was given today." },
+  { title: "See what someone else logged", steps: "When you come back to the app, While you were away on Today says what others logged. Tracker lists every log, newest first." },
+  { title: "Add a photo", steps: "Tap Add, then Photo. Choose your photos, add a few words if you like, then tap Save." },
+  { title: "Find a photo or a paper", steps: "On Today, scroll to the bottom and tap Photos & papers. Every photo and paper is there, newest first." },
+  { title: "Write down a checkup", steps: "Open the visit from Next up on Today, or from Calendar in Tracker. Tap Measurements for weight and length, Shots, or What they said." },
+  { title: "Find anything", steps: "Tap the magnifying glass at the top of Tracker and type a word, like photos, vitamin or doctor." },
 ];
+
+/** At the largest text a name or a long word in a button broke in two on an SE. Twice the size keeps it whole (#909). */
+export const helpTextLimit = 2;
 
 /** Fixed help works offline. The people to call come straight after 911, with Edit there, then the other urgent numbers. */
 export default function Help() {
@@ -33,8 +42,9 @@ export default function Help() {
     calls = callLines(bootstrap, today), editable = peopleEditable(bootstrap),
     [first, ...others] = helpLines,
     line = (one: typeof first) => <View key={one.name} style={{ gap: 8 }}>
-      {one.name !== "911" && <Copy kind="label">{one.name}</Copy>}
-      {one.actions.map((action, index) => <Button key={action.url} numeric secondary={index > 0 || one.name !== "911"} title={action.label} onPress={() => open(action.url, action.label)} />)}
+      {one.name !== "911" && <Copy kind="label" limit={helpTextLimit}>{one.name}</Copy>}
+      {one.actions.map((action, index) => <Button key={action.url} numeric secondary={index > 0 || one.name !== "911"} title={action.label} maxFontSizeMultiplier={helpTextLimit}
+        onPress={() => open(action.url, action.label)} />)}
       {!!one.note && <Copy kind="small" tone="muted">{one.note}</Copy>}
       {!!one.source && <MedicalSource source={one.source.name} url={one.source.url} />}
     </View>;
@@ -44,17 +54,17 @@ export default function Help() {
       {/* Where she goes for a number at 3am: right under 911, and changed from here. */}
       {(calls.length > 0 || editable) && <View style={{ gap: 12 }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Copy kind="label">People to call</Copy>
+          <Copy kind="label" limit={helpTextLimit}>People to call</Copy>
           {editable && <Button variant="ghost" title="Edit" accessibilityLabel="Edit people to call" onPress={() => router.push("/people")} />}
         </View>
-        {calls.map((call) => <CallContact key={call.key} line={call} />)}
+        {calls.map((call) => <CallContact key={call.key} line={call} limit={helpTextLimit} />)}
         {!!prompt && <QuietRow title={prompt.title} onPress={() => router.push(prompt.child ? { pathname: "/people", params: { doctor: prompt.child } } : "/people")} />}
       </View>}
       {others.map(line)}
     </View>
     <Section title="When your baby seems unwell">
-      <Copy kind="label">Call 911 now for these baby emergency signs</Copy>
-      <Button title="Call 911 now for your baby" onPress={() => open("tel:911", "Call 911")} />
+      <Copy kind="label" limit={helpTextLimit}>Call 911 now for these baby emergency signs</Copy>
+      <Button title="Call 911 now for your baby" maxFontSizeMultiplier={helpTextLimit} onPress={() => open("tel:911", "Call 911")} />
       {babyEmergencySigns.map((sign) => <Copy key={sign}>{`• ${sign}`}</Copy>)}
       <MedicalSource source="AAP, newborn emergency signs" url={babyIllnessUrl} />
       <MedicalSource source="AAP, breathing trouble" url={babyBreathingUrl} />

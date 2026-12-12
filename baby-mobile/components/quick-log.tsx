@@ -71,18 +71,23 @@ const swatches: { label: string; value?: PoopColor; fill?: string }[] = [...diap
 const diaperChoices = [{ label: "Pee", type: "wet" }, { label: "Poo", type: "dirty" }, { label: "Both", type: "both" }, { label: "Dry", type: "dry" }] as const;
 type DiaperType = (typeof diaperChoices)[number]["type"];
 
+/**
+ * Two across in a half-width tile, a choice's word stops at 1.6 times its size, so "Formula" and "Both" stay whole on an SE
+ * at the largest text and the choices stay in the panel's first screen (#909).
+ */
+export const twoAcrossTextLimit = 1.6;
 /** One big choice inside a panel or running card. `strong` marks the suggested one. */
 export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; height?: number;
   /** One of too many for a row, so it wraps rather than splitting a word. */
   wraps?: boolean; twoColumns?: boolean; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions();
+  const c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
   return <PressTarget accessibilityRole="button" accessibilityLabel={spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
-    <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }}>{label}</Text>
-    {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
+    <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }}>{label}</Text>
+    {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
   </PressTarget>;
 }
 
@@ -434,7 +439,8 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
   </>;
   return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10 }}>
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text key={fontScale} maxFontSizeMultiplier={0} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text, paddingHorizontal: 2 }}>
+      {/* At most twice its size, so at the largest text the choices under it are still in sight without scrolling the panel. */}
+      <Text key={fontScale} maxFontSizeMultiplier={statusTextLimit} style={{ flexShrink: 1, fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text, paddingHorizontal: 2 }}>
         {title}{detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: c.muted }}>{`  ${detail}`}</Text> : null}
       </Text>
       <TimeChip label={at ? friendlyTime(at, now, timeZone) : day ? "Choose a time" : "Now"} open={showing} asking={asking} onPress={() => { tap(); setOpen(!showing); }} />
@@ -473,10 +479,10 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
     <View style={{ flex: 1, minHeight: quickTarget, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 2 }}>
       {/* In large text the unit goes under the number whatever its width, so a step from 3 to 3.5 can't wrap it there and push the milks down. */}
       <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
-        {typing ? <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={0}
+        {typing ? <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={statusTextLimit}
           onChangeText={(typed) => { const number = Number(typed); setText(typed); onChange({ unit: amount.unit, amount: typed && number > 0 ? number : 0 }); }}
           style={{ minWidth: 48, minHeight: 44, textAlign: "right", fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }} />
-          : <Text key={fontScale} accessibilityLabel={`${amount.amount} ${unitWord}`} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }}>{String(amount.amount)}</Text>}
+          : <Text key={fontScale} accessibilityLabel={`${amount.amount} ${unitWord}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }}>{String(amount.amount)}</Text>}
         <View accessibilityRole="radiogroup" accessibilityLabel="Unit" style={{ flexDirection: "row", borderRadius: 14, padding: 2, backgroundColor: c.surface }}>
           {unit("oz", "oz", "Ounces")}
           {unit("ml", "mL", "Milliliters")}
@@ -484,8 +490,8 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
       </View>
       {!!(shown || keep) && <View>
         {/* The longest line it can show holds the room, unseen; what it shows now sits over it. */}
-        <Text key={`k:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={0} style={{ ...typeScale.caption, textAlign: "center", opacity: 0 }}>{room}</Text>
-        <Text key={`d:${fontScale}`} maxFontSizeMultiplier={0} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>
+        <Text key={`k:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, textAlign: "center", opacity: 0 }}>{room}</Text>
+        <Text key={`d:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>
       </View>}
       {typing && <KeyboardDone id={amountDone} />}
     </View>

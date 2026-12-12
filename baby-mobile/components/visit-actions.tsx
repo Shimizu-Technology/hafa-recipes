@@ -11,7 +11,7 @@ import { Button, Copy, Notice, type IconName } from "./ui";
 import { useVisitPapers } from "./visit-papers";
 
 const buttons: Record<VisitPart, { title: string; icon: IconName }> = {
-  numbers: { title: "Numbers", icon: "trending-up-outline" },
+  numbers: { title: "Measurements", icon: "trending-up-outline" },
   shots: { title: "Shots", icon: "medkit-outline" },
   said: { title: "What they said", icon: "chatbubble-ellipses-outline" },
   paper: { title: "Photo of a paper", icon: "camera-outline" },
