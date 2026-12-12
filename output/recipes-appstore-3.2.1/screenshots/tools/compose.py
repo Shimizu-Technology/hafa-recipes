@@ -5,6 +5,7 @@ raw_dir holds iphone-01-library.png ... ipad-06-discover.png (native simulator c
 """
 
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -37,7 +38,7 @@ DEVICES = {
 }
 
 TEMPLATE = """<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face {{ font-family: Fraunces; font-weight: 600; src: url('file://{fonts}/Fraunces_600SemiBold.ttf'); }}
+@font-face {{ font-family: Fraunces; font-weight: 600; src: url('{fonts}/Fraunces_600SemiBold.ttf'); }}
 html, body {{ margin: 0; padding: 0; }}
 body {{ width: {w}px; height: {h}px; overflow: hidden; background: {bg}; position: relative; }}
 h1 {{ position: absolute; left: 0; right: 0; top: {top}px; margin: 0; text-align: center;
@@ -47,7 +48,7 @@ h1 {{ position: absolute; left: 0; right: 0; top: {top}px; margin: 0; text-align
   box-sizing: border-box; padding: {bezel}px; border-radius: {outer_r}px; background: #1E1714;
   box-shadow: 0 0 0 3px #3A2E28 inset, 0 40px 90px rgba(40,29,24,0.28), 0 10px 24px rgba(40,29,24,0.18); }}
 .device img {{ display: block; width: {scr_w}px; height: {scr_h}px; border-radius: {radius}px; }}
-</style></head><body><h1>{headline}</h1><div class="device"><img src="file://{raw}"></div></body></html>"""
+</style></head><body><h1>{headline}</h1><div class="device"><img src="{raw}"></div></body></html>"""
 
 
 def raw_size(path):
@@ -56,6 +57,11 @@ def raw_size(path):
     return int(w), int(h)
 
 
+# Every requested capture must exist before anything renders, so a missing one can't leave a stale image in its slot.
+wanted = [os.path.join(raw_dir, f"{device}-{slug}.png") for device in DEVICES for slug, _, _ in SHOTS if not only or slug in only]
+missing = [raw for raw in wanted if not os.path.exists(raw)]
+if missing:
+    sys.exit("missing captures:\n" + "\n".join(missing))
 os.makedirs(out_dir, exist_ok=True)
 os.makedirs(work_dir, exist_ok=True)
 for device, d in DEVICES.items():
@@ -63,19 +69,16 @@ for device, d in DEVICES.items():
         if only and slug not in only:
             continue
         raw = os.path.join(raw_dir, f"{device}-{slug}.png")
-        if not os.path.exists(raw):
-            print("missing", raw)
-            continue
         rw, rh = raw_size(raw)
         dev_h = d["h"] - d["dev_top"] - d["bottom"]
         scr_h = dev_h - 2 * d["bezel"]
         scr_w = round(scr_h * rw / rh)
         dev_w = scr_w + 2 * d["bezel"]
         html = TEMPLATE.format(
-            fonts=fonts_dir, w=d["w"], h=d["h"], bg=THEMES[theme]["bg"], ink=THEMES[theme]["ink"],
+            fonts=pathlib.Path(fonts_dir).resolve().as_uri(), w=d["w"], h=d["h"], bg=THEMES[theme]["bg"], ink=THEMES[theme]["ink"],
             top=d["top"], font=d["font"], dev_left=(d["w"] - dev_w) // 2, dev_top=d["dev_top"],
             dev_w=dev_w, dev_h=dev_h, bezel=d["bezel"], outer_r=d["radius"] + d["bezel"],
-            scr_w=scr_w, scr_h=scr_h, radius=d["radius"], headline=headline, raw=raw,
+            scr_w=scr_w, scr_h=scr_h, radius=d["radius"], headline=headline, raw=pathlib.Path(raw).resolve().as_uri(),
         )
         page = os.path.join(work_dir, f"{device}-{slug}.html")
         open(page, "w").write(html)
@@ -83,7 +86,7 @@ for device, d in DEVICES.items():
         profile = tempfile.mkdtemp(dir=work_dir)
         subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--user-data-dir={profile}", "--no-first-run", "--hide-scrollbars", "--allow-file-access-from-files",
                         f"--window-size={d['w']},{d['h']}", "--force-device-scale-factor=1",
-                        f"--screenshot={shot}", "file://" + page], check=True, capture_output=True, timeout=120)
+                        f"--screenshot={shot}", pathlib.Path(page).resolve().as_uri()], check=True, capture_output=True, timeout=120)
         sub = "iphone-6.9" if device == "iphone" else "ipad-13"
         final = os.path.join(out_dir, sub, f"{slug}.png")
         os.makedirs(os.path.dirname(final), exist_ok=True)

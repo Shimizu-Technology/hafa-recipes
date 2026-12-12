@@ -244,7 +244,8 @@ async def main():
     async with engine.connect() as conn:
         db = (await conn.execute(text("select current_database(), host(inet_server_addr()), inet_server_port()"))).one()
     print("seeding", db)
-    assert db[0] == EXPECTED_DB and db[1] == "127.0.0.1", "refusing: unexpected database"
+    if db[0] != EXPECTED_DB or db[1] != "127.0.0.1":
+        raise SystemExit(f"refusing: unexpected database {db[0]} on {db[1]}")
 
     clerk_user_id, app_user_id = reviewer_identity()
     now = datetime.now(timezone.utc)
