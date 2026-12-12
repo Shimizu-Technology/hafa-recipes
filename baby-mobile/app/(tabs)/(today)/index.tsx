@@ -41,7 +41,7 @@ import { hiddenOnToday, weekPlan } from "../../../lib/this-week";
 import { BirthWelcome, DayOfLife, ThisWeek } from "../../../components/this-week";
 import { useTimingTips } from "@/lib/use-timing-tips";
 import { careLogs, journalHome } from "../../../lib/use-open-journal";
-import { TodayPhotoStrip } from "../../../components/today-photos";
+import { useTodayPhotoStrip } from "../../../components/today-photos";
 import { birthDayDetail, birthDayDue, birthSteps } from "../../../lib/birth-day";
 
 /** Medicine has its own read, so a few days of feeds and diapers can't push the last dose of Vitamin D out of the care page. */
@@ -104,8 +104,11 @@ export default function Today() {
       <View style={{ flex: 1 }}><Copy numeric kind="small" tone="muted" limit={2}>{today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Copy></View>
       <SyncMark />
     </View>,
-    // Her chosen photos, under the date. From 37 weeks the contraction timer stays above them.
-    photoStrip = child && <TodayPhotoStrip childId={child.id} expecting={expecting} />;
+    // Her chosen photos, under the date. From 37 weeks the contraction timer stays above them. With none chosen it's her
+    // album's "Photos & papers" row, and then the places below leave out their own, so one screen never shows the name twice.
+    // Both are decided in the same draw, from what this phone holds, so they only ever swap together (#909).
+    photos = useTodayPhotoStrip(child?.id, expecting), photoStrip = photos.strip,
+    albumPlace = !!child && !photos.albumRow && <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
   // One birth path: the same short screen as "Baby's here?".
   const addBirth = () => child && router.push({ pathname: "/birth", params: { id: child.id } });
   const [, setContractionExpiry] = useState(0);
@@ -185,7 +188,7 @@ export default function Today() {
           detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline" onPress={() => router.push("/hospital-bag")} />}
         {keptRows}
         {/* Last, so the rows above stay where they were. */}
-        <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />
+        {albumPlace}
       </Grouped>
     </Screen>
   );
@@ -233,8 +236,7 @@ export default function Today() {
         <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
       </View>}
-      {stage === "baby" && child && <DayOfLife child={child} today={today} />}
-      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
+      {/* The places come before the long week cards, so at the largest text they're a few swipes down, not forty (#909). */}
       <Grouped>
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
           onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : careLogs)} />}
@@ -246,8 +248,10 @@ export default function Today() {
         {showCare && !showing("shot") && <Row title="Well visits & shots" detail="Suggested visits, and the shots you record" icon={kindIcon.custom} onPress={() => router.push("/well-visits")} />}
         {keptRows}
         <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"} icon="time-outline" onPress={() => router.push(careLogs)} />
-        {!!child && <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />}
+        {albumPlace}
       </Grouped>
+      {stage === "baby" && child && <DayOfLife child={child} today={today} />}
+      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
     </Screen>
   );
   return child && showCare ? <QuickLog child={child} rows={latestCare.all} now={now} tiles={tiles}

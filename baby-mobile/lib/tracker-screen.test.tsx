@@ -278,6 +278,9 @@ it("opens on today with a summary, the quick log and everything in order, newest
   expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(0);
   expect(copy()).toContain("Today");
   expect(copy()).toContain("1 feed · 1 pee · 0 poo · 0h sleep");
+  // One day's list, named so it isn't read as Care logs, the page of every day (#909).
+  expect(copy()).toContain("Logs for this day");
+  expect(copy()).not.toContain("Everything, in order");
   expect(screen().props.footer).toBeTruthy();
   const rows = targets().filter((n) => n.props.accessibilityHint === "Opens this entry to change it").map((n) => n.props.accessibilityLabel);
   expect(rows.map((l) => l.split(", ").slice(1).join(", ").split(". ")[0])).toEqual(["Breastfeeding · Left side", "Journal entry", "Diaper · Pee"]);

@@ -224,6 +224,9 @@ it("has a short How to after every number and warning sign, each folded until sh
   expect(copy()).not.toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
   await act(async () => topic("Change or delete something").props.onPress());
   expect(copy()).toContain("Open it, then tap Edit at the top right. Delete is at the bottom, or in Details for a journal entry.");
+  // Photos have one name on Today, Add and here, and Today's places are near the top now (#909).
+  await act(async () => topic("Find a photo or a paper").props.onPress());
+  expect(copy()).toContain("On Today, tap Photos & papers. Every photo and paper is there, newest first.");
 });
 
 it("keeps every number's name and button whole at the largest text: they grow to twice their size, no further (#909)", async () => {

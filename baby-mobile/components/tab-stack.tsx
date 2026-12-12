@@ -75,21 +75,20 @@ export function AccountButton() {
 }
 
 /**
- * Help, the word in a pill: easier to spot half asleep than an icon. At large text it folds to the medkit circle, as
- * Saved's Select does, so the bar doesn't crowd. `icon` keeps the circle at every size, for a header that has no room
- * for one more pill on an SE (Ask's, beside New chat and History). `roomy` keeps the word at every size, for a header
- * with nothing else but the account circle (Today's), where a grandparent at the largest text looks for it (#909).
+ * Help, the word in a pill: easier to spot half asleep than an icon, and a grandparent at the largest text looks for the
+ * word (#909). It stays the word at every size, on every tab and pushed page; the bar's own title shortens first. `icon`
+ * keeps the medkit circle instead, only for a header with no room for one more pill on an SE (Ask's, beside New chat and History).
  */
-export function HelpButton({ icon = false, roomy = false }: { icon?: boolean; roomy?: boolean }) {
-  const { fontScale } = useWindowDimensions(), open = () => router.push("/help");
-  return icon || (fontScale >= 1.5 && !roomy) ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
+export function HelpButton({ icon = false }: { icon?: boolean }) {
+  const open = () => router.push("/help");
+  return icon ? <HeaderIconButton icon="medkit-outline" label="Help" onPress={open} /> : <HeaderPill title="Help" onPress={open} />;
 }
 
 /** Help on every tab, then a screen's contextual action, then the account circle; Add lives in the tab bar. */
 export function TabActions({ action, helpIcon = false }: { action?: ViewProps["children"]; helpIcon?: boolean }) {
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     {/* One tap to 911 and the numbers to call from any tab, half asleep or mid-contraction. */}
-    <HelpButton icon={helpIcon} roomy={!action} />
+    <HelpButton icon={helpIcon} />
     {action}
     <AccountButton />
   </View>;

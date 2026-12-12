@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, FlatList, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
@@ -87,6 +87,16 @@ function useAwayFromToday(focused: boolean) {
  * of an empty room (Leon, Dec 11), until she hides it; anyone else gets nothing.
  */
 export function TodayPhotoStrip({ childId, expecting = false }: { childId: string; expecting?: boolean }) {
+  return useTodayPhotoStrip(childId, expecting).strip;
+}
+
+/**
+ * The strip, and whether it's her album's row (`albumRow`), decided in the same draw. Today calls it, so its places don't
+ * show a second "Photos & papers" row while the strip is that row, and the two always swap together (#909). With no
+ * baby there's no strip.
+ */
+export function useTodayPhotoStrip(baby: string | undefined, expecting = false): { strip: ReactNode; albumRow: boolean } {
+  const childId = baby ?? "";
   const b = useBaby(), focused = useIsFocused(), away = useAwayFromToday(focused), { chosen, waiting, pending, unkept } = useTodayPhotos(childId),
     child = b.state.bootstrap?.children.find((one) => one.id === childId),
     // Her own removals still on their way, per baby.
@@ -127,9 +137,11 @@ export function TodayPhotoStrip({ childId, expecting = false }: { childId: strin
       setHeld((now) => now.childId === forChild ? { ...now, settled: true, failed: now.failed || failed } : now);
     },
   }), []);
-  if (next.pager) return <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} midChange={unkept || writes.current.has(childId)} />;
+  if (!baby) return { strip: null, albumRow: false };
+  if (next.pager) return { strip: <Pager childId={childId} chosen={chosen} waiting={waiting} removal={removal} midChange={unkept || writes.current.has(childId)} />, albumRow: false };
   return child && canChangeBaby(b.state.bootstrap, child) && !hiddenOnToday(b.state.hiddenToday, `photos:${childId}`)
-    ? <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} /> : null;
+    ? { strip: <AlbumRow childId={childId} empty={expecting ? "Add bump photos" : `Add photos of ${child.name.trim() || "your baby"}`} />, albumRow: true }
+    : { strip: null, albumRow: false };
 }
 
 /** Opens her album for this baby: Photos & papers, where every photo lives. */
@@ -144,10 +156,13 @@ export function doorWords({ read, failed, photos, empty }: { read: boolean; fail
   return photos ? `${photos} ${photos === 1 ? "photo" : "photos"} · Choose ${photos === 1 ? "it" : "some"} for Today` : empty;
 }
 
-/** "Photos ›" at the end of the line under the photo, so the card reads as a way into her album. */
+/**
+ * "Photos ›" at the end of the line under the photo, so the card reads as a way into her album. The word is short so the
+ * photo's line keeps its room on an SE; VoiceOver says the album's one name, Photos & papers (#909).
+ */
 function PhotosLink({ childId }: { childId: string }) {
   const c = useColors();
-  return <PressTarget accessibilityRole="button" accessibilityLabel="Photos" accessibilityHint="Opens your album" hitSlop={4} onPress={() => openAlbum(childId)}
+  return <PressTarget accessibilityRole="button" accessibilityLabel="Photos & papers" accessibilityHint="Opens your album" hitSlop={4} onPress={() => openAlbum(childId)}
     style={{ minWidth: 44, height: lineRow, paddingLeft: 12, flexDirection: "row", alignItems: "center", gap: 2 }}>
     <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Photos</Text>
     <Icon name="chevron-forward" size={14} color={c.accentText} />
@@ -165,7 +180,7 @@ function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
   const { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
     unknown = photos.some((item) => !knownPhoto(item.id)),
     words = doorWords({ read: !!rows && !unknown, failed, photos: photos.length, empty });
-  return <Row title="Photos" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
+  return <Row title="Photos & papers" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
 
 /** One photo on Today: a saved one, or one still on this phone on its way, with the line under it. */
