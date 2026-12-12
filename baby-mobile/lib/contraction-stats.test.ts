@@ -301,3 +301,25 @@ describe("every contraction, earlier ones included (item 8)", () => {
     expect(hourOpen(groups.today[1], {})).toBe(false);
   });
 });
+
+describe("each contraction once (Neon on #1095)", () => {
+  const at = (minutes: number, seconds = 0) => new Date(Date.UTC(2026, 11, 12, 10, 0, 0) + minutes * 60_000 + seconds * 1000).toISOString();
+  const row = (id: string, start: string, lengthSeconds: number | undefined, by: string): BabyRecord => ({
+    id, kind: "contraction", child_id: "c", occurred_at: start, created_by: by,
+    data: lengthSeconds === undefined ? {} : { end_at: new Date(new Date(start).getTime() + lengthSeconds * 1000).toISOString() },
+  } as unknown as BabyRecord);
+  it("counts a contraction both parents timed once, keeping the longer stopped save", async () => {
+    const { onceEach } = await import("./contractions");
+    const k1 = row("k1", at(8), 40, "kami"), l1 = row("l1", at(7, 50), 55, "leon"), k2 = row("k2", at(4), 40, "kami"), k3 = row("k3", at(0), 40, "kami");
+    const kept = onceEach([k1, l1, k2, k3]);
+    expect(kept.map((r) => r.id)).toEqual(["l1", "k2", "k3"]);
+    const stats = windowStats(kept, new Date(at(10)), 60 * 60_000);
+    expect(stats.count).toBe(3);
+  });
+  it("keeps a stopped save over one with no end, and never chains past a minute", async () => {
+    const { onceEach } = await import("./contractions");
+    expect(onceEach([row("run", at(5, 30), undefined, "leon"), row("done", at(5), 45, "kami")]).map((r) => r.id)).toEqual(["done"]);
+    // 50 s, then another 50 s: the third is over a minute from the one kept, so it's its own contraction.
+    expect(onceEach([row("a", at(2, 40), 30, "kami"), row("b", at(1, 50), 30, "leon"), row("c", at(1), 30, "kami")]).map((r) => r.id)).toEqual(["a", "c"]);
+  });
+});

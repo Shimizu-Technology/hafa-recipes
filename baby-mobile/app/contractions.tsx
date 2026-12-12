@@ -4,7 +4,7 @@ import { SectionList, Share, Text, View, useWindowDimensions } from "react-nativ
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, weeksDays, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { breaksLeftOut, callSheet, fewestForAverage, lasted, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, clockWords, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, weeksDays, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
 import { breakSpoken, breakWords, earlierGroups, fixHint, hourGroups, hourOpen, shortSeconds, timingHint, type Break, type HourGroup, type HourItem, type Listed } from "../lib/contraction-stats";
 import { ContractionNotes } from "../components/contraction-notes";
 import { messageFor, type BabyRecord } from "@/lib/models";
@@ -53,11 +53,13 @@ export default function Contractions() {
     childId = child?.id ?? null,
     // A long labor runs past one page: enough pages for this session's start, its count and its averages.
     care = useTodayCare({ kinds: ["contraction"], limit: loadLimit, pages: loadLimit / 100, child: childId }),
-    rows = ownContractions(care.all, childId),
+    // Each contraction once, even when both phones timed it, for everything this screen counts and lists.
+    rows = onceEach(ownContractions(care.all, childId)),
     // Always ticking: the last hour keeps moving after a stop, as older ones drop out of it.
     tickNow = useSecondClock(true),
     now = new Date(Math.max(tickNow.getTime(), Date.now())),
-    [running, ...others] = runningContractions(rows, childId, now),
+    // Every phone's timing still going, not only the one kept in the list, so each can be stopped.
+    [running, ...others] = runningContractions(care.all, childId, now),
     writing = useRef(false),
     progress = child?.due_date ? pregnancyProgress(child.due_date, today) : null,
     week = progress?.week,
@@ -117,12 +119,13 @@ export default function Contractions() {
     } catch (e) { toast(messageFor(e)); }
   };
   // A new one starts where she last said she was, so she isn't asked each time.
-  const toggle = () => { const where = stickyPosition(rows); return running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, where ? { position: where } : {}, new Date())), "Started"); };
+  const toggle = () => { const where = stickyPosition(session); return running ? stop(running) : save(() => logCare(b, careWrite("contraction", childId, where ? { position: where } : {}, new Date())), "Started"); };
   /** Her note on one, kept on its record. Quiet: no toast, and Start and Stop never move for it. */
   const note = (row: BabyRecord, change: { strength?: Strength | null; position?: Position | null }) =>
     void amendCare(b, row.id, (record) => ({ data: { ...record.data, ...change } })).catch((e) => toast(messageFor(e)));
   // The notes are about the newest one: its position while it's timing, and how strong once it's stopped.
-  const noted = running ?? rows[0], strengthOpen = !!noted && !running && lasted(noted) !== undefined;
+  // Only this session's: between sessions the notes never reach back to an old one.
+  const noted = running ?? session[0], strengthOpen = !!noted && !running && lasted(noted) !== undefined;
   const elapsed = running ? secondsWords((now.getTime() - new Date(running.occurred_at).getTime()) / 1000) : "";
   const apartNow = running ? runningGap(rows, running) : undefined;
   const recent = !running ? sinceLastContraction(rows, now) : null;

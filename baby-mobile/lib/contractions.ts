@@ -48,6 +48,27 @@ export function runningGap(newestFirst: readonly BabyRecord[], running: BabyReco
   const before = index >= 0 ? newestFirst[index + 1] : undefined;
   return before && sameSession(running, before) ? (time(running.occurred_at) - time(before.occurred_at)) / 1000 : undefined;
 }
+/** Two saves that start within this of each other are one contraction: both phones timed it, or a tap landed twice. */
+export const sameContractionMs = 60_000;
+/**
+ * What the timer counts and lists: each contraction once. Two saves starting within `sameContractionMs` of the one kept
+ * (never chained) are the same contraction, so the count and spacing aren't doubled when both parents time it. The one
+ * kept is a stopped one over one with no end, then the longer. Display only: the alert judges each person's own timing
+ * (`labor-rule.ts`) and never reads this.
+ */
+export function onceEach(newestFirst: readonly BabyRecord[]) {
+  const kept: BabyRecord[] = [];
+  for (const row of newestFirst) {
+    const last = kept[kept.length - 1];
+    if (last && Math.abs(time(last.occurred_at) - time(row.occurred_at)) <= sameContractionMs) {
+      const a = lasted(last), b = lasted(row);
+      if (a === undefined ? b !== undefined : b !== undefined && b > a) kept[kept.length - 1] = row;
+      continue;
+    }
+    kept.push(row);
+  }
+  return kept;
+}
 /** The contractions timed together, each session newest first, and the newest session first. */
 export function sessions(newestFirst: readonly BabyRecord[]) {
   const all: BabyRecord[][] = [];
@@ -295,7 +316,7 @@ export function callSheetText(sheet: CallSheet, symptoms = "", water?: { at: str
     count > 0 && "Spacing is measured start to start.",
     sheet.firstToday && `First contraction today: ${sheet.firstToday}`,
     sheet.began && `Timed since ${sheet.began}`,
-    sheet.partial ? `${coverage(count)}: ${sessionWords(sheet.stats)}` : count ? `Since then: ${sessionWords(sheet.stats)}` : "No contractions timed yet",
+    sheet.partial ? `${coverage(count)}: ${sessionWords(sheet.stats)}` : count ? `Since then: ${sessionWords(sheet.stats)}` : sheet.firstToday ? "Nothing timed in this session yet" : "No contractions timed yet",
     sheet.recent.length > 0 && `Last ${sheet.recent.length}, newest first:\n${sheet.recent.map(callSheetLine).join("\n")}`,
     symptoms.trim() && `Other symptoms: ${symptoms.trim()}`,
   ].filter(Boolean).join("\n");
