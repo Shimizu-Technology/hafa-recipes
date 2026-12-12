@@ -725,6 +725,9 @@ class JournalData(DomainModel):
     birth_step: Literal["left_home", "checked_in", "labor", "other"] | None = Field(default=None, exclude_if=lambda value: value is None)
     # The water breaking, logged as a birth step: what she chose of amount, color and odor. {} until she picks one.
     water: WaterDetails | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The water breaking turned out a false alarm, kept for the doctor rather than deleted. Beside `water`, not in it: build
+    # 79 sends the whole `water` on every choice, so a key inside it would be wiped by the other parent's tap.
+    false_alarm: StrictBool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def moment_apart(self):
@@ -1160,6 +1163,12 @@ END_FIELDS = {
 }
 
 
+def water_step(title, data):
+    """The app's `isWaterStep` (baby-mobile/lib/birth-day.ts): a birth step with `water`, or one typed "Water broke" before it had any."""
+    step = data.get("birth_step")
+    return bool(step) and ("water" in data or (step == "other" and title.strip().lower() == "water broke"))
+
+
 class RecordCreate(DomainModel):
     id: UUID = Field(default_factory=uuid4)
     kind: Kind
@@ -1176,6 +1185,8 @@ class RecordCreate(DomainModel):
             raise ValueError("A doctor question can't be a moment")
         if self.kind == "question" and self.data.get("birth_step"):
             raise ValueError("A doctor question can't be a birth-day step")
+        if self.data.get("false_alarm") and not water_step(self.title, self.data):
+            raise ValueError("Only the water breaking can be marked a false alarm")
         if not self.title.strip():
             raise ValueError("Enter a title")
         if self.kind == "feeding" and self.data.get("actions"):
