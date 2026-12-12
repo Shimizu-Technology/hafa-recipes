@@ -460,7 +460,7 @@ it("lets VoiceOver Share, Open entry and Remove from Today from the photo itself
   expect(shown()).toEqual(["moment-file"]);
   expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["moment-file"] } }, 1);
 });
-it("opens the photo she taps full screen, at that photo, and Photos › opens her album (Kami, Dec 11)", async () => {
+it("opens the photo she taps full screen, at that photo, and Photos › opens her album, Photos & papers (Kami, Dec 11; #909)", async () => {
   setup("parent", pick("milestone", "moment", "journal"));
   await mount(<Today />);
   expect(all("Modal")).toHaveLength(0);
@@ -470,7 +470,7 @@ it("opens the photo she taps full screen, at that photo, and Photos › opens he
   expect(viewer.props.initialScrollIndex).toBe(2);
   expect(viewer.props.data.map((one: { key: string }) => one.key)).toEqual(["milestone-file", "moment-file", "journal-file"]);
   expect(mock.push).not.toHaveBeenCalled();
-  await act(async () => { all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos")!.props.onPress(); });
+  await act(async () => { all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos & papers")!.props.onPress(); });
   expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/photos", params: { child: "mia" } });
 });
 it("loads the whole photo on the page she's on and the next one, and small pictures elsewhere", async () => {
@@ -889,10 +889,10 @@ describe("Photos you can find", () => {
   const below = (root: any) => root.findAll((n: any) => String(n.type) === "Below")[0];
 
   /** The Photos row, there only with none on Today, and the photo's room, there only with some. */
-  const photosRow = () => all("Row").find((n) => n.props.title === "Photos");
+  const photosRow = () => all("Row").find((n) => n.props.title === "Photos & papers");
   const pagerRoom = () => tile();
   const opened = () => mock.push.mock.calls.map(([to]) => to);
-  const photosLink = () => all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos");
+  const photosLink = () => all("PressTarget").find((n) => n.props.accessibilityLabel === "Photos & papers");
   it("with none chosen, a parent gets one Photos row from the first draw, never the empty room, and its count fills in without moving anything (Leon, Dec 11)", async () => {
     setup("parent", []);
     // The album has read their types before (Today never asks for them).

@@ -442,9 +442,13 @@ describe("family visit capture", () => {
     const copies = all("Copy").map((n) => n.props.children);
     expect(copies).toContain("Who sees your question?");
     expect(copies).toContain("Who sees this note?");
-    // Each heading sits just before its own choices.
-    const tree = JSON.stringify(renderer!.toJSON());
-    expect(tree.indexOf("Who sees your question?")).toBeLessThan(tree.indexOf("Keep to myself"));
+    // The box comes first, then the heading just before its own choices, then the button (Leon's #909 review).
+    const tree = JSON.stringify(renderer!.toJSON()), at = (text: string) => tree.indexOf(text);
+    expect(at("Add a question for the doctor")).toBeLessThan(at("Who sees your question?"));
+    expect(at("Who sees your question?")).toBeLessThan(at("Keep to myself"));
+    expect(at("Keep to myself")).toBeLessThan(at("Add question"));
+    expect(at("In your words")).toBeLessThan(at("Who sees this note?"));
+    expect(at("Who sees this note?")).toBeLessThan(at("Save this note"));
     await act(async () => renderer!.unmount());
     // A caregiver has no choice to make, so no heading either.
     family("caregiver", true); await mount(<Page visit={visit} />);

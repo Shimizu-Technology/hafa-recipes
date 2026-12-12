@@ -104,7 +104,7 @@ import { ApiError } from "./api";
 import { emptyState, optimisticRecord } from "./models";
 import { getDockedFooterHeight } from "./bottom-overlay";
 import { recordMenuTitle } from "../components/record-menu";
-import { TabActions } from "../components/tab-stack";
+import { CareActions, HeaderIconButton, TabActions } from "../components/tab-stack";
 let renderer: ReactTestRenderer | undefined;
 const row = (id: string, kind: "journal" | "feeding" | "question" | "source" | "sleep") => optimisticRecord({
   id, kind, title: id, body: `Observation ${id}`, child_id: null, data: {}, occurred_at: "2026-10-30T00:00:00Z",
@@ -1185,7 +1185,7 @@ it("#977 round 2: names a concern's unfinished draft by its baby, so two babies'
   expect(drafts.some((t: string) => t.startsWith("A thought"))).toBe(true);
 });
 
-it("keeps the word Help on Today's header at the largest text, and folds it to the circle where the bar is shared (#909)", async () => {
+it("keeps the word Help in every tab's header at the largest text, beside another action too (#909)", async () => {
   mock.fontScale = 3.1;
   const word = () => renderer!.root.findAll(n => String(n.type) === "Text" && n.props.children === "Help");
   const helps = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType).filter(n => n.props.accessibilityLabel === "Help");
@@ -1194,9 +1194,16 @@ it("keeps the word Help on Today's header at the largest text, and folds it to t
   expect(word().length).toBeGreaterThan(0);
   expect(helps()).toHaveLength(1);
   await act(async () => renderer!.unmount());
-  // Beside another action (Saved's Select, Tracker's search) it stays the circle, so the bar fits an SE.
+  // Beside another action (Saved's Select, Tracker's search) it's still the word: the bar's title shortens first.
   await mount(<TabActions action={<React.Fragment />} />);
-  expect(word()).toHaveLength(0);
+  expect(word().length).toBeGreaterThan(0);
   expect(helps()).toHaveLength(1);
+  await act(async () => renderer!.unmount());
+  // A pushed care page's header (an entry's ⋯ and pencil, Tracker's search) keeps the word too; the others fold to circles.
+  await mount(<CareActions action={<><HeaderIconButton icon="ellipsis-horizontal" label="More actions" onPress={() => {}} /><HeaderIconButton icon="pencil-outline" label="Edit" onPress={() => {}} /></>} />);
+  expect(word()).toHaveLength(1);
+  expect(helps()).toHaveLength(1);
+  // Help's word grows to 1.4× at most, so a 72pt pill, a 44pt ⋯ and a 44pt pencil fit an SE's bar beside Back.
+  expect(word()[0].props.maxFontSizeMultiplier).toBe(1.4);
   mock.fontScale = 1;
 });

@@ -144,10 +144,13 @@ export function doorWords({ read, failed, photos, empty }: { read: boolean; fail
   return photos ? `${photos} ${photos === 1 ? "photo" : "photos"} · Choose ${photos === 1 ? "it" : "some"} for Today` : empty;
 }
 
-/** "Photos ›" at the end of the line under the photo, so the card reads as a way into her album. */
+/**
+ * "Photos ›" at the end of the line under the photo, so the card reads as a way into her album. The word is short so the
+ * photo's line keeps its room on an SE; VoiceOver says the album's one name, Photos & papers (#909).
+ */
 function PhotosLink({ childId }: { childId: string }) {
   const c = useColors();
-  return <PressTarget accessibilityRole="button" accessibilityLabel="Photos" accessibilityHint="Opens your album" hitSlop={4} onPress={() => openAlbum(childId)}
+  return <PressTarget accessibilityRole="button" accessibilityLabel="Photos & papers" accessibilityHint="Opens your album" hitSlop={4} onPress={() => openAlbum(childId)}
     style={{ minWidth: 44, height: lineRow, paddingLeft: 12, flexDirection: "row", alignItems: "center", gap: 2 }}>
     <Text maxFontSizeMultiplier={1.3} style={{ ...typeScale.subhead, fontFamily: fonts.semibold, color: c.accentText }}>Photos</Text>
     <Icon name="chevron-forward" size={14} color={c.accentText} />
@@ -165,7 +168,7 @@ function AlbumRow({ childId, empty }: { childId: string; empty: string }) {
   const { rows, failed, items } = useGallery(childId), photos = items.filter(canShow),
     unknown = photos.some((item) => !knownPhoto(item.id)),
     words = doorWords({ read: !!rows && !unknown, failed, photos: photos.length, empty });
-  return <Row title="Photos" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
+  return <Row title="Photos & papers" detail={words} detailLines={1} numericDetail icon="image-outline" hint="Opens your album" onPress={() => openAlbum(childId)} />;
 }
 
 /** One photo on Today: a saved one, or one still on this phone on its way, with the line under it. */

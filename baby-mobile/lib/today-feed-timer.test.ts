@@ -748,6 +748,20 @@ it("puts cards that arrive after Today draws under the glance and the tiles, so 
   expect(order.slice(0, first)).toEqual(expect.arrayContaining(["DueReminders", "CareGlance"]));
 });
 
+it("puts the places above the long week cards, so at the largest text they're a few swipes down (#909)", async () => {
+  const account = setup();
+  // Day of life and the age card are the week cards (both stand-ins here, so both draw).
+  account.state.bootstrap!.children[0].birth_date = "2026-10-15";
+  for (const fontScale of [1, 3.1]) {
+    scope.fontScale = fontScale;
+    await render();
+    const order = renderer!.root.findAll((n) => ["DayOfLife", "BabyAgeCard"].includes(String(n.type)) || (String(n.type) === "Row" && ["Care logs", "Journal", "Photos & papers"].includes(n.props.title)))
+      .map((n) => String(n.type) === "Row" ? n.props.title : String(n.type));
+    expect(order, `at ${fontScale}x`).toEqual(["Journal", "Care logs", "Photos & papers", "DayOfLife", "BabyAgeCard"]);
+  }
+  scope.fontScale = 1;
+});
+
 it("Try loading care again asks for the medicine too, and a medicine read that failed says so", async () => {
   const account = setup();
   account.state.bootstrap!.children[0].birth_date = "2026-10-01";

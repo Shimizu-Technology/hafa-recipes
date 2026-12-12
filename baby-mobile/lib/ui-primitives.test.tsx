@@ -407,7 +407,8 @@ it("keeps every header control's target at least 44×44 while the circles and pi
     expect(shape.height ?? shape.minHeight).toBeLessThan(44);
   }
 });
-it.each([[1, "pill"], [1.35, "pill"], [1.5, "icon"], [3.1, "icon"]] as const)("shows Help as a %s-scale %s, labelled and 44pt, opening Help", async (fontScale, shape) => {
+// The word at every size, so a grandparent at the largest text still reads "Help" (#909).
+it.each([[1, "pill"], [1.35, "pill"], [1.5, "pill"], [3.1, "pill"]] as const)("shows Help as a %s-scale %s, labelled and 44pt, opening Help", async (fontScale, shape) => {
   mock.fontScale = fontScale;
   await mount(<HelpButton />);
   const [control] = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);

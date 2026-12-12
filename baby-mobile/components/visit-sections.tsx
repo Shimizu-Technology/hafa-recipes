@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -47,8 +47,9 @@ const draftTarget = ({ id, child_id }: Visit) => `${id}:${child_id ?? ""}`;
 /**
  * A box and a button that saves what's in it, offline too, and clears for the next one. Its words belong to `target`:
  * when the baby changes the box is another one, and what's saved goes where it was typed, wherever the screen has moved on to.
+ * `between` goes under the box and above the button: who sees it, chosen once she's written it.
  */
-function QuickAdd({ target, drafts, label, action, placeholder, multiline, save }: { target: string; drafts: ReturnType<typeof useVisitDrafts>; label: string; action: string; placeholder: string; multiline?: boolean; save: (text: string) => Promise<void> }) {
+function QuickAdd({ target, drafts, label, action, placeholder, multiline, between, save }: { target: string; drafts: ReturnType<typeof useVisitDrafts>; label: string; action: string; placeholder: string; multiline?: boolean; between?: ReactNode; save: (text: string) => Promise<void> }) {
   const { typed, write } = drafts, text = typed[target] ?? "", toast = useToast(), [busy, setBusy] = useState(false);
   async function add() {
     if (!text.trim() || busy) return;
@@ -58,6 +59,7 @@ function QuickAdd({ target, drafts, label, action, placeholder, multiline, save 
   }
   return <View style={{ gap: 8 }}>
     <Field key={target} label={label} value={text} onChange={(words) => write(target, words)} placeholder={placeholder} multiline={multiline} maxLength={multiline ? 4000 : 1000} onSubmit={multiline ? undefined : () => void add()} returnKeyType={multiline ? undefined : "done"} />
+    {between}
     <Button secondary size="lg" icon="add" title={action} disabled={!text.trim()} busy={busy} onPress={() => void add()} />
   </View>;
 }
@@ -92,27 +94,28 @@ function VisitCapture({ visit, kind, drafts, onSaved, open }: { visit: Visit; ki
   }
   return <View style={{ gap: 8 }}>
     {kind === "journal" && <Copy kind="small" tone="muted">Your own words, kept in your Journal too.</Copy>}
-    {family && <>
-      {family.role === "parent" && <>
-        {/* On Today the two choices sat above the box with nothing saying what they were for (#909). */}
-        <Copy kind="label">{kind === "journal" ? "Who sees this note?" : "Who sees your question?"}</Copy>
-        <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
-        <Choice label={series ? "Share with the family on this repeating visit" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
-      </>}
-      {/* The longer line keeps its room either way, so choosing never moves the box below. */}
-      <View>
-        <View accessibilityElementsHidden={shared} importantForAccessibility={shared ? "no-hide-descendants" : "auto"} style={{ opacity: shared ? 0 : 1 }}>
-          <Copy kind="small" tone="muted">{kind === "journal" ? "Only you will see it, here and in your Journal." : `This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "repeating visit" : "visit"}.`}</Copy>
-        </View>
-        {shared && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-          <Copy kind="small" tone="muted">{series ? "Shared with family on this repeating visit." : "Shared with family on this visit."}</Copy>
-        </View>}
-      </View>
-    </>}
     <QuickAdd target={draftTarget(visit)} drafts={words} multiline={kind === "journal"}
       label={kind === "journal" ? "In your words" : "Add a question for the doctor"}
       action={kind === "journal" ? "Save this note" : "Add question"}
       placeholder={kind === "journal" ? "Write it here" : "What do you want to ask?"}
+      between={family && <>
+        {family.role === "parent" && <>
+          {/* On Today the two choices sat above the box with nothing saying what they were for (#909). Now the box comes
+            first, as she'd write it, and the heading says what the choices under it are for. */}
+          <Copy kind="label">{kind === "journal" ? "Who sees this note?" : "Who sees your question?"}</Copy>
+          <Choice label="Keep to myself" selected={!shared} onPress={() => setShared(false)} />
+          <Choice label={series ? "Share with the family on this repeating visit" : "Share with the family on this visit"} selected={shared} onPress={() => setShared(true)} />
+        </>}
+        {/* The longer line keeps its room either way, so choosing never moves the button below. */}
+        <View>
+          <View accessibilityElementsHidden={shared} importantForAccessibility={shared ? "no-hide-descendants" : "auto"} style={{ opacity: shared ? 0 : 1 }}>
+            <Copy kind="small" tone="muted">{kind === "journal" ? "Only you will see it, here and in your Journal." : `This will stay in your Journal, on the visit’s day. It won’t be attached to the shared ${series ? "repeating visit" : "visit"}.`}</Copy>
+          </View>
+          {shared && <View style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
+            <Copy kind="small" tone="muted">{series ? "Shared with family on this repeating visit." : "Shared with family on this visit."}</Copy>
+          </View>}
+        </View>
+      </>}
       save={async (text) => {
         const id = Crypto.randomUUID(), change = Crypto.randomUUID(); let privateNote = false, saved: RecordWrite | undefined;
         await b.commit((state) => {

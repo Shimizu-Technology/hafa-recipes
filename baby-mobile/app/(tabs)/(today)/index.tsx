@@ -233,8 +233,7 @@ export default function Today() {
         <Notice error>{latestCare.error || medicineCare.error} Care already on this device is shown below.</Notice>
         <Button secondary title="Try loading care again" busy={latestCare.loading || medicineCare.loading} onPress={() => void Promise.all([latestCare.refresh(), medicineCare.refresh()])} />
       </View>}
-      {stage === "baby" && child && <DayOfLife child={child} today={today} />}
-      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
+      {/* The places come before the long week cards, so at the largest text they're a few swipes down, not forty (#909). */}
       <Grouped>
         {showCare && showing("sleep") && <Row title={sleepTitle} detail={sleepDetail} numericDetail icon={kindIcon.sleep}
           onPress={() => router.push(sleepEntry ? { pathname: "/record/[id]", params: { id: sleepEntry.id } } : careLogs)} />}
@@ -248,6 +247,8 @@ export default function Today() {
         <Row title="Care logs" numericDetail detail={showCare && feedsShow ? `${glance.feeds} feed${glance.feeds === 1 ? "" : "s"} today · All care logs` : showCare ? "All care logs" : "Feeding, sleep and diaper logs"} icon="time-outline" onPress={() => router.push(careLogs)} />
         {!!child && <Row title="Photos & papers" detail="Every photo and paper, in one place" icon="images-outline" onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />}
       </Grouped>
+      {stage === "baby" && child && <DayOfLife child={child} today={today} />}
+      {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
     </Screen>
   );
   return child && showCare ? <QuickLog child={child} rows={latestCare.all} now={now} tiles={tiles}

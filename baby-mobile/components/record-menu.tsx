@@ -141,7 +141,7 @@ export function DeleteQuestions({ recordId }: { recordId?: string }) {
 
 /**
  * Edit, the word in a pill at the top right, instead of a "⋯" that's easy to miss half asleep or the first time (#909).
- * It opens the editor, as on iPhone (#1054). At large text it folds to a pencil, as Help folds to its circle.
+ * It opens the editor, as on iPhone (#1054). At large text it folds to a pencil, so Help keeps its word beside it on an SE.
  */
 export function EditButton({ onPress }: { onPress: () => void }) {
   const { fontScale } = useWindowDimensions();

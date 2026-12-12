@@ -153,9 +153,10 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
       {/* Above the day's list, so what she logs joins the list under the tiles rather than pushing them down (UI-07). */}
       {(logging || expecting) && !future && <MoreLogs key={`more:${day}`} child={child!} shown={moreShown} title={logging ? undefined : day === today ? "Log now" : "Add to this day"} pastDay={day === today ? undefined : { key: day, timezone }} />}
       {timeline.length ? <View style={{ gap: 4 }}>
-        {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. */}
+        {/* Wraps as a whole at the largest text, rather than breaking mid-word beside the toggle. One day's logs, so it isn't
+          read as Care logs, the page of every day below (#909). */}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-          <Copy kind="small" tone="muted">Everything, in order</Copy>
+          <Copy kind="small" tone="muted">Logs for this day</Copy>
           <OrderToggle newest={newest} onFlip={() => setNewest(!newest)} />
         </View>
         <Grouped separatorInset={0}>{timeline.map((entry) => "event_id" in entry
