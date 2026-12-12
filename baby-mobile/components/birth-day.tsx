@@ -7,14 +7,14 @@ import { messageFor, type BabyRecord, type Child } from "../lib/models";
 import { amendCare, undoSaved } from "../lib/quick-care";
 import { friendlyTime } from "../lib/care-format";
 import { clockIn, keyDate, recordDay } from "../lib/tracker";
-import { birthDayLines, birthSteps, bornAt, bornMeasures, byInstant, chooseWater, fixedSteps, isWaterStep, laborSuggestion, recentWater, stepTitle, stepWrite, waterChoices, waterTitle, waterWords, type BirthStep, type WaterKey } from "../lib/birth-day";
+import { birthDayLines, birthSteps, bornAt, bornMeasures, byInstant, chooseWater, fixedSteps, isFalseAlarm, isWaterStep, laborSuggestion, recentWater, stepTitle, stepWrite, waterChoices, waterTitle, waterWords, type BirthStep, type WaterKey } from "../lib/birth-day";
 import { waterCall, waterCallRoom, waterCallSources } from "../lib/medical-wording";
 import type { Voice } from "../lib/labor";
 import { DateField } from "./date-field";
 import { useMinuteClock } from "./care-glance";
 import { deleteWithUndo } from "./record-menu";
 import { MedicalSource } from "./medical-source";
-import { Button, Card, Chips, Copy, Grouped, Row, tap, useColors, useToast } from "./ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, QuietRow, Row, tap, useColors, useToast } from "./ui";
 
 /**
  * One tap logs a step at this minute, with Undo. Kept on this phone first, so it saves with no signal in the delivery room.
@@ -94,7 +94,13 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     setProblem("");
     void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: chooseWater(record.data.water, key, value) } })).catch((e) => setProblem(messageFor(e)));
   };
-  const water = isWaterStep(row), said = waterCall(row.data.water, week, voice), room = waterCallRoom(voice);
+  // A false alarm, marked or taken back in one tap. Taken back as false, not left out, or the API keeps the mark it has.
+  // One typed before details gets its empty `water` too, so it stays a water step if its title is changed in Journal.
+  const markFalseAlarm = () => {
+    setProblem("");
+    void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: record.data.water ?? {}, false_alarm: record.data.false_alarm !== true } })).catch((e) => setProblem(messageFor(e)));
+  };
+  const water = isWaterStep(row), falseAlarm = isFalseAlarm(row), said = waterCall(row.data.water, week, voice, falseAlarm), room = waterCallRoom(voice);
   return <Modal transparent animationType="slide" onRequestClose={onDone}>
     <View style={{ flex: 1, backgroundColor: c.scrim, justifyContent: "flex-end", padding: 18, paddingBottom: 36 }}>
       {/* The water breaking's is taller: it scrolls on an SE at the largest text, and the others fit as before. */}
@@ -108,6 +114,8 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
           <Copy kind="small" tone="muted">{label}</Copy>
           <Chips label={label} value={row.data.water?.[key] ?? ""} options={options.map(({ value, label: words }) => ({ value, label: words }))} onChange={(value) => choose(key, value)} />
         </View>)}
+        {/* Kept for the doctor rather than deleted. Only its tick changes, so nothing under it moves (UI-07). */}
+        {water && <Choice label="It was a false alarm" selected={falseAlarm} onPress={markFalseAlarm} />}
         {/* Under the choices, in room kept for its longest, so it changing never moves Done or Delete (UI-07). */}
         {water && call && <View>
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ opacity: 0, gap: 2 }}>
@@ -136,18 +144,28 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
  * The water breaking, one tap at any week, on the contraction screen (Kami, Dec 12): it's logged at this minute and its
  * sheet opens for amount, color and odor. One from the last two days shows here instead, and opens, so a second tap never
  * logs it twice. The same height logged or not, so it changing moves nothing (UI-07). Parents only, as every step is.
+ *
+ * A false alarm is never the water breaking, so the row stays ready for a real one, and the latest false alarm gets a quiet
+ * row of its own under it, to reopen: unmark it, fix its time, add details or delete it. Before 37 weeks it's the only way
+ * back to it (Birth day isn't offered yet). It's kept beside a real one too, as the record of the scare. It only comes or
+ * goes once the sheet she changed it in has closed, under the row she tapped, so nothing above it ever moves.
  */
 export function WaterRow({ child, week, voice }: { child: Child; week?: number; voice: Voice }) {
   // The minute clock can be up to 30 seconds behind when the phone wakes; Date.now() never is.
   const b = useBaby(), minute = useMinuteClock(), now = new Date(Math.max(minute.getTime(), Date.now())), log = useBirthDayLog(child), timeZone = b.state.bootstrap!.profile.timezone,
     [open, setOpen] = useState<{ id: string; fresh: boolean } | null>(null), logged = recentWater(b.records, child.id, now),
-    editing = open ? b.records.find((row) => row.id === open.id) : undefined;
+    editing = open ? b.records.find((row) => row.id === open.id) : undefined, latestScare = recentWater(b.records, child.id, now, true),
+    // Held as it was while a sheet is open; a delete closes the sheet, as its row is gone.
+    scareShown = useRef(latestScare);
+  if (!editing) scareShown.current = latestScare;
+  const scare = scareShown.current;
   return <>
     <Grouped>
       <Row title={waterTitle} icon={logged ? "checkmark-circle" : "water-outline"} numericDetail detailLines={1}
         detail={logged ? `${friendlyTime(logged.occurred_at, now, timeZone)} · ${waterWords(logged.data.water) || "Tap to add details"}` : "Tap when it happens"}
         onPress={async () => { if (logged) return setOpen({ id: logged.id, fresh: false }); const id = await log("other", waterTitle); if (id) setOpen({ id, fresh: true }); }} />
     </Grouped>
+    {!!scare && <QuietRow title={`False alarm · ${friendlyTime(scare.occurred_at, now, timeZone)}`} detail="Tap to change" onPress={() => setOpen({ id: scare.id, fresh: false })} />}
     {!!editing && <StepEditor key={editing.id} row={editing} week={week} voice={voice} logged={open!.fresh} onDone={() => setOpen(null)} />}
   </>;
 }

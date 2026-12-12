@@ -79,9 +79,10 @@ export default function Contractions() {
     laborAlert = useLaborAlert(unborn ? childId : null, alertRows, now),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls),
-    // Her water breaking from the last two days, for the call sheet's text (`recentWater`).
-    // Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
-    water = unborn && canChangeBaby(b.state.bootstrap, child) ? recentWater(b.records, childId, now) : undefined;
+    // Her water breaking from the last two days, for the call sheet's text (`recentWater`); a false alarm only when
+    // there's no real one. Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
+    parentHere = unborn && canChangeBaby(b.state.bootstrap, child),
+    water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined;
   async function save(action: () => Promise<() => Promise<unknown>>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -182,7 +183,7 @@ export default function Contractions() {
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false) } : undefined} />
+    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false), falseAlarm: water.data.false_alarm === true } : undefined} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
@@ -242,7 +243,7 @@ function SessionRow({ gap: { record, seconds, apart }, at, now }: { gap: ReturnT
 }
 
 /** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
-function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string } }) {
+function CallSheetCard({ sheet, calls, water }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string; falseAlarm?: boolean } }) {
   const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water), { count, averageSeconds, averageApart } = sheet.stats;
   return <Section title="Hospital call sheet">
     <Card>

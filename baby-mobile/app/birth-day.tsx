@@ -4,7 +4,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyTime } from "../lib/care-format";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
-import { birthDayLines, birthSteps, bornAt, isWaterStep, otherSuggestions, repeatedSteps, waterWords } from "../lib/birth-day";
+import { birthDayLines, birthSteps, bornAt, isWaterStep, otherSuggestions, repeatedSteps, waterSummary } from "../lib/birth-day";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
 import { BirthDaySteps, StepEditor, useBirthDayLog } from "../components/birth-day";
@@ -51,7 +51,7 @@ export default function BirthDay() {
       <Button secondary icon="time-outline" title="Log it now" disabled={!text.trim()} onPress={() => void add()} />
       {/* What she's logged goes under the buttons, so a new one never pushes them down. */}
       {others.length > 0 && <Grouped>{others.map((row) => <Row key={row.id} title={row.title} icon="time-outline" numericDetail detailLines={1}
-        detail={`${friendlyTime(row.occurred_at, now, timeZone)} · ${(isWaterStep(row) && waterWords(row.data.water)) || "Tap to change"}`} onPress={() => setEditing(row.id)} />)}</Grouped>}
+        detail={`${friendlyTime(row.occurred_at, now, timeZone)} · ${waterSummary(row) || "Tap to change"}`} onPress={() => setEditing(row.id)} />)}</Grouped>}
     </Section>
     {!!open && <StepEditor key={open.id} row={open} week={week} voice={voice} call={!child.birth_date} logged={open.id === justLogged} onDone={() => { setEditing(null); setJustLogged(null); }} />}
   </Screen>;

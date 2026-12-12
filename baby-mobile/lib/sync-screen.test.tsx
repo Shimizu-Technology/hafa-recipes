@@ -530,3 +530,15 @@ it("sets the water breaking's choices on both sides of a conflict review (Neon, 
   await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Load saved version to compare")!.props.onPress(); });
   expect(said()).toContain("Water: Green or brown, strong or bad smell");
 });
+
+it("says a false alarm on both sides of a conflict review (Leon and Kami, Dec 12)", async () => {
+  const mine = save("edit", "w", { conflict: true, error: "Changed" }) as Extract<Mutation, { type: "save" }>;
+  mine.record = { ...mine.record, kind: "journal", title: "Water broke", data: { birth_step: "other", water: { amount: "trickle" }, false_alarm: true } };
+  const b = setup([mine]);
+  b.api.record = vi.fn(async () => ({ id: "w", title: "Water broke", body: "", updated_at: "2026-12-12T04:19:00Z", data: { birth_step: "other", water: { amount: "trickle" }, false_alarm: true } }) as unknown as BabyRecord);
+  await act(async () => { renderer = create(<Sync />); });
+  const said = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).filter((line) => line === "Marked false alarm");
+  expect(said()).toHaveLength(1);
+  await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Load saved version to compare")!.props.onPress(); });
+  expect(said()).toHaveLength(2);
+});

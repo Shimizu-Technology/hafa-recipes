@@ -29,6 +29,12 @@ const isWaterTitle = (title: string) => title.trim().toLowerCase() === waterTitl
 export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
   row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
 
+/** A water step she marked a false alarm (Leon and Kami, Dec 12): kept for the doctor, never taken for the real one. */
+export const isFalseAlarm = (row: Pick<BabyRecord, "kind" | "title" | "data">) => isWaterStep(row) && row.data.false_alarm === true;
+/** "False alarm · Gush, clear or pale": the mark first, then what she chose. Empty for a step that isn't the water. */
+export const waterSummary = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
+  isWaterStep(row) ? [isFalseAlarm(row) && "False alarm", waterWords(row.data.water)].filter(Boolean).join(" · ") : "";
+
 /**
  * How long the water breaking counts as this labor's: two days. Cleveland Clinic says most providers deliver within 24 to 48
  * hours of the water breaking, so one older than that is from before, and the contraction screen offers a new one.
@@ -37,10 +43,11 @@ export const waterRecent = 48 * 3600_000;
 /**
  * This baby's latest water step from the last two days, or none. One "from the future" still counts: a clock that hasn't
  * caught up since the phone woke, or the other parent's phone running ahead, must never hide it and invite a second.
+ * A false alarm is never the water breaking; `falseAlarm` asks for the latest of those instead.
  */
-export function recentWater(records: readonly BabyRecord[], childId: string | null, now = new Date()) {
+export function recentWater(records: readonly BabyRecord[], childId: string | null, now = new Date(), falseAlarm = false) {
   if (!childId) return undefined;
-  return birthSteps(records, childId).filter((row) => isWaterStep(row) && now.getTime() - Date.parse(row.occurred_at) <= waterRecent).at(-1);
+  return birthSteps(records, childId).filter((row) => isWaterStep(row) && isFalseAlarm(row) === falseAlarm && now.getTime() - Date.parse(row.occurred_at) <= waterRecent).at(-1);
 }
 
 /** From 37 weeks while she's expecting, and once there's a birth day to look back on. */
@@ -116,7 +123,7 @@ export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, 
 /** Today's one line for the birth day: the latest step she logged, or what it's for. */
 export function birthDayDetail(steps: readonly BabyRecord[], now: Date, timeZone: string | null | undefined) {
   const last = steps[steps.length - 1];
-  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), isWaterStep(last) && waterWords(last.data.water)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
+  return last ? [last.title, friendlyTime(last.occurred_at, now, timeZone), waterSummary(last)].filter(Boolean).join(" · ") : "Log when you leave, check in and more";
 }
 /** A step as the timeline says it: its title, with how the water broke when she said. */
-export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data">) => [row.title, isWaterStep(row) && waterWords(row.data.water)].filter(Boolean).join(" · ");
+export const stepTitle = (row: Pick<BabyRecord, "kind" | "title" | "data">) => [row.title, waterSummary(row)].filter(Boolean).join(" · ");
