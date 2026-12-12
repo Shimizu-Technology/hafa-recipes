@@ -259,6 +259,8 @@ describe('SettingsScreen accessibility', () => {
       expect(order(step)).toBeLessThan(order(mocks.signOut));
     }
     expect(mocks.clearAllOfflineGroceryData).toHaveBeenCalledWith('owner-a');
+    // Deletion ends this session's offline access for good, not just the current owner.
+    expect(mocks.clearVerifiedAccountOwner).toHaveBeenCalledWith('sess-1');
     expect(alerted()).toEqual([]);
   });
 
