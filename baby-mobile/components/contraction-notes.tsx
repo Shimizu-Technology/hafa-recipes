@@ -23,12 +23,12 @@ export function ContractionNotes({ strength, position, onStrength, onPosition, s
     <View {...unseen(!strengthShown)}>
       <View style={{ gap: 4 }}>
         <Copy kind="small" tone="muted" limit={1.5}>How strong?</Copy>
-        <Chips label="How strong" options={strengths} value={strength ?? ""} disabled={!strengthShown}
+        <Chips label="How strong" limit={1.5} options={strengths} value={strength ?? ""} disabled={!strengthShown}
           onChange={(value) => onStrength(value === strength ? null : value as Strength)} />
       </View>
     </View>
     <View {...unseen(!positionShown)}>
-      <Chips label="Where you were" options={positions} value={position ?? ""} disabled={!positionShown}
+      <Chips label="Where you were" limit={1.5} options={positions} value={position ?? ""} disabled={!positionShown}
         onChange={(value) => onPosition(value === position ? null : value as Position)} />
     </View>
   </View>;

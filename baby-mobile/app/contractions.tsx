@@ -302,14 +302,14 @@ function SessionLine({ stats: { count, averageSeconds, averageApart, breaks } }:
   if (!count) return null;
   const spoken = [`${count} timed`, averageSeconds === undefined ? "" : `average length ${secondsWords(averageSeconds)}`, averageApart === undefined ? "" : `average apart ${secondsWords(averageApart)}, start to start`, breaksLeftOut(breaks)];
   return <View accessible accessibilityLabel={`This session: ${spoken.filter(Boolean).join(", ")}`}>
-    <Copy numeric kind="small" tone="muted">{[["Whole session", `${count} timed`, averageApart === undefined ? "" : `about ${clockWords(averageApart)} apart`, averageSeconds === undefined ? "" : `about ${clockWords(averageSeconds)} long`].filter(Boolean).join(" · "), breaksLeftOut(breaks)].filter(Boolean).join(", ")}</Copy>
+    <Copy numeric kind="small" tone="muted" limit={1.5}>{[["Whole session", `${count} timed`, averageApart === undefined ? "" : `about ${clockWords(averageApart)} apart`, averageSeconds === undefined ? "" : `about ${clockWords(averageSeconds)} long`].filter(Boolean).join(" · "), breaksLeftOut(breaks)].filter(Boolean).join(", ")}</Copy>
   </View>;
 }
 
 /** A break between two contractions: a divider with how long, not "49:50 apart" on a row. */
 function BreakLine({ gap }: { gap: Break }) {
   return <View accessible accessibilityLabel={breakSpoken(gap.minutes)} style={{ paddingVertical: 8, paddingHorizontal: 16, alignItems: "center" }}>
-    <Copy numeric kind="small" tone="muted">{`— ${breakWords(gap.minutes)} —`}</Copy>
+    <Copy numeric kind="small" tone="muted" limit={1.5}>{`— ${breakWords(gap.minutes)} —`}</Copy>
   </View>;
 }
 
@@ -317,7 +317,7 @@ function BreakLine({ gap }: { gap: Break }) {
 function HourHeader({ group, open, onToggle }: { group: Pick<HourGroup, "header" | "spoken" | "pinned">; open: boolean; onToggle: () => void }) {
   const c = useColors(), style = { minHeight: 48, paddingVertical: 10, paddingHorizontal: 16, flexDirection: "row" as const, alignItems: "center" as const, gap: 8, backgroundColor: c.tile,
     borderTopLeftRadius: radii.grouped, borderTopRightRadius: radii.grouped, ...(open ? {} : { borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped }) };
-  const words = <View style={{ flex: 1 }}><Copy numeric kind="label">{group.header}</Copy></View>;
+  const words = <View style={{ flex: 1 }}><Copy numeric kind="label" limit={1.5}>{group.header}</Copy></View>;
   if (group.pinned) return <View accessible accessibilityRole="header" accessibilityLabel={group.spoken} style={style}>{words}</View>;
   return <PressTarget accessibilityRole="button" accessibilityLabel={group.spoken} accessibilityState={{ expanded: open }} accessibilityHint={open ? "Hides this hour’s contractions" : "Shows this hour’s contractions"} onPress={onToggle} style={style}>
     {words}
@@ -359,7 +359,7 @@ function FoldList({ folds, opened, onToggle, render }: { folds: { key: string; s
     renderItem={({ item, index, section }) => <View style={{ backgroundColor: c.surface, ...(index === section.data.length - 1 ? { borderBottomLeftRadius: radii.grouped, borderBottomRightRadius: radii.grouped, overflow: "hidden" as const } : {}) }}>
       <View style={{ marginLeft: 16, height: 0.5, backgroundColor: c.border }} />
       {item.kind === "row" ? render(item.row) : item.kind === "break" ? <BreakLine gap={item.gap} />
-        : <View accessible accessibilityRole="header" accessibilityLabel={item.spoken} style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}><Copy numeric kind="small" tone="muted">{item.words}</Copy></View>}
+        : <View accessible accessibilityRole="header" accessibilityLabel={item.spoken} style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4 }}><Copy numeric kind="small" tone="muted" limit={1.5}>{item.words}</Copy></View>}
     </View>} />;
 }
 

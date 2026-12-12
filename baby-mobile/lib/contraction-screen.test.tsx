@@ -2284,6 +2284,8 @@ describe("her notes after Stop: how strong, and where she was (item 7)", () => {
     setup();
     await mount();
     expect(chips("How strong")).toBeDefined();
+    // Glanceable at the largest text on an SE: the chips stop growing at 1.5×, as the top card does.
+    expect([chips("How strong").props.limit, chips("Where you were").props.limit]).toEqual([1.5, 1.5]);
     expect(shown("How strong")).toBe(false);
     expect(shown("Where you were")).toBe(false);
     await act(async () => target("Start")!.props.onPress()); await refresh();
