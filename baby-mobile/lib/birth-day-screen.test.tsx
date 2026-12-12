@@ -317,6 +317,13 @@ describe("the water breaking's sheet (TACO, Kami Dec 12)", () => {
     expect(saves().at(-1)!.record).toMatchObject({ id: "old", data: { birth_step: "other", water: { amount: "not_sure" } } });
     expect(row("Water broke")(renderer!.root)!.props.detail).toBe("9:00 PM · Amount not sure");
   });
+  it("marks a 'Water broke' typed before a false alarm, giving it an empty water so a new title in Journal still saves", async () => {
+    setup("parent", expecting, [old]);
+    await mount();
+    await press(row("Water broke"));
+    await act(async () => { all("Choice").find((node) => node.props.label === "It was a false alarm")!.props.onPress(); });
+    expect(saves().at(-1)!.record).toMatchObject({ id: "old", data: { birth_step: "other", water: {}, false_alarm: true } });
+  });
   it("after the birth, keeps its details to change and no call line", async () => {
     setup("parent", { ...expecting, birth_date: "2026-12-09" } as Child, [{ ...old, data: { birth_step: "other", water: { amount: "gush" } } }]);
     await mount();
@@ -436,7 +443,6 @@ describe("a false alarm (Leon and Kami, Dec 12)", () => {
     expect(water().data).toEqual({ birth_step: "other", water: { amount: "trickle", color: "clear" }, false_alarm: true });
     await press(button("Done"));
     expect(row("Water broke")(renderer!.root)!.props.detail).toBe("10:30 PM · False alarm · Trickle, clear or pale");
-    expect(button("Delete")).toBeDefined();
     await press(row("Water broke"));
     await expectNothingAboveMoves(renderer!, button("Delete"), () => mark().props.onPress());
     // Taken back as false, so the API drops the mark rather than keeping it.

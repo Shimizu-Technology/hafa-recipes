@@ -95,9 +95,10 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: chooseWater(record.data.water, key, value) } })).catch((e) => setProblem(messageFor(e)));
   };
   // A false alarm, marked or taken back in one tap. Taken back as false, not left out, or the API keeps the mark it has.
+  // One typed before details gets its empty `water` too, so it stays a water step if its title is changed in Journal.
   const markFalseAlarm = () => {
     setProblem("");
-    void amendCare(b, row.id, (record) => ({ data: { ...record.data, false_alarm: record.data.false_alarm !== true } })).catch((e) => setProblem(messageFor(e)));
+    void amendCare(b, row.id, (record) => ({ data: { ...record.data, water: record.data.water ?? {}, false_alarm: record.data.false_alarm !== true } })).catch((e) => setProblem(messageFor(e)));
   };
   const water = isWaterStep(row), falseAlarm = isFalseAlarm(row), said = waterCall(row.data.water, week, voice, falseAlarm), room = waterCallRoom(voice);
   return <Modal transparent animationType="slide" onRequestClose={onDone}>
