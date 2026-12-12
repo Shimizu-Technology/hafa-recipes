@@ -37,6 +37,8 @@ import {
 import { forgetSignedIn } from '@/lib/signInFallback';
 import { clearGroceryWidgetSession } from '@/lib/groceryWidget';
 import { clearAllOfflineGroceryData } from '@/lib/offlineStorage';
+import { offlineRecipes } from '@/lib/offlineRecipes';
+import { recipeScope } from '@/lib/recipeQueryScope';
 import { captureError } from '@/lib/sentry';
 import { inspectOAuthCallback, MOBILE_OAUTH_CALLBACK_URL } from '@/lib/socialAuthentication';
 
@@ -63,6 +65,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
   const [verifiedOwner, setVerifiedOwner] = useState<string | null>(null);
   const [restorationError, setRestorationError] = useState<unknown>(null);
   const [restorationAttempt, setRestorationAttempt] = useState(0);
+  const [passedSessionId, setPassedSessionId] = useState<string | null>(null);
   const production = CLERK_ENVIRONMENT === 'production';
   const signedInProduction = production && isLoaded && !!isSignedIn;
   const correctOnboardingOwner = onboarding.status === 'idle' ||
@@ -86,12 +89,23 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
     return () => { active = false; };
   }, [signedInProduction, sessionId, userId, restorationAttempt]);
 
+  // The count key carries the recipe owner scope. /me/identity's first answer on a new install retires that scope
+  // and cancels this check mid-flight; following the scope asks again under the new owner instead of waiting for
+  // Clerk's next update to re-render the gate (~50 s after a password sign-in, Dec 12).
+  useSyncExternalStore(offlineRecipes.subscribe, recipeScope, recipeScope);
   const accountAccess = useQuery({
     queryKey: recipeKeys.count(),
     queryFn: () => api.getRecipeCount(),
     enabled: signedInProduction && restoredSessionId === sessionId && onboarding.status === 'idle',
     staleTime: 30_000,
   });
+  const passedCheck = signedInProduction && restoredSessionId === sessionId && accountAccess.isSuccess;
+
+  // Once this exact session has passed, a re-check under a new owner scope runs behind the open library; only its
+  // failure closes the gate again.
+  useEffect(() => {
+    if (passedCheck && sessionId) setPassedSessionId(sessionId);
+  }, [passedCheck, sessionId]);
 
   useEffect(() => {
     if (
@@ -256,7 +270,7 @@ export function AccountAccessGate({ children }: { children: React.ReactNode }) {
 
   const loading = onboarding.status === 'pending' ||
     (restoredSessionId !== sessionId && !restorationError) ||
-    accountAccess.isPending || !userLoaded;
+    (accountAccess.isPending && passedSessionId !== sessionId) || !userLoaded;
   const needsConnection = !loading && !failure && !verifiedOfflineOwner &&
     durableSessionId !== sessionId && !hasDurableSignInMethod(user);
 
