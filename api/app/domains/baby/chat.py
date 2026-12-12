@@ -34,7 +34,14 @@ from app.domains.baby.provider import (
     ContextChanged,
     budget_failure_message,
 )
-from app.domains.baby.queries import child_timing, legacy_client, records_query, row_scope
+from app.domains.baby.queries import (
+    child_timing,
+    is_labor_record,
+    legacy_client,
+    not_labor_condition,
+    records_query,
+    row_scope,
+)
 from app.domains.baby.schemas import V1_KINDS, ChatRequest, ConversationPatch, RecordCreate
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import care_stats, custom_days, last_feed
@@ -445,6 +452,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         terms = [*terms, "blood pressure"]
     if set(terms) & set(CARE_WORDS["medicine"]):
         terms = [*terms, "medicine"]
+    query = query.where(not_labor_condition())
     if legacy:
         query = query.where(BabyRecord.kind.in_(V1_KINDS))
     if request.scope in SCOPE_KINDS:
@@ -452,6 +460,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     outside, in_full, complete = [], set(), True
     if request.record_id:
         focus = await owned(db, BabyRecord, owner, generation, request.record_id)
+        if is_labor_record(focus):
+            raise HTTPException(404, "Item unavailable")
         if legacy and focus.kind not in V1_KINDS:
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
@@ -471,6 +481,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     for position, row in enumerate(rows):
+        if is_labor_record(row):
+            continue
         from app.domains.baby.access import visit_for_reader
 
         row = visit_for_reader(row, owner, links)
@@ -600,6 +612,8 @@ def reviewed_proposal(raw, *, events=False):
     if raw.get("kind") not in {"journal", "question"} and not is_event:
         raise ValueError("Unsupported proposal")
     proposal = RecordCreate.model_validate({**raw, "occurred_at": raw["occurred_at"]} if is_event else {**raw, "occurred_at": now()})
+    if is_labor_record(proposal):
+        raise NotOffered("Ask doesn't suggest Birth day entries")
     if is_event and (proposal.data.get("recurrence") or proposal.data.get("exceptions")):
         raise ValueError("A suggested event is one date; she can make it repeat while reviewing")
     written = {key: value for key, value in proposal.data.items() if key not in NOT_WRITTEN_TEXT}
@@ -663,8 +677,11 @@ async def verify_context(db, access, tracked, *, generation=None):
         snapshots = tracked[key]
         if not snapshots:
             continue
+        filters = [model.id.in_(snapshots), row_scope(model, readable, generation), model.deleted_at.is_(None)]
+        if model is BabyRecord:
+            filters.append(not_labor_condition())
         rows = list(await db.scalars(select(model).where(
-            model.id.in_(snapshots), row_scope(model, readable, generation), model.deleted_at.is_(None)
+            *filters
         ).order_by(model.id).with_for_update().execution_options(populate_existing=True)))
         if len(rows) != len(snapshots) or any(
             (row.space_id, row.generation, row.revision) != snapshots[row.id] for row in rows
@@ -797,7 +814,12 @@ async def child_names(db, access, user_id):
 
 async def readable_or_none(db, model, scope, generation, identifier):
     try:
-        return identifier and (await owned(db, model, scope, generation, identifier)).id
+        if not identifier:
+            return None
+        row = await owned(db, model, scope, generation, identifier)
+        if model is BabyRecord and is_labor_record(row):
+            return None
+        return row.id
     except HTTPException:
         return None
 
@@ -1019,7 +1041,9 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
-        await owned(db, BabyRecord, readable, generation, body.record_id)
+        focus = await owned(db, BabyRecord, readable, generation, body.record_id)
+        if is_labor_record(focus):
+            raise HTTPException(404, "Item unavailable")
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),

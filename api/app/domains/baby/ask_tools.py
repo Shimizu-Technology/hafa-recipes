@@ -20,7 +20,13 @@ from app.domains.baby.ask_research import (
 from app.domains.baby.ask_safety import SAFETY_RULES, must_research_first
 from app.domains.baby.lifecycle import now, owned, readable_journal_children, readable_visit_events
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
-from app.domains.baby.queries import child_timing, records_query, row_scope
+from app.domains.baby.queries import (
+    child_timing,
+    is_labor_record,
+    not_labor_condition,
+    records_query,
+    row_scope,
+)
 from app.domains.baby.schemas import DomainModel
 from app.domains.baby.stats import care_stats, custom_days, day_start, last_days, rolling_24h
 
@@ -286,6 +292,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     """Rows as the model reads them, each becoming citable and rechecked before the answer is saved."""
     from app.domains.baby.chat import display_excerpt, excerpt_for, record_text
 
+    rows = [row for row in rows if not is_labor_record(row)]
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     found = []
@@ -376,7 +383,7 @@ async def search_saved(tools, db, owner, arguments):
     from app.domains.baby.chat import ranked, term_matches
 
     terms = search_terms(arguments.query)
-    query = records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS))
+    query = records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS), not_labor_condition())
     matched = bool(terms)
     if terms:
         matches = term_matches(terms)
@@ -405,6 +412,8 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
+    if is_labor_record(row):
+        return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)
     item = (await entries(tools, db, owner, [row], limit=FULL_EXCERPT))[0]
@@ -412,7 +421,7 @@ async def open_entry(tools, db, owner, arguments):
         # A category is its posts: what "Ask about this category" is asking about, and nothing more.
         members = list(await db.scalars(
             records_query(owner, tools.generation, record_ids=(row.data.get("record_ids") or [])[:CATEGORY_LIMIT])
-            .where(BabyRecord.kind.in_(SAVED_KINDS))
+            .where(BabyRecord.kind.in_(SAVED_KINDS), not_labor_condition())
             .order_by(BabyRecord.occurred_at.desc())
         ))
         item["members"] = await entries(tools, db, owner, members)
@@ -462,6 +471,7 @@ async def day_log(tools, db, owner, arguments):
         BabyRecord.occurred_at >= day_start(arguments.date, tools.zone),
         BabyRecord.occurred_at < day_start(arguments.date + timedelta(days=1), tools.zone),
         BabyRecord.kind.not_in(NOT_IN_DAY_LOG),
+        not_labor_condition(),
         BabyRecord.child_id == child if child else BabyRecord.child_id.is_(None),
     )
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
@@ -561,6 +571,7 @@ async def events_tool(tools, db, owner, arguments):
         BabyRecord.id.in_({item.row.id for item in shown}),
         row_scope(BabyRecord, owner, tools.generation),
         BabyRecord.deleted_at.is_(None),
+        not_labor_condition(),
     )))
     # Events are read as narrow columns, so what the recheck compares comes from the rows themselves.
     await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)
@@ -590,7 +601,7 @@ async def journal_tool(tools, db, owner, arguments):
     from app.domains.baby.chat import ranked, term_matches
 
     terms = search_terms(arguments.query) if arguments.query else []
-    query = records_query(owner, tools.generation, kind="journal")
+    query = records_query(owner, tools.generation, kind="journal").where(not_labor_condition())
     if arguments.from_date:
         query = query.where(BabyRecord.occurred_at >= day_start(arguments.from_date, tools.zone))
     if arguments.to_date:

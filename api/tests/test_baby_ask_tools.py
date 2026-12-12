@@ -655,3 +655,64 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     if actor == "other":
         assert await run(baby_api, tools, "open_entry", record_id=private) == {"error": "not_found"}
         assert await run(baby_api, tools, "open_entry", record_id=private_post) == {"error": "not_found"}
+
+
+async def test_ask_v2_excludes_birth_steps_from_tools_and_direct_chat_even_with_standing_consent(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, name="Tala")
+    ordinary = await add(baby_api, HEADERS, kind="journal", title="Ordinary note", body="ORDINARY_V2_NOTE", child_id=child)
+    check_step = await add(
+        baby_api, HEADERS, kind="journal", title="Check", body="V2_BIRTH_CHECK_SECRET", child_id=child,
+        data={"birth_step": "check", "check": {"dilation_cm": 5}},
+    )
+    water_step = await add(
+        baby_api, HEADERS, kind="journal", title="Water broke", body="V2_BIRTH_WATER_SECRET", child_id=child,
+        data={"birth_step": "other", "water": {"amount": "trickle"}},
+    )
+    sent_home_step = await add(
+        baby_api, HEADERS, kind="journal", title="Sent home", body="V2_BIRTH_SENT_HOME_SECRET", child_id=child,
+        data={"birth_step": "sent_home", "sent_home": {"instructions": "V2_SENT_HOME_INSTRUCTIONS"}},
+    )
+
+    # Journal tool returns ordinary journal and omits all birth steps and their payloads.
+    tools = make_tools(question="What did I write in my journal?")
+    journal_all = await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None)
+    assert [item["id"] for item in journal_all["entries"]] == [ordinary]
+    dumped = json.dumps(journal_all)
+    assert "V2_BIRTH_CHECK_SECRET" not in dumped
+    assert "V2_BIRTH_WATER_SECRET" not in dumped
+    assert "V2_BIRTH_SENT_HOME_SECRET" not in dumped
+    assert "V2_SENT_HOME_INSTRUCTIONS" not in dumped
+
+    # Keyword journal search for birth step content finds nothing.
+    journal_search = await run(baby_api, tools, "journal", query="V2_BIRTH_CHECK_SECRET", from_date=None, to_date=None)
+    assert journal_search["entries"] == []
+
+    # Direct open_entry on birth steps returns not_found and never tracks or cites them.
+    for step_id in (check_step, water_step, sent_home_step):
+        assert await run(baby_api, tools, "open_entry", record_id=step_id) == {"error": "not_found"}
+        assert step_id not in tools.citable
+    # Direct open_entry on ordinary journal still works.
+    opened = await run(baby_api, tools, "open_entry", record_id=ordinary)
+    assert opened["id"] == ordinary and "ORDINARY_V2_NOTE" in opened["excerpt"]
+
+    # Direct Ask v2 chat request with a birth step record_id is rejected with 404 before any model call.
+    stub.replies = [answered("Should never be called")]
+    for step_id in (check_step, water_step, sent_home_step):
+        response = await baby_api.client.post(
+            "/api/v1/baby/chat",
+            headers=HEADERS,
+            json={"request_id": str(uuid4()), "message": "What happened here?", "record_id": step_id, "ask_v2": True},
+        )
+        assert response.status_code == 404, response.text
+    assert stub.sent == []
+
+    # Direct Ask v2 chat request on an ordinary journal still succeeds.
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": ordinary})), answered("Ordinary journal note.")]
+    response = await baby_api.client.post(
+        "/api/v1/baby/chat",
+        headers=HEADERS,
+        json={"request_id": str(uuid4()), "message": "Summarize my journal note", "record_id": ordinary, "ask_v2": True},
+    )
+    assert response.status_code == 200, response.text
+    assert "ORDINARY_V2_NOTE" in json.dumps(stub.sent)
