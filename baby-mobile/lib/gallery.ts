@@ -1,5 +1,6 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
 import { isConcern, knownNotPhoto } from "./concerns";
+import { isLaborRecord, laborAttachmentIds } from "./labor-media";
 import { isMoment, shownToCaregivers } from "./moments";
 import { familySpaces } from "./spaces";
 
@@ -17,6 +18,7 @@ export const sourceWords: Record<GallerySource, string> = {
 export const galleryKinds: readonly Kind[] = ["event", "milestone", "diaper", "journal"];
 
 export function sourceOf(row: Pick<BabyRecord, "kind" | "data">): GallerySource | undefined {
+  if (isLaborRecord(row)) return undefined;
   if (row.kind === "event") return row.data.birth_record === true ? "birth" : "visit";
   if (row.kind === "milestone" || row.kind === "diaper") return row.kind;
   if (row.kind === "journal") return isConcern(row) ? "concern" : isMoment(row) ? "moment" : "journal";
@@ -47,13 +49,15 @@ export const takesUnassigned = (bootstrap: Pick<Bootstrap, "children"> | undefin
 export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>,
   unassigned = false) {
   const caregiverSpaces = new Set(familySpaces(bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id)),
+    laborIds = laborAttachmentIds(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
-  const sorted = rows.filter((row) => row.child_id === childId || (unassigned && !row.child_id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const sorted = rows.filter((row) => !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   for (const record of sorted) {
     const source = sourceOf(record);
     if (!source) continue;
     for (const id of visibleIds(record, caregiverSpaces, own)) {
-      if (seen.has(id)) continue;
+      if (laborIds.has(id) || seen.has(id)) continue;
       seen.add(id);
       items.push({ id, record, source });
     }

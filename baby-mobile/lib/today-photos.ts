@@ -4,6 +4,7 @@ import { sharedToday } from "./child-today";
 
 export { sharedToday };
 import { isPaper, sourceWords, type GalleryItem } from "./gallery";
+import { isLaborRecord, isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { friendlyDate } from "./care-format";
 import { recordDay } from "./tracker";
 import { noTitle } from "./journal-title";
@@ -37,8 +38,8 @@ export const chosenFor = (bootstrap: Chosen | null | undefined, childId: string)
  * What a gallery item may be on the strip: a photo, never a paper (a visit's, the birth record's, or any file), and never
  * a diaper's or a health concern's, which stay in Photos & papers.
  */
-export const canShow = (item: Pick<GalleryItem, "id" | "source">) =>
-  item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id);
+export const canShow = (item: Pick<GalleryItem, "id" | "source"> & Partial<Pick<GalleryItem, "record">>) =>
+  item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id) && !isLaborRecord(item.record);
 
 type Shared = Partial<Pick<Bootstrap, "children" | "shared_today" | "spaces">>;
 /**
@@ -111,6 +112,7 @@ type Queue = Pick<DeviceState, "outbox" | "records" | "todayPending" | "fileUplo
  */
 export function pendingStatus(state: Queue, pending: PendingToday):
   { waiting: LocalFile[] } | { landed: string[] } | "drop" {
+  if (isLaborRecordId(state, pending.record)) return "drop";
   const queued = state.outbox.filter((m) => mutationRecordIds(m).includes(pending.record));
   if (queued.some((m) => !!m.left_space || (m.type === "save" && m.gone))) return "drop";
   if (queued.length) {
@@ -119,11 +121,15 @@ export function pendingStatus(state: Queue, pending: PendingToday):
     return { waiting: stuck || queued.some((m) => m.type === "delete") ? [] : inheritedFiles(state, pending.record).filter((file) => file.mime_type.startsWith("image/")) };
   }
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
-  return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id)) };
+  if (isLaborRecord(row)) return "drop";
+  const hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
+  return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id) && !hidden.has(id)) };
 }
-/** Whether an entry waiting to go on Today can: its entry is in the baby's own space, as this phone has it now. */
-export const pendingShares = (state: DeviceState, pending: PendingToday) =>
-  sharesToday(state.bootstrap, pending.child, pendingRecords(state).find((row) => row.id === pending.record)?.space_id);
+/** Whether an entry waiting to go on Today can: its entry is in the baby's own space, as this phone has it now, and not a labor entry. */
+export const pendingShares = (state: DeviceState, pending: PendingToday) => {
+  const row = pendingRecords(state).find((one) => one.id === pending.record);
+  return !isLaborRecord(row) && sharesToday(state.bootstrap, pending.child, row?.space_id);
+};
 /** The caption on a photo on its way: with several, how far the uploads have got, so a long wait shows it's moving. */
 export function uploadingCaption(waiting: readonly Pick<LocalFile, "uploaded_id">[]) {
   if (waiting.length < 2) return "New photo, uploading";
@@ -146,8 +152,9 @@ const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">, childId?: stri
  * shared Today the limit was across every baby, so it still is there.
  */
 export function roomOnToday(state: Queue & Pick<DeviceState, "bootstrap">, childId: string) {
-  const baby = sharedToday(state.bootstrap) ? childId : undefined;
-  return Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).filter((one) => !baby || one.child === baby).length
+  const baby = sharedToday(state.bootstrap) ? childId : undefined,
+    hidden = laborAttachmentIds(state.records, state.outbox);
+  return Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).filter((one) => (!baby || one.child === baby) && !hidden.has(one.id)).length
     - waitingFor(state, baby).length - landedFor(state, baby).length);
 }
 

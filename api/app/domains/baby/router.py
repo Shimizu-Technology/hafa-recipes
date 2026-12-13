@@ -22,6 +22,8 @@ from app.domains.baby.access import (
     an_appointment,
     family_enabled,
     family_open_to,
+    labor_linked_ids,
+    labor_record_condition,
     parents_visit,
     touch,
 )
@@ -521,12 +523,12 @@ def occurred_between(occurred_from, occurred_to):
 def with_files(access):
     """Records holding a file this reader may open (#990): the same rule as opening one, so a caregiver's list never
     says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count on a milestone, the
-    only place a caregiver adds any and the only one `visit_response` leaves them on."""
+    only place a caregiver adds any and the only one `visit_response` leaves them on. Labor entries stay out (#1111)."""
     ids = BabyRecord.data["attachment_ids"]
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable]
+    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord)]
 
 
 def revision_matches(row, revision):
@@ -621,6 +623,15 @@ async def bootstrap_state(user, db, *, create, request):
     profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
     if today is not None and access.client == "3":
         profile["today_photos"] = mirrored(babies, today)
+    elif profile.get("today_photos"):
+        from types import SimpleNamespace
+
+        reader = access or SimpleNamespace(actor=user.id, enabled=False)
+        hidden_labor = await labor_linked_ids(
+            db, reader, member.generation, [item["id"] for item in profile["today_photos"] if isinstance(item, dict) and item.get("id")]
+        )
+        if hidden_labor:
+            profile["today_photos"] = [item for item in profile["today_photos"] if item.get("id") not in hidden_labor]
     result = {
         "profile": profile,
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
@@ -800,6 +811,16 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
         if len(values["today_photos"]) > MAX_TODAY_PHOTOS:
             raise HTTPException(422, TODAY_FULL)
+    if not shared_today and values.get("today_photos"):
+        hidden_labor = await labor_linked_ids(
+            db, access, member.generation,
+            [item["id"] if isinstance(item, dict) else item.id for item in values["today_photos"]],
+        )
+        if hidden_labor:
+            values["today_photos"] = [
+                item for item in values["today_photos"]
+                if (item["id"] if isinstance(item, dict) else item.id) not in hidden_labor
+            ]
     try:
         profile = Profile.model_validate(values)
     except ValidationError:
@@ -1272,6 +1293,22 @@ async def records(
         extra=extra,
         client=client,
     )
+    if files and page.get("items"):
+        # Linked media: strip any attachment ID also linked to a live labor entry so Photos & papers never surfaces it (#1111).
+        candidate_ids = [
+            identifier
+            for item in page["items"]
+            for identifier in (item.get("data") or {}).get("attachment_ids") or []
+        ]
+        hidden_labor = await labor_linked_ids(db, access, member.generation, candidate_ids)
+        if hidden_labor:
+            filtered = []
+            for item in page["items"]:
+                data = item.get("data") or {}
+                kept_ids = [identifier for identifier in data.get("attachment_ids") or [] if identifier not in hidden_labor]
+                if kept_ids:
+                    filtered.append({**item, "data": {**data, "attachment_ids": kept_ids}})
+            page["items"] = filtered
     # Read after the rows, from lifecycle's now(): the clock every BabyRecord created_at is stamped with (on the API
     # host, not the database's). A phone marks "seen up to here" with it instead of its own clock. Additive, so older
     # builds ignore it.

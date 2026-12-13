@@ -4,6 +4,8 @@ import { useBaby } from "@/lib/context";
 import { ApiError, notSharedDetail, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
 import { canChangeToday, chosenFor, chosenPhotos, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
+import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
 
 type Baby = ReturnType<typeof useBaby>;
@@ -155,14 +157,15 @@ export function useTodayPhotos(childId: string) {
     if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
   const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
-    waiting = waitingFor(state, childId),
+    hidden = laborAttachmentIds(pendingRecords(state), state.outbox),
+    waiting = waitingFor(state, childId).filter((file) => !hidden.has(file.id) && !(file.uploaded_id && hidden.has(file.uploaded_id))),
     heldPending = !!held && ("children" in held.saved
       ? held.saved.children.some((one) => {
         const known = state.bootstrap?.children.find((child) => child.id === one.id);
         return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
-  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
+  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**
@@ -173,6 +176,7 @@ export function useShowOnToday() {
   const b = useBaby();
   return async (record: string, child: string) => {
     const state = b.latest();
+    if (isLaborRecordId(state, record)) return notShared;
     if (!canChangeToday(state.bootstrap, state.bootstrap?.children.find((one) => one.id === child))) return onlyParent;
     if (!pendingShares(state, { record, child })) return notShared;
     if (!roomOnToday(state, child)) return todayFull;

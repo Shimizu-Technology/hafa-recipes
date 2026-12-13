@@ -32,7 +32,7 @@ from sqlalchemy import Integer, String, cast, column, func, select, table, text,
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
-from app.domains.baby.access import touch
+from app.domains.baby.access import labor_linked_attachment, labor_record_condition, touch
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.lifecycle import owned
 from app.domains.baby.models import (
@@ -93,8 +93,8 @@ def as_uuids(ids):
 
 
 async def usable(db, ids):
-    """Of these ids, the ready images on a live entry in their own space: each with its space, when it was added, and the
-    babies those entries are for (None for an entry on no baby)."""
+    """Of these ids, the ready images on a live non-labor entry in their own space (never linked to a labor entry):
+    each with its space, when it was added, and the babies those entries are for (None for an entry on no baby)."""
     if not (wanted := as_uuids(ids)):
         return {}
     rows = await db.execute(select(BabyAttachment.id, BabyAttachment.space_id, BabyAttachment.generation,
@@ -102,10 +102,12 @@ async def usable(db, ids):
                             .join(BabyRecord, (BabyRecord.space_id == BabyAttachment.space_id)
                                   & (BabyRecord.generation == BabyAttachment.generation)
                                   & BabyRecord.deleted_at.is_(None)
+                                  & ~labor_record_condition(BabyRecord)
                                   & BabyRecord.data["attachment_ids"].contains(
                                       func.jsonb_build_array(cast(BabyAttachment.id, String))))
                             .where(BabyAttachment.id.in_(wanted), BabyAttachment.state == "ready",
-                                   BabyAttachment.mime_type.startswith("image/")))
+                                   BabyAttachment.mime_type.startswith("image/"),
+                                   ~labor_linked_attachment(BabyAttachment)))
     found = {}
     for row in rows:
         found.setdefault(str(row.id), (row, set()))[1].add(row.child_id)

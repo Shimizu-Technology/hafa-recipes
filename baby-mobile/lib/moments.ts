@@ -1,4 +1,5 @@
 import type { BabyRecord, Bootstrap, EditorDraft, RecordData, RecordWrite } from "./models";
+import { isLaborRecord } from "./labor-media";
 import { choiceFor, familySpaces } from "./spaces";
 
 /**
@@ -6,10 +7,10 @@ import { choiceFor, familySpaces } from "./spaces";
  * health concern, so worries and good moments don't mix. A milestone is only ever CDC's line or a first she names.
  */
 export const momentLabel = "Moment";
-export const isMoment = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.moment === true;
-/** A moment, or a milestone's photos, a parent has also shown to caregivers (#988). */
+export const isMoment = (row: Pick<BabyRecord, "kind" | "data">) => row.kind === "journal" && row.data.moment === true && !isLaborRecord(row);
+/** A moment, or a milestone's photos, a parent has also shown to caregivers (#988). Never a labor entry (#1111). */
 export const shownToCaregivers = (row: Pick<BabyRecord, "kind" | "data">) =>
-  row.data.caregivers === true && (row.kind === "milestone" || isMoment(row));
+  !isLaborRecord(row) && row.data.caregivers === true && (row.kind === "milestone" || isMoment(row));
 /** Rows whose photos stay the parents' for a caregiver: a diaper, a visit's papers, and a milestone no parent has shown. */
 export const caregiverHiddenPhotos = (row: Pick<BabyRecord, "kind" | "data">) =>
   row.kind === "diaper" || row.kind === "event" || (row.kind === "milestone" && !shownToCaregivers(row));

@@ -17,7 +17,13 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.config import get_settings
 from app.domains.baby import storage
-from app.domains.baby.access import access_for, family_enabled, touch
+from app.domains.baby.access import (
+    access_for,
+    family_enabled,
+    is_labor_linked_attachment,
+    labor_linked_attachment,
+    touch,
+)
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.lifecycle import membership_for, now
 from app.domains.baby.models import BabyAttachment, BabyImport, BabyRecord, BabySpaceMember
@@ -101,7 +107,12 @@ def attachment_visibility(access):
         BabyRecord.deleted_at.is_(None),
         BabyRecord.data["attachment_ids"].contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
     ).exists()
-    return or_(BabyAttachment.app_user_id == access.actor, record)
+    visible = or_(BabyAttachment.app_user_id == access.actor, record)
+    if getattr(access, "enabled", False):
+        caregiver_spaces = [grant.id for grant in access.spaces if grant.role == "caregiver"]
+        if caregiver_spaces:
+            visible = and_(visible, ~and_(BabyAttachment.space_id.in_(caregiver_spaces), labor_linked_attachment(BabyAttachment)))
+    return visible
 
 
 async def attachment_for(db, access, identifier, *, write=False, deleting=False):
@@ -109,6 +120,8 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if not access.enabled:
         return await access.row(db, BabyAttachment, identifier, write=write) if write else row
     grant = access.grant(row)
+    if grant.role == "caregiver" and await is_labor_linked_attachment(db, row):
+        raise HTTPException(404, "Attachment unavailable")
     if deleting:
         if row.app_user_id != access.actor and not (grant.space.kind == "family" and grant.role == "parent"):
             raise HTTPException(403, "Only the uploader or a family parent can delete this file")

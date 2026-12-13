@@ -26,7 +26,7 @@ const pageSize = 24;
 export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    { rows, failed, items } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
+    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
@@ -99,7 +99,10 @@ export default function TodayPhotos() {
     {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="New ones come back ticked" icon="camera-outline" onPress={() => add(child.id, true, toast)} />}
     {/* One line whose number changes, so nothing under it moves as she taps. */}
     <Copy numeric fit kind="small">{`${kept.length + waiting.length} of ${room} chosen`}</Copy>
-    {failed && <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>}
+    {failed && <View style={{ gap: 8 }}>
+      <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>
+      {retry && <Button secondary title="Try again" onPress={retry} />}
+    </View>}
     {!rows && !failed && !photos.length && !waiting.length ? <Loading label="Looking for photos…" />
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
       : <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
