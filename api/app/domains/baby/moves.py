@@ -4,7 +4,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.domains.baby.access import (
@@ -65,15 +65,35 @@ def stays_personal(data):
 def family_candidates(rows):
     # Copying a shared file gives it a new ID and severs the privacy link to its labor entry.
     protected = {key for row in rows for key in labor_media_ids(row)}
-    return [row for row in rows if (row.kind != "journal" or row.data.get("moment") is True)
-            and not is_labor_record(row) and not stays_personal(row.data) and not her_log(row)
-            and protected.isdisjoint(row.data.get("attachment_ids") or [])]
+    moving = []
+    for row in rows:
+        if not protected.isdisjoint(row.data.get("attachment_ids") or []):
+            if row.kind != "journal" and row.child_id:
+                # Unlike journals, these cannot keep a link to a child in another space.
+                raise HTTPException(422, "A child entry uses a Birth day file. Remove the file from the child entry before starting a family")
+            continue
+        if (row.kind != "journal" or row.data.get("moment") is True) and not is_labor_record(row) and not stays_personal(row.data) and not her_log(row):
+            moving.append(row)
+    return moving
 
 
-async def guard_family_media(db, access, row):
+async def guard_family_media(db, access, row, destination):
     ids = row.data.get("attachment_ids") or []
-    if ids and await labor_linked_ids(db, access, row.generation, ids):
-        raise HTTPException(422, "This entry has a Birth day file. Remove it from this entry before sharing.")
+    if not ids or destination.id == row.space_id:
+        return
+    if destination.space.kind == "family":
+        if await labor_linked_ids(db, access, row.generation, ids):
+            raise HTTPException(422, "This entry has a Birth day file. Remove it from this entry before sharing")
+        return
+    # A standalone labor entry can return to Just me intact. Splitting a mixed file
+    # would leave one copy without its labor restriction, in either direction.
+    linked = await labor_linked_ids(db, access, row.generation, ids)
+    if linked and await db.scalar(select(BabyRecord.id).where(
+        BabyRecord.space_id == row.space_id, BabyRecord.generation == row.generation,
+        BabyRecord.deleted_at.is_(None), BabyRecord.id != row.id,
+        or_(*(BabyRecord.data["attachment_ids"].contains([key]) for key in linked)),
+    ).limit(1)):
+        raise HTTPException(422, "A Birth day file is on another entry. Remove it from the other entry before moving this one")
 
 
 async def prepare_move_files(db, actor, access, record_id=None):
@@ -198,8 +218,8 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
             await touch(row, source)
         return row
     # Recheck after locking. Family creation already filtered the full locked batch.
-    if destination.space.kind == "family" and row.id not in batch_ids:
-        await guard_family_media(db, access, row)
+    if row.id not in batch_ids:
+        await guard_family_media(db, access, row, destination)
     file_map = file_map if file_map is not None else {}
     # Discover every relation before the first row mutation/autoflush.
     data = dict(row.data)

@@ -54,6 +54,7 @@ from app.domains.baby.security import BabyRoute
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 # The app's own words for these refusals (today-photos.ts), which it shows for them.
 TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
+LABOR_PHOTO = "Birth day photos can’t go on Today. Choose another photo"
 NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
 # Migration 073's columns, read and written only here.
 LISTS = table("baby_children", column("id", PGUUID(as_uuid=True)), column("today_photos", JSONB),
@@ -229,7 +230,7 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
             # Never disclose why a file in another space was refused.
             here = replace(access, spaces=(access.grant(child, kinds=False),))
             if await labor_linked_ids(db, here, child.generation, fresh):
-                raise HTTPException(422, "Birth day photos can’t go on Today. Choose another photo.")
+                raise HTTPException(422, LABOR_PHOTO)
             raise HTTPException(422, NOT_SHARED)
         fresh = allowed
     photos = fresh + kept

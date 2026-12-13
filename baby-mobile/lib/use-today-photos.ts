@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { ApiError, notSharedDetail, type ProfileChange } from "./api";
+import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
@@ -34,7 +34,7 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
 type Saved = { profile: Profile } | { children: Child[] };
 const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) ? e
-  : new ApiError(e.message === notShared || e.message === notSharedDetail ? notShared : todayFull, 422);
+  : new ApiError(todayRefusal(e.message), 422);
 /**
  * Saves only the babies she changed. With Today shared, each one's photos added and taken off, which the API applies to
  * the list as it is now, so the other parent's change made meanwhile stays. Before that, each changed baby's list goes
@@ -181,7 +181,7 @@ export function useShowOnToday() {
   const b = useBaby();
   return async (record: string, child: string) => {
     const state = b.latest();
-    if (isLaborRecordId(state, record)) return notShared;
+    if (isLaborRecordId(state, record)) return laborPhoto;
     if (!canChangeToday(state.bootstrap, state.bootstrap?.children.find((one) => one.id === child))) return onlyParent;
     if (!pendingShares(state, { record, child })) return notShared;
     if (!roomOnToday(state, child)) return todayFull;

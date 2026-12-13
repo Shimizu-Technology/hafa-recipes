@@ -298,3 +298,21 @@ async def test_sharing_a_moment_cannot_rekey_a_private_labor_file(fam):
                               json={"revision": edited.json()["revision"], "space_id": str(fam.family)})
     assert shared.status_code == 200 and not shared.json()["data"]["attachment_ids"]
     assert (await fam.c.get(f"{API}/attachments/{photo}", headers=mine)).status_code == 200
+
+
+async def test_just_me_cannot_split_a_labor_file_from_a_shown_moment(fam):
+    photo = await _upload_photo(fam)
+    step = await _create_record(fam, "journal", {"birth_step": "check", "attachment_ids": [photo]})
+    moment = await _create_record(fam, "journal", {"moment": True, "caregivers": True, "attachment_ids": [photo]})
+    for row in (step, moment):
+        result = await fam.c.post(f"{API}/records/{row['id']}/move", headers=fam.h,
+                                  json={"space_id": str(fam.personal), "revision": row["revision"]})
+        assert result.status_code == 422 and "Birth day" in result.text
+        assert (await fam.c.get(f"{API}/attachments/{photo}", headers=fam.hc)).status_code == 404
+    edited = await fam.c.patch(f"{API}/records/{moment['id']}", headers=fam.h,
+                               json={"revision": moment["revision"], "data": {"moment": True, "attachment_ids": []}})
+    assert edited.status_code == 200, edited.text
+    moved = await fam.c.post(f"{API}/records/{step['id']}/move", headers=fam.h,
+                             json={"space_id": str(fam.personal), "revision": step["revision"]})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["data"]["attachment_ids"] == [photo]

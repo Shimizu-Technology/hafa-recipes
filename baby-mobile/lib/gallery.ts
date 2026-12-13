@@ -72,7 +72,7 @@ export function galleryReadRevisions(rows: readonly BabyRecord[], childId: strin
 }
 
 export interface MergeOptions {
-  /** Settled revisions when a completed gallery request began. Later arrivals are outside its coverage. */
+  /** Settled revisions when a completed gallery request began. */
   readRevisions?: ReturnType<typeof galleryReadRevisions>;
   /** Record IDs with a live queued save/edit in this phone's outbox. */
   pending?: ReadonlySet<string>;
@@ -105,30 +105,23 @@ export function mergeRows(
   for (const row of local) {
     const existing = rows.get(row.id);
     const start = options?.readRevisions?.get(row.id);
-    // Only a full copy of the very same revision tells us which files the gallery withheld.
-    // For older entries outside bootstrap, allow only returned files and this edit's own uploads
-    // until a fresh gallery read verifies the saved revision.
-    if (existing && options && !isLaborRecord(row) &&
-        (row.revision > existing.revision || (row.revision === existing.revision && options.pending?.has(row.id)))) {
-      const base = cachedById.get(row.id);
-      const baseline = start?.revision === existing.revision ? start.ids
-        : base?.revision === existing.revision && !base.cache_partial ? base.data.attachment_ids ?? [] : undefined;
-      const allowed = new Set(existing.data.attachment_ids ?? []);
+    const base = cachedById.get(row.id);
+    const editing = options?.pending?.has(row.id);
+    const movingHere = editing && base && base.child_id !== row.child_id && !start;
+    // Without a matching, complete baseline we cannot tell a retained hidden file from
+    // an addition. Only the gallery response and known local uploads can authorize it.
+    if (!isLaborRecord(row) && options && (existing
+      ? row.revision > existing.revision || (row.revision === existing.revision && editing)
+      : options.readRevisions && !movingHere && (start || base || editing))) {
+      const revision = existing?.revision ?? start?.revision;
+      const baseline = start && start.revision === revision ? start.ids
+        : base && base.revision === revision && !base.cache_partial ? base.data.attachment_ids ?? [] : undefined;
+      const allowed = new Set(existing?.data.attachment_ids ?? []);
       if (!baseline) for (const id of options.uploads?.get(row.id) ?? []) allowed.add(id);
-      rows.set(row.id, stripRemovedAttachments(row, allowed, baseline ?? row.data.attachment_ids ?? []));
-    } else if (!existing && start && row.revision > start.revision && !isLaborRecord(row)) {
-      rows.set(row.id, stripRemovedAttachments(row, new Set(), start.ids ?? row.data.attachment_ids ?? []));
+      const filtered = stripRemovedAttachments(row, allowed, baseline ?? row.data.attachment_ids ?? []);
+      if (existing || filtered.data.attachment_ids?.length) rows.set(row.id, filtered);
     } else if (!existing) {
-      // A files-only read omits the whole row when its last photo is withheld.
-      // Keep labor rows as exclusion evidence and only new files on pending edits.
-      if (start?.revision === row.revision && !isLaborRecord(row)) {
-        if (!options?.pending?.has(row.id)) continue;
-        const base = cachedById.get(row.id);
-        if (!base && row.revision > 0) continue;
-        rows.set(row.id, stripRemovedAttachments(row, new Set(), base?.data.attachment_ids ?? []));
-      } else {
-        rows.set(row.id, row);
-      }
+      rows.set(row.id, row);
     } else if (row.revision > existing.revision) {
       rows.set(row.id, row);
     } else if (row.revision === existing.revision) {

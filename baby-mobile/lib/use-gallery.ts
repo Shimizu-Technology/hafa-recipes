@@ -58,9 +58,13 @@ export function useGallery(childId?: string) {
   // Newly created entries are independent of that read and can still land immediately.
   const stale = useMemo(() => {
     const read = new Map(rows?.map((row) => [row.id, row.revision]));
-    return b.state.records.filter((row) => row.revision > (read.get(row.id) ?? Infinity) && row.data.attachment_ids?.length)
+    if (!rows || !childId) return "";
+    return b.state.records.filter((row) => galleryKinds.includes(row.kind) && row.data.attachment_ids?.length
+      && (row.child_id === childId || (unassigned && !row.child_id))
+      && !(row.revision === 1 && b.state.todayPending?.some((choice) => choice.record === row.id))
+      && row.revision > (read.get(row.id) ?? found?.revisions.get(row.id)?.revision ?? -1))
       .map((row) => `${row.id}:${row.revision}`).join(",");
-  }, [rows, b.state.records]);
+  }, [rows, found, childId, unassigned, b.state.records, b.state.todayPending]);
   useEffect(() => { if (stale) setAttempt((n) => n + 1); }, [stale]);
   useEffect(() => {
     if (!childId) return;
@@ -88,6 +92,13 @@ export function useGallery(childId?: string) {
         uploads.set(change.record.id, files);
       }
       else if (change.type === "event_split") { pending.add(change.series.id); pending.add(change.event.id); }
+    }
+    // A freshly created Today moment can finish while the chooser is still open.
+    for (const choice of b.state.todayPending ?? []) {
+      const saved = b.state.records.find((row) => row.id === choice.record);
+      if (saved?.revision === 1 && !pending.has(saved.id) && !found?.revisions.has(saved.id)) {
+        uploads.set(saved.id, new Set(saved.data.attachment_ids ?? []));
+      }
     }
     return galleryItems(
       mergeRows(rows ?? [], settledRecords(state), deleted, {

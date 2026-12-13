@@ -50,8 +50,7 @@ async def family_access(request: Request, user: User, db: Database):
                 if destination is None:
                     raise HTTPException(403, "Baby space unavailable")
                 check_move(discovery, row, destination)
-                if destination.space.kind == "family" and destination.id != row.space_id:
-                    await guard_family_media(db, discovery, row)
+                await guard_family_media(db, discovery, row, destination)
         if inviting:
             from app.domains.baby.invites import InviteCreate, check_invite_creation
 

@@ -186,6 +186,12 @@ def test_family_setup_keeps_mixed_entries_private_without_splitting_files():
 
     labor = _row("journal", {"birth_step": "check", "attachment_ids": ["linked"]})
     mixed = _row("journal", {"moment": True, "attachment_ids": ["linked", "ordinary"]})
-    milestone = _row("milestone", {"attachment_ids": ["linked"]})
+    milestone = _row("milestone", {"attachment_ids": ["linked"]}, child_id=None)
     ordinary = _row("journal", {"moment": True, "attachment_ids": ["ordinary"]})
     assert family_candidates([mixed, ordinary, labor, milestone]) == [ordinary]
+    from fastapi import HTTPException
+
+    milestone.child_id = uuid4()
+    with pytest.raises(HTTPException) as stopped:
+        family_candidates([labor, milestone])
+    assert stopped.value.status_code == 422

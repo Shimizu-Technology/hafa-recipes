@@ -142,6 +142,12 @@ describe("labor media classification and filtering (#1111)", () => {
 
     const arrived = { ...cached, id: "new-record" };
     expect(mergeRows([], [cached, arrived], new Set(), options)).toEqual([arrived]);
+    expect(mergeRows([], [arrived], new Set(), { ...options, cached: [arrived] })).toEqual([]);
+    const partial = { ...cached, cache_partial: true, data: { moment: true } };
+    const hydrated = { ...cached, data: { moment: true, attachment_ids: ["hidden", "uploaded"] } };
+    const partialRead = { pending: new Set([cached.id]), cached: [partial],
+      readRevisions: galleryReadRevisions([partial], "baby-1", false), uploads: new Map([[cached.id, new Set(["uploaded"])]]) };
+    expect(mergeRows([], [hydrated], new Set(), partialRead)[0].data.attachment_ids).toEqual(["uploaded"]);
     options.pending.add(cached.id);
     const edit = { ...cached, data: { ...cached.data, attachment_ids: ["hidden", "new"] } };
     const merged = mergeRows([], [edit], new Set(), options);

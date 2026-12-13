@@ -4,7 +4,7 @@ import { useBaby } from "@/lib/context";
 import { messageFor, type Kind } from "../lib/models";
 import { entryRoute, sourceWords, type GallerySource } from "../lib/gallery";
 import { isLaborRecord, laborAttachmentIds } from "../lib/labor-media";
-import { canChangeToday, canShow, chosenFor, listWith, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
+import { canChangeToday, canShow, chosenFor, listWith, laborPhoto, notShared, roomOnToday, sharesToday, todayFull } from "../lib/today-photos";
 import { pendingRecords } from "../lib/outbox";
 import { changeTodayPhotos } from "../lib/use-today-photos";
 import { PrivateAttachment } from "@/components/private-attachment";
@@ -25,7 +25,7 @@ export default function Photo() {
   async function toggle() {
     if (working.current || !id || !child || laborMedia) return;
     const latest = b.latest(), latestRows = pendingRecords(latest), latestEntry = record ? latestRows.find((row) => row.id === record) : undefined;
-    if (isLaborRecord(latestEntry) || laborAttachmentIds(latestRows, latest.outbox).has(id)) return toast(notShared);
+    if (isLaborRecord(latestEntry) || laborAttachmentIds(latestRows, latest.outbox).has(id)) return toast(laborPhoto);
     if (!on && !sharesToday(latest.bootstrap, child, latestEntry?.space_id)) return toast(notShared);
     if (!on && !roomOnToday(latest, child)) return toast(todayFull);
     working.current = true;

@@ -10,7 +10,7 @@ import { attachmentInfo } from "../lib/photo-cache";
 import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, pendingShares, pendingStatus, roomOnToday, todayFull } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, pendingShares, pendingStatus, roomOnToday, todayFull, todayRefusal } from "../lib/today-photos";
 import { SavedNotKept, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
@@ -93,7 +93,7 @@ function Album({ childId }: { childId?: string }) {
    * Why a Today change went back: full, as the API found it with another phone's choices (422), or the write failed. Or it
    * didn't go back: the API took it and this phone couldn't save it.
    */
-  const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? e.message === notShared ? notShared : todayFull : `Today didn’t change. ${messageFor(e)}`;
+  const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? todayRefusal(e.message) : `Today didn’t change. ${messageFor(e)}`;
   /** Shows a Today change at once; the returned call lets it go once its write has landed or failed. */
   function flip(ids: readonly string[], on: boolean) {
     const mark = ++flipped.current;

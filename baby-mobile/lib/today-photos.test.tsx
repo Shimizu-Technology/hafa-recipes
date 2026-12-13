@@ -1750,6 +1750,9 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Just me photos can’t go on Today. Share the moment with the family first.", 422));
     await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"])))
       .rejects.toThrow("Just me photos can’t go on Today. Share the moment with the family first.");
+    const refused = "Birth day photos can’t go on Today. Choose another photo.";
+    account.api.todayPhotos.mockRejectedValueOnce(new ApiError(refused, 422));
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toThrow(refused);
     account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Some details need review.", 422));
     await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toThrow(todayFull);
   });
