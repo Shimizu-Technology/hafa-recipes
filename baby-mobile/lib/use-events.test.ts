@@ -1,3 +1,4 @@
+import { readRecord } from "./record-read";
 import { ApiError } from "./api";
 import { expect, it, vi } from "vitest";
 import { applyChanges } from "./changes";
@@ -58,7 +59,7 @@ it.each(["removal", "restore", "access change"])("discards a calendar snapshot a
 it("reports an incomplete lookup when both calendar snapshots are superseded", async () => {
   let state = emptyState();
   const records = vi.fn(async () => {
-    state = { ...state, laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1 };
+    state = { ...state, calendarVersion: (state.calendarVersion ?? 0) + 1 };
     return { items: [{ ...row(1), data: { birth_record: true } }], total: 1, has_more: false };
   });
   const account = {
@@ -96,19 +97,19 @@ it.each(["request", "commit", "twice", "storage", "offline", "partial", "server"
     },
   } as unknown as Parameters<typeof keepEvents>[0];
   const recovered = failure === "request" || failure === "commit";
-  expect(await keepEvents(account)).toBe(failure === "offline" ? "offline" : recovered);
+  expect(await keepEvents(account, "birth")).toBe(failure === "offline" ? "offline" : recovered);
   expect(records).toHaveBeenCalledTimes(recovered || failure === "twice" || failure === "partial" ? 2 : 1);
   if (failure === "partial") {
     records.mockRejectedValueOnce(new ApiError("offline", 0));
-    expect(await keepEvents(account)).toBe(false);
+    expect(await keepEvents(account, "birth")).toBe(false);
   }
   expect(state.records).toEqual(recovered ? [birth] : []);
 });
 
-it("keeps the completed calendar read across an unrelated diaper deletion", async () => {
+it.each([true, false])("keeps a calendar read across an unrelated deletion, diaper cached: %s", async (cached) => {
   const diaper: BabyRecord = { ...row(2), kind: "diaper", space_id: "family" };
   const birth = { ...row(1), space_id: "family", generation: 1, data: { birth_record: true } };
-  let state: DeviceState = { ...emptyState(), records: [diaper] };
+  let state: DeviceState = { ...emptyState(), records: cached ? [diaper] : [] };
   const records = vi.fn().mockImplementationOnce(async () => {
     state = applyChanges(state, {
       spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 2, reset: false, has_more: false,
@@ -125,4 +126,69 @@ it("keeps the completed calendar read across an unrelated diaper deletion", asyn
   expect(await keepEvents(account)).toBe(true);
   expect(records).toHaveBeenCalledTimes(1);
   expect(state.records).toEqual([birth]);
+});
+
+it.each(["created", "deleted", "detail"])("ignores an older calendar page after a newer Birth record read (%s)", async (scenario) => {
+  const birth = { ...row(1), data: { birth_record: true } };
+  const older = scenario === "deleted" ? [birth] : [], newer = older.length ? [] : [birth];
+  let state: DeviceState = { ...emptyState(), records: older };
+  let release!: (page: RecordPage) => void;
+  const held = new Promise<RecordPage>(resolve => { release = resolve; });
+  const records = vi.fn().mockReturnValueOnce(held).mockResolvedValue({ items: newer, total: newer.length, has_more: false });
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records, record: async () => birth, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const delayed = keepEvents(account);
+  if (scenario === "detail") await readRecord(account, birth.id);
+  else expect(await keepEvents(account)).toBe(true);
+  expect(state.records).toEqual(newer);
+  release({ items: older, total: older.length, has_more: false });
+  await delayed;
+  expect(state.records).toEqual(newer);
+});
+
+it("rechecks a delayed Birth record detail after a later complete calendar omitted it", async () => {
+  const birth = { ...row(1), data: { birth_record: true } };
+  let state = emptyState(), release!: (r: BabyRecord) => void;
+  const record = vi.fn().mockReturnValueOnce(new Promise<BabyRecord>(resolve => { release = resolve; }))
+    .mockRejectedValueOnce(new ApiError("gone", 404));
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records: async () => ({ items: [], total: 0, has_more: false }), record, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const delayed = readRecord(account, birth.id);
+  expect(await keepEvents(account)).toBe(true);
+  release(birth);
+  await expect(delayed).rejects.toMatchObject({ status: 404 });
+  expect(record).toHaveBeenCalledTimes(2);
+  expect(state.records).toEqual([]);
+});
+
+it("a background calendar failure does not block the first offline Birth record lookup", async () => {
+  const records = vi.fn().mockRejectedValueOnce(new ApiError("unavailable", 503)).mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: emptyState, current: () => true, api: { records, lease: () => 1 },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  expect(await keepEvents(account)).toBe(false);
+  expect(await keepEvents(account, "birth")).toBe("offline");
+});
+
+it("blocks offline paper creation while a previous lookup still has a page outstanding", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const records = vi.fn().mockResolvedValueOnce({ items: [row(1)], total: 2, has_more: true })
+    .mockImplementationOnce(async () => { await held; throw new ApiError("offline", 0); })
+    .mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: emptyState, current: () => true, api: { records, lease: () => 1 },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const original = keepEvents(account, "birth");
+  await vi.waitFor(() => expect(records).toHaveBeenCalledTimes(2));
+  const reopened = await keepEvents(account, "birth");
+  release();
+  expect(await original).toBe(false);
+  expect(reopened).toBe(false);
 });

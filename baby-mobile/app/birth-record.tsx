@@ -44,7 +44,7 @@ export default function BirthRecord() {
   useEffect(() => {
     if (lookup !== "loading" && lookup !== "retrying") return;
     let active = true;
-    void keepEvents(b).then(
+    void keepEvents(b, "birth").then(
       result => {
         if (active) setLookup(result === false || (result === "offline" && lookup === "retrying") ? "retry" : "ready");
       },

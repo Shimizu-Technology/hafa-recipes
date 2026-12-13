@@ -980,6 +980,8 @@ export interface DeviceState {
   removed?: string[];
   /** Reject in-flight visit reads across confirmed deletes and sync restores. */
   laborArrivalVersion?: number;
+  /** Events or resets that can make a complete calendar snapshot obsolete. */
+  calendarVersion?: number;
   /** Which storage shape this was saved in. None means a build before spaces. */
   version?: number;
   /** How far `/changes` has come in each space, and the access versions that came with it. */

@@ -1,10 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { ApiError } from "./api";
-import { currentListRows, readAccessKey, readStillFits } from "./changes";
+import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "./context";
 import { eventsByDay, visibleEvents, withEventRows } from "./events";
 import type { BabyRecord, EventOccurrence, RecordPage } from "./models";
+import { startCalendarRead } from "./record-read";
 import { mutationRecordIds } from "./outbox";
 import { addDays } from "./tracker";
 import { useDeleted } from "./use-care-summary";
@@ -25,9 +26,12 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
   return [...rows.values()];
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
-export async function keepEvents(b: ReturnType<typeof useBaby>) {
+export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calendar" | "birth" = "calendar") {
+  const firstLookup = !interrupted.has(b.api);
+  if (purpose === "birth") interrupted.add(b.api);
   for (let attempt = 0; attempt < 2; attempt++) {
     const start = b.latest(), access = readAccessKey(start.bootstrap), lease = b.api.lease();
+    const calendar = startCalendarRead(b.api);
     let firstPage = true;
     try {
       const rows = await allPages(async (page) => {
@@ -41,16 +45,26 @@ export async function keepEvents(b: ReturnType<typeof useBaby>) {
         b.api.assertLease(lease);
         if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
         // Even an empty snapshot can erase a Birth record restored while paging.
-        if (state.laborArrivalVersion !== start.laborArrivalVersion ||
+        if (calendar.newerDetail() || calendarReadOutdated(start, state) ||
             !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
           retry = true;
           return state;
         }
-        const kept = currentListRows(state, rows, start.laborArrivalVersion);
+        // A later complete calendar already replaced this read. Never sweep
+        // its events or put back an event it omitted.
+        if (calendar.newerList()) { complete = true; return state; }
+        // Removals have no kind on the wire. Match an uncached deletion by ID
+        // instead of rejecting the entire calendar for an unrelated deletion.
+        const kept = currentListRows(state, rows, state.laborArrivalVersion);
+        if (kept.length !== rows.length && state.removed !== start.removed) {
+          retry = true;
+          return state;
+        }
         complete = kept.length === rows.length;
         return withEventRows(state, kept, complete);
       });
       if (complete) {
+        calendar.keepList();
         interrupted.delete(b.api);
         return true;
       }
@@ -59,14 +73,14 @@ export async function keepEvents(b: ReturnType<typeof useBaby>) {
       if (!b.current()) break;
       if (error instanceof ApiError && error.local && error.status === 410) continue;
       // Only a first network failure permits offline creation. A failed commit proves nothing about existing papers.
-      if (firstPage && !attempt && !interrupted.has(b.api) && error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
+      if (firstPage && !attempt && firstLookup && error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
+        if (purpose === "birth") interrupted.delete(b.api);
         lastKept.delete(b.api);
         return "offline";
       }
       break;
     }
   }
-  interrupted.add(b.api);
   lastKept.delete(b.api);
   return false;
 }

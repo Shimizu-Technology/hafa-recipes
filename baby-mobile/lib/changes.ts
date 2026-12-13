@@ -67,6 +67,13 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
   return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
+/** If the removal history rolled past the start of the read, an ID check alone is inconclusive. */
+export function calendarReadOutdated(start: DeviceState, state: DeviceState) {
+  if (start.calendarVersion !== state.calendarVersion) return true;
+  if (state.removed === start.removed || !state.removed || state.removed.length < removedKept) return false;
+  const last = start.removed?.at(-1);
+  return !last || !state.removed.includes(last);
+}
 // The Birth record is a calendar event. Labor steps are Journal entries.
 const isBirthEntry = (row: BabyRecord) =>
   (row.kind === "event" && row.data.birth_record === true) || isBirthStep(row);
@@ -76,6 +83,7 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
   return {
     removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    ...(record.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
@@ -128,7 +136,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   const restored = new Set<string>();
   const arrivalChildren = new Map<string, number>();
-  let arrivalChanged = false;
+  let arrivalChanged = false, calendarChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
@@ -141,7 +149,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     if (page.has_more) moreSpaces.add(page.id); else moreSpaces.delete(page.id);
     if (page.reset) {
       // A reset evicts records without individual removal markers.
-      arrivalChanged = true;
+      arrivalChanged = calendarChanged = true;
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
       changed = more = true;
@@ -162,9 +170,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
           changed = true;
         }
         const row = rows.get(item.id);
-        // Unknown removals may still be uncached arrivals. Known unrelated
-        // kinds (for example, a diaper) cannot invalidate a birth lookup.
-        if (!row || row.kind === "event" || row.kind === "journal") arrivalChanged = true;
+        if (row?.kind === "event") calendarChanged = true;
         if (row && spaceOf(row, personal) === page.id) { rows.delete(item.id); changed = true; }
         const child = children.find((known) => known.id === item.id);
         if (child && spaceOf(child, personal) === page.id) { children = children.filter((known) => known !== child); changed = true; }
@@ -174,6 +180,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
         // A delete and restore between pulls appear as just the current row.
         // Even a cached copy at this revision may have come from a later read.
+        if (row.kind === "event" || prior?.kind === "event") calendarChanged = true;
         if (isBirthEntry(row) || (prior && isBirthEntry(prior))) arrivalChanged = true;
         // A paginated record read may predate the delete. Only the ordered
         // change feed can confirm that a previously removed birth entry is back.
@@ -227,7 +234,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...(removed.length || (restored.size && next.removed?.length) ? {
         removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
       } : {}),
-      ...(arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
+      ...(calendarChanged ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
+      ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };
