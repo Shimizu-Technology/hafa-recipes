@@ -15,9 +15,11 @@ from app.auth import ClerkUser
 from app.domains.baby import labor_router as labor_router_mod
 from app.domains.baby import router as baby_router_mod
 from app.domains.baby.access import AccessChanged, access_for, touch
+from app.domains.baby.attachments import attachment_prefix, retire_unreferenced_attachments
 from app.domains.baby.dependencies import get_db
 from app.domains.baby.labor_storage import upsert_labor_association
 from app.domains.baby.models import (
+    BabyAttachment,
     BabyChild,
     BabyMembership,
     BabyRecord,
@@ -454,6 +456,7 @@ async def test_refresh_access_changed_retries_once_and_propagates_409_when_persi
         )
     assert failed.status_code == 409
     assert "gone_ids" not in failed.json()
+    assert "Refresh and try again" in failed.text
     assert persistent_attempts == 2
     assert db.commits == 0
 
@@ -825,6 +828,37 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         assert unauth.status_code == 200, unauth.text
         assert unauth.json() == {"records": [], "gone_ids": [str(private_check.id), str(missing_id)]}
 
+    async def refresh_original():
+        response = await baby_api.client.post(
+            "/api/v1/baby/labor/links/refresh", headers=LABOR_HEADERS,
+            json={"record_ids": [str(private_check.id)]},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["gone_ids"] == []
+        original, = response.json()["records"]
+        assert original["id"] == str(private_check.id)
+        assert original["revision"] == 1
+        return original
+
+    # A routine photo removal invalidates the family snapshot without touching the original.
+    async with baby_api.sessions() as db:
+        grant = await access_for(db, "owner", client="3", space_id=family.id, write=True)
+        photo_id = uuid4()
+        photo = BabyAttachment(
+            id=photo_id, app_user_id="owner", space_id=family.id, generation=2,
+            name="synthetic.png", mime_type="image/png", size=10, state="ready",
+            byte_hash="a" * 64, object_key=attachment_prefix(photo_id, "owner", 2) + "asset",
+        )
+        db.add(photo)
+        await touch(photo, grant.target)
+        assert await retire_unreferenced_attachments(db, grant, 2, [photo_id], held=[]) == 1
+        await db.commit()
+    assert (await refresh_original())["labor_association"] == {
+        **refreshed["labor_association"], "access_version": 4,
+    }
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabySpace, owner_personal_id)).change_seq == owner_seq_before
+
     # 4. Soft-deleting the arrival clears visit_id to None without guessing arrival_b.
     async with baby_api.sessions() as db:
         await db.execute(
@@ -847,7 +881,7 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         await db.execute(
             update(BabySpaceMember)
             .where(BabySpaceMember.space_id == family.id, BabySpaceMember.app_user_id == "owner")
-            .values(role="caregiver", access_version=4)
+            .values(role="caregiver", access_version=5)
         )
         await db.commit()
 
@@ -868,7 +902,7 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         await db.execute(
             update(BabySpaceMember)
             .where(BabySpaceMember.space_id == family.id, BabySpaceMember.app_user_id == "owner")
-            .values(status="removed", access_version=5)
+            .values(status="removed", access_version=6)
         )
         await db.commit()
 
@@ -883,3 +917,21 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
     assert revoked_body["records"][0]["id"] == str(private_check.id)
     assert "labor_association" not in revoked_body["records"][0]
     assert revoked_body["gone_ids"] == []
+
+    # The same-generation rejoin authorizes a fresh projection, never the deleted arrival.
+    async with baby_api.sessions() as db:
+        await db.execute(
+            update(BabySpaceMember)
+            .where(BabySpaceMember.space_id == family.id, BabySpaceMember.app_user_id == "owner")
+            .values(status="active", role="parent", access_version=7)
+        )
+        await db.commit()
+    assert (await refresh_original())["labor_association"] == {
+        **refreshed["labor_association"], "access_version": 7, "visit_id": None,
+    }
+
+    # A new generation cannot inherit a link to the previous family snapshot.
+    async with baby_api.sessions() as db:
+        await db.execute(update(BabySpace).where(BabySpace.id == family.id).values(generation=3))
+        await db.commit()
+    assert "labor_association" not in await refresh_original()

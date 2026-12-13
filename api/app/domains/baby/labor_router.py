@@ -156,6 +156,6 @@ async def refresh_labor_links(
             return {"records": records, "gone_ids": gone_ids}
         except AccessChanged:
             if attempt == 1:
-                raise
+                raise HTTPException(409, "Baby access changed. Refresh and try again.") from None
         finally:
             await db.rollback()
