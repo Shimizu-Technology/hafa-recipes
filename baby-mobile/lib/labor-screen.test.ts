@@ -193,8 +193,11 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a pending delete after a ga
   expect(show(state([saved], queue), screen).timeline).toEqual([]);
   const replay = [save(edit, { sent: true, conflict: true, error: "Changed", uncertainArrivalRevision: edit.revision }), queue[1]];
   expect(show(state([saved], replay), screen).timeline).toEqual([]);
+  const beforeRefresh = replay.map(change => ({ ...change, arrivalAccessVersion: 1 }));
+  expect(show(state([saved], beforeRefresh), screen).timeline).toEqual([]);
   const firstConflict = [save(edit, { sent: true, conflict: true, error: "Changed" }), queue[1]];
   expect(laborSteps(show(state([saved], firstConflict), screen).timeline)).toEqual([saved]);
   const corrected = { ...saved, occurred_at: "2026-12-12T21:45:00Z" };
   expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
+  expect(laborSteps(show(state([corrected], beforeRefresh), screen).timeline)).toEqual([corrected]);
 });

@@ -333,10 +333,9 @@ export function selectAuthorizedLaborAssociations({
     const staleRevision = saved && saved.revision > row.revision;
     // A local edit can reach the feed before its save reply. Only count
     // the exact next revision with matching content and a following
-    // delete on the same base. An initial create also has a client ID
-    // and a confirmed creator, so Undo survives a sharing refresh.
-    const ownCreate = row.revision === 0 && saved?.created_by === currentUserId;
-    if ((!staleGrant || ownCreate) && saved && saved.revision === row.revision + 1 &&
+    // delete on the same base. A previous grant can suppress an exact
+    // match locally, never authorize a pending row or a private link.
+    if (entry.access_version <= scope.childAccessVersion && saved && saved.revision === row.revision + 1 &&
         isVisibleLaborArrival(saved, scope) && isVisibleLaborArrival(row, scope)) {
       if (entry.deleted && possibleEchoes.get(row.id) === row.revision) {
         deletedIds.add(row.id);
