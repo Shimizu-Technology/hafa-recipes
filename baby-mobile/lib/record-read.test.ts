@@ -33,6 +33,29 @@ const start = (records: BabyRecord[] = []): DeviceState =>
   ({ ...emptyState(), records, bootstrap: boot(), changes: { cursor: { [personal]: 5 }, access: { [personal]: 1 } } });
 
 describe("a delayed single-entry read (#1114)", () => {
+  it.each(["remote", "local"])("keeps a Birth record hidden after %s deletion until the feed restores it", async (source) => {
+    const birth: BabyRecord = { ...arrival(), id: "birth", kind: "event", child_id: "child",
+      data: { birth_record: true, category: "other", all_day: true, timezone: "UTC" } };
+    const { b, answers, settle } = phone(start());
+    const read = readRecord(b, birth.id);
+    b.state = source === "remote"
+      ? applyChanges(b.state, answer(page([{ id: birth.id, seq: 9, removed: true }])), () => "id").state
+      : { ...b.state, ...confirmedLaborRemoval(b.state, birth) };
+    answers[0].resolve(birth);
+    await settle();
+    expect(b.state.records).toEqual([]);
+    answers[1].resolve(birth);
+    await expect(read).resolves.toBe(false);
+    expect(b.state.records).toEqual([]);
+
+    const restored = { ...birth, revision: 3 };
+    b.state = applyChanges(b.state, answer(page([{ ...restored, seq: 10, entity: "record" }], { cursor: 10 })), () => "id").state;
+    const reopen = readRecord(b, birth.id);
+    answers[2].resolve(restored);
+    await expect(reopen).resolves.toBe(true);
+    expect(b.state.records).toEqual([restored]);
+  });
+
   it("doesn't put back an arrival her own delete confirmed while it was in flight", async () => {
     const { b, answers, settle } = phone(start());
     const read = readRecord(b, "arrival");

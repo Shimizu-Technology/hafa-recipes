@@ -1,3 +1,4 @@
+import { isBirthStep } from "./hospital-visit";
 import { isLaborArrivalStep } from "./labor-association";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
@@ -66,9 +67,12 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
   return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
+// The Birth record is a calendar event. Labor steps are Journal entries.
+const isBirthEntry = (row: BabyRecord) =>
+  (row.kind === "event" && row.data.birth_record === true) || isBirthStep(row);
 /** A successful delete can precede its /changes removal by a full sync pass. */
 export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, space = record.space_id) {
-  if (!space || record.kind !== "journal" || !record.data.birth_step) return {};
+  if (!space || !isBirthEntry(record)) return {};
   return {
     removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
@@ -83,7 +87,7 @@ export const removedFrom = (state: Pick<DeviceState, "removed">, space: string |
 export function currentListRows(state: DeviceState, items: readonly BabyRecord[], arrivalVersion: number | undefined) {
   const cached = new Map(state.records.map((row) => [row.id, row]));
   return items.filter((row) =>
-    row.kind !== "journal" || !row.data.birth_step ||
+    !isBirthEntry(row) ||
     (arrivalVersion === state.laborArrivalVersion &&
       !removedFrom(state, spaceOf(row, state.bootstrap?.personal_space_id), row.id))
   ).map((row) => {
@@ -167,16 +171,15 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
         // A delete and restore between pulls appear as just the current row.
         // Even a cached copy at this revision may have come from a later read.
-        if ((row.kind === "journal" && row.data.birth_step) ||
-            (prior?.kind === "journal" && prior.data.birth_step)) arrivalChanged = true;
+        if (isBirthEntry(row) || (prior && isBirthEntry(prior))) arrivalChanged = true;
         // A paginated record read may predate the delete. Only the ordered
-        // change feed can confirm that a previously removed arrival is back.
-        if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
+        // change feed can confirm that a previously removed birth entry is back.
+        if (isBirthEntry(row) && !row.cache_partial &&
             row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
           // A child can arrive later in this snapshot. This only invalidates
           // a cached result. Applying a new link still requires the live child.
-          if (row.child_id && isLaborArrivalStep(row.data.birth_step)) {
+          if (row.kind === "journal" && row.child_id && isLaborArrivalStep(row.data.birth_step)) {
             arrivalChildren.set(removalKey(page.id, row.child_id), page.generation);
           }
         }
