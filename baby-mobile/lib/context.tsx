@@ -264,7 +264,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         api.assertLease(lease);
         const before = ref.current;
         const candidate = change(before);
-        const clean = sanitizeFamilyAccess(candidate, { previous: before });
+        const clean = sanitizeFamilyAccess(candidate, { previous: before, currentUserId: ownerRef.current });
         const value = withPendingTracking(withPendingBirths(trackRoutineIntents(before, clean, ownerRef.current)));
         if (deleting.current && value.bootstrap) throw Error("Baby data deletion is in progress.");
         if (value.outbox.some((m) => { const known = generationOf(value.bootstrap, m.space_id); return known !== undefined && m.generation !== known && !(m.space_id && !spacesLive(value.bootstrap)); }) || (!value.bootstrap && value.outbox.length))
@@ -280,7 +280,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           const previousAccess = sanitizeFamilyAccess({
             ...before,
             bootstrap: { ...before.bootstrap, spaces: value.bootstrap?.spaces, active: value.bootstrap?.active },
-          }, { previous: before });
+          }, { previous: before, currentUserId: ownerRef.current });
           const stillAllowed = localFileUris(previousAccess);
           for (const uri of localFileUris(before)) {
             if (!stillAllowed.has(uri) && !staying.has(uri)) purged.add(uri);
@@ -420,7 +420,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         const saved = await openDeviceVault<DeviceState>(vault.current);
         if (!current() || closing.current || deleting.current) return;
         if (saved) {
-          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved), { currentUserId: ownerRef.current });
           ref.current = upgraded;
           setState(upgraded);
         }
@@ -1158,7 +1158,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         storageReady.current = true;
         closing.current = false;
         if (saved) {
-          const upgraded = sanitizeFamilyAccess(upgradedState(saved));
+          const upgraded = sanitizeFamilyAccess(upgradedState(saved), { currentUserId: ownerRef.current });
           ref.current = upgraded;
           setState(upgraded);
           if (upgraded.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);

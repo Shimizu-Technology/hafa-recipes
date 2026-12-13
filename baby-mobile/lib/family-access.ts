@@ -1,5 +1,6 @@
 import { purgeUnheldContacts } from "./contacts";
-import type { Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
+import { stripRevokedLaborAssociations } from "./labor-association";
+import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
 import { birthSyncedFor } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
@@ -13,6 +14,8 @@ type Scoped = { space_id?: string | null; generation?: number };
 export interface SanitizeOptions {
   previous?: Pick<DeviceState, "bootstrap" | "records">;
   strict?: boolean;
+  /** Viewer's stable application user ID for validating author-only `labor_association` projections (#1114). */
+  currentUserId?: string | null;
 }
 
 const visitPrivateFields = new Set([
@@ -222,7 +225,102 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));
-  return retainCheckUnits(cleaned);
+  return retainCheckUnits(sanitizeLaborAssociations(cleaned, options?.currentUserId));
+}
+
+function omitLaborAssociation<T extends object>(row: T): T {
+  if (!("labor_association" in row)) return row;
+  const { labor_association: _stripped, ...clean } = row as T & { labor_association?: unknown };
+  return clean as T;
+}
+
+/**
+ * Strip unauthorized top-level `labor_association` projections across cached records and embedded record snapshots
+ * without deleting personal originals, and never allow generic writes or drafts to carry `labor_association` (#1114).
+ */
+function sanitizeLaborAssociations(state: DeviceState, currentUserId: string | null | undefined): DeviceState {
+  const { resync, more, moreSpaces } = state.changes ?? {};
+  const isPaging = (space: string) => !!resync?.includes(space) || (!!more && (!moreSpaces || moreSpaces.includes(space)));
+  const records = stripRevokedLaborAssociations(state.records, state.bootstrap, currentUserId, isPaging);
+  const sanitizeRecord = (row: BabyRecord) =>
+    row.labor_association === undefined ? row : stripRevokedLaborAssociations([row], state.bootstrap, currentUserId, isPaging)[0];
+  const sanitizeMutation = (m: Mutation): Mutation => {
+    if (m.type === "delete") {
+      const record = sanitizeRecord(m.record);
+      return record === m.record ? m : { ...m, record };
+    }
+    if (m.type === "import") {
+      if (!m.baseline) return m;
+      const baseline = sanitizeRecord(m.baseline);
+      return baseline === m.baseline ? m : { ...m, baseline };
+    }
+    if (m.type === "save") {
+      const record = omitLaborAssociation(m.record);
+      return record === m.record ? m : { ...m, record };
+    }
+    if (m.type === "event_split") {
+      const series = omitLaborAssociation(m.series);
+      const event = omitLaborAssociation(m.event);
+      return series === m.series && event === m.event ? m : { ...m, series, event };
+    }
+    return m;
+  };
+
+  let outboxChanged = false;
+  const outbox = state.outbox.map((m) => {
+    const next = sanitizeMutation(m);
+    if (next !== m) outboxChanged = true;
+    return next;
+  });
+
+  let importsChanged = false;
+  const imports = state.imports.map((job) => {
+    if (!job.baseline) return job;
+    const baseline = sanitizeRecord(job.baseline);
+    if (baseline === job.baseline) return job;
+    importsChanged = true;
+    return { ...job, baseline };
+  });
+
+  let draftsChanged = false;
+  const draftsEntries = Object.entries(state.drafts).map(([slot, draft]) => {
+    const clean = omitLaborAssociation(draft);
+    if (clean !== draft) draftsChanged = true;
+    return [slot, clean] as const;
+  });
+
+  let heldChanged = false;
+  const heldDrafts = state.heldDrafts?.map((held) => {
+    const draft = omitLaborAssociation(held.draft);
+    let followupsChanged = false;
+    const followups = held.followups?.map((m) => {
+      const next = sanitizeMutation(m);
+      if (next !== m) followupsChanged = true;
+      return next;
+    });
+    if (draft === held.draft && !followupsChanged) return held;
+    heldChanged = true;
+    return { ...held, draft, ...(followups ? { followups } : {}) };
+  });
+
+  if (
+    records.every((row, index) => row === state.records[index]) &&
+    !outboxChanged &&
+    !importsChanged &&
+    !draftsChanged &&
+    !heldChanged
+  ) {
+    return state;
+  }
+
+  return {
+    ...state,
+    records,
+    ...(outboxChanged ? { outbox } : {}),
+    ...(importsChanged ? { imports } : {}),
+    ...(draftsChanged ? { drafts: Object.fromEntries(draftsEntries) } : {}),
+    ...(heldChanged && heldDrafts ? { heldDrafts } : {}),
+  };
 }
 
 /** During a reset, keep the scope alongside the unit so access loss still wins over pagination. */
@@ -410,9 +508,9 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   };
 }
 
-/** Text backup fields are opt-in. Device bookkeeping and future fields stay out. */
+/** Text backup fields are opt-in. Device bookkeeping, future fields, and top-level `labor_association` identifiers stay out even for an authorized reader (#1114). */
 export function backupState(state: DeviceState) {
-  const clean = sanitizeFamilyAccess(state, { strict: true });
+  const clean = sanitizeFamilyAccess(state, { strict: true, currentUserId: null });
   const { bootstrap, records, drafts, heldDrafts, imports, outbox, visitDefaults, medicineChecks, pendingNews, feedTimer, contactDraft, peopleDraft,
     dueReminders, upcomingReminders, selectedChild } = clean;
   // A baby not made yet names no space, so a caregiver's backup leaves it out.

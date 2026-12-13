@@ -69,6 +69,70 @@ it("deletes a backup whose family role changed during the file write", async () 
   expect(native.share).not.toHaveBeenCalled();
 });
 
+it("excludes top-level labor_association identifiers from device text backup even for an authorized parent reader (#1114)", async () => {
+  native.makeDirectory.mockReset().mockResolvedValue(undefined);
+  native.write.mockReset().mockResolvedValue(undefined);
+  native.share.mockReset().mockResolvedValue(undefined);
+  native.remove.mockReset().mockResolvedValue(undefined);
+  const personal = { id: "p-synth", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
+  const family = { id: "f-synth", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
+  const state = {
+    bootstrap: {
+      active: true,
+      generation: 1,
+      personal_space_id: "p-synth",
+      ai_available: false,
+      profile: { display_name: "Synth Parent", timezone: "UTC", ai_consent: false },
+      spaces: [personal, family],
+      children: [{ id: "child-synth", name: "Synth Baby", revision: 1, space_id: "f-synth", generation: 2 }],
+    },
+    records: [
+      {
+        id: "check-synth-1",
+        kind: "journal",
+        title: "Synthetic check",
+        body: "Private check notes",
+        child_id: null,
+        occurred_at: "2026-11-04T02:00:00Z",
+        data: { birth_step: "check", just_me: true },
+        revision: 1,
+        created_at: "2026-11-04T02:00:00Z",
+        updated_at: "2026-11-04T02:00:00Z",
+        space_id: "p-synth",
+        generation: 1,
+        created_by: "app-user-synth-1",
+        labor_association: {
+          child_id: "child-synth",
+          child_space_id: "f-synth",
+          child_generation: 2,
+          access_version: 1,
+          visit_id: "visit-synth-secret-anchor",
+          phase: "pre_delivery",
+          time_precision: "exact",
+          revision: 1,
+        },
+      },
+    ],
+    drafts: {},
+    outbox: [],
+    imports: [],
+    fileUploads: {},
+    selectedChild: null,
+  } as unknown as DeviceState;
+
+  await exportDeviceBackup(() => state, "app-user-synth-1");
+  expect(native.write).toHaveBeenCalledTimes(1);
+  const writtenJson = String(native.write.mock.calls[0][1]);
+  expect(writtenJson).not.toContain("labor_association");
+  expect(writtenJson).not.toContain("visit-synth-secret-anchor");
+  const parsed = JSON.parse(writtenJson);
+  expect(parsed.data.records).toHaveLength(1);
+  expect(parsed.data.records[0].id).toBe("check-synth-1");
+  expect(parsed.data.records[0].body).toBe("Private check notes");
+  expect(parsed.data.records[0].child_id).toBeNull();
+  expect("labor_association" in parsed.data.records[0]).toBe(false);
+});
+
 describe("sharing a server export", () => {
   const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1 } as const;
   const phone = () => ({ bootstrap: { active: true, spaces: [family], children: [] }, records: [], drafts: {}, outbox: [], imports: [] }) as unknown as DeviceState;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accessFence, backupState, sanitizeFamilyAccess } from "./family-access";
-import { emptyState, optimisticRecord, type Bootstrap, type DeviceState, type ImportJob, type Mutation } from "./models";
+import { selectAuthorizedLaborAssociations } from "./labor-association";
+import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState, type ImportJob, type LaborAssociation, type Mutation } from "./models";
 import { fencedState, pendingRecords, retargeted, withoutFamily } from "./outbox";
 
 const personal = { id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
@@ -845,5 +846,270 @@ describe("check display units during reconciliation", () => {
     expect(fencedState(offline, 3).checkDisplayUnits).toBeUndefined();
     expect(fencedState(state, { generation: 1, spaces: [personal, { ...family, generation: 3 }] }).checkDisplayUnits).toBeUndefined();
     expect(fencedState(state, { generation: 3, spaces: [personal, family] }).checkDisplayUnits).toEqual(units);
+  });
+});
+
+describe("labor_association cache sanitization and device text backup (#1114)", () => {
+  const authorId = "app-user-synth-parent-a";
+  const otherParentId = "app-user-synth-parent-b";
+  const familyAssociation: LaborAssociation = {
+    child_id: "family-child",
+    child_space_id: "f",
+    child_generation: 2,
+    access_version: 1,
+    visit_id: "synth-arrival-1",
+    phase: "pre_delivery",
+    time_precision: "exact",
+    revision: 1,
+  };
+  const personalAssociation: LaborAssociation = {
+    child_id: "mine",
+    child_space_id: "p",
+    child_generation: 1,
+    access_version: 1,
+    visit_id: null,
+    phase: "pre_delivery",
+    time_precision: "approximate",
+    revision: 1,
+  };
+  const privateCheck = (overrides: Partial<BabyRecord> = {}): BabyRecord => ({
+    ...optimisticRecord({
+      id: "synth-private-check-1",
+      kind: "journal",
+      title: "Synthetic check",
+      body: "Private check notes",
+      child_id: null,
+      occurred_at: "2026-11-04T02:00:00Z",
+      data: { birth_step: "check", just_me: true },
+    }),
+    space_id: "p",
+    generation: 1,
+    created_by: authorId,
+    labor_association: familyAssociation,
+    ...overrides,
+  });
+  const sharedArrival: BabyRecord = {
+    ...optimisticRecord({
+      id: "synth-arrival-1",
+      kind: "journal",
+      title: "Checked in",
+      body: "",
+      child_id: "family-child",
+      occurred_at: "2026-11-04T01:00:00Z",
+      data: { birth_step: "checked_in" },
+    }),
+    space_id: "f",
+    generation: 2,
+    created_by: authorId,
+  };
+  const stateWithCheck = (spaces: Bootstrap["spaces"] = [personal, family], checkRow = privateCheck()): DeviceState => {
+    const base = phone(spaces);
+    return {
+      ...base,
+      records: [own, theirs, sharedArrival, checkRow],
+      imports: [
+        ...base.imports,
+        { id: "synth-imp-baseline", status: "queued", space_id: "p", generation: 1, baseline: checkRow },
+      ],
+      outbox: [
+        ...base.outbox,
+        { id: "synth-del", type: "delete", space_id: "p", generation: 1, record: checkRow },
+        { id: "synth-imp-mut", type: "import", space_id: "p", generation: 1, files: [], baseline: checkRow },
+      ],
+      heldDrafts: [
+        ...(base.heldDrafts ?? []),
+        {
+          id: "synth-held",
+          draft: ownDraft,
+          followups: [{ id: "synth-held-del", type: "delete", space_id: "p", generation: 1, record: checkRow }],
+        },
+      ],
+    };
+  };
+
+  it("preserves authorized labor_association for the matching stable app user and active parent grant", () => {
+    const personalCheck = privateCheck({
+      id: "synth-personal-check-1",
+      labor_association: personalAssociation,
+    });
+    const input = {
+      ...stateWithCheck([personal, family]),
+      records: [own, theirs, sharedArrival, privateCheck(), personalCheck],
+    };
+    const result = sanitizeFamilyAccess(input, { currentUserId: authorId });
+
+    const keptFamilyCheck = result.records.find((r) => r.id === "synth-private-check-1");
+    expect(keptFamilyCheck?.labor_association).toEqual(familyAssociation);
+    expect(keptFamilyCheck?.child_id).toBeNull();
+
+    const keptPersonalCheck = result.records.find((r) => r.id === "synth-personal-check-1");
+    expect(keptPersonalCheck?.labor_association).toEqual(personalAssociation);
+
+    const keptDelete = result.outbox.find((m) => m.id === "synth-del");
+    expect(keptDelete?.type === "delete" ? keptDelete.record.labor_association : undefined).toEqual(familyAssociation);
+    const keptImport = result.imports.find((j) => j.id === "synth-imp-baseline");
+    expect(keptImport?.baseline?.labor_association).toEqual(familyAssociation);
+    const keptHeld = result.heldDrafts?.find((h) => h.id === "synth-held");
+    expect(keptHeld?.followups?.[0]?.type === "delete" ? keptHeld.followups[0].record.labor_association : undefined).toEqual(familyAssociation);
+
+    // Ordinary non-labor records and family state stay intact.
+    expect(result.records.find((r) => r.id === "own")).toEqual(own);
+    expect(result.records.find((r) => r.id === "theirs")).toEqual(theirs);
+    expect(result.drafts).toEqual(input.drafts);
+  });
+
+  it.each([
+    { resync: ["f"] },
+    { more: true, moreSpaces: ["f"] },
+    { more: true },
+  ])("keeps a hidden visit link across partial family sync and vault reopen %j", (paging) => {
+    const before = stateWithCheck();
+    const options = { currentUserId: authorId };
+    const partial = sanitizeFamilyAccess({
+      ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] },
+      changes: { cursor: {}, access: {}, ...paging },
+    }, { ...options, previous: before });
+    const reopened = sanitizeFamilyAccess(partial, options);
+    const link = (s: DeviceState) => s.records.find((r) => r.id === "synth-private-check-1")?.labor_association;
+    const visible = (s: DeviceState) => selectAuthorizedLaborAssociations({
+      bootstrap: s.bootstrap, currentUserId: authorId, childId: "family-child", records: s.records,
+    }).items;
+    expect(link(reopened)).toEqual(familyAssociation);
+    expect(reopened.imports.find((job) => job.id === "synth-imp-baseline")?.baseline?.labor_association).toEqual(familyAssociation);
+    expect(visible(reopened)).toEqual([]);
+    expect(JSON.stringify(backupState(reopened))).not.toContain("labor_association");
+    expect(visible(sanitizeFamilyAccess({ ...reopened, bootstrap: before.bootstrap, changes: undefined }, options))).toHaveLength(1);
+    expect(link(sanitizeFamilyAccess({ ...reopened, changes: undefined }, options))).toBeUndefined();
+    expect(link(sanitizeFamilyAccess({ ...reopened, changes: { cursor: {}, access: {}, more: true, moreSpaces: ["p"] } }, options))).toBeUndefined();
+    expect(link(sanitizeFamilyAccess(reopened, { currentUserId: otherParentId }))).toBeUndefined();
+    for (const grant of [{ ...family, role: "caregiver" as const }, { ...family, access_version: 2 }, { ...family, generation: 3 }]) {
+      expect(link(sanitizeFamilyAccess({ ...reopened, bootstrap: { ...reopened.bootstrap!, spaces: [personal, grant] } }, options))).toBeUndefined();
+    }
+  });
+
+  it("strips stray top-level labor_association from generic save mutations and drafts", () => {
+    const base = stateWithCheck([personal, family]);
+    const leakySave: Mutation = {
+      id: "synth-leaky-save",
+      type: "save",
+      space_id: "p",
+      generation: 1,
+      record: { ...privateCheck() } as unknown as Extract<Mutation, { type: "save" }>["record"],
+      files: [],
+    };
+    const leakyDraft = { ...ownDraft, labor_association: familyAssociation } as unknown as DeviceState["drafts"][string];
+    const result = sanitizeFamilyAccess(
+      { ...base, outbox: [...base.outbox, leakySave], drafts: { ...base.drafts, leaky: leakyDraft } },
+      { currentUserId: authorId },
+    );
+    const cleanedSave = result.outbox.find((m) => m.id === "synth-leaky-save");
+    expect(cleanedSave?.type).toBe("save");
+    expect("labor_association" in (cleanedSave as Extract<Mutation, { type: "save" }>).record).toBe(false);
+    expect("labor_association" in result.drafts.leaky).toBe(false);
+  });
+
+  it.each([
+    ["family removed", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [personal] } }), authorId],
+    ["leave via withoutFamily", (s: DeviceState): DeviceState => withoutFamily(s, "f", () => "synth-uuid"), authorId],
+    ["family generation changed", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [personal, { ...family, generation: 3 }] } }), authorId],
+    ["family grant access_version changed", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [personal, { ...family, access_version: 2 }] } }), authorId],
+    ["demoted to caregiver", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } }), authorId],
+    ["family child removed", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, children: [ownChild] } }), authorId],
+    ["inactive account with confirmed empty spaces", (s: DeviceState): DeviceState => ({ ...s, bootstrap: { ...s.bootstrap!, active: false, spaces: [] } }), authorId],
+    ["different stable app user id", (s: DeviceState): DeviceState => s, otherParentId],
+    ["missing stable app user id (fail closed)", (s: DeviceState): DeviceState => s, undefined],
+  ] as const)(
+    "strips unauthorized labor_association without deleting personal originals (%s)",
+    (_label, transition, viewerId) => {
+      const before = stateWithCheck([personal, family]);
+      const transitioned = transition(before);
+      const result = sanitizeFamilyAccess(transitioned, { previous: before, currentUserId: viewerId });
+
+      // Personal original stays intact without labor_association or family child_id.
+      const original = result.records.find((r) => r.id === "synth-private-check-1");
+      expect(original).toBeDefined();
+      expect("labor_association" in original!).toBe(false);
+      expect(original?.child_id).toBeNull();
+      expect(original?.title).toBe("Synthetic check");
+      expect(original?.body).toBe("Private check notes");
+      expect(original?.data).toEqual({ birth_step: "check", just_me: true });
+      expect(original?.space_id).toBe("p");
+      expect(original?.created_by).toBe(authorId);
+
+      // Embedded record snapshots in outbox, imports, and heldDrafts also lose labor_association.
+      const del = result.outbox.find((m) => m.id === "synth-del");
+      expect(del?.type === "delete" && "labor_association" in del.record).toBe(false);
+      const impMut = result.outbox.find((m) => m.id === "synth-imp-mut");
+      expect(impMut?.type === "import" && impMut.baseline && "labor_association" in impMut.baseline).toBe(false);
+      const impJob = result.imports.find((j) => j.id === "synth-imp-baseline");
+      expect(impJob?.baseline && "labor_association" in impJob.baseline).toBe(false);
+      const held = result.heldDrafts?.find((h) => h.id === "synth-held");
+      expect(held?.followups?.[0]?.type === "delete" && "labor_association" in held.followups[0].record).toBe(false);
+
+      // Ordinary personal record and draft survive untouched.
+      expect(result.records.find((r) => r.id === "own")).toEqual(own);
+      expect(result.drafts.own).toEqual(ownDraft);
+    },
+  );
+
+  it.each([
+    ["spaces undefined", (s: DeviceState) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: undefined } })],
+    ["spaces empty with active true", (s: DeviceState) => ({ ...s, bootstrap: { ...s.bootstrap!, active: true, spaces: [] } })],
+    ["missing bootstrap", (s: DeviceState) => ({ ...s, bootstrap: undefined })],
+  ] as const)(
+    "preserves offline state on transient unknown access (%s) while failing closed for exposure and backup",
+    (_label, mutate) => {
+      const input = mutate(stateWithCheck([personal, family]));
+      const sanitized = sanitizeFamilyAccess(input, { currentUserId: authorId });
+      expect(sanitized).toBe(input);
+      expect(sanitized.records.find((r) => r.id === "synth-private-check-1")?.labor_association).toEqual(familyAssociation);
+
+      // Exposure via the read selector fails closed.
+      const selected = selectAuthorizedLaborAssociations({
+        bootstrap: sanitized.bootstrap,
+        currentUserId: authorId,
+        childId: "family-child",
+        records: sanitized.records,
+      });
+      expect(selected.items).toEqual([]);
+
+      // Exposure via device text backup fails closed.
+      const backup = backupState(sanitized);
+      expect(JSON.stringify(backup)).not.toContain("labor_association");
+      const backedUpCheck = backup.records.find((r) => r.id === "synth-private-check-1");
+      if (sanitized.bootstrap?.personal_space_id) {
+        expect(backedUpCheck).toBeDefined();
+        expect("labor_association" in backedUpCheck!).toBe(false);
+      } else {
+        expect(backedUpCheck).toBeUndefined();
+      }
+    },
+  );
+
+  it("never exports labor_association identifiers in backupState even for an authorized parent reader", () => {
+    const authorized = stateWithCheck([personal, family]);
+    const backup = backupState(authorized);
+
+    const backedUpCheck = backup.records.find((r) => r.id === "synth-private-check-1");
+    expect(backedUpCheck).toBeDefined();
+    expect("labor_association" in backedUpCheck!).toBe(false);
+    expect(backedUpCheck?.child_id).toBeNull();
+    expect(backedUpCheck?.title).toBe("Synthetic check");
+    expect(backedUpCheck?.body).toBe("Private check notes");
+
+    const del = backup.outbox.find((m) => m.id === "synth-del");
+    expect(del?.type === "delete" && "labor_association" in del.record).toBe(false);
+    const impMut = backup.outbox.find((m) => m.id === "synth-imp-mut");
+    expect(impMut?.type === "import" && impMut.baseline && "labor_association" in impMut.baseline).toBe(false);
+    const impJob = backup.imports.find((j) => j.id === "synth-imp-baseline");
+    expect(impJob?.baseline && "labor_association" in impJob.baseline).toBe(false);
+    const held = backup.heldDrafts?.find((h) => h.id === "synth-held");
+    expect(held?.followups?.[0]?.type === "delete" && "labor_association" in held.followups[0].record).toBe(false);
+
+    // Association field key never appears anywhere in serialized backup.
+    expect(JSON.stringify(backup)).not.toContain("labor_association");
+    // Ordinary non-labor state is preserved.
+    expect(backup.records.find((r) => r.id === "own")).toEqual(own);
+    expect(backup.drafts.own).toEqual(ownDraft);
   });
 });
