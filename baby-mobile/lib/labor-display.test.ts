@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { authorizedCallSheetSteps, callSheetSymptomsScope } from "./call-sheet";
 import { birthSteps, groupBirthTimeline } from "./hospital-visit";
 import type { LaborAssociation, LaborAssociationBootstrap, PendingLaborProjection } from "./labor-association";
 import { laborDisplay, type LaborDisplayInput, type LaborDisplayVisit } from "./labor-display";
-import { emptyState, type BabyRecord } from "./models";
+vi.mock("expo-crypto", () => ({ randomUUID: () => "arrival" }));
+import { stepWrite } from "./birth-day";
+import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 import { pendingRecords, withDeleteQuestion } from "./outbox";
 
 const AUTHOR_A = "user-synth-parent-a";
@@ -273,6 +275,20 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(show(saved).ungrouped.map(item => item.id)).toEqual(["check"]);
     expect(visits(show({ ...saved, body: "Separate correction" }).timeline)[0].steps[0].body).toBe("Separate correction");
     expect(visits(show(saved, pending(edit, { ...scope, awaitingSaveReply: true, access_version: 9 })).timeline)[0].steps).toEqual([saved]);
+  });
+
+  it.each([0, 1])("recognizes a dispatched arrival at base %i after API normalization", revision => {
+    const write = stepWrite({ id: FAMILY_CHILD, space_id: FAMILY_SPACE }, "checked_in", new Date(in1.occurred_at), "Checked in");
+    const queued = optimisticRecord({ ...write, revision,
+      data: revision ? { ...write.data, caregivers: false, event_id: null } : write.data });
+    const saved = { ...queued, revision: revision + 1, created_by: revision ? PARTNER_B : AUTHOR_A,
+      data: { ...write.data, attachment_ids: [], provenance: "caregiver_observation" as const } };
+    const show = (row: BabyRecord) => display({ records: [row], legacySteps: [], pending: [
+      pending(queued, { awaitingSaveReply: true }), pending(queued, { deleted: true }),
+    ] });
+    expect(show(saved).timeline).toEqual([]);
+    expect(show({ ...saved, data: { ...saved.data, provenance: "clinician_instruction" } }).timeline).toHaveLength(1);
+    if (!revision) expect(show({ ...saved, created_by: PARTNER_B }).timeline).toHaveLength(1);
   });
 
   it("uses the queued arrival time at the same base revision", () => {

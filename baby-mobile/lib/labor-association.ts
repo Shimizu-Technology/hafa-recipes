@@ -202,6 +202,17 @@ export function isVisibleLaborArrival(
   return true;
 }
 
+// JournalData adds defaults to writes and omits unset fields. Match only
+// those wire differences when comparing a dispatched arrival to the feed.
+const omittedFlags = new Set(["just_me", "concern", "moment", "caregivers", "false_alarm"]);
+function arrivalData(data: BabyRecord["data"]) {
+  return {
+    attachment_ids: [], provenance: "caregiver_observation",
+    ...Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+      value != null && !(value === false && omittedFlags.has(key)))),
+  };
+}
+
 interface CandidateValidation {
   record: BabyRecord;
   association: unknown;
@@ -328,9 +339,13 @@ export function selectAuthorizedLaborAssociations({
         deletedIds.add(row.id);
         continue;
       }
-      if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && saved.created_by === row.created_by &&
+      // RecordWrite omits created_by. On edit the server retains the
+      // original creator, who may be the other parent.
+      const creatorFits = (row.created_by === undefined || saved.created_by === row.created_by) &&
+        (row.revision > 0 || saved.created_by === currentUserId);
+      if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && creatorFits &&
           saved.title === row.title && saved.body === row.body &&
-          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(saved.data, row.data)) {
+          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(row.data))) {
         possibleEchoes.set(row.id, row.revision);
       }
     }
