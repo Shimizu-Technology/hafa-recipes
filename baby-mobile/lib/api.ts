@@ -429,22 +429,20 @@ export function createBabyApi(
     const seen = new Set<string>();
     const records: BabyRecord[] = [];
     for (const item of body.records) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw invalid();
+      const record = item as BabyRecord;
+      const { id, kind, created_by, space_id, generation, data, revision } = record;
       if (
-        !item ||
-        typeof item !== "object" ||
-        Array.isArray(item) ||
-        typeof (item as BabyRecord).id !== "string" ||
-        !(item as BabyRecord).id.trim() ||
-        typeof (item as BabyRecord).kind !== "string" ||
-        typeof (item as BabyRecord).revision !== "number" ||
-        !Number.isSafeInteger((item as BabyRecord).revision)
-      ) {
-        throw invalid();
-      }
-      const id = (item as BabyRecord).id;
+        typeof id !== "string" || !id.trim() || kind !== "journal" ||
+        typeof created_by !== "string" || !created_by ||
+        typeof space_id !== "string" || !space_id ||
+        !Number.isSafeInteger(generation) ||
+        !data || typeof data !== "object" || Array.isArray(data) ||
+        !Number.isSafeInteger(revision) || revision < 1
+      ) throw invalid();
       if (!requested.has(id) || seen.has(id)) throw invalid();
       seen.add(id);
-      records.push(item as BabyRecord);
+      records.push(record);
     }
     const goneIds: string[] = [];
     for (const item of body.gone_ids) {

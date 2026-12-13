@@ -824,6 +824,7 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
 });
 
 describe("Baby labor read capability negotiation and POST /labor/links/refresh (#1114)", () => {
+  const laborRow = { ...row, revision: 1, generation: 3, space_id: "space-personal-synth", created_by: "owner", data: { birth_step: "check" } };
   const familyBootstrap = (extra: Record<string, unknown> = {}) => ({
     generation: 3,
     active: true,
@@ -846,7 +847,7 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
       const target = String(url);
       if (target.endsWith("/bootstrap")) return Response.json(held);
       if (target.includes("/changes")) return Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] });
-      if (target.includes("/labor/links/refresh")) return Response.json({ records: [row], gone_ids: [] });
+      if (target.includes("/labor/links/refresh")) return Response.json({ records: [laborRow], gone_ids: [] });
       if (target.includes("/records?") || target.includes("/search?")) return Response.json({ items: [], total: 0, has_more: false });
       return Response.json(row);
     });
@@ -879,7 +880,7 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
     await api.record("rec-1");
     await api.changes({ "space-personal-synth": 1 }, { "space-family-synth": 4 });
     const refreshed = await api.refreshLaborLinks(["record"], 3);
-    expect(refreshed).toEqual({ records: [row], goneIds: [] });
+    expect(refreshed).toEqual({ records: [laborRow], goneIds: [] });
 
     await api.records({ limit: 10 });
     await api.search("check");
@@ -918,8 +919,8 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
 
   it("maps records and gone_ids -> goneIds and fails closed on malformed, missing, unsolicited, or duplicate IDs without leaking identifiers", async () => {
     const held = familyBootstrap({ labor_links_available: true });
-    const recA = { ...row, id: "rec-synth-a", revision: 2 };
-    const recB = { ...row, id: "rec-synth-b", revision: 4 };
+    const recA = { ...laborRow, id: "rec-synth-a", revision: 2 };
+    const recB = { ...laborRow, id: "rec-synth-b", revision: 4 };
     let nextBody: unknown = { records: [recA], gone_ids: ["rec-synth-b"] };
     let nextStatus = 200;
     const transport = vi.fn<typeof fetch>().mockImplementation(async (url) => {
@@ -937,6 +938,7 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
       ["array body", []],
       ["missing gone_ids", { records: [recA, recB] }],
       ["missing records", { gone_ids: ["rec-synth-a", "rec-synth-b"] }],
+      ["incomplete journal", { records: [{ id: recA.id, kind: "journal", revision: 2 }], gone_ids: [recB.id] }],
       ["malformed record entry", { records: [{ id: "rec-synth-a" }], gone_ids: ["rec-synth-b"] }],
       ["missing requested ID", { records: [recA], gone_ids: [] }],
       ["unsolicited record ID", { records: [recA, { ...recB, id: "rec-unsolicited" }], gone_ids: ["rec-synth-b"] }],

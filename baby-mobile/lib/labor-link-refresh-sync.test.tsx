@@ -443,6 +443,38 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.state.records.find((r) => r.id === "chk-synth-1")?.labor_association?.access_version).toBe(2);
   });
 
+  it("waits for a successful terminal pull and a matching original revision before settling", async () => {
+    const id = "chk-synth-1";
+    const boot = makeBootstrap(2);
+    mock.saved = {
+      ...emptyState(), bootstrap: makeBootstrap(1),
+      records: [makeArrival(), makePrivateCheck(id, { labor_association: makeAssociation({ access_version: 1 }) })],
+    };
+    mock.api = baseApi(() => boot);
+    mock.api.changes.mockRejectedValueOnce(new ApiError("Unavailable", 503));
+    mock.api.refreshLaborLinks.mockResolvedValueOnce({
+      records: [makePrivateCheck(id, { revision: 2, labor_association: makeAssociation() })], goneIds: [],
+    });
+    await mount();
+    expect(mock.api.refreshLaborLinks).not.toHaveBeenCalled();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.refreshLaborLinks).toHaveBeenCalledTimes(1);
+    expect(baby.state.laborLinkRefresh?.record_ids).toEqual([id]);
+    expect(baby.state.records.find((r) => r.id === id)?.labor_association).toBeUndefined();
+    const page = await baseApi(() => boot).changes();
+    mock.api.changes.mockResolvedValueOnce({
+      ...page, spaces: [{ ...page.spaces[0], cursor: 11, items: [
+        { ...makePrivateCheck(id, { revision: 2 }), entity: "record", seq: 11 },
+      ] }, page.spaces[1]], cursor: { ...page.cursor, [PERSONAL_SPACE]: 11 },
+    });
+    mock.api.refreshLaborLinks.mockResolvedValueOnce({
+      records: [makePrivateCheck(id, { revision: 2, labor_association: makeAssociation() })], goneIds: [],
+    });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.records.find((r) => r.id === id)?.labor_association).toEqual(makeAssociation());
+    expect(baby.state.laborLinkRefresh).toBeUndefined();
+  });
+
   it("avoids repeating deferred IDs, stops on no progress, and discards replies if lease changes in flight", async () => {
     const boot = makeBootstrap(2);
     mock.saved = {
@@ -468,6 +500,8 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     await mount();
     expect(mock.api.refreshLaborLinks).toHaveBeenCalledTimes(1);
 
+    expect(baby.state.laborLinkRefresh?.record_ids).toEqual(["chk-synth-1", "chk-synth-2"]);
+
     // Case 2: lease change while in flight discards reply cleanly.
     mock.api.refreshLaborLinks.mockReset().mockImplementation(async (ids: readonly string[]) => {
       mock.lease += 1;
@@ -477,15 +511,11 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
       };
     });
     await act(async () => {
-      await baby.commit((s) => ({
-        ...s,
-        laborLinkRefresh: { owner: OWNER, generation: 1, record_ids: ["chk-synth-1"] },
-      }));
       await baby.sync();
       await settle();
     });
     expect(baby.state.records.find((r) => r.id === "chk-synth-1")?.labor_association).toBeUndefined();
-    expect(baby.state.laborLinkRefresh?.record_ids).toEqual(["chk-synth-1"]);
+    expect(baby.state.laborLinkRefresh?.record_ids).toEqual(["chk-synth-1", "chk-synth-2"]);
   });
 
   it("recovers after grant churn when a same-parent access_version bump follows an association-free reply", async () => {

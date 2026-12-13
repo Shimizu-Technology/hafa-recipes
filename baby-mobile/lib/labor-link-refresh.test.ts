@@ -761,6 +761,14 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const unlinked = applyLaborLinkRefreshReply(late.state, nextLaborLinkRefreshBatch(late.state, OWNER)!, reply(2, null), OWNER);
     expect(unlinked.appliedIds).toEqual(request.recordIds);
     expect(unlinked.remainingIds).toEqual([]);
+    const returned = sanitizeFamilyAccess(restore(makeArrival({ revision: 3 }), unlinked.state), {
+      previous: unlinked.state, currentUserId: OWNER,
+    });
+    expect(returned.laborLinkRefresh?.record_ids).toEqual(request.recordIds);
+    const retryAfterRestore = nextLaborLinkRefreshBatch(returned, OWNER)!;
+    const relinked = applyLaborLinkRefreshReply(returned, retryAfterRestore, reply(2, ARRIVAL_ID), OWNER);
+    expect(relinked.appliedIds).toEqual(request.recordIds);
+    expect(relinked.remainingIds).toEqual([]);
   });
 
   it("guards refresh replies against late grant changes, wrong author/space, newer revisions, pending deletes, unsolicited rows, and stale replies while preserving private originals", () => {

@@ -542,7 +542,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
-        if (!result?.more || sameChanges(ref.current.changes, held)) return;
+        if (!result || result.unknown?.length) return false;
+        if (!result.more) return true;
+        if (sameChanges(ref.current.changes, held)) return false;
       }
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
@@ -1081,10 +1083,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
-      if (spacesLive(latest)) {
-        await pullChanges();
-        await refreshLaborLinks();
-      }
+      if (spacesLive(latest) && await pullChanges()) await refreshLaborLinks();
       await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);

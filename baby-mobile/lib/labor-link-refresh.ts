@@ -463,21 +463,12 @@ export function applyLaborLinkRefreshReply(
     const incoming = replyById.get(id);
     if (!incoming) continue;
 
-    if (!isEligiblePersonalLaborOriginal(incoming, personal.id, personal.generation, request.owner)) {
+    // The ordered feed owns the original. Never mix a projection from a
+    // different revision with its text, or consume a retry on a bad reply.
+    if (!isEligiblePersonalLaborOriginal(incoming, personal.id, personal.generation, request.owner) ||
+        incoming.generation !== personal.generation ||
+        !Number.isSafeInteger(incoming.revision) || incoming.revision !== existing.revision) {
       rejectedIds.push(id);
-      settledIds.add(id);
-      continue;
-    }
-
-    const baseRev = request.baseRevisions[id] ?? 0;
-    if (
-      typeof incoming.revision !== "number" ||
-      !Number.isSafeInteger(incoming.revision) ||
-      incoming.revision < existing.revision ||
-      incoming.revision < baseRev
-    ) {
-      rejectedIds.push(id);
-      if (existing.revision <= baseRev) settledIds.add(id);
       continue;
     }
 
@@ -492,7 +483,6 @@ export function applyLaborLinkRefreshReply(
 
     if (!isValidLaborAssociationShape(nextAssoc)) {
       rejectedIds.push(id);
-      settledIds.add(id);
       continue;
     }
 
@@ -527,7 +517,6 @@ export function applyLaborLinkRefreshReply(
 
     if (!validated.labor_association) {
       rejectedIds.push(id);
-      settledIds.add(id);
       continue;
     }
 
