@@ -262,14 +262,17 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     const check = privateCheck("check", in1.occurred_at, edit.id, {
       child_id: solo ? childId : null, labor_association: link(edit.id, scope),
     });
-    const show = (reply: BabyRecord, save = pending(edit, scope)) => display({
+    const show = (reply: BabyRecord, save = pending(edit, { ...scope, awaitingSaveReply: true })) => display({
       childId, records: [reply, check], legacySteps: [],
       pending: [save, pending(edit, { ...scope, deleted: true })],
     });
+    // Another parent can send identical content before our offline edit
+    // even leaves the phone. created_by still names the original author.
+    expect(visits(show(saved, pending(edit, scope)).timeline)[0]?.steps).toEqual([saved]);
     expect(show(saved).timeline).toEqual([]);
     expect(show(saved).ungrouped.map(item => item.id)).toEqual(["check"]);
     expect(visits(show({ ...saved, body: "Separate correction" }).timeline)[0].steps[0].body).toBe("Separate correction");
-    expect(visits(show(saved, pending(edit, { ...scope, access_version: 9 })).timeline)[0].steps).toEqual([saved]);
+    expect(visits(show(saved, pending(edit, { ...scope, awaitingSaveReply: true, access_version: 9 })).timeline)[0].steps).toEqual([saved]);
   });
 
   it("uses the queued arrival time at the same base revision", () => {

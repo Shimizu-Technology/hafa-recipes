@@ -40,6 +40,10 @@ export interface PendingLaborProjection {
   child_space_id: string;
   child_generation: number;
   access_version: number;
+  /** Only for a dispatched edit whose outcome is still unknown. Never
+   * infer this from matching text, an offline queue, or the original author.
+   * Clear it on conflict. It only preserves Undo while the save settles. */
+  awaitingSaveReply?: boolean;
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
@@ -297,7 +301,7 @@ export function selectAuthorizedLaborAssociations({
 
   // Process pending entries oldest-first so the latest local intent per record ID wins,
   // while never reviving a record marked deleted or revoked.
-  const echoedEdits = new Map<string, number>();
+  const possibleEchoes = new Map<string, number>();
   const outdatedDeleteIds = new Set<string>();
   let pendingRecheck = false;
   const latestPendingById = new Map<string, PendingLaborProjection>();
@@ -320,14 +324,14 @@ export function selectAuthorizedLaborAssociations({
     // only for a delete queued after that edit on the same base.
     if (!staleGrant && saved && saved.revision === row.revision + 1 &&
         isVisibleLaborArrival(saved, scope) && isVisibleLaborArrival(row, scope)) {
-      if (entry.deleted && echoedEdits.get(row.id) === row.revision) {
+      if (entry.deleted && possibleEchoes.get(row.id) === row.revision) {
         deletedIds.add(row.id);
         continue;
       }
-      if (!entry.deleted && !entry.revoked && saved.created_by === row.created_by &&
+      if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && saved.created_by === row.created_by &&
           saved.title === row.title && saved.body === row.body &&
           Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(saved.data, row.data)) {
-        echoedEdits.set(row.id, row.revision);
+        possibleEchoes.set(row.id, row.revision);
       }
     }
     // A solo parent's ordinary arrival is in the personal space too. A
