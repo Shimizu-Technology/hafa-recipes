@@ -697,10 +697,14 @@ async def bootstrap_state(user, db, *, create, request):
             # Today's photos are the baby's, shared by its parents (today.py). An API rolled back from it, or one
             # before migration 073, never says so.
             result["shared_today"] = True
+        from app.domains.baby.invites import membership_keys
+
+        keys = await membership_keys(db, access)
         result.update(personal_space_id=str(member.personal_space_id), spaces=[{
             "id": str(g.id), "kind": g.space.kind, "role": g.role,
             "generation": g.generation, "access_version": g.access_version,
             **({"parents": parents[g.id]} if g.id in parents else {}),
+            **({"membership_key": keys[g.id]} if g.id in keys else {}),
         } for g in access.spaces if g.space.status == "active"], people={actor: name or "" for actor, name, *_ in people})
         if await trash_available(db):
             # Only from an API that keeps deletions, so a phone shows Recently Deleted only where there's one.
