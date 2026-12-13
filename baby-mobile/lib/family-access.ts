@@ -79,6 +79,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     return retainCheckUnits({
       ...withoutSymptoms,
       ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) =>
+        draft.space_id && draft.space_id !== bootstrap.personal_space_id ? true :
         unbornById.has(draft.child_id) &&
         (draft.generation === undefined || draft.generation === bootstrap.generation) &&
         (!draft.space_id || draft.space_id === bootstrap.personal_space_id)),
@@ -202,9 +203,11 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...birthSyncedFor(state, (id) => keepsChild(id) || midReset(id)),
     ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => {
       const child = childById.get(draft.child_id);
-      if (!child || child.birth_date || !keepsChild(draft.child_id, draft.generation)) return false;
+      if (child) {
+        if (child.birth_date || !keepsChild(draft.child_id, draft.generation)) return false;
+      } else if (!draft.space_id || !midReset(draft.child_id) || !(more || resyncing.has(draft.space_id))) return false;
       if (spacesLive(bootstrap)) {
-        const expectedSpace = child.space_id ?? personal;
+        const expectedSpace = child ? child.space_id ?? personal : draft.space_id;
         if (!draft.space_id || draft.space_id !== expectedSpace || !held(draft.space_id, draft.generation)) return false;
         if (draft.space_id === personal) return draft.generation === undefined || draft.generation === bootstrap?.generation;
         return families.get(draft.space_id)?.role === "parent";

@@ -3033,6 +3033,13 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(previewChoices().find((c) => c.props.label === "Hospital visit 1")!.props.selected).toBe(false);
     expect(previewChoices().find((c) => c.props.label === "Water broke")!.props.selected).toBe(true);
 
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, spaces: [
+      ...b.state.bootstrap!.spaces!, { id: "other", kind: "family", role: "parent", generation: 1, access_version: 2 },
+    ] } };
+    await refresh();
+    await act(async () => { button("Update preview")[0].props.onPress(); });
+    expect(previewChoices().find((c) => c.props.label === "Water broke")!.props.selected).toBe(true);
+
     // 2) Access change (demoted to caregiver) while preview is open: invalidates preview, hides revoked details immediately, and clears selections on refresh
     b.state = {
       ...b.state,
@@ -3061,6 +3068,51 @@ describe("hospital call sheet preview (#1113)", () => {
     await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
     expect(scope.copy.mock.lastCall![0]).not.toContain("Last check");
+  });
+
+  it("waits for the first online read before offering an empty sheet", async () => {
+    familySetup();
+    scope.read = false;
+    await mount();
+    expect(words()).toContain("Loading contractions");
+    expect(words()).not.toContain("Nothing timed in this session yet");
+    expect(button("Copy")[0].props.disabled).toBe(true);
+    expect(button("Share")[0].props.disabled).toBe(true);
+    scope.read = true;
+    await refresh();
+    expect(words()).toContain("Nothing timed in this session yet");
+    expect(button("Copy")[0].props.disabled).toBe(false);
+  });
+
+  it("retries a failed symptoms save without losing the text", async () => {
+    const b = familySetup();
+    await mount();
+    b.commit.mockRejectedValueOnce(new Error("vault unavailable"));
+    const field = () => renderer!.root.findAll((n) => String(n.type) === "Field" && n.props.label === "Other symptoms")[0];
+    await act(async () => field().props.onChange("Draft"));
+    expect(field().props.value).toBe("Draft");
+    await act(async () => button("Retry saving symptoms")[0].props.onPress());
+    expect(b.state.callSheetSymptoms?.["parent-a:baby"]?.text).toBe("Draft");
+    expect(button("Retry saving symptoms")).toHaveLength(0);
+  });
+
+  it.each(["due date", "window", "pending history"])("blocks stale %s at confirmation before redraw", async (change) => {
+    const b = familySetup();
+    b.state = { ...b.state, records: [ended("c", 30, 40)] };
+    scope.incomplete = true;
+    await mount();
+    await openCopyPreview();
+    if (change === "window") vi.setSystemTime(new Date(start.getTime() + 1000));
+    else if (change === "due date") b.latest = () => ({ ...b.state, bootstrap: { ...b.state.bootstrap!,
+      children: [{ ...b.state.bootstrap!.children[0], due_date: "2026-12-24" }] } });
+    else b.latest = () => ({ ...b.state, records: [ended("new", 5, 45), ...b.state.records] });
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy).not.toHaveBeenCalled();
+    expect(button("Update preview")).toHaveLength(1);
+    if (change === "pending history") {
+      await act(async () => button("Update preview")[0].props.onPress());
+      expect(button("Copy text")[0].props.disabled).toBe(true);
+    }
   });
 
   it("confirms against b.latest() before copying/sharing even when access revocation or content commits before React re-renders", async () => {

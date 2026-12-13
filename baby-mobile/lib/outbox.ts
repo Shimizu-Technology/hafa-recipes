@@ -209,7 +209,9 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(settled && surviving.size ? { settled } : {}),
       ...birthSyncedFor(state, familyBaby),
       ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) =>
-        !!draft.space_id && kept(draft.space_id) && familyBaby(draft.child_id) &&
+        !!draft.space_id && kept(draft.space_id) &&
+        spaces?.some((space) => space.id === draft.space_id && space.role === "parent") === true &&
+        (familyBaby(draft.child_id) || (midReset(draft.child_id) && (!!changes?.more || !!changes?.resync?.includes(draft.space_id)))) &&
         (draft.generation === undefined || spaces?.find((now) => now.id === draft.space_id)?.generation === draft.generation)),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
       ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),

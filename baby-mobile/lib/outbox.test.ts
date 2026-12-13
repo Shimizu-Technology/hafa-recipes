@@ -836,6 +836,15 @@ describe("call sheet symptoms drafts follow family leave and generation fences (
     },
   });
 
+  it("keeps a resyncing family draft across a personal reset only at the same generation", () => {
+    const phone = state();
+    phone.bootstrap!.children = [];
+    phone.changes = { cursor: {}, access: {}, resync: ["f"] };
+    const reset = (generation: number) => fencedState(phone, { generation: 2, spaces: [space("p", 2), space("f", generation), space("g")] } as never);
+    expect(Object.keys(reset(1).callSheetSymptoms ?? {})).toEqual(["parent-a:mia"]);
+    expect(reset(2).callSheetSymptoms).toBeUndefined();
+  });
+
   it("purges left family drafts on withoutFamily and retired/reset drafts on fencedState", () => {
     expect(Object.keys(withoutFamily(state(), "f", () => "id").callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);
     expect(Object.keys(fencedState(state(), { generation: 1, spaces: [space("p"), space("f", 2), space("g")] } as never).callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);

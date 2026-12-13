@@ -726,6 +726,19 @@ describe("call sheet symptoms local drafts (#1113)", () => {
     },
   });
 
+  it("keeps a scoped draft through unknown access and reset pages until loss is confirmed", () => {
+    const before = withDrafts();
+    const bootstrap = { ...before.bootstrap!, children: [ownChild] };
+    const key = "parent-a:family-child";
+    const unknown = sanitizeFamilyAccess({ ...before, bootstrap: { ...bootstrap, spaces: undefined } });
+    expect(unknown.callSheetSymptoms?.[key]).toEqual(before.callSheetSymptoms![key]);
+    const page = { ...before, bootstrap, changes: { cursor: {}, access: {}, resync: ["f"], more: true } };
+    const reset = sanitizeFamilyAccess(page, { previous: before });
+    expect(reset.callSheetSymptoms?.[key]).toEqual(before.callSheetSymptoms![key]);
+    expect(sanitizeFamilyAccess({ ...reset, changes: undefined }).callSheetSymptoms?.[key]).toBeUndefined();
+    expect(sanitizeFamilyAccess({ ...page, bootstrap: { ...bootstrap, spaces: [personal, caregiver] } }).callSheetSymptoms?.[key]).toBeUndefined();
+  });
+
   it("clears both local check units and symptom drafts for a departed family", () => {
     const before = { ...withDrafts(), checkDisplayUnits: { check: { unit: "kg" as const, space_id: "f", generation: 2 } } };
     const after = withoutFamily(before, "f", () => "id");

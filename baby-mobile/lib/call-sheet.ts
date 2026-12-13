@@ -95,6 +95,7 @@ export function callSheetSymptomsScope(
 ): CallSheetSymptomsScope | null {
   if (!owner || !child || child.birth_date || !canChangeBaby(bootstrap, child)) return null;
   const spaceId = child.space_id ?? bootstrap?.personal_space_id ?? undefined;
+  if (spaceId && spaceId !== bootstrap?.personal_space_id && !bootstrap?.spaces?.some((space) => space.id === spaceId && space.role === "parent")) return null;
   const generation = generationOf(bootstrap ?? undefined, spaceId);
   return {
     key: `${owner}:${child.id}`,
@@ -402,8 +403,10 @@ export function buildCallSheetModel(
   }
 
   const visitGroups = groupBirthTimeline(steps, born).filter((item): item is VisitGroup => item.kind === "visit");
-  for (const visit of visitGroups) {
-    const exported = formatVisitForExport(visit, timeZone, now, born);
+  const formatted = visitGroups.map((visit) => formatVisitForExport(visit, timeZone, now, born));
+  const multiple = formatted.filter((item) => item.line).length > 1;
+  for (const [index, visit] of visitGroups.entries()) {
+    const exported = formatted[index];
     const firstId = visit.steps[0]?.id ?? String(visit.number);
     const visitKey = `visit:${firstId}`;
     const visitPrivate = visit.steps.some((step) => isPrivateBirthStep(step, bootstrap));
@@ -442,7 +445,7 @@ export function buildCallSheetModel(
       };
       options.push({
         ...baseOption,
-        fingerprint: optionFingerprint(baseOption, exported.dischargeInstructions, [exported.dischargeRow]),
+        fingerprint: optionFingerprint(baseOption, dischargeLine(visit.number, exported.dischargeInstructions, multiple), [exported.dischargeRow]),
       });
     }
   }
@@ -478,9 +481,7 @@ export function callSheetExportText(
     if (visitSelected && visit.line) {
       hospital.push(dischargeSelected && visit.dischargeInstructions ? `${visit.line}. What they said to do: ${visit.dischargeInstructions}` : visit.line);
     } else if (dischargeSelected && visit.dischargeInstructions) {
-      hospital.push(exportParts.visits.length > 1
-        ? `Hospital visit ${visit.number} — what they said to do: ${visit.dischargeInstructions}`
-        : `What they said to do: ${visit.dischargeInstructions}`);
+      hospital.push(dischargeLine(visit.number, visit.dischargeInstructions, exportParts.visits.length > 1));
     }
   }
 
@@ -551,4 +552,8 @@ export function callSheetContentSignature(
   const allSelected = new Set(model.options.map((option) => option.key));
   const fullText = callSheetExportText(sheet, symptoms, model, allSelected);
   return JSON.stringify([baseText, optionFingerprints, fullText]);
+}
+
+function dischargeLine(number: number, text: string, multiple: boolean) {
+  return multiple ? `Hospital visit ${number} — what they said to do: ${text}` : `What they said to do: ${text}`;
 }
