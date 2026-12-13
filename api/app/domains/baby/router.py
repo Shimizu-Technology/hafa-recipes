@@ -67,6 +67,7 @@ from app.domains.baby.labor_projection import (
     can_resolve_labor_associations,
     resolve_labor_associations,
 )
+from app.domains.baby.labor_storage import labor_storage_available
 from app.domains.baby.lifecycle import (
     digest,
     erase_product_data,
@@ -693,6 +694,12 @@ async def bootstrap_state(user, db, *, create, request):
         # Someone already in a family keeps its row, whatever the rehearsal's list says.
         if not families and not family_open_to(user.id):
             result["family_available"] = False
+        if (
+            can_resolve_labor_associations(access, request.headers)
+            and await labor_storage_available(db)
+        ):
+            # Read-only labor association and link-refresh availability; never advertises or enables writes.
+            result["labor_links_available"] = True
     if create and access:
         personal = next(g for g in access.spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)
