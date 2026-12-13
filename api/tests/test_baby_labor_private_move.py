@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select, update
 from app.domains.baby import moves as baby_moves
 from app.domains.baby.access import access_for, touch
 from app.domains.baby.labor_build85_mapping import BabyLaborBuild85Mapping
-from app.domains.baby.labor_storage import BabyLaborAssociation
+from app.domains.baby.labor_storage import BabyLaborAssociation, BabyLaborRevision
 from app.domains.baby.models import (
     BabyAttachment,
     BabyMembership,
@@ -198,3 +198,23 @@ async def test_db_a_legacy_personal_labor_entry_moves_as_before(baby_api):
     assert moved.status_code == 200, moved.text
     seen = await baby_api.client.get(f"{API}/records/{legacy.id}", headers=_headers(family_id, 1, "other"))
     assert seen.status_code == 200, seen.text
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_db_family_deletion_cannot_make_a_private_original_shareable(baby_api, monkeypatch, linked):
+    family_id, child_id = await _family(baby_api)
+    record_id = uuid4()
+    await _committed(baby_api, family_id, step_wire(record_id, child_id=child_id if linked else None))
+    personal, generation = await _personal(baby_api)
+    deleted = await baby_api.client.delete(f"{API}/family/{family_id}", headers=_headers(family_id, 1))
+    assert deleted.status_code == 200, deleted.text
+    async with baby_api.sessions() as db:
+        history = (await db.scalars(select(BabyLaborRevision).where(BabyLaborRevision.record_id == record_id))).one()
+        assert (history.space_id, history.generation, history.snapshot) == (personal, generation, {"just_me": True})
+        assert not await db.scalar(select(BabyLaborBuild85Mapping).where(BabyLaborBuild85Mapping.record_id == record_id))
+        assert await db.get(BabyLaborAssociation, record_id) is None
+    destination, _ = await _family(baby_api, partner=True)
+    await _assert_refused(baby_api, monkeypatch, record_id, destination, personal, generation)

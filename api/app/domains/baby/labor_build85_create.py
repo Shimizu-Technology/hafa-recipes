@@ -43,9 +43,11 @@ from app.domains.baby.labor_storage import (
     LABOR_PHASES,
     LABOR_TIME_PRECISIONS,
     BabyLaborAssociation,
+    append_labor_revision,
     labor_storage_available,
     upsert_labor_association,
 )
+from app.domains.baby.labor_wire import legacy_operation_id
 from app.domains.baby.lifecycle import digest, now
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.schemas import RecordCreate
@@ -137,4 +139,11 @@ async def create_build85_private_record(
             record_id=original.id, personal_space_id=personal.id, personal_generation=personal.generation,
             create_request_hmac=normalized.create_request_hmac,
             lifecycle_id=association.lifecycle_id if association else None)
+        # Family deletion cascades the mapping, association and family-scoped receipts.
+        # Keep the original audience in personal history without copying clinical or family data.
+        await append_labor_revision(
+            db, record_id=original.id, app_user_id=access.actor, actor_user_id=access.actor,
+            space_id=personal.id, generation=personal.generation, lifecycle_id=mapping.lifecycle_id,
+            revision=original.revision, operation_id=legacy_operation_id("create", record_id=original.id),
+            snapshot={"just_me": True})
     return Build85PrivateCreated("created", original, mapping, association, child_id)
