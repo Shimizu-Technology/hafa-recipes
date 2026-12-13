@@ -302,6 +302,12 @@ class Settings(BaseSettings):
     # Push registration, settings and delivery. Off means no routes, no worker and no new queries.
     baby_push_enabled: bool = False
     expo_access_token: SecretStr | None = None
+    # Labor & delivery private writes (#1114). Stays off by default until storage,
+    # HMAC key, and rollout checks are verified.
+    baby_labor_writes_enabled: bool = False
+    # Dedicated 32-byte urlsafe base64 HMAC key for labor replay receipt fingerprints.
+    # Validated fail-closed at use time so startup and unrelated features stay unaffected.
+    baby_labor_receipt_hmac_key: SecretStr | None = None
 
     @field_validator("baby_health_release_audience", mode="before")
     @classmethod
