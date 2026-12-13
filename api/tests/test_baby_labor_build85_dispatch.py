@@ -84,6 +84,9 @@ async def test_flag_off_preserves_legacy_saves_but_misconfiguration_fails_closed
 
     # Saved shared before the switch: a lost-reply retry after it replays that row and writes nothing.
     baby_api.settings.baby_labor_receipt_hmac_key = KEY
+    # Build 85 offers manual Retry for a failed Journal save. The same payload now saves once.
+    retry = await c.post("/api/v1/baby/records", json=keyless, headers=headers(family_id))
+    assert retry.status_code == 200 and retry.json()["space_id"] == str(await _personal(baby_api))
     _, _, _, before = await _rows(baby_api, uuid4())
     again = await c.post("/api/v1/baby/records", json=off, headers=headers(family_id))
     assert again.status_code == 200 and again.json()["space_id"] == str(family_id) and again.json()["revision"] == 1
@@ -246,3 +249,26 @@ async def test_absent_storage_keeps_the_save_queued_without_a_shared_write(write
     edited = await c.patch(f"/api/v1/baby/records/{note['id']}", json={"revision": 1, "body": "Edited"},
                            headers=headers(family_id))
     assert edited.status_code == 200 and edited.json()["revision"] == 2
+
+
+@pytest.mark.parametrize("baby_api", [75, 76], indirect=True)
+@pytest.mark.asyncio
+async def test_erased_create_cannot_return_as_shared_after_reenrollment(writes_on):
+    api = writes_on
+    family_id, child_id = await creates._family(api, partner=True)
+    record_id = uuid4()
+    wire = creates.step_wire(record_id, child_id=child_id)
+    path = "/api/v1/baby/records"
+    c = api.client
+    assert (await c.post(path, json=wire, headers=headers(family_id))).status_code == 200
+    erased = await c.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
+    assert erased.status_code == 200, erased.text
+    enrolled = await c.post("/api/v1/baby/enroll", headers={"X-Baby-Generation": str(erased.json()["generation"])})
+    assert enrolled.status_code == 200, enrolled.text
+    for enabled in (False, True):
+        api.settings.baby_labor_writes_enabled = enabled
+        for payload in (wire, {**wire, "data": {}, "title": "Ordinary journal"}):
+            refused = await c.post(path, json=payload, headers=headers(family_id))
+            assert refused.status_code == 410, refused.text
+            assert (await _rows(api, record_id))[0] is None
+            assert (await c.get(f"{path}/{record_id}", headers=headers(family_id, "other"))).status_code == 404

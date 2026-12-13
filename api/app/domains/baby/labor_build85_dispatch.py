@@ -1,6 +1,6 @@
 """Route a Build 85 family save of a private birth-day step through its author's personal original (#1114).
 
-With labor writes off (the default), every save goes the generic way. Once enabled, a missing or
+With labor writes off (the default), unmapped saves go the generic way. Mapped IDs stay reserved. Once enabled, a missing or
 invalid key refuses private saves. For a client 3 parent writing to a family:
 - ``POST /records`` of a private-default step (``build85_private_step``) creates the author's personal
   original through ``create_build85_private_record``, fingerprinting the request body exactly as sent.
@@ -28,6 +28,7 @@ from app.domains.baby.labor_build85_guard import Build85WriteRejected
 from app.domains.baby.labor_build85_mapping import (
     build85_mapping_storage_available,
     get_build85_mapping,
+    is_mapping_tombstoned,
 )
 from app.domains.baby.labor_build85_normalize import Build85NormalizeRejected, build85_private_step
 from app.domains.baby.labor_storage import labor_storage_available
@@ -40,8 +41,8 @@ BUILD85_PHASE = "unclassified"
 BUILD85_TIME_PRECISION = "exact"
 
 REFUSED = {
-    # 5xx keeps the save queued on the phone until private storage is ready.
-    "storage_unavailable": (503, "Private birth-day steps aren't available yet; this save will wait"),
+    # Build 85 retains a failed Journal save for manual Retry after recovery.
+    "storage_unavailable": (503, "Private birth-day steps aren't available yet. Retry later."),
     "not_found": (404, "Item unavailable"),
     "tombstoned": (410, "This entry was removed; create a new entry"),
     "conflict": (409, "This save identity was already used with different content"),
@@ -53,9 +54,9 @@ REFUSED = {
 }
 
 
-def _enabled(access) -> bool:
+def _family_request(access) -> bool:
     return (access.enabled and access.client == "3" and access.target is not None
-            and access.target.space.kind == "family" and getattr(get_settings(), "baby_labor_writes_enabled", False) is True)
+            and access.target.space.kind == "family")
 
 
 def _key() -> bytes:
@@ -83,24 +84,37 @@ def _reply(saved, access) -> dict:
     return reply
 
 
-async def _mapped(db, access, generation: int, identifier: UUID) -> bool:
+async def _mapping(db, access, generation: int, identifier: UUID):
     if not await build85_mapping_storage_available(db):
-        return False
+        return None
     return await get_build85_mapping(
         db, app_user_id=access.actor, family_space_id=access.target.id, family_generation=generation,
-        record_id=identifier) is not None
+        record_id=identifier)
 
 
 async def build85_create(db, access, generation: int, body: RecordCreate, request: Request) -> dict | None:
     """The private create's reply, or None to save generically."""
-    if not _enabled(access) or build85_private_step(body.kind, body.title, body.data, body=body.body) is None:
+    if not _family_request(access):
         return None
     access.check_generation(generation)
+    # A Baby-only erase can remove the original while its family survives. Honor
+    # the scoped retry fence even after a flag rollback or a changed payload.
+    mapping = await _mapping(db, access, generation, body.id)
+    if mapping is not None and is_mapping_tombstoned(mapping):
+        raise HTTPException(*REFUSED["tombstoned"])
+    if getattr(get_settings(), "baby_labor_writes_enabled", False) is not True:
+        if mapping is not None:
+            raise HTTPException(*REFUSED["storage_unavailable"])
+        return None
+    if build85_private_step(body.kind, body.title, body.data, body=body.body) is None:
+        if mapping is not None:
+            raise HTTPException(*REFUSED["conflict"])
+        return None
     if access.target.role != "parent":
         raise HTTPException(403, "Only a parent can log this birth-day step")
     if not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
         raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
-    if await db.get(BabyRecord, body.id) is not None and not await _mapped(db, access, generation, body.id):
+    if mapping is None and await db.get(BabyRecord, body.id) is not None:
         # Saved before the switch, or by a newer phone: the generic save replays or refuses it, and never writes.
         return None
     if "id" not in body.model_fields_set:
@@ -119,10 +133,10 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
 
 async def build85_edit(db, access, generation: int, identifier: UUID, body: RecordPatch) -> dict | None:
     """The mapped edit's reply, or None to edit generically."""
-    if not _enabled(access):
+    if not _family_request(access):
         return None
     access.check_generation(generation)
-    if not await _mapped(db, access, generation, identifier):
+    if await _mapping(db, access, generation, identifier) is None:
         return None
     key = _key()
     try:
@@ -136,10 +150,10 @@ async def build85_edit(db, access, generation: int, identifier: UUID, body: Reco
 
 async def build85_delete(db, access, generation: int, identifier: UUID, revision: int) -> bool:
     """True once the mapped delete is done or confirmed; False to delete generically."""
-    if not _enabled(access):
+    if not _family_request(access):
         return False
     access.check_generation(generation)
-    if not await _mapped(db, access, generation, identifier):
+    if await _mapping(db, access, generation, identifier) is None:
         return False
     _key()
     try:
