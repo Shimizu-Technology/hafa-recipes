@@ -75,7 +75,7 @@ def _edited(original: BabyRecord, body: RecordPatch, linked_child: UUID | None) 
     values = {key: deepcopy(getattr(original, key)) for key in RecordCreate.model_fields}
     values.update(body.model_dump(exclude_unset=True, exclude={"revision", "child_id"}))
     if isinstance(body.data, dict):
-        values["data"] = kept_additions(original.data, body.data, PATCH_ADDITIONS["journal"])
+        values["data"] = kept_additions(original.data, body.data, (*PATCH_ADDITIONS["journal"], "provenance"))
         # A personal space has no caregivers to show it to, and the step stays the author's own.
         values["data"].pop("caregivers", None)
         values["data"]["just_me"] = True
@@ -84,7 +84,9 @@ def _edited(original: BabyRecord, body: RecordPatch, linked_child: UUID | None) 
     if edited.data.get("attachment_ids") or any(edited.data.get(link) is not None for link in BUILD85_UNSAFE_DATA_LINKS):
         raise Build85NormalizeRejected("unsafe_reference", "A private step keeps no files or links")
     step = build85_private_step(original.kind, original.title, original.data, body=original.body)
-    if step is None or build85_private_step(edited.kind, edited.title, edited.data, body=edited.body) != step:
+    # Water can accompany several milestones, so its classification alone cannot identify the step.
+    if (step is None or original.data.get("birth_step") != edited.data.get("birth_step")
+            or build85_private_step(edited.kind, edited.title, edited.data, body=edited.body) != step):
         raise Build85NormalizeRejected("not_private_step", "A Build 85 private step can't change what step it is")
     return edited
 

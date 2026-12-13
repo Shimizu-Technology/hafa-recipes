@@ -98,7 +98,7 @@ async def test_fields_build85_leaves_out_are_kept(baby_api):
     family_id, child_id = await _family(baby_api)
     record_id = uuid4()
     wire = step_wire(record_id, child_id=child_id, body="Synthetic first note",
-                     data={"water": {"color": "clear"}})
+                     data={"water": {"color": "clear"}, "provenance": "clinician_instruction"})
     await _committed(baby_api, family_id, wire)
     # No body, no child, and data without its water or check details, and asking to share: none of it is lost or shared.
     await _edited(baby_api, family_id, record_id, {
@@ -107,6 +107,8 @@ async def test_fields_build85_leaves_out_are_kept(baby_api):
     assert (original.title, original.body, original.child_id) == ("Check again", "Synthetic first note", None)
     assert original.data["check"] == {"dilation_cm": 4} and original.data["water"] == {"color": "clear"}
     assert original.data["just_me"] is True and "caregivers" not in original.data
+
+    assert original.data["provenance"] == "clinician_instruction"
 
     # A childless step stays childless.
     other_id = uuid4()
@@ -238,3 +240,15 @@ async def test_edits_after_leaving_or_demotion_fail_closed(baby_api):
     # Leaving touched the original itself; the refused edits changed none of its content.
     original = await _original(baby_api, record_id)
     assert (original.deleted_at, original.title, original.data["check"]) == (None, "Check", {"dilation_cm": 4})
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_water_details_cannot_mask_a_change_of_birth_step(baby_api):
+    family_id, child_id = await _family(baby_api)
+    record_id = uuid4()
+    wire = step_wire(record_id, child_id=child_id, step="other", title="Water broke", data={"water": {}})
+    await _committed(baby_api, family_id, wire)
+    before = await _state(baby_api, family_id, record_id)
+    patch = old_patch(wire, 1, title="Checked in", data={"birth_step": "checked_in"})
+    await _refused(baby_api, family_id, record_id, patch, Build85NormalizeRejected, "not_private_step")
+    assert await _state(baby_api, family_id, record_id) == before
