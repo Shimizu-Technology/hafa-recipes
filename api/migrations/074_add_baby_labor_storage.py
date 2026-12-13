@@ -21,9 +21,8 @@ Rollback:
 - Reverting destroys history, visit links and retry protection. Only revert before writes
   or with an approved recovery plan.
 - A code rollback leaves these three additive tables harmlessly unused by older code.
-- To remove the tables as well after a code rollback: call ``revert_migration`` (or drop
-  ``baby_labor_receipts``, ``baby_labor_revisions``, ``baby_labor_associations`` and delete
-  ``version = 74`` from ``schema_migrations``). No existing table references them.
+- Use ``revert_migration`` for schema rollback. It removes all three tables, the
+  association trigger, the baby_labor_unlink_visit() function and the version marker.
 """
 
 import asyncio
