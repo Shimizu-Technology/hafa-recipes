@@ -165,7 +165,7 @@ export function createBabyApi(
   current: () => boolean,
   transport: (input: string, init?: RequestInit) => Promise<Response> = fetch,
   /** The bootstrap this phone holds, saved or fresh, which sets the client level. */
-  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available" | "labor_links_available"> | undefined = () => undefined,
+  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available" | "labor_links_available" | "labor_writes_available" | "active"> | undefined = () => undefined,
   onSignInRequired: (required: boolean) => void = () => {}
 ) {
   let epoch = 0,
@@ -173,6 +173,23 @@ export function createBabyApi(
     laborLinksAvailable = false;
   const canReadLaborLinks = (held: ReturnType<typeof known>) =>
     laborLinksAvailable && spacesLive(held) && held?.labor_links_available !== false;
+  /**
+   * Private labor writes (#1114): granted only by the newest bootstrap this client sent, answering with
+   * `labor_writes_available: true` beside readable links, and only for the family spaces it names her a parent of, at
+   * their generation. Any epoch change, enroll, erase, fence or newer bootstrap ends it; a held copy alone never grants it.
+   */
+  let laborWrites: { epoch: number; spaces: Map<string, number> } | undefined;
+  const canWriteLabor = (held: ReturnType<typeof known>, fence?: Fence) => {
+    if (!laborWrites || laborWrites.epoch !== epoch || !canReadLaborLinks(held)) return false;
+    if (held?.labor_writes_available !== true || held.labor_links_available !== true || held.active === false) return false;
+    if (typeof fence !== "object" || !fence.space_id || fence.space_id === held.personal_space_id) return false;
+    const { space_id, generation } = fence;
+    return laborWrites.spaces.get(space_id) === generation &&
+      !!held.spaces?.some((space) => space.id === space_id && space.kind === "family" && space.role === "parent" && space.generation === generation);
+  };
+  /** A journal birth step: the only rows whose family saves ask for the private labor representation. */
+  const birthStep = (row: { kind: Kind; data: RecordWrite["data"] }) =>
+    row.kind === "journal" && typeof row.data.birth_step === "string" && !!row.data.birth_step;
   /** By space, so joining one takes nothing away and only that space's own change ends what's under way. */
   const knownGenerations = new Map<string, number>();
   /**
@@ -197,14 +214,17 @@ export function createBabyApi(
     fence?: Fence,
     idempotencyKey?: string,
     extraHeaders?: Record<string, string>,
-    laborRead = false
+    laborRead = false,
+    laborWrite = false
   ): Promise<T> {
     check();
+    // A bootstrap under way may take back what the last one granted, so writes wait for its answer.
+    if (path === "/bootstrap") laborWrites = undefined;
     const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
       live = spacesLive(held),
-      sendLabor = path === "/bootstrap" || (laborRead && canReadLaborLinks(held)),
+      sendLabor = path === "/bootstrap" || (laborRead && canReadLaborLinks(held)) || (laborWrite && canWriteLabor(held, fence)),
       // A bootstrap names no space. Read-only labor refresh and routes outside Baby have none.
       space = live && method !== "GET" && path !== "/bootstrap" && path !== "/labor/links/refresh" && !path.startsWith("/api/")
         ? (typeof fence === "object" && fence.space_id) || held?.personal_space_id : undefined;
@@ -402,6 +422,15 @@ export function createBabyApi(
         }
         knownGeneration = generation;
         if (ended) epoch++;
+        laborWrites = path === "/bootstrap" && laborLinksAvailable && answer.labor_writes_available === true &&
+          sent === bootstrapsSent && sent > fencedThrough
+          ? {
+            epoch,
+            spaces: new Map((answer.spaces ?? [])
+              .filter((space) => space.kind === "family" && space.role === "parent")
+              .map((space) => [space.id, space.generation])),
+          }
+          : undefined;
       }
       return value;
     } catch (e) {
@@ -483,10 +512,11 @@ export function createBabyApi(
      * Something newer than every bootstrap sent so far has been applied (`/changes` removing a family), so none of their
      * answers may land over it: each is stopped, and `bootstrapFence` tells a merge already under way.
      */
-    fenceBootstraps: () => { fencedThrough = bootstrapsSent; },
+    fenceBootstraps: () => { fencedThrough = bootstrapsSent; laborWrites = undefined; },
     bootstrapFence: () => fencedThrough,
     enroll: (g: number) => {
       epoch++;
+      laborWrites = undefined;
       return request<Bootstrap>("/enroll", "POST", {}, g);
     },
     profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
@@ -550,13 +580,18 @@ export function createBabyApi(
         const { actions: _a, state: _s, end_at: _e, ...edit } = payloadData;
         return request<BabyRecord>(`/records/${id}`, "PATCH", { title, body, child_id, occurred_at, data: edit, revision }, g);
       }
+      // Only the header changes for a family birth step: the same id, child, body and fence go either way.
       return request<BabyRecord>(
         revision ? `/records/${id}` : "/records",
         revision ? "PATCH" : "POST",
         revision
           ? { title, body, child_id, occurred_at, data: payloadData, revision }
           : { id, kind, title, body, child_id, occurred_at, data: payloadData },
-        g
+        g,
+        undefined,
+        undefined,
+        false,
+        birthStep(value)
       ).catch(async (failure: unknown) => {
         if (!(failure instanceof ApiError) || failure.status !== 422 || !data.paste_origin) throw failure;
         // Support can disappear after sync's bootstrap. Recheck it rather than
@@ -579,7 +614,8 @@ export function createBabyApi(
     decideSuggestions: (items: { record_id: string; revision: number }[], g: Fence, action: "accept" | "dismiss" = "accept") =>
       request<SuggestionResult>("/suggested-categories", "POST", { action, items }, g),
     remove: (value: BabyRecord, g: Fence) =>
-      request<void>(`/records/${value.id}?revision=${value.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(value, g) : g),
+      request<void>(`/records/${value.id}?revision=${value.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(value, g) : g,
+        undefined, undefined, false, birthStep(value)),
     import: (
       value: {
         id: string;
@@ -696,6 +732,7 @@ export function createBabyApi(
     erase: (g: number) => {
       epoch++;
       laborLinksAvailable = false;
+      laborWrites = undefined;
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),
