@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "./context";
 import { eventsByDay, visibleEvents, withEventRows } from "./events";
 import type { BabyRecord, EventOccurrence, RecordPage } from "./models";
@@ -22,13 +23,27 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
 export async function keepEvents(b: ReturnType<typeof useBaby>) {
-  const lease = b.api.lease(), generation = b.state.bootstrap?.generation,
-    rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
-  if (!b.current()) return;
-  await b.commit((state) => {
-    b.api.assertLease(lease);
-    return state.bootstrap?.generation === generation ? withEventRows(state, rows, true) : state;
-  });
+  const lease = b.api.lease();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const start = b.latest(), access = readAccessKey(start.bootstrap);
+    const rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
+    if (!b.current()) return;
+    let retry = false;
+    await b.commit((state) => {
+      b.api.assertLease(lease);
+      if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
+      // Even an empty snapshot can erase a Birth record restored while paging.
+      if (state.laborArrivalVersion !== start.laborArrivalVersion ||
+          !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
+        retry = true;
+        return state;
+      }
+      const kept = currentListRows(state, rows, start.laborArrivalVersion);
+      return withEventRows(state, kept, kept.length === rows.length);
+    });
+    if (!retry || !b.current()) return;
+  }
+  lastKept.delete(b.api);
 }
 
 /**
