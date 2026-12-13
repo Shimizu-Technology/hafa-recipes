@@ -203,6 +203,18 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(result.ungrouped).toEqual([]);
   });
 
+  it.each(["revision", "grant"])("restores a visible arrival omitted by a delete with an outdated %s", (reason) => {
+    const corrected = { ...in1, revision: reason === "revision" ? 2 : in1.revision, occurred_at: "2026-12-12T21:30:00Z" };
+    const check = privateCheck("check", in1.occurred_at, in1.id);
+    const result = display({
+      records: [corrected, check], legacySteps: [],
+      pending: [pending(in1, { deleted: true, access_version: reason === "grant" ? 1 : 2 })],
+    });
+    expect(visits(result.timeline).map(checkIds)).toEqual([["check"]]);
+    expect(visits(result.timeline)[0].steps).toEqual([corrected]);
+    expect(result.ungrouped).toEqual([]);
+  });
+
   it("uses the queued arrival time at the same base revision", () => {
     const edit = { ...in1, occurred_at: "2026-12-12T20:45:00Z" };
     const result = display({ records: [in1], pending: [pending(edit)] });

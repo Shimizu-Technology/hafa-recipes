@@ -60,8 +60,8 @@ export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput)
   }
   for (const [id, arrival] of Object.entries(selection.arrivalsById)) {
     const existing = byId.get(id);
-    // A saved arrival the screen left out stays out; only a queued one it hasn't seen yet joins.
-    if (!existing && savedIds.has(id)) continue;
+    // Respect screen omissions unless an outdated delete hid a newer shared arrival.
+    if (!existing && savedIds.has(id) && !selection.outdatedDeleteIds.has(id)) continue;
     if (!existing || existing.revision <= arrival.revision || queuedArrivals.has(id)) byId.set(id, arrival);
   }
   const steps = [...byId.values()].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));

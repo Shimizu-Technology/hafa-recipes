@@ -79,6 +79,8 @@ export interface AuthorizedLaborProjection {
 export interface LaborAssociationSelection {
   /** Local removals plus queued deletions and revocations validated for this viewer. */
   deletedIds: ReadonlySet<string>;
+  /** A stale shared delete can hide the newer saved arrival from the optimistic list. */
+  outdatedDeleteIds: ReadonlySet<string>;
   /** Authorized projections for the target child, deduped by record ID and ordered chronologically. */
   items: AuthorizedLaborProjection[];
   /** Valid visible arrival records for the target child, keyed by immutable record ID. */
@@ -93,6 +95,7 @@ export interface LaborAssociationSelection {
 
 const emptySelection = (deleted?: ReadonlySet<string> | readonly string[]): LaborAssociationSelection => ({
   deletedIds: new Set(deleted),
+  outdatedDeleteIds: new Set(),
   items: [],
   arrivalsById: {},
   byVisitId: {},
@@ -293,6 +296,7 @@ export function selectAuthorizedLaborAssociations({
 
   // Process pending entries oldest-first so the latest local intent per record ID wins,
   // while never reviving a record marked deleted or revoked.
+  const outdatedDeleteIds = new Set<string>();
   let pendingRecheck = false;
   const latestPendingById = new Map<string, PendingLaborProjection>();
   for (const entry of pending ?? []) {
@@ -314,6 +318,7 @@ export function selectAuthorizedLaborAssociations({
     const hideOriginal = personal && (entry.deleted || entry.revoked) &&
       (!saved || saved.created_by === currentUserId);
     if (hideOriginal) deletedIds.add(row.id);
+    if (!personal && entry.deleted && (staleRevision || staleGrant)) outdatedDeleteIds.add(row.id);
     if (staleGrant || staleRevision) {
       if (personal && (staleGrant || hideOriginal)) pendingRecheck = true;
       continue;
@@ -433,7 +438,7 @@ export function selectAuthorizedLaborAssociations({
     }
   }
 
-  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck, deletedIds };
+  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck, deletedIds, outdatedDeleteIds };
 }
 
 /**
