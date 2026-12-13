@@ -112,16 +112,19 @@ def test_a_logistics_step_carrying_water_is_a_private_water_event():
     assert result.record.data["just_me"] is True
 
 
-@pytest.mark.parametrize("step", ["left_home", "checked_in", "admitted"])
-def test_bare_logistics_steps_are_not_normalized(step):
+LOGISTICS = [("left_home", "Left for the hospital"), ("checked_in", "Checked in"), ("admitted", "Staying (admitted)")]
+
+
+@pytest.mark.parametrize(("step", "title"), LOGISTICS)
+def test_bare_logistics_steps_are_not_normalized(step, title):
     with pytest.raises(Build85NormalizeRejected) as rejected:
-        normalize(step_wire(step, "Checked in"))
+        normalize(step_wire(step, title))
     assert rejected.value.reason == "not_private_step"
 
 
 def test_non_step_and_non_journal_creates_are_not_normalized():
-    assert build85_private_step("journal", "Note", {}) is None
-    assert build85_private_step("question", "Check", {"birth_step": "check"}) is None
+    assert build85_private_step("journal", "Note", {}, body="") is None
+    assert build85_private_step("question", "Check", {"birth_step": "check"}, body="") is None
     plain = step_wire("check", "Check")
     plain["data"] = {}
     with pytest.raises(Build85NormalizeRejected) as rejected:
@@ -207,3 +210,29 @@ def test_wire_the_schema_refuses_is_still_refused():
         normalize(step_wire("labor", "Labor started", data={"check": {}}))
     with pytest.raises(ValueError):
         normalize({key: value for key, value in step_wire("check", "Check").items() if key != "id"})
+
+@pytest.mark.parametrize(("step", "title"), LOGISTICS)
+@pytest.mark.parametrize(("suffix", "body", "data"), [
+    ("", "Private note", {}),
+    (" with details", "", {}),
+    ("", "", {"attachment_ids": [str(FILE_A)]}),
+    ("", "", {"just_me": True}),
+    ("", "", {"paste_origin": {"text": "note", "start": 0, "end": 4}}),
+    ("", "", {"provenance": "clinician_instruction"}),
+])
+def test_mixed_logistics_create_is_personal(step, title, suffix, body, data):
+    wire = step_wire(step, title + suffix, data=data, body=body)
+    assets = {FILE_A: PRIVATE_A} if "attachment_ids" in data else {}
+    result = normalize(wire, private_assets=assets)
+    assert result.step == step and result.child_id == CHILD
+    assert result.record.child_id is None and result.record.data["just_me"] is True
+    assert result.record.title == title + suffix and result.record.body == body
+    assert result.record.data["attachment_ids"] == [str(asset) for asset in assets.values()]
+
+
+def test_null_water_does_not_change_bare_logistics_classification():
+    wire = step_wire("checked_in", "Checked in", data={"water": None})
+    assert build85_private_step("journal", wire["title"], wire["data"], body="") is None
+    with pytest.raises(Build85NormalizeRejected) as rejected:
+        normalize(wire)
+    assert rejected.value.reason == "not_private_step"

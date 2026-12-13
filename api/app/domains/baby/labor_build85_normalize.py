@@ -1,7 +1,7 @@
 """Pure normalization of a Build 85 private family create into its personal journal record (#1114).
 
 Build 85 saves every birth-day step into the baby's family space. A check, water event, labor
-onset, ``other`` step or sent_home step now starts author-only, so the server keeps it as the
+onset, ``other`` step or sent_home step, and any milestone with additions, starts author-only, so the server keeps it as the
 author's personal journal record under the same ID. Nothing here is wired to a route yet.
 
 The caller first locks and validates the family and personal grants and the submitted child
@@ -31,7 +31,14 @@ from app.domains.baby.labor_build85_mapping import build85_create_request_hmac
 from app.domains.baby.labor_wire import build_create_request_envelope
 from app.domains.baby.schemas import RecordCreate, water_step
 
-Build85PrivateStep = Literal["check", "water", "labor", "other", "sent_home"]
+Build85PrivateStep = Literal["check", "water", "labor", "other", "sent_home", "left_home", "checked_in", "admitted"]
+LOGISTICS_TITLES = {
+    "left_home": "Left for the hospital",
+    "checked_in": "Checked in",
+    "admitted": "Staying (admitted)",
+}
+# Only these defaults can accompany the milestone label and time on a shared create.
+BARE_DEFAULTS = {"attachment_ids": [], "provenance": "caregiver_observation", "just_me": False}
 BUILD85_PRIVATE_BIRTH_STEPS = frozenset({"check", "labor", "other", "sent_home"})
 # Links into another space. A personal original never holds one; a visit goes in the association.
 BUILD85_UNSAFE_DATA_LINKS = ("event_id", "own_event_id")
@@ -57,7 +64,7 @@ class Build85PrivateCreate:
     create_request_hmac: str
 
 
-def build85_private_step(kind: str, title: str, data: Mapping[str, Any]) -> Build85PrivateStep | None:
+def build85_private_step(kind: str, title: str, data: Mapping[str, Any], *, body: str) -> Build85PrivateStep | None:
     """Which private-default step a validated create is, or None for anything else.
 
     Water follows the app's ``isWaterStep``, so a logistics step carrying ``water`` is a water event.
@@ -67,8 +74,15 @@ def build85_private_step(kind: str, title: str, data: Mapping[str, Any]) -> Buil
     step = data.get("birth_step")
     if not step:
         return None
-    if water_step(title, data):
+    details = {key: value for key, value in data.items() if key != "birth_step" and value is not None}
+    if water_step(title, {"birth_step": step, **details}):
         return "water"
+    if step in LOGISTICS_TITLES:
+        if title != LOGISTICS_TITLES[step] or body.strip():
+            return step
+        if any(value != BARE_DEFAULTS.get(key) for key, value in details.items()):
+            return step
+        return None
     return step if step in BUILD85_PRIVATE_BIRTH_STEPS else None
 
 
@@ -122,7 +136,7 @@ def normalize_build85_private_create(
         submitted, actor_id=actor_id, family_space_id=family_space_id, family_generation=family_generation, key=key)
     body = RecordCreate.model_validate(dict(submitted))
 
-    step = build85_private_step(body.kind, body.title, body.data)
+    step = build85_private_step(body.kind, body.title, body.data, body=body.body)
     if step is None:
         raise Build85NormalizeRejected("not_private_step", "Only a private-default birth-day step is normalized")
     if body.child_id != validated_child_id:
