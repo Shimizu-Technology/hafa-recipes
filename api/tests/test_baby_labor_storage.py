@@ -375,22 +375,25 @@ def test_association_projection_and_field_validation():
         child_id=child_id,
         child_space_id=child_space_id,
         child_generation=2,
+        revision=8,
         visit_id=visit_id,
         phase="pre_delivery",
         time_precision="approximate",
     )
-    projected = project_association(row)
+    projected = project_association(row, access_version=3)
     assert projected == {
         "child_id": str(child_id),
         "child_space_id": str(child_space_id),
         "child_generation": 2,
+        "access_version": 3,
+        "revision": 8,
         "visit_id": str(visit_id),
         "phase": "pre_delivery",
         "time_precision": "approximate",
     }
 
     ungrouped = SimpleNamespace(**{**row.__dict__, "visit_id": None})
-    assert project_association(ungrouped)["visit_id"] is None
+    assert project_association(ungrouped, access_version=3)["visit_id"] is None
 
     validate_association_fields(
         phase="unclassified", time_precision="unknown", personal_generation=1, child_generation=1
@@ -492,3 +495,21 @@ async def test_storage_helper_writes_and_purges_validate_inputs():
     await labor_storage.purge_record_labor_state(db, record_id=record_id)
     await labor_storage.purge_user_labor_state(db, app_user_id="synthetic-author")
     assert len(db.executed) == 6
+
+@pytest.mark.asyncio
+async def test_upsert_refreshes_and_locks_before_comparing_the_unlinked_revision():
+    record_id = uuid4()
+
+    class Session:
+        async def get(self, model, identifier, *, with_for_update, populate_existing):
+            assert model is BabyLaborAssociation and identifier == record_id
+            assert with_for_update and populate_existing
+            return SimpleNamespace(app_user_id="synthetic", revision=8)
+
+    with pytest.raises(ValueError, match="stale revision"):
+        await labor_storage.upsert_labor_association(
+            Session(), record_id=record_id, app_user_id="synthetic",
+            personal_space_id=uuid4(), personal_generation=1, child_id=uuid4(),
+            child_space_id=uuid4(), child_generation=1, visit_id=uuid4(),
+            phase="unclassified", time_precision="exact", lifecycle_id=uuid4(), revision=8,
+        )

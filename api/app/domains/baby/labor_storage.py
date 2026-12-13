@@ -285,6 +285,8 @@ class LaborAssociationProjection:
     child_id: UUID
     child_space_id: UUID
     child_generation: int
+    access_version: int
+    revision: int
     visit_id: UUID | None
     phase: str
     time_precision: str
@@ -294,6 +296,8 @@ class LaborAssociationProjection:
             "child_id": str(self.child_id),
             "child_space_id": str(self.child_space_id),
             "child_generation": self.child_generation,
+            "access_version": self.access_version,
+            "revision": self.revision,
             "visit_id": str(self.visit_id) if self.visit_id is not None else None,
             "phase": self.phase,
             "time_precision": self.time_precision,
@@ -360,12 +364,14 @@ def validate_association_fields(
         raise ValueError("Generations and revision must be positive integers")
 
 
-def project_association(row: BabyLaborAssociation) -> dict[str, Any]:
+def project_association(row: BabyLaborAssociation, *, access_version: int) -> dict[str, Any]:
     """Build the separate optional ``labor_association`` projection for an authorized author."""
     return LaborAssociationProjection(
         child_id=row.child_id,
         child_space_id=row.child_space_id,
         child_generation=row.child_generation,
+        access_version=access_version,
+        revision=row.revision,
         visit_id=row.visit_id,
         phase=row.phase,
         time_precision=row.time_precision,
@@ -554,7 +560,8 @@ async def upsert_labor_association(
         child_generation=child_generation,
         revision=revision,
     )
-    existing = await db.get(BabyLaborAssociation, record_id)
+    # A cached ORM instance may predate an unlink committed by another session.
+    existing = await db.get(BabyLaborAssociation, record_id, with_for_update=True, populate_existing=True)
     timestamp = datetime.now(UTC)
     if existing is None:
         existing = BabyLaborAssociation(
@@ -575,7 +582,7 @@ async def upsert_labor_association(
         )
         db.add(existing)
     else:
-        if existing.app_user_id != app_user_id or revision <= existing.revision:
+        if existing.app_user_id != app_user_id or revision != existing.revision + 1:
             raise ValueError("Invalid association owner or stale revision")
         existing.personal_space_id = personal_space_id
         existing.personal_generation = personal_generation

@@ -252,7 +252,20 @@ async def run_migration(*, configured=None, migration_engine=None):
             SELECT EXISTS(SELECT 1 FROM pg_trigger
                 WHERE tgrelid='public.baby_labor_associations'::regclass
                   AND tgname='baby_labor_unlink' AND tgenabled IN ('O','A')
-                  AND tgfoid='public.baby_labor_unlink_visit()'::regprocedure)
+                  AND tgfoid='public.baby_labor_unlink_visit()'::regprocedure
+                  AND tgtype=19
+                  AND tgattr::text=(SELECT attnum::text FROM pg_attribute
+                      WHERE attrelid=tgrelid AND attname='visit_id' AND NOT attisdropped)
+                  AND translate(pg_get_triggerdef(oid), '()', '') LIKE
+                      '% WHEN old.visit_id IS NOT NULL AND new.visit_id IS NULL EXECUTE FUNCTION %')
+            AND EXISTS(SELECT 1 FROM pg_constraint
+                WHERE conrelid='public.baby_labor_associations'::regclass
+                  AND confrelid='public.baby_records'::regclass AND contype='f'
+                  AND convalidated AND confdeltype='n'
+                  AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=conrelid AND attname='visit_id' AND NOT attisdropped)]
+                  AND confkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=confrelid AND attname='id' AND NOT attisdropped)])
         """)):
             raise RuntimeError("Baby schema drift: labor unlink trigger")
         await finish(db, VERSION, "Baby labor storage")
