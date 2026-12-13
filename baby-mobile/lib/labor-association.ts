@@ -77,6 +77,10 @@ export interface AuthorizedLaborProjection {
 }
 
 export interface LaborAssociationSelection {
+  /** Local removals plus queued deletions and revocations validated for this viewer. */
+  deletedIds: ReadonlySet<string>;
+  /** Visible arrivals where a queued copy won over the saved version. */
+  pendingArrivalIds: ReadonlySet<string>;
   /** Authorized projections for the target child, deduped by record ID and ordered chronologically. */
   items: AuthorizedLaborProjection[];
   /** Valid visible arrival records for the target child, keyed by immutable record ID. */
@@ -89,7 +93,9 @@ export interface LaborAssociationSelection {
   pendingRecheck: boolean;
 }
 
-const emptySelection = (): LaborAssociationSelection => ({
+const emptySelection = (deleted?: ReadonlySet<string> | readonly string[]): LaborAssociationSelection => ({
+  deletedIds: new Set(deleted),
+  pendingArrivalIds: new Set(),
   items: [],
   arrivalsById: {},
   byVisitId: {},
@@ -260,9 +266,9 @@ export function selectAuthorizedLaborAssociations({
   pending,
   deletedRecordIds,
 }: SelectLaborAssociationsInput): LaborAssociationSelection {
-  if (!nonEmpty(currentUserId)) return emptySelection();
+  if (!nonEmpty(currentUserId)) return emptySelection(deletedRecordIds);
   const scope = resolveAuthorizedLaborChildScope(bootstrap, childId);
-  if (!scope) return emptySelection();
+  if (!scope) return emptySelection(deletedRecordIds);
 
   const deletedIds = new Set<string>(deletedRecordIds ?? []);
   const savedById = new Map<string, BabyRecord>();
@@ -343,6 +349,7 @@ export function selectAuthorizedLaborAssociations({
   // A queued change can supersede a cached arrival. Never revive a deleted
   // anchor or treat a stale local edit as newer than a committed revision.
   const arrivalsById: Record<string, BabyRecord> = Object.create(null);
+  const pendingArrivalIds = new Set<string>();
   const invalidAnchors = new Set(deletedIds);
   const candidateIds = new Set([...savedById.keys(), ...latestPendingById.keys()]);
   for (const id of candidateIds) {
@@ -352,8 +359,10 @@ export function selectAuthorizedLaborAssociations({
     const useQueued = queued && (!saved || queued.record.revision > saved.revision || !queued.record.cache_partial);
     const row = useQueued ? queued.record : saved;
     if (!row || row.cache_partial) continue;
-    if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
-    else invalidAnchors.add(id);
+    if (isVisibleLaborArrival(row, scope)) {
+      arrivalsById[id] = row;
+      if (useQueued) pendingArrivalIds.add(id);
+    } else invalidAnchors.add(id);
   }
 
   const items: AuthorizedLaborProjection[] = [];
@@ -429,7 +438,7 @@ export function selectAuthorizedLaborAssociations({
     }
   }
 
-  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck };
+  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck, deletedIds, pendingArrivalIds };
 }
 
 /**

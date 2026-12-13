@@ -174,6 +174,19 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
       .toEqual(["chk-1", "chk-3"]);
   });
 
+  it("removes a queued arrival deletion from the timeline and leaves its check ungrouped", () => {
+    const check = privateCheck("check", in1.occurred_at, in1.id);
+    const result = display({ records: [in1, check], pending: [pending(in1, { deleted: true })] });
+    expect(result.timeline).toEqual([]);
+    expect(result.ungrouped.map(item => [item.id, item.visitStatus])).toEqual([["check", "anchor_missing"]]);
+  });
+
+  it("uses the queued arrival time at the same base revision", () => {
+    const edit = { ...in1, occurred_at: "2026-12-12T20:45:00Z" };
+    const result = display({ records: [in1], pending: [pending(edit)] });
+    expect(visits(result.timeline)[0].steps).toEqual([edit]);
+  });
+
   it("moves a visit with a queued backdated arrival edit and keeps its check with it", () => {
     const check = privateCheck("chk-1", "2026-12-13T05:10:00Z", "arr-left-2");
     const backdated = { ...left2, revision: 2, occurred_at: "2026-12-13T03:00:00Z", created_by: AUTHOR_A };
@@ -205,6 +218,18 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(visits(result.timeline)).toHaveLength(2);
     expect(visits(result.timeline).flatMap((visit) => visit.steps.map((row) => row.id))).not.toContain("chk-1");
     expect(visits(result.timeline).map(checkIds)).toEqual([["chk-1"], []]);
+  });
+
+  it("never falls back to grouping a rejected personal projection as a legacy visit", () => {
+    const check = privateCheck("personal", in1.occurred_at, null, {
+      child_id: PERSONAL_CHILD,
+      labor_association: link(null, { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3, access_version: 1 }),
+    });
+    const result = laborDisplay({
+      bootstrap: bootstrap(), currentUserId: null, childId: PERSONAL_CHILD, records: [check], legacySteps: [check],
+    });
+    expect(result.timeline).toEqual([]);
+    expect(result.ungrouped).toEqual([]);
   });
 
   it("keeps each original untouched, including a family check's null child", () => {
