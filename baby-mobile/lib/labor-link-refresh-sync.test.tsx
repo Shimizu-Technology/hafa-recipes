@@ -429,6 +429,7 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
         cursor: { [FAMILY_SPACE]: 6 }, has_more: false, removed_space_ids: [] };
     });
     await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.changeTick).toBeGreaterThan(0);
     expect(baby.latest().records.find(row => row.id === event.id)).toBeUndefined();
     expect(baby.latest().removed).toContain(FAMILY_SPACE + ":" + event.id);
   });

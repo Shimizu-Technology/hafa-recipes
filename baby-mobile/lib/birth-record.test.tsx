@@ -82,6 +82,18 @@ describe("the birth record (#986)", () => {
     await act(async () => { finish(); });
     expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["theirs"]);
   });
+  it("withdraws a fresh holder when this child's empty lookup becomes disputed", async () => {
+    await mount();
+    m.baby.state.birthLookupPending = ["sibling"];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("VisitPapers")).toHaveLength(1);
+    m.baby.state.birthLookupPending = ["c"];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("VisitPapers")).toHaveLength(0);
+    m.keep.mockImplementationOnce(async () => { m.baby.state.birthLookupPending = []; return true; });
+    await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
+    expect(all("VisitPapers")).toHaveLength(1);
+  });
   it("does not offer a new paper holder when an open record disappears during a refresh", async () => {
     m.baby.records = [{ id: "rec", kind: "event", child_id: "c", data: { birth_record: true } }];
     await mount();

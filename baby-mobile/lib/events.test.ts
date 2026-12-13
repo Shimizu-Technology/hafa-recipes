@@ -82,6 +82,12 @@ describe("what a screen shows", () => {
   const state = (records: BabyRecord[], outbox: Mutation[] = []) => ({ ...emptyState(), records, outbox }) as DeviceState;
   const save = (record: BabyRecord): Mutation => ({ id: "m-" + record.id, generation: 1, type: "save", record, files: [] });
   const none = new Set<string>();
+  it("hides stale occurrences after sync removes an event, except a live moved copy", () => {
+    const at = "2026-12-01T00:00:00Z";
+    const rows = visibleEvents({ ...state([event("moved", at, {}, { space_id: "other" })]), removed: ["fam:a", "fam:moved"] },
+      [remote("a", at), remote("moved", at)], none, none, null, "2026-12-01", "2026-12-31", guam);
+    expect(rows.map(item => item.event_id)).toEqual(["moved"]);
+  });
   it("trusts the API for events this phone hasn't changed", () => {
     const rows = visibleEvents(state([event("a", "2026-12-01T00:00:00Z", {})]), [remote("a", "2026-12-01T00:00:00Z")], none, none, null, "2026-12-01", "2026-12-31", guam);
     expect(rows.map((item) => item.title)).toEqual(["From API"]);

@@ -41,6 +41,10 @@ export default function BirthRecord() {
   // With none on this phone yet, every event is read first, so a birth record the other phone made isn't made twice.
   // With no signal, a new one is made, and both show (`birthRecords`).
   const [lookup, setLookup] = useState<"loading" | "retrying" | "ready" | "retry">(records.length ? "ready" : "loading");
+  const disputed = !records.length && !!child && b.state.birthLookupPending?.includes(child.id);
+  useEffect(() => {
+    if (disputed && lookup === "ready") setLookup("retry");
+  }, [disputed, lookup]);
   const hadPapers = useRef(records.length > 0);
   const lostPapers = hadPapers.current && !records.length;
   useEffect(() => {
@@ -118,7 +122,7 @@ export default function BirthRecord() {
   return <Screen title="Birth record" back footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
-    {!records.length && lookup === "retry" ? <>
+    {!records.length && (lookup === "retry" || (disputed && lookup === "ready")) ? <>
       <Notice>Birth records changed while loading. Check again before adding papers.</Notice>
       <Button secondary title="Try again" onPress={() => setLookup("retrying")} />
     </> : !records.length && (lostPapers || lookup !== "ready") ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}

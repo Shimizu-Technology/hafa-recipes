@@ -532,7 +532,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         heldAnswers.current = { pass: -1, count: 0 };
-        let result: ReturnType<typeof applyChanges> | undefined;
+        let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
           if (s.laborArrivalVersion !== arrivalVersion) {
@@ -540,7 +540,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // now, leaving ordinary pages at their previous cursors.
             const resets = answer.spaces.filter(page => page.reset);
             const safe = keepBirthRemovals(s, answer);
-            if (!answer.removed_space_ids.length && !resets.length) return safe;
+            if (!answer.removed_space_ids.length && !resets.length) {
+              removedDuringRestore = safe !== s;
+              return safe;
+            }
             result = applyChanges(safe, { ...answer, spaces: resets, has_more: true }, Crypto.randomUUID);
             if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
             return result.state;
@@ -550,7 +553,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
-        if (result?.changed && current()) setChangeTick((tick) => tick + 1);
+        if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
         if (!result || result.unknown?.length) return false;

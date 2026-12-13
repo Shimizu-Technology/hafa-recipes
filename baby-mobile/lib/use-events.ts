@@ -185,7 +185,7 @@ export function useEvents(childId: string | null, first: string, last: string) {
     return () => { active = false; };
   }, [key, waiting, tick]));
   const remote = answer?.key === key ? answer.items : undefined, { records, outbox } = b.state,
-    items = useMemo(() => visibleEvents(b.state, remote, local.current, gone, childId, first, last, timezone), [records, outbox, remote, childId, first, last, timezone]),
+    items = useMemo(() => visibleEvents(b.state, remote, local.current, gone, childId, first, last, timezone), [records, outbox, b.state.removed, remote, childId, first, last, timezone]),
     byDay = useMemo(() => eventsByDay(items, first, last, timezone), [items, first, last, timezone]);
   return { items, byDay, failed, complete: answer?.key === key ? answer.complete : true };
 }
