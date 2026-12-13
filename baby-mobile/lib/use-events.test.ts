@@ -410,3 +410,24 @@ it.each(["earlier", "later", "unknown"])("reconciles a missing Birth event when 
     expect(state.birthLookupPending ?? []).toEqual([]);
   }
 });
+
+it.each([false, true])("withholds a Birth event omitted by an overlapping list across relaunch (cached %s)", async cached => {
+  const birth = { ...row(1), child_id: "baby", data: { birth_record: true } };
+  let state = { ...emptyState(), records: cached ? [birth] as BabyRecord[] : [] }, release!: (page: RecordPage) => void;
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockResolvedValueOnce({ items: [birth], total: 1, has_more: false }).mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const background = keepEvents(account);
+  expect(await keepEvents(account, "birth", "baby")).toBe(true);
+  expect(state.records).toEqual([birth]);
+  release({ items: [], total: 0, has_more: false });
+  expect(await background).toBe(false);
+  state = JSON.parse(JSON.stringify(state));
+  expect(state.records).toEqual([]);
+  const reopened = { ...account, api: { ...account.api, records, lease: () => 1, assertLease() {} } } as typeof account;
+  expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
+  expect(await keepEvents(reopened, "birth", "other")).toBe("offline");
+});

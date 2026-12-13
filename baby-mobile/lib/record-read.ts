@@ -4,6 +4,7 @@ import { replaceRecord } from "./outbox";
 
 // The feed need not move during overlapping reads. A commit during a request
 // invalidates its snapshot regardless of which request started first.
+const listCommits = new WeakMap<BabyRecord, number>();
 const detailCommits = new WeakMap<BabyRecord, number>();
 const calendars = new WeakMap<object, { list: number; detail: number; through: number; untimed: number }>();
 export function startCalendarRead(api: object) {
@@ -16,12 +17,13 @@ export function startCalendarRead(api: object) {
     // Both timestamps come from the API clock. A later creation cannot
     // have been deleted in a snapshot that predates it.
     predatesCreation: (created: string) => clock.untimed === untimed && clock.through > 0 && Date.parse(created) > clock.through,
-    keepList: (through?: number) => {
+    keepList: (through?: number, seen: readonly BabyRecord[] = []) => {
       clock.list++;
+      for (const row of seen) listCommits.set(row, clock.list);
       if (through && Number.isFinite(through)) clock.through = Math.max(clock.through, through);
       else clock.untimed++;
     },
-    readDuring: (row: BabyRecord) => (detailCommits.get(row) ?? 0) > detail,
+    readDuring: (row: BabyRecord) => (detailCommits.get(row) ?? 0) > detail || (listCommits.get(row) ?? 0) > list,
     keepDetail: (row: BabyRecord) => { detailCommits.set(row, ++clock.detail); },
   };
 }

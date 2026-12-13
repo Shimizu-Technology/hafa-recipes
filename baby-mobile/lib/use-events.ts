@@ -64,10 +64,10 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           retry = true;
           // A feed update or local restore can commit before a newer calendar
           // revision. Only advance existing Birth records in the same grant.
-          // A detail fetched during this list may already have been deleted.
+          // A Birth event fetched during this list may already have been deleted.
           // Withhold only that exact copy until rechecked, unless the list
           // predates its creation. Never discard edits waiting on this phone.
-          if (calendar.newerDetail()) {
+          if (calendar.newerDetail() || calendar.newerList()) {
             const present = new Set(rows.map(row => row.id));
             const queued = new Set(state.outbox.flatMap(mutationRecordIds));
             const records = state.records.filter(row => {
@@ -124,7 +124,12 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       });
       // A partial snapshot can still add a Birth record. Older reads
       // must recheck before treating its absence as authoritative.
-      if (applied) calendar.keepList(through);
+      if (applied) {
+        // A no-op list can confirm the cached object without replacing it.
+        const seen = new Map(rows.map(row => [row.id, row.revision]));
+        calendar.keepList(through, b.latest().records.filter(row => row.kind === "event" &&
+          row.data.birth_record === true && seen.get(row.id) === row.revision));
+      }
       for (const id of disputed) {
         // Only this retry or a later complete read may settle the omission.
         pending.failed.set(id, token);
