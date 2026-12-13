@@ -1,3 +1,4 @@
+import { same } from "./same";
 import { byInstant, isBirthStep } from "./hospital-visit";
 import type { BabyRecord, Bootstrap, LaborAssociation, LaborPhase, LaborTimePrecision } from "./models";
 import { spacesLive } from "./spaces";
@@ -39,6 +40,10 @@ export interface PendingLaborProjection {
   child_space_id: string;
   child_generation: number;
   access_version: number;
+  /** Only for a dispatched edit whose outcome is still unknown. Never
+   * infer this from matching text, an offline queue, or the original author.
+   * Clear it on conflict. It only preserves Undo while the save settles. */
+  awaitingSaveReply?: boolean;
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
@@ -77,6 +82,10 @@ export interface AuthorizedLaborProjection {
 }
 
 export interface LaborAssociationSelection {
+  /** Local removals plus queued deletions and revocations validated for this viewer. */
+  deletedIds: ReadonlySet<string>;
+  /** A stale delete can hide the newer saved arrival from the optimistic list. */
+  outdatedDeleteIds: ReadonlySet<string>;
   /** Authorized projections for the target child, deduped by record ID and ordered chronologically. */
   items: AuthorizedLaborProjection[];
   /** Valid visible arrival records for the target child, keyed by immutable record ID. */
@@ -89,7 +98,9 @@ export interface LaborAssociationSelection {
   pendingRecheck: boolean;
 }
 
-const emptySelection = (): LaborAssociationSelection => ({
+const emptySelection = (deleted?: ReadonlySet<string> | readonly string[]): LaborAssociationSelection => ({
+  deletedIds: new Set(deleted),
+  outdatedDeleteIds: new Set(),
   items: [],
   arrivalsById: {},
   byVisitId: {},
@@ -191,6 +202,17 @@ export function isVisibleLaborArrival(
   return true;
 }
 
+// JournalData adds defaults to writes and omits unset fields. Match only
+// those wire differences when comparing a dispatched arrival to the feed.
+const omittedFlags = new Set(["just_me", "concern", "moment", "caregivers", "false_alarm"]);
+function arrivalData(data: BabyRecord["data"]) {
+  return {
+    attachment_ids: [], provenance: "caregiver_observation",
+    ...Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+      value != null && !(value === false && omittedFlags.has(key)))),
+  };
+}
+
 interface CandidateValidation {
   record: BabyRecord;
   association: unknown;
@@ -260,9 +282,9 @@ export function selectAuthorizedLaborAssociations({
   pending,
   deletedRecordIds,
 }: SelectLaborAssociationsInput): LaborAssociationSelection {
-  if (!nonEmpty(currentUserId)) return emptySelection();
+  if (!nonEmpty(currentUserId)) return emptySelection(deletedRecordIds);
   const scope = resolveAuthorizedLaborChildScope(bootstrap, childId);
-  if (!scope) return emptySelection();
+  if (!scope) return emptySelection(deletedRecordIds);
 
   const deletedIds = new Set<string>(deletedRecordIds ?? []);
   const savedById = new Map<string, BabyRecord>();
@@ -290,6 +312,8 @@ export function selectAuthorizedLaborAssociations({
 
   // Process pending entries oldest-first so the latest local intent per record ID wins,
   // while never reviving a record marked deleted or revoked.
+  const possibleEchoes = new Map<string, number>();
+  const outdatedDeleteIds = new Set<string>();
   let pendingRecheck = false;
   const latestPendingById = new Map<string, PendingLaborProjection>();
   for (const entry of pending ?? []) {
@@ -306,11 +330,38 @@ export function selectAuthorizedLaborAssociations({
     if (saved && saved.space_id !== row.space_id) continue;
     const staleGrant = entry.access_version !== scope.childAccessVersion;
     const staleRevision = saved && saved.revision > row.revision;
+    // A local edit can reach the feed before its save reply. Only count
+    // the exact next revision with matching content, in this grant, and
+    // only for a delete queued after that edit on the same base.
+    if (!staleGrant && saved && saved.revision === row.revision + 1 &&
+        isVisibleLaborArrival(saved, scope) && isVisibleLaborArrival(row, scope)) {
+      if (entry.deleted && possibleEchoes.get(row.id) === row.revision) {
+        deletedIds.add(row.id);
+        continue;
+      }
+      // RecordWrite omits created_by. On edit the server retains the
+      // original creator, who may be the other parent.
+      const creatorFits = (row.created_by === undefined || saved.created_by === row.created_by) &&
+        (row.revision > 0 || saved.created_by === currentUserId);
+      if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && creatorFits &&
+          saved.title === row.title && saved.body === row.body &&
+          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(row.data))) {
+        possibleEchoes.set(row.id, row.revision);
+      }
+    }
+    // A solo parent's ordinary arrival is in the personal space too. A
+    // conflicting delete awaiting confirmation must keep the corrected step.
+    if (personal && entry.deleted && !entry.revoked && staleRevision && saved &&
+        !saved.labor_association && isVisibleLaborArrival(saved, scope)) {
+      outdatedDeleteIds.add(row.id);
+      continue;
+    }
     // A refreshed grant or a lost edit reply cannot cancel the author's
     // deletion of their personal original. This never authorizes a write.
     const hideOriginal = personal && (entry.deleted || entry.revoked) &&
       (!saved || saved.created_by === currentUserId);
     if (hideOriginal) deletedIds.add(row.id);
+    if (!personal && entry.deleted && (staleRevision || staleGrant)) outdatedDeleteIds.add(row.id);
     if (staleGrant || staleRevision) {
       if (personal && (staleGrant || hideOriginal)) pendingRecheck = true;
       continue;
@@ -352,8 +403,9 @@ export function selectAuthorizedLaborAssociations({
     const useQueued = queued && (!saved || queued.record.revision > saved.revision || !queued.record.cache_partial);
     const row = useQueued ? queued.record : saved;
     if (!row || row.cache_partial) continue;
-    if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
-    else invalidAnchors.add(id);
+    if (isVisibleLaborArrival(row, scope)) {
+      arrivalsById[id] = row;
+    } else invalidAnchors.add(id);
   }
 
   const items: AuthorizedLaborProjection[] = [];
@@ -429,7 +481,7 @@ export function selectAuthorizedLaborAssociations({
     }
   }
 
-  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck };
+  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck, deletedIds, outdatedDeleteIds };
 }
 
 /**
