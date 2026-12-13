@@ -206,8 +206,11 @@ export function reconcileLaborLinkRefresh(
       const prior = prevParentById.get(space.id);
       return !prior || prior.generation !== space.generation || prior.access_version !== space.access_version;
     });
-  const resetDuringGrantChange = isPagingSpace(state, personal.id) && grantChanged;
-  if (!grantChanged && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  const laborLinksEnabled = !!options?.previous &&
+    prevBootstrap?.labor_links_available !== true &&
+    state.bootstrap?.labor_links_available === true;
+  const resetDuringGrantChange = isPagingSpace(state, personal.id) && (grantChanged || laborLinksEnabled);
+  if (!grantChanged && !laborLinksEnabled && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
@@ -227,7 +230,10 @@ export function reconcileLaborLinkRefresh(
     }
   }
 
-  if (parentGrantRejoinedOrRegenerated) {
+  // Rediscover eligible unlinked originals on any parent grant change (including a
+  // same-parent access_version bump after an association-free reply) or when
+  // read-only labor link capability turns on.
+  if (parentGrantRejoinedOrRegenerated || grantChanged || laborLinksEnabled) {
     for (const row of state.records) {
       if (
         row.labor_association === undefined &&
@@ -286,7 +292,7 @@ export function reconcileLaborLinkRefresh(
 export function nextLaborLinkRefreshBatch(
   state: DeviceState,
   currentUserId: string | null | undefined,
-  options?: { limit?: number },
+  options?: { limit?: number; excludeIds?: ReadonlySet<string> },
 ): LaborLinkRefreshRequest | null {
   if (!nonEmpty(currentUserId) || !accessConfirmed(state.bootstrap)) return null;
   const personal = activePersonalScope(state.bootstrap);
@@ -314,6 +320,7 @@ export function nextLaborLinkRefreshBatch(
 
   for (const id of queue.record_ids) {
     if (recordIds.length >= limit) break;
+    if (options?.excludeIds?.has(id)) continue;
     const row = recordsById.get(id);
     if (
       !row ||
@@ -399,15 +406,22 @@ export function applyLaborLinkRefreshReply(
   const recordsById = new Map(state.records.map((row) => [row.id, row]));
   // Fence the whole batch before applying any row. A later response at the
   // old version must not settle work while bootstrap is still catching up.
+  let nextFloor = state.laborGrantFloor;
   for (const [id, row] of replyById) {
     const link = row.labor_association;
     if (!queued.has(id) || failedSet.has(id) || !isValidLaborAssociationShape(link) ||
         !isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, request.owner)) continue;
     const space = activeParentById.get(link.child_space_id);
     if (space && space.generation === link.child_generation && link.access_version > space.access_version) {
-      const laborGrantFloor = { ...state.laborGrantFloor, [space.id]: { generation: space.generation, version: link.access_version } };
-      return { ...staleResult(), state: { ...state, laborGrantFloor } };
+      const existingFloor = nextFloor?.[space.id];
+      const version = existingFloor?.generation === space.generation
+        ? Math.max(existingFloor.version, link.access_version)
+        : link.access_version;
+      nextFloor = { ...nextFloor, [space.id]: { generation: space.generation, version } };
     }
+  }
+  if (nextFloor !== state.laborGrantFloor) {
+    return { ...staleResult(), state: { ...state, laborGrantFloor: nextFloor } };
   }
   const updatedById = new Map<string, BabyRecord>();
   const settledIds = new Set<string>();

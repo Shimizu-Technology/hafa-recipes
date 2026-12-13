@@ -27,6 +27,7 @@ import type {
 import type { CareDay } from "./tracker";
 import type { CareStats, StatsChoice } from "./care-stats";
 import type { ChangesAnswer } from "./changes";
+import { LABOR_LINK_REFRESH_MAX_BATCH_SIZE, type LaborLinkRefreshReply } from "./labor-link-refresh";
 import { disclosureVersion, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "./family";
 import type { TappedReminder } from "./notification-route";
 import type { Moved } from "./outbox";
@@ -43,6 +44,8 @@ import { dailyAiLimitMessage, sourceRefusalMessages } from "./import-status";
  */
 export const babyClient = 2 as const;
 export const familyClient = 3 as const;
+export const laborHeader = "X-Baby-Labor" as const;
+export const laborCapability = "1" as const;
 export const sendsCareDetails = true;
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
@@ -162,11 +165,14 @@ export function createBabyApi(
   current: () => boolean,
   transport: (input: string, init?: RequestInit) => Promise<Response> = fetch,
   /** The bootstrap this phone holds, saved or fresh, which sets the client level. */
-  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available"> | undefined = () => undefined,
+  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available" | "labor_links_available"> | undefined = () => undefined,
   onSignInRequired: (required: boolean) => void = () => {}
 ) {
   let epoch = 0,
-    knownGeneration: number | undefined;
+    knownGeneration: number | undefined,
+    laborLinksAvailable = false;
+  const canReadLaborLinks = (held: ReturnType<typeof known>) =>
+    laborLinksAvailable && spacesLive(held) && held?.labor_links_available !== false;
   /** By space, so joining one takes nothing away and only that space's own change ends what's under way. */
   const knownGenerations = new Map<string, number>();
   /**
@@ -190,15 +196,17 @@ export function createBabyApi(
     body?: unknown,
     fence?: Fence,
     idempotencyKey?: string,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    laborRead = false
   ): Promise<T> {
     check();
     const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
       live = spacesLive(held),
-      // A bootstrap names no space. A route outside Baby has none.
-      space = live && method !== "GET" && path !== "/bootstrap" && !path.startsWith("/api/")
+      sendLabor = path === "/bootstrap" || (laborRead && canReadLaborLinks(held)),
+      // A bootstrap names no space. Read-only labor refresh and routes outside Baby have none.
+      space = live && method !== "GET" && path !== "/bootstrap" && path !== "/labor/links/refresh" && !path.startsWith("/api/")
         ? (typeof fence === "object" && fence.space_id) || held?.personal_space_id : undefined;
     if (!base) throw new ApiError("This build needs its Håfa service configuration.", 0);
     const offline = () => new ApiError(
@@ -243,6 +251,7 @@ export function createBabyApi(
             ...(generation === undefined ? {} : { "X-Baby-Generation": String(generation) }),
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
             ...extraHeaders,
+            ...(sendLabor ? { [laborHeader]: laborCapability } : {}),
           },
           ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
           signal: abort.signal,
@@ -387,6 +396,9 @@ export function createBabyApi(
           ended ||= !![...knownGenerations.keys()].some((id) => !answer.spaces?.some((space) => space.id === id));
           knownGenerations.clear();
           for (const { id, generation: now } of answer.spaces ?? []) knownGenerations.set(id, now);
+          laborLinksAvailable = answer.labor_links_available === true && spacesLive(answer) && answer.active !== false;
+        } else {
+          laborLinksAvailable = false;
         }
         knownGeneration = generation;
         if (ended) epoch++;
@@ -408,10 +420,56 @@ export function createBabyApi(
       .join("&");
   }
 
+  function parseLaborLinkRefreshReply(raw: unknown, requestedIds: readonly string[]): LaborLinkRefreshReply {
+    const invalid = () => new ApiError("Håfa Baby returned an invalid labor link refresh response.", 502);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
+    const body = raw as { records?: unknown; gone_ids?: unknown };
+    if (!Array.isArray(body.records) || !Array.isArray(body.gone_ids)) throw invalid();
+    const requested = new Set(requestedIds);
+    const seen = new Set<string>();
+    const records: BabyRecord[] = [];
+    for (const item of body.records) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        Array.isArray(item) ||
+        typeof (item as BabyRecord).id !== "string" ||
+        !(item as BabyRecord).id.trim() ||
+        typeof (item as BabyRecord).kind !== "string" ||
+        typeof (item as BabyRecord).revision !== "number" ||
+        !Number.isSafeInteger((item as BabyRecord).revision)
+      ) {
+        throw invalid();
+      }
+      const id = (item as BabyRecord).id;
+      if (!requested.has(id) || seen.has(id)) throw invalid();
+      seen.add(id);
+      records.push(item as BabyRecord);
+    }
+    const goneIds: string[] = [];
+    for (const item of body.gone_ids) {
+      if (typeof item !== "string" || !item.trim() || !requested.has(item) || seen.has(item)) {
+        throw invalid();
+      }
+      seen.add(item);
+      goneIds.push(item);
+    }
+    if (seen.size !== requested.size) throw invalid();
+    return { records, goneIds };
+  }
+
   return {
-    request,
+    request: <T>(
+      path: string,
+      method?: string,
+      body?: unknown,
+      fence?: Fence,
+      idempotencyKey?: string,
+      extraHeaders?: Record<string, string>
+    ) => request<T>(path, method, body, fence, idempotencyKey, extraHeaders),
     lease,
     assertLease,
+    laborLinksAvailable: () => canReadLaborLinks(known()),
     identity: () => request<{ id: string }>("/api/users/me/identity"),
     onboard: (installationId: string) => request<{ status: "created" | "existing"; app_user_id: string }>(
       "/api/auth/clerk-transition/onboard", "POST", { installation_id: installationId, intent: "create_account" }),
@@ -459,7 +517,7 @@ export function createBabyApi(
       filters: Pick<RecordFilters, "kinds" | "include_general" | "offset" | "limit" | "collection_id" | "topic" | "uncategorized"> = {}) =>
       request<RecordPage>("/search?" + query({ q, kind, child_id, limit: 100, ...filters })),
     visitDefaults: (g: Fence) => request<{ doctor: string | null; location: string | null } | null>("/visit-defaults/read", "POST", {}, g),
-    record: (id: string) => request<BabyRecord>(`/records/${encodeURIComponent(id)}`),
+    record: (id: string) => request<BabyRecord>(`/records/${encodeURIComponent(id)}`, "GET", undefined, undefined, undefined, undefined, true),
     /** Totals and dots per calendar day, inclusive, on the profile's clock. No child means the logs that have none. */
     careSummary: (from: string, to: string, child_id?: string | null) =>
       request<{ days: CareDay[] }>("/care/summary?" + query({ from, to, child_id })),
@@ -559,7 +617,36 @@ export function createBabyApi(
     conversation: (id: string) => request<Conversation>(`/conversations/${id}`),
     /** What's changed in each space since these cursors. A bigger access version than the last means start again. */
     changes: (cursor: Record<string, number>, access: Record<string, number>) =>
-      request<ChangesAnswer>("/changes?" + query({ cursor: JSON.stringify(cursor), access_version: JSON.stringify(access) })),
+      request<ChangesAnswer>("/changes?" + query({ cursor: JSON.stringify(cursor), access_version: JSON.stringify(access) }), "GET", undefined, undefined, undefined, undefined, true),
+    /** Read-only bounded refresh of author-only labor associations for personal originals (#1114). */
+    refreshLaborLinks: async (recordIds: readonly string[], personalGeneration: number): Promise<LaborLinkRefreshReply> => {
+      if (!canReadLaborLinks(known())) {
+        throw new ApiError("Baby labor link refresh is unavailable.", 503, true);
+      }
+      if (!Number.isSafeInteger(personalGeneration) || personalGeneration < 1) {
+        throw new ApiError("Invalid personal generation for labor link refresh.", 400, true);
+      }
+      if (!recordIds.length || recordIds.length > LABOR_LINK_REFRESH_MAX_BATCH_SIZE) {
+        throw new ApiError("Invalid batch size for labor link refresh.", 400, true);
+      }
+      const seen = new Set<string>();
+      for (const id of recordIds) {
+        if (typeof id !== "string" || !id.trim() || seen.has(id)) {
+          throw new ApiError("Invalid record IDs for labor link refresh.", 400, true);
+        }
+        seen.add(id);
+      }
+      const raw = await request<unknown>(
+        "/labor/links/refresh",
+        "POST",
+        { record_ids: [...recordIds] },
+        personalGeneration,
+        undefined,
+        undefined,
+        true
+      );
+      return parseLaborLinkRefreshReply(raw, recordIds);
+    },
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>
       request<{ registration: string }>(`/push/devices/${encodeURIComponent(installation)}`, "PUT", { token, platform }, generation),
@@ -605,6 +692,7 @@ export function createBabyApi(
     export: () => request<unknown>("/export"),
     erase: (g: number) => {
       epoch++;
+      laborLinksAvailable = false;
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),

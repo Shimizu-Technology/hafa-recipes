@@ -894,4 +894,70 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(gone.state.laborLinkRefresh).toBeUndefined();
     expect(gone.state.records.find((r) => r.id === "chk-synth-1")?.body).toBe("Private check notes");
   });
+
+  it("re-queues an unlinked personal original on a same-parent access_version bump after an association-free reply (grant churn)", () => {
+    const start = makeState({
+      bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }),
+      records: [makePrivateCheck("chk-synth-1", { labor_association: makeAssociation({ access_version: 2 }) })],
+    });
+    // Routine bump v2 -> v3 strips the v2 link and queues chk-synth-1.
+    const bumpedTo3 = sanitizeFamilyAccess(
+      { ...start, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 3 })] }) },
+      { previous: start, currentUserId: OWNER },
+    );
+    const batch3 = nextLaborLinkRefreshBatch(bumpedTo3, OWNER)!;
+    expect(batch3.recordIds).toEqual(["chk-synth-1"]);
+
+    // Server returns an association-free reply at v3 (e.g., transient grant churn).
+    const cleared = applyLaborLinkRefreshReply(
+      bumpedTo3,
+      batch3,
+      { records: [makePrivateCheck("chk-synth-1", { labor_association: undefined })] },
+      OWNER,
+    );
+    expect(cleared.clearedIds).toEqual(["chk-synth-1"]);
+    expect(cleared.state.laborLinkRefresh).toBeUndefined();
+    expect(cleared.state.records.find((r) => r.id === "chk-synth-1")?.labor_association).toBeUndefined();
+
+    // Steady-state commit at v3 does not re-queue.
+    const steady = sanitizeFamilyAccess(cleared.state, { previous: cleared.state, currentUserId: OWNER });
+    expect(steady.laborLinkRefresh).toBeUndefined();
+
+    // Same-parent access_version bump v3 -> v4 MUST rediscover chk-synth-1 so refresh cannot be permanently lost.
+    const bumpedTo4 = sanitizeFamilyAccess(
+      { ...steady, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 4 })] }) },
+      { previous: steady, currentUserId: OWNER },
+    );
+    const batch4 = nextLaborLinkRefreshBatch(bumpedTo4, OWNER)!;
+    expect(batch4.recordIds).toEqual(["chk-synth-1"]);
+
+    const restored = applyLaborLinkRefreshReply(
+      bumpedTo4,
+      batch4,
+      { records: [makePrivateCheck("chk-synth-1", { labor_association: makeAssociation({ access_version: 4, revision: 3 }) })] },
+      OWNER,
+    );
+    expect(restored.appliedIds).toEqual(["chk-synth-1"]);
+    expect(restored.state.records.find((r) => r.id === "chk-synth-1")?.labor_association?.access_version).toBe(4);
+    expect(restored.state.laborLinkRefresh).toBeUndefined();
+  });
+
+  it("rediscovers unlinked personal originals once when labor_links_available becomes true and skips excluded IDs in nextLaborLinkRefreshBatch", () => {
+    const before = makeState({
+      bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }),
+      records: [
+        makePrivateCheck("chk-synth-1", { labor_association: undefined }),
+        makePrivateCheck("chk-synth-2", { labor_association: undefined }),
+      ],
+    });
+    const enabled = sanitizeFamilyAccess(
+      { ...before, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })], labor_links_available: true }) },
+      { previous: before, currentUserId: OWNER },
+    );
+    expect(enabled.laborLinkRefresh?.record_ids).toEqual(["chk-synth-1", "chk-synth-2"]);
+
+    const skipped = nextLaborLinkRefreshBatch(enabled, OWNER, { excludeIds: new Set(["chk-synth-1"]) });
+    expect(skipped?.recordIds).toEqual(["chk-synth-2"]);
+    expect(nextLaborLinkRefreshBatch(enabled, OWNER, { excludeIds: new Set(["chk-synth-1", "chk-synth-2"]) })).toBeNull();
+  });
 });

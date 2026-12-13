@@ -106,6 +106,13 @@ import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileR
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
 import { applyChanges, confirmedLaborRemoval, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import {
+  applyLaborLinkRefreshReply,
+  LABOR_LINK_REFRESH_BATCH_SIZE,
+  LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS,
+  nextLaborLinkRefreshBatch,
+  type ApplyLaborLinkRefreshResult,
+} from "./labor-link-refresh";
 import { withUploads } from "./moments";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
@@ -539,6 +546,68 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
+  }
+  /**
+   * Revalidates queued personal labor visit links in bounded sequential batches after `/changes` (#1114).
+   * Waits for fresh `labor_links_available`, avoids repeats and active paging, retains stale grant floors
+   * via `commit`, and keeps queued work on any failure (including 409/503) for a later bootstrap.
+   */
+  async function refreshLaborLinks() {
+    if (typeof api.refreshLaborLinks !== "function") return;
+    const capturedOwner = ownerRef.current;
+    if (!capturedOwner) return;
+    const lease = api.lease();
+    const attemptedIds = new Set<string>();
+    const canCommit = () =>
+      current() &&
+      !closing.current &&
+      !deleting.current &&
+      !reauthenticating.current &&
+      ownerRef.current === capturedOwner &&
+      api.lease() === lease;
+    for (let step = 0; step < LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS; step++) {
+      if (!canCommit() || !onlineRef.current || AppState.currentState === "background") return;
+      const currentState = ref.current;
+      const boot = currentState.bootstrap;
+      if (
+        !boot ||
+        boot.active === false ||
+        !spacesLive(boot) ||
+        boot.labor_links_available !== true ||
+        (typeof api.laborLinksAvailable === "function" && !api.laborLinksAvailable()) ||
+        currentState.changes?.more ||
+        (currentState.changes?.resync?.length ?? 0) > 0
+      ) {
+        return;
+      }
+      const batch = nextLaborLinkRefreshBatch(currentState, capturedOwner, {
+        limit: LABOR_LINK_REFRESH_BATCH_SIZE,
+        excludeIds: attemptedIds,
+      });
+      if (!batch) return;
+      for (const id of batch.recordIds) attemptedIds.add(id);
+      let reply;
+      try {
+        reply = await api.refreshLaborLinks(batch.recordIds, batch.personalGeneration);
+      } catch {
+        return;
+      }
+      if (!canCommit()) return;
+      let applied: ApplyLaborLinkRefreshResult | undefined;
+      try {
+        await commit((s) => {
+          if (!canCommit()) return s;
+          applied = applyLaborLinkRefreshReply(s, batch, reply, capturedOwner);
+          return applied.state;
+        }, lease);
+      } catch {
+        return;
+      }
+      if (!applied) return;
+      const progressed = applied.appliedIds.length > 0 || applied.clearedIds.length > 0;
+      if (progressed && current()) setChangeTick((tick) => tick + 1);
+      if (applied.stale || !progressed || !applied.remainingIds.length) return;
+    }
   }
   /**
    * "Still delete?" deletes whose row `/changes` said left its space. That says the same for a deletion as for a move, so
@@ -1012,7 +1081,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
-      if (spacesLive(latest)) await pullChanges();
+      if (spacesLive(latest)) {
+        await pullChanges();
+        await refreshLaborLinks();
+      }
       await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);
