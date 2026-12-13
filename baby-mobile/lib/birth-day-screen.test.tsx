@@ -1017,7 +1017,7 @@ describe("her private checks on Birth day (#1114)", () => {
   });
 
   // A personal create acknowledgment (#1114) takes the step off this baby's timeline inside the 600ms debounce.
-  const typeThenAck = async (title: string, label: string, value?: string) => {
+  const typeThenAck = async (title: string, label: string, value?: string, beforeAck?: () => Promise<void>) => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date(NOW));
     linked([arrival]);
@@ -1028,6 +1028,7 @@ describe("her private checks on Birth day (#1114)", () => {
     if (value !== undefined) await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
     const created = saves()[0].record;
     expect(saves()).toHaveLength(1);
+    await beforeAck?.();
     await act(async () => {
       m.baby.state.records = [arrival, { ...created, child_id: null, space_id: "me", generation: 4, revision: 1, created_by: "kami", created_at: NOW, updated_at: NOW }];
       m.baby.state.outbox = [];
@@ -1035,6 +1036,49 @@ describe("her private checks on Birth day (#1114)", () => {
     });
     return created.id as string;
   };
+
+  // Simulate a vault write ahead of queued editor commits.
+  const pauseWrites = () => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const commit = m.baby.commit;
+    m.baby.commit = async (change: (s: DeviceState) => DeviceState) => {
+      await wait;
+      await commit(change);
+    };
+    return () => act(async () => { release(); });
+  };
+
+  it("does not both autosave and hold instructions when the acknowledgment wins the vault write", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Synthetic directions", async () => {
+      resume = pauseWrites();
+      await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    });
+    await resume();
+    expect(saves()).toHaveLength(0);
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic directions" } }]);
+  });
+
+  it.each([{ role: "caregiver" }, { generation: 2 }])("rechecks the source before recovery after %o", async change => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => { resume = pauseWrites(); });
+    Object.assign(m.baby.state.bootstrap.spaces[1], change);
+    await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(m.alert).not.toHaveBeenCalled();
+  });
+
+  it("keeps a second editor and its text open when the first recovery completes", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "First words", async () => { resume = pauseWrites(); });
+    await press(stepTarget("Checked in"));
+    const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
+    await act(async () => { note().props.onChange("Second words"); });
+    await resume();
+    expect(note()?.props.value).toBe("Second words");
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First words" } }]);
+  });
 
   it.each([
     ["Sent home", "What they said to do", "Synthetic instructions", "What they said to do: Synthetic instructions"],

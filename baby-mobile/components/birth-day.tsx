@@ -254,6 +254,10 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
       }
       if (!noteChanged && !checkWeightChanged && !instructionsChanged) return true;
       await amendCare(b, row.id, (record) => {
+        // A create acknowledgment can move the step while this autosave waits for the vault.
+        // Birth day recovers the unsent text separately. Never also amend the moved copy.
+        if (onDraftText && (record.space_id !== row.space_id || record.child_id !== row.child_id))
+          throw Error("This step moved while you were editing it.");
         let nextData = record.data;
         if (checkWeightChanged) {
           const { weight: _w, weight_unit: _u, ...restCheck } = record.data.check ?? {};

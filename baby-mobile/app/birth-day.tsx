@@ -161,7 +161,13 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
  * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
  * this baby's timeline while open, as when its create is acknowledged as hers alone (#1114).
  */
-function BlockedEdit({ deleting, close, note, moved }: { deleting: boolean; close: () => void; note?: EditorDraft; moved?: { title: string; personal: boolean } }) {
+function BlockedEdit({ deleting, close, note, source, moved }: {
+  deleting: boolean;
+  close: () => void;
+  note?: EditorDraft;
+  source?: EditorDraft;
+  moved?: { title: string; personal: boolean };
+}) {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
   const handled = useRef(false);
@@ -173,10 +179,11 @@ function BlockedEdit({ deleting, close, note, moved }: { deleting: boolean; clos
         await b.commit(state => {
           const boot = state.bootstrap;
           if (!boot || boot.active === false) return state;
-          const allowed = spacesLive(boot)
-            ? boot.spaces?.some(space => space.id === note.space_id && space.generation === note.generation && space.role === "parent")
-            : !note.space_id && note.generation === boot.generation;
-          if (!allowed) return state;
+          const allowed = (draft: EditorDraft) => spacesLive(boot)
+            ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
+            : !draft.space_id && draft.generation === boot.generation;
+          // The family grant may change while the personal recovery waits to be written.
+          if (!allowed(note) || (source && (!allowed(source) || (spacesLive(boot) && boot.personal_space_id !== note.space_id)))) return state;
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
         });
@@ -186,6 +193,7 @@ function BlockedEdit({ deleting, close, note, moved }: { deleting: boolean; clos
       }
     }
     close();
+    if (note && !kept) return;
     if (moved) {
       if (moved.personal) Alert.alert("Kept just for you", `${moved.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
       else if (kept) Alert.alert("Step removed", "Your unsent text is in Unfinished drafts.");
@@ -249,7 +257,7 @@ export default function BirthDay() {
     // (#1114), an Undo or a delete. Her unsent words go to Unfinished drafts once, never into a save.
     elsewhere = editing && !open && !draft ? b.records.find(row => row.id === editing.id) : undefined,
     typed = editing && pendingText.current?.id === editing.id ? pendingText.current : undefined,
-    gone = !!editing && !open && !draft && (!!typed || !!elsewhere),
+    gone = !!editing && !open && !draft && (!!typed || (editing.id === justLogged && !!elsewhere)),
     personal = !!elsewhere && (spacesLive(bootstrap) ? elsewhere.space_id === bootstrap.personal_space_id : !elsewhere.space_id),
     // Recover beside where the entry now lives, so keeping it stays private and needs no family write.
     held = typed && personal && elsewhere ? { ...typed, space_id: elsewhere.space_id,
@@ -482,10 +490,13 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {blocked || gone ? <BlockedEdit deleting={!draft}
-      note={held}
+    {blocked || gone ? <BlockedEdit key={editing?.id} deleting={!draft}
+      note={held} source={personal ? typed : undefined}
       moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
-      close={() => { pendingText.current = undefined; setEditing(null); }} /> : !!open && (
+      close={() => {
+        if (pendingText.current === typed) pendingText.current = undefined;
+        setEditing(current => current === editing ? null : current);
+      }} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
