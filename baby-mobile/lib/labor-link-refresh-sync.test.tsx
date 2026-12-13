@@ -246,6 +246,26 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     };
   }
 
+  it("refetches a cached link omitted by the cold-launch records list with unchanged grants and cursors", async () => {
+    const id = "chk-synth-cold";
+    const boot = makeBootstrap(2);
+    const cursor = { [PERSONAL_SPACE]: 10, [FAMILY_SPACE]: 5 };
+    mock.saved = {
+      ...emptyState(),
+      bootstrap: boot,
+      records: [makeArrival(), makePrivateCheck(id, { labor_association: makeAssociation({ access_version: 2 }) })],
+      changes: { cursor, access: { [PERSONAL_SPACE]: 1, [FAMILY_SPACE]: 2 } },
+    };
+    mock.api = baseApi(() => boot, {
+      records: vi.fn().mockResolvedValueOnce({ ...emptyPage, total: 1, items: [makePrivateCheck(id)] }).mockResolvedValue(emptyPage),
+    });
+    await mount();
+    expect(mock.api.refreshLaborLinks).toHaveBeenCalledWith([id], 1);
+    expect(baby.state.records.find((row) => row.id === id)?.labor_association).toEqual(makeAssociation({ access_version: 2 }));
+    expect(baby.state.changes?.cursor).toEqual(cursor);
+    expect(baby.state.laborLinkRefresh).toBeUndefined();
+  });
+
   it("runs bounded sequential batches of 25 (max 4 per pass) after pullChanges and finishes remaining work on the next pass", async () => {
     const ids = Array.from({ length: 110 }, (_, i) => `chk-synth-${String(i + 1).padStart(3, "0")}`);
     const boot = makeBootstrap(2);

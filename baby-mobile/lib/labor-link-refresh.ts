@@ -210,16 +210,19 @@ export function reconcileLaborLinkRefresh(
     prevBootstrap?.labor_links_available !== true &&
     state.bootstrap?.labor_links_available === true;
   const resetDuringGrantChange = isPagingSpace(state, personal.id) && (grantChanged || laborLinksEnabled);
-  if (!grantChanged && !laborLinksEnabled && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  // The recent records list can replace a linked row without a grant change.
+  // Recover only the ID and let the server authorize the link again.
+  const priorRecords = options?.previous?.records;
+  const linkedRowChanged = priorRecords !== state.records &&
+    priorRecords?.some((row, index) => row.labor_association && row !== state.records[index]);
+  if (!linkedRowChanged && !grantChanged && !laborLinksEnabled && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
   const recordsById = new Map(state.records.map((row) => [row.id, row]));
   const candidateIds: string[] = [...existingIds];
 
-  // A single pull may both change the grant and replace a linked original
-  // before sanitization. Read the former link only to rediscover its ID.
-  const sources = [noStripChange ? undefined : beforeStrip, grantChanged ? options?.previous?.records : undefined];
+  const sources = [noStripChange ? undefined : beforeStrip, linkedRowChanged ? priorRecords : undefined];
   for (const sourceBefore of sources) {
     if (!sourceBefore) continue;
     for (const prevRow of sourceBefore) {
