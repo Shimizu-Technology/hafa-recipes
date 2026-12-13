@@ -1158,13 +1158,13 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
-  it.each(["untouched", "same page", "typing", "interrupted", "unit change", "failed after Done", "revoked after Done"])("keeps drafts separate across Check remounts (%s)", async scenario => {
+  it.each(["untouched", "between pages", "same page", "typing", "interrupted", "unit change", "failed after Done", "revoked after Done", "demoted after Done"])("keeps drafts separate across Check remounts (%s)", async scenario => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date(NOW));
     m.alert.mockClear();
     const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: { weight: 145, weight_unit: "lb" } } });
     linked([shared]);
-    await mount();
+    await act(async () => { renderer = create(<Live>{() => <SpaceBoundary><BirthDay /></SpaceBoundary>}</Live>); });
     await press(stepTarget("Check"));
     const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
     await act(async () => { note().props.onChange("First text"); });
@@ -1181,7 +1181,8 @@ describe("her private checks on Birth day (#1114)", () => {
       m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
       m.drawn();
     });
-    if (!["same page", "unit change", "failed after Done", "revoked after Done"].includes(scenario)) await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    if (!fails && scenario !== "same page" && scenario !== "unit change") await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    if (scenario === "between pages") await resume();
     await act(async () => {
       m.baby.state.bootstrap.children = [expecting];
       m.baby.state.records = [shared];
@@ -1199,8 +1200,12 @@ describe("her private checks on Birth day (#1114)", () => {
       await press(button("Done"));
       await resume();
       expect(button("Try again")(renderer!.root)).toBeDefined();
-      if (scenario === "revoked after Done") {
-        await act(async () => { m.baby.state.changes.access.fam = 3; m.drawn(); });
+      if (scenario === "revoked after Done" || scenario === "demoted after Done") {
+        await act(async () => {
+          if (scenario === "demoted after Done") m.baby.state.bootstrap.spaces[1].role = "caregiver";
+          else m.baby.state.changes.access.fam = 3;
+          m.drawn();
+        });
         expect(button("Try again")(renderer!.root)).toBeUndefined();
         expectAccessNotice();
         expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
@@ -1211,8 +1216,8 @@ describe("her private checks on Birth day (#1114)", () => {
       expect(saves()).toHaveLength(0);
       return;
     }
-    if (scenario === "untouched" || scenario === "same page") {
-      await resume();
+    if (scenario === "untouched" || scenario === "same page" || scenario === "between pages") {
+      if (scenario !== "between pages") await resume();
       expect(note()).toBeDefined();
       expect(m.alert).not.toHaveBeenCalledWith("Step removed", expect.anything());
       await press(button("Done"));

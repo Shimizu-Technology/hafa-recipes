@@ -332,13 +332,17 @@ export default function BirthDay() {
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
 
+  // Done clears the active editor, but a failed vault write still owns its retry.
+  const retained = useRef(recoveries);
+  useLayoutEffect(() => { retained.current = recoveries; }, [recoveries]);
+
   // A role change can remount SpaceBoundary before this screen renders the new grant.
   useLayoutEffect(() => () => {
-    const pending = pendingText.current;
-    if (!pending) return;
     const state = b.latest();
-    if (state.bootstrap && !stillHasChild(state, pending) && !awaitingChild(state, pending)) {
-      removeUnsentText(pending);
+    if (!state.bootstrap) return;
+    const sources = [pendingText.current, ...retained.current.map(job => job.source)];
+    for (const source of sources) {
+      if (source && !stillHasChild(state, source) && !awaitingChild(state, source)) removeUnsentText(source);
     }
   }, []);
 
@@ -634,6 +638,9 @@ export default function BirthDay() {
         if (pendingText.current !== job.source) return;
         pendingText.current = undefined;
         if (job.source !== pending) return;
+        // The child can arrive a page before its Check. Keep the selection across that gap.
+        if (!open && !draft && !elsewhere && pending?.childSpace &&
+            b.state.changes?.resync?.includes(pending.childSpace) && stillHasChild(b.state, pending)) return;
         if (!open || blocked) setEditing(current => current === editing ? null : current);
       }} />)}
     {!blocked && !!open && (
