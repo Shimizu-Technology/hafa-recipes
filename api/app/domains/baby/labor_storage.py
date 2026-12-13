@@ -613,6 +613,18 @@ async def upsert_labor_association(
     return existing
 
 
+async def visit_anchor_holders(db, *, visit_id: UUID) -> list[tuple[UUID, UUID]]:
+    """Each ``(record_id, personal_space_id)`` anchored to an arrival, in record order.
+
+    Stable once the caller holds the arrival row ``FOR UPDATE``: the visit FK then blocks new anchors.
+    """
+    return list((await db.execute(
+        select(BabyLaborAssociation.record_id, BabyLaborAssociation.personal_space_id)
+        .where(BabyLaborAssociation.visit_id == visit_id)
+        .order_by(BabyLaborAssociation.record_id)
+    )).all())
+
+
 async def clear_visit_anchor(db, *, visit_id: UUID) -> int:
     """Remove a disappeared shared arrival anchor without reassigning another visit."""
     result = await db.execute(
