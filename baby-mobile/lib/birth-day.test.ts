@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { isBirthStep } from "./hospital-visit";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new" }));
 import type { BabyRecord, Child } from "./models";
 import {
@@ -17,9 +18,11 @@ import {
   chooseStation,
   convertWeightInput,
   dilationWords,
+  editWeightDraft,
   groupBirthTimeline,
   hospitalCallSheetLines,
   hospitalSummaryLines,
+  initWeightDraft,
   isSentHomeStep,
   laborSuggestion,
   latestCheck,
@@ -28,6 +31,7 @@ import {
   sentHomeReasonWords,
   stepTitle,
   stepWrite,
+  switchWeightDraftUnit,
   toggleSentHomeReason,
 } from "./birth-day";
 import { savedDetails } from "./saved-details";
@@ -150,6 +154,41 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     expect(convertWeightInput("85.7", "kg", "lb")).toBe("188.9");
     expect(convertWeightInput("86", "kg", "lb")).toBe("189.6");
     expect(convertWeightInput("", "lb", "kg")).toBe("");
+  });
+
+  it("preserves the original typed weight across repeated toggles, edits and clearing (#1109)", () => {
+    let draft = initWeightDraft("", "lb");
+    draft = editWeightDraft(draft, "189");
+    draft = switchWeightDraftUnit(draft, "kg");
+    expect(draft).toMatchObject({ input: "85.7", unit: "kg" });
+    draft = switchWeightDraftUnit(draft, "lb");
+    expect(draft).toMatchObject({ input: "189", unit: "lb" });
+    draft = switchWeightDraftUnit(draft, "kg");
+    expect(draft).toMatchObject({ input: "85.7", unit: "kg" });
+    draft = switchWeightDraftUnit(draft, "lb");
+    expect(draft).toMatchObject({ input: "189", unit: "lb" });
+
+    // Preserves exact typed precision while returning to the origin unit.
+    let precise = editWeightDraft(initWeightDraft("", "lb"), "189.0");
+    precise = switchWeightDraftUnit(precise, "kg");
+    expect(precise.input).toBe("85.7");
+    precise = switchWeightDraftUnit(precise, "lb");
+    expect(precise.input).toBe("189.0");
+
+    // Editing the converted value establishes a new original in the active unit.
+    let edited = switchWeightDraftUnit(draft, "kg");
+    edited = editWeightDraft(edited, "86");
+    edited = switchWeightDraftUnit(edited, "lb");
+    expect(edited).toMatchObject({ input: "189.6", unit: "lb" });
+    edited = switchWeightDraftUnit(edited, "kg");
+    expect(edited).toMatchObject({ input: "86", unit: "kg" });
+
+    // Clearing stays empty even when toggling units back and forth.
+    let cleared = editWeightDraft(edited, "");
+    cleared = switchWeightDraftUnit(cleared, "lb");
+    expect(cleared).toMatchObject({ input: "", unit: "lb" });
+    cleared = switchWeightDraftUnit(cleared, "kg");
+    expect(cleared).toMatchObject({ input: "", unit: "kg" });
   });
 
   it("toggles sent-home reasons in canonical order and formats them cleanly", () => {
@@ -341,5 +380,21 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
     expect(stepWrite(child(null), "check", new Date("2026-12-12T13:00:00Z"), "Check").data).toEqual({ birth_step: "check", check: {} });
     expect(stepWrite(child(null), "sent_home", new Date("2026-12-12T14:15:00Z"), "Sent home").data).toEqual({ birth_step: "sent_home", sent_home: {} });
     expect(stepWrite(child(null), "admitted", new Date("2026-12-12T20:15:00Z"), "Staying (admitted)").data).toEqual({ birth_step: "admitted" });
+  });
+
+  it("classifies birth_step, water, check, and sent_home uniformly for null, empty, and non-journal rows", () => {
+    for (const key of ["birth_step", "water", "check", "sent_home"] as const) {
+      expect(isBirthStep({ kind: "journal", data: { [key]: undefined } as any })).toBe(false);
+      expect(isBirthStep({ kind: "journal", data: { [key]: null } as any })).toBe(false);
+      expect(isBirthStep({ kind: "journal", data: { [key]: "" } as any })).toBe(false);
+    }
+    expect(isBirthStep({ kind: "journal", data: {} })).toBe(false);
+    expect(isBirthStep({ kind: "journal", data: { moment: true } })).toBe(false);
+    expect(isBirthStep({ kind: "journal", data: { birth_step: "left_home" } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { water: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { check: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "journal", data: { sent_home: {} } })).toBe(true);
+    expect(isBirthStep({ kind: "source", data: { birth_step: "check", water: {}, check: {}, sent_home: {} } as any })).toBe(false);
+    expect(isBirthStep({ kind: "question", data: { check: {} } as any })).toBe(false);
   });
 });

@@ -34,7 +34,14 @@ from app.domains.baby.provider import (
     ContextChanged,
     budget_failure_message,
 )
-from app.domains.baby.queries import child_timing, legacy_client, records_query, row_scope
+from app.domains.baby.queries import (
+    child_timing,
+    is_labor_record,
+    legacy_client,
+    not_labor_condition,
+    records_query,
+    row_scope,
+)
 from app.domains.baby.schemas import V1_KINDS, ChatRequest, ConversationPatch, RecordCreate
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import care_stats, custom_days, last_feed
@@ -75,6 +82,36 @@ MATCH_LIMIT = 12
 OUTSIDE_RANGE_LIMIT = 6
 PACK_CHILDREN = 12
 BRIEF_EXCERPT = 1500  # So one long saved video cannot crowd out a day of care logs.
+
+
+# Server-only provenance marker on assistant replies generated under labor-record exclusion.
+# Older assistant replies without it may quote labor content (even without citations); they
+# stay visible in conversation history but are excluded from model and tool context.
+LABOR_SAFE_HISTORY_KEY = "labor_excluded"
+
+
+def is_trusted_history_message(item) -> bool:
+    """True for user turns and assistant replies generated with server-only labor-exclusion provenance."""
+    if item.role == "user":
+        return True
+    if item.role == "assistant":
+        content = getattr(item, "content", None)
+        return isinstance(content, dict) and content.get(LABOR_SAFE_HISTORY_KEY) is True
+    return False
+
+
+def model_history(history_rows) -> list[dict[str, str]]:
+    """Recent conversation turns safe to pass to Ask v1/v2 models and tools."""
+    return [
+        {"role": item.role, "message": (item.content or {}).get("message", "")[:3000]}
+        for item in reversed(history_rows)
+        if is_trusted_history_message(item)
+    ]
+
+
+def public_answer_content(content: dict) -> dict:
+    """Strip server-only provenance keys before returning stored assistant content."""
+    return {key: value for key, value in content.items() if key != LABOR_SAFE_HISTORY_KEY}
 
 
 def focus_date_of(messages):
@@ -445,6 +482,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         terms = [*terms, "blood pressure"]
     if set(terms) & set(CARE_WORDS["medicine"]):
         terms = [*terms, "medicine"]
+    if request.scope not in SCOPE_KINDS or "journal" in SCOPE_KINDS[request.scope]:
+        query = query.where(not_labor_condition())
     if legacy:
         query = query.where(BabyRecord.kind.in_(V1_KINDS))
     if request.scope in SCOPE_KINDS:
@@ -452,6 +491,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     outside, in_full, complete = [], set(), True
     if request.record_id:
         focus = await owned(db, BabyRecord, owner, generation, request.record_id)
+        if is_labor_record(focus):
+            raise HTTPException(404, "Item unavailable")
         if legacy and focus.kind not in V1_KINDS:
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
@@ -471,6 +512,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     for position, row in enumerate(rows):
+        if is_labor_record(row):
+            continue
         from app.domains.baby.access import visit_for_reader
 
         row = visit_for_reader(row, owner, links)
@@ -600,6 +643,8 @@ def reviewed_proposal(raw, *, events=False):
     if raw.get("kind") not in {"journal", "question"} and not is_event:
         raise ValueError("Unsupported proposal")
     proposal = RecordCreate.model_validate({**raw, "occurred_at": raw["occurred_at"]} if is_event else {**raw, "occurred_at": now()})
+    if is_labor_record(proposal):
+        raise NotOffered("Ask doesn't suggest Birth day entries")
     if is_event and (proposal.data.get("recurrence") or proposal.data.get("exceptions")):
         raise ValueError("A suggested event is one date; she can make it repeat while reviewing")
     written = {key: value for key, value in proposal.data.items() if key not in NOT_WRITTEN_TEXT}
@@ -663,8 +708,11 @@ async def verify_context(db, access, tracked, *, generation=None):
         snapshots = tracked[key]
         if not snapshots:
             continue
+        filters = [model.id.in_(snapshots), row_scope(model, readable, generation), model.deleted_at.is_(None)]
+        if model is BabyRecord:
+            filters.append(not_labor_condition())
         rows = list(await db.scalars(select(model).where(
-            model.id.in_(snapshots), row_scope(model, readable, generation), model.deleted_at.is_(None)
+            *filters
         ).order_by(model.id).with_for_update().execution_options(populate_existing=True)))
         if len(rows) != len(snapshots) or any(
             (row.space_id, row.generation, row.revision) != snapshots[row.id] for row in rows
@@ -797,7 +845,12 @@ async def child_names(db, access, user_id):
 
 async def readable_or_none(db, model, scope, generation, identifier):
     try:
-        return identifier and (await owned(db, model, scope, generation, identifier)).id
+        if not identifier:
+            return None
+        row = await owned(db, model, scope, generation, identifier)
+        if model is BabyRecord and is_labor_record(row):
+            return None
+        return row.id
     except HTTPException:
         return None
 
@@ -844,7 +897,8 @@ async def save_fixed_reply(body, user, db, generation, access, reply):
         db.add(prior)
     answer = BabyMessage(
         id=answer_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
-        conversation_id=conversation.id, role="assistant", content=reply, created_at=now(),
+        conversation_id=conversation.id, role="assistant",
+        content={**reply, LABOR_SAFE_HISTORY_KEY: True}, created_at=now(),
     )
     db.add(answer)
     conversation.updated_at = now()
@@ -915,7 +969,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             if access.enabled and not set(answer.context_space_ids or []).issubset({str(g.id) for g in readable.spaces}):
                 raise HTTPException(404, "Conversation context is no longer available")
             return {
-                "conversation_id": answer.conversation_id, **answer.content,
+                "conversation_id": answer.conversation_id, **public_answer_content(answer.content),
                 "citations": citations_for(
                     answer.content.get("citations", []), legacy=legacy_client(client)
                 ),
@@ -1019,7 +1073,9 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
-        await owned(db, BabyRecord, readable, generation, body.record_id)
+        focus = await owned(db, BabyRecord, readable, generation, body.record_id)
+        if is_labor_record(focus):
+            raise HTTPException(404, "Item unavailable")
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),
@@ -1038,10 +1094,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             .limit(12)
         )
     )
-    history = [
-        {"role": item.role, "message": item.content.get("message", "")[:3000]}
-        for item in reversed(history_rows)
-    ]
+    history = model_history(history_rows)
     epoch, conversation_id = member.consent_epoch, conversation.id
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
@@ -1208,7 +1261,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content=payload,
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )

@@ -726,6 +726,13 @@ describe("call sheet symptoms local drafts (#1113)", () => {
     },
   });
 
+  it("clears both local check units and symptom drafts for a departed family", () => {
+    const before = { ...withDrafts(), checkDisplayUnits: { check: { unit: "kg" as const, space_id: "f", generation: 2 } } };
+    const after = withoutFamily(before, "f", () => "id");
+    expect(after.checkDisplayUnits).toBeUndefined();
+    expect(Object.keys(after.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+  });
+
   it("excludes callSheetSymptoms from backupState", () => {
     expect(backupState(withDrafts())).not.toHaveProperty("callSheetSymptoms");
   });
@@ -773,5 +780,57 @@ describe("call sheet symptoms local drafts (#1113)", () => {
     expect(Object.keys(withoutFamily(before, "f", () => "id").callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
     expect(Object.keys(fencedState(before, { generation: 1, spaces: [personal, { ...family, generation: 9 }] }).callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
     expect(Object.keys(fencedState(before, { generation: 5, spaces: [personal, family] }).callSheetSymptoms ?? {})).toEqual(["parent-a:family-child"]);
+  });
+});
+
+it("keeps local units for pending checks and drops them on deletion or loss of access", () => {
+  const base = phone([personal, family]);
+  const check = { ...theirs, data: { birth_step: "check" as const } };
+  const state = { ...base, records: [], outbox: [mutation("queued", check)],
+    checkDisplayUnits: { [check.id]: { unit: "kg" as const, space_id: "f", generation: 2 } } };
+  expect(sanitizeFamilyAccess(state).checkDisplayUnits).toEqual(state.checkDisplayUnits);
+  const saved = { ...state, records: [check], outbox: [] };
+  expect(sanitizeFamilyAccess(saved).checkDisplayUnits).toEqual(state.checkDisplayUnits);
+  expect(sanitizeFamilyAccess({ ...saved, records: [] }).checkDisplayUnits).toBeUndefined();
+  expect(sanitizeFamilyAccess({ ...saved, bootstrap: { ...base.bootstrap!, spaces: [personal] } }).checkDisplayUnits).toBeUndefined();
+  expect(sanitizeFamilyAccess({ ...saved, outbox: [{ id: "remove", type: "delete", generation: 2,
+    space_id: "f", record: check }] }).checkDisplayUnits).toBeUndefined();
+});
+
+describe("check display units during reconciliation", () => {
+  const check = { ...theirs, data: { birth_step: "check" as const } };
+  const units = { [check.id]: { unit: "lb" as const, space_id: "f", generation: 2 } };
+  const state: DeviceState = { ...phone([personal, family]), records: [check], outbox: [], checkDisplayUnits: units };
+
+  it("keeps the unit through Undo and a conflicting deletion", () => {
+    for (const fields of [{ hold_until: "2030-01-01T00:00:00Z" }, { conflict: true, changed_elsewhere: true }]) {
+      const held = sanitizeFamilyAccess({ ...state, outbox: [{ type: "delete", record: check, generation: 2,
+        space_id: "f", id: "delete", ...fields }] });
+      expect(sanitizeFamilyAccess({ ...held, outbox: [] }).checkDisplayUnits).toEqual(units);
+    }
+  });
+
+  it("keeps units while pages arrive unless the family is lost", () => {
+    for (const flags of [{ more: true }, { resync: ["f"] }]) {
+      const mid = sanitizeFamilyAccess({ ...state, records: [], changes: { cursor: {}, access: {}, ...flags } });
+      expect(mid.checkDisplayUnits).toEqual(units);
+      expect(sanitizeFamilyAccess({ ...mid, changes: undefined }).checkDisplayUnits).toBeUndefined();
+      expect(sanitizeFamilyAccess({ ...mid, bootstrap: { ...state.bootstrap!, spaces: [personal] } }).checkDisplayUnits).toBeUndefined();
+      expect(withoutFamily(mid, "f", () => "test").checkDisplayUnits).toBeUndefined();
+    }
+  });
+
+  it("does not resurrect a gone check from later saves", () => {
+    const first = mutation("first", check);
+    if (first.type !== "save") throw Error("Expected save");
+    expect(sanitizeFamilyAccess({ ...state, outbox: [{ ...first, gone: true }, mutation("next", check)] }).checkDisplayUnits).toBeUndefined();
+  });
+
+  it("drops missing checks without spaces and fences regenerated spaces", () => {
+    const offline = { ...state, bootstrap: { ...state.bootstrap!, spaces: undefined } };
+    expect(sanitizeFamilyAccess({ ...offline, records: [] }).checkDisplayUnits).toBeUndefined();
+    expect(fencedState(offline, 3).checkDisplayUnits).toBeUndefined();
+    expect(fencedState(state, { generation: 1, spaces: [personal, { ...family, generation: 3 }] }).checkDisplayUnits).toBeUndefined();
+    expect(fencedState(state, { generation: 3, spaces: [personal, family] }).checkDisplayUnits).toEqual(units);
   });
 });

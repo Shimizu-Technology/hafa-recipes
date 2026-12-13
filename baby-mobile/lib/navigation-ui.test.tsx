@@ -308,6 +308,97 @@ describe("a caregiver and Ask", () => {
     expect(said()).toContain("Ask about this");
   });
 });
+describe("Birth day step details and Ask", () => {
+  const said = () => renderer!.root.findAll((n) => typeof n.props.children === "string" || typeof n.props.title === "string").map((n) => n.props.title ?? n.props.children).join(" | ");
+  const addStep = (id: string, title: string, data: Record<string, unknown>, body = "") => {
+    mock.baby.records.push({
+      id, kind: "journal", title, body, child_id: null, occurred_at: "2026-10-01T12:00:00Z", revision: 1, data,
+    });
+  };
+  it.each([
+    ["left-home-step", "Left for the hospital", { birth_step: "left_home" }, ""],
+    ["checked-in-step", "Checked in", { birth_step: "checked_in" }, ""],
+    ["labor-step", "Labor started", { birth_step: "labor" }, ""],
+    ["check-step", "Check", { birth_step: "check", check: { dilation_cm: 3, effacement_pct: 60 } }, "Exam note"],
+    ["admitted-step", "Admitted", { birth_step: "admitted" }, ""],
+    ["sent-home-step", "Sent home", { birth_step: "sent_home", sent_home: { instructions: "Rest and hydrate" } }, ""],
+    ["water-step", "Water broke", { birth_step: "other", water: { amount: "gush", color: "clear" } }, ""],
+  ])("hides Ask on %s detail even for a parent with standing AI consent", async (id, title, data, body) => {
+    mock.baby.state = {
+      ...mock.baby.state,
+      bootstrap: {
+        ...mock.baby.state.bootstrap,
+        profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
+        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+      },
+    };
+    addStep(id, title, data, body);
+    mock.params = { id };
+    await mount(<RecordDetail />);
+    expect(said()).not.toContain("Ask about this");
+    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
+    expect(said()).toContain("Edit");
+  });
+  it("keeps Ask available on ordinary journal entries and preserves Back navigation", async () => {
+    mock.baby.state = {
+      ...mock.baby.state,
+      bootstrap: {
+        ...mock.baby.state.bootstrap,
+        profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
+        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+      },
+    };
+    mock.params = { id: "Journal observation" };
+    mock.stack = [{ pathname: "/journal" }, { pathname: "/record/[id]", params: mock.params }];
+    await mount(<RecordDetail />);
+    expect(said()).toContain("Ask about this");
+    await press("Ask about this");
+    expect(mock.stack.at(-1)).toEqual({ pathname: "/ask-entry", params: { record_id: "Journal observation" } });
+    await act(async () => renderer!.update(<AskEntry />));
+    await press("Go back");
+    expect(mock.stack.at(-1)).toEqual({ pathname: "/record/[id]", params: { id: "Journal observation" } });
+  });
+  it("recovers cleanly when a birth step entry is unavailable and Retry reloads it without showing Ask", async () => {
+    const missingId = "birth-step-missing";
+    mock.baby.state = {
+      ...mock.baby.state,
+      bootstrap: {
+        ...mock.baby.state.bootstrap,
+        profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
+        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+      },
+    };
+    function LiveDetail() {
+      const [, refresh] = React.useReducer((n: number) => n + 1, 0);
+      mock.baby.commit = async (fn: (s: any) => any) => {
+        mock.baby.state = fn(mock.baby.state);
+        mock.baby.records = mock.baby.state.records;
+        refresh();
+      };
+      return <RecordDetail />;
+    }
+    mock.baby.api.record = vi.fn(async () => {
+      throw new Error("Offline");
+    });
+    mock.params = { id: missingId };
+    await mount(<LiveDetail />);
+    expect(said()).toContain("Entry unavailable");
+    expect(said()).toContain("Try again");
+    expect(said()).not.toContain("Ask about this");
+    mock.baby.api.record = vi.fn(async () => ({
+      id: missingId, kind: "journal", title: "Check", body: "Rested", child_id: null,
+      occurred_at: "2026-10-01T12:00:00Z", revision: 1, data: { birth_step: "check", check: { dilation_cm: 2 } },
+    }));
+    await press("Try again");
+    expect(mock.baby.api.record).toHaveBeenCalledWith(missingId);
+    expect(said()).not.toContain("Entry unavailable");
+    expect(said().split(" | ")).toContain("Check");
+    expect(said()).toContain("Rested");
+    expect(said()).toContain("Edit");
+    expect(said()).not.toContain("Ask about this");
+    expect(renderer!.root.findByType(Screen).props.floating).toBeFalsy();
+  });
+});
 it("pushes focused Ask from a saved entry and its real Back control returns to that entry", async () => {
   mock.params = { id: "Saved source" };
   mock.stack = [{ pathname: "/(tabs)/library" }, { pathname: "/record/[id]", params: mock.params }];

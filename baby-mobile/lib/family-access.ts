@@ -73,16 +73,16 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
   const { bootstrap, feedTimer, organizeRun, laborAlerts, birthSynced: _birth, callSheetSymptoms, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) {
-    if (!callSheetSymptoms || !bootstrap) return state;
+    if (!callSheetSymptoms || !bootstrap) return retainCheckUnits(state);
     const unbornById = new Map((bootstrap.children ?? []).filter((child) => !child.birth_date).map((child) => [child.id, child]));
     const { callSheetSymptoms: _prev, ...withoutSymptoms } = state;
-    return {
+    return retainCheckUnits({
       ...withoutSymptoms,
       ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) =>
         unbornById.has(draft.child_id) &&
         (draft.generation === undefined || draft.generation === bootstrap.generation) &&
         (!draft.space_id || draft.space_id === bootstrap.personal_space_id)),
-    };
+    });
   }
   const previous = options?.previous?.bootstrap;
   const previousRecords = options?.previous?.records ?? [];
@@ -172,7 +172,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
-  return purgeUnheldContacts(withoutParentOnly(previousRecords, {
+  const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
     records: state.records.filter(keeps),
@@ -219,6 +219,36 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));
+  return retainCheckUnits(cleaned);
+}
+
+/** During a reset, keep the scope alongside the unit so access loss still wins over pagination. */
+export function filterCheckUnits(state: DeviceState, keep: (id: string, scope: Scoped) => boolean) {
+  if (!state.checkDisplayUnits) return {};
+  const entries = Object.entries(state.checkDisplayUnits).filter(([id, scope]) => keep(id, scope));
+  return { checkDisplayUnits: entries.length ? Object.fromEntries(entries) : undefined };
+}
+
+function retainCheckUnits(state: DeviceState): DeviceState {
+  if (!state.checkDisplayUnits) return state;
+  const visible = new Set(state.records.filter(row => row.data.birth_step === "check").map(row => row.id));
+  const lost = new Set<string>();
+  for (const change of state.outbox) {
+    if (change.type !== "save" && change.type !== "delete") continue;
+    const id = change.record.id;
+    if (change.left_space || (change.type === "save" && change.gone)) lost.add(id);
+    else if (change.type === "delete" && !change.hold_until && !change.conflict) lost.add(id);
+    else if (change.record.data.birth_step === "check") visible.add(id);
+  }
+  const { bootstrap, changes } = state;
+  return { ...state, ...filterCheckUnits(state, (id, scope) => {
+    if (lost.has(id)) return false;
+    if (visible.has(id)) return true;
+    if (!scope.space_id || !spacesLive(bootstrap)) return false;
+    const held = bootstrap?.spaces?.some(space => space.id === scope.space_id && space.role === "parent" &&
+      (scope.generation === undefined || space.generation === scope.generation));
+    return !!held && (!!changes?.more || !!changes?.resync?.includes(scope.space_id));
+  }) };
 }
 
 function stripVisitData(data: RecordData): RecordData {

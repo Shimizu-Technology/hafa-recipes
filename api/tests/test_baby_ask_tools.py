@@ -655,3 +655,147 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     if actor == "other":
         assert await run(baby_api, tools, "open_entry", record_id=private) == {"error": "not_found"}
         assert await run(baby_api, tools, "open_entry", record_id=private_post) == {"error": "not_found"}
+
+
+async def test_ask_v2_excludes_birth_steps_from_tools_and_direct_chat_even_with_standing_consent(baby_api, stub):  # noqa: F811
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    child = await add_child(baby_api, HEADERS, name="Tala")
+    ordinary = await add(baby_api, HEADERS, kind="journal", title="Ordinary note", body="ORDINARY_V2_NOTE", child_id=child)
+    check_step = await add(
+        baby_api, HEADERS, kind="journal", title="Check", body="V2_BIRTH_CHECK_SECRET", child_id=child,
+        data={"birth_step": "check", "check": {"dilation_cm": 5}},
+    )
+    water_step = await add(
+        baby_api, HEADERS, kind="journal", title="Water broke", body="V2_BIRTH_WATER_SECRET", child_id=child,
+        data={"birth_step": "other", "water": {"amount": "trickle"}},
+    )
+    sent_home_step = await add(
+        baby_api, HEADERS, kind="journal", title="Sent home", body="V2_BIRTH_SENT_HOME_SECRET", child_id=child,
+        data={"birth_step": "sent_home", "sent_home": {"instructions": "V2_SENT_HOME_INSTRUCTIONS"}},
+    )
+
+    # Journal tool returns ordinary journal and omits all birth steps and their payloads.
+    tools = make_tools(question="What did I write in my journal?")
+    journal_all = await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None)
+    assert [item["id"] for item in journal_all["entries"]] == [ordinary]
+    dumped = json.dumps(journal_all)
+    assert "V2_BIRTH_CHECK_SECRET" not in dumped
+    assert "V2_BIRTH_WATER_SECRET" not in dumped
+    assert "V2_BIRTH_SENT_HOME_SECRET" not in dumped
+    assert "V2_SENT_HOME_INSTRUCTIONS" not in dumped
+
+    # Keyword journal search for birth step content finds nothing.
+    journal_search = await run(baby_api, tools, "journal", query="V2_BIRTH_CHECK_SECRET", from_date=None, to_date=None)
+    assert journal_search["entries"] == []
+
+    # Direct open_entry on birth steps returns not_found and never tracks or cites them.
+    for step_id in (check_step, water_step, sent_home_step):
+        assert await run(baby_api, tools, "open_entry", record_id=step_id) == {"error": "not_found"}
+        assert step_id not in tools.citable
+    # Direct open_entry on ordinary journal still works.
+    opened = await run(baby_api, tools, "open_entry", record_id=ordinary)
+    assert opened["id"] == ordinary and "ORDINARY_V2_NOTE" in opened["excerpt"]
+
+    # Direct Ask v2 chat request with a birth step record_id is rejected with 404 before any model call.
+    stub.replies = [answered("Should never be called")]
+    for step_id in (check_step, water_step, sent_home_step):
+        response = await baby_api.client.post(
+            "/api/v1/baby/chat",
+            headers=HEADERS,
+            json={"request_id": str(uuid4()), "message": "What happened here?", "record_id": step_id, "ask_v2": True},
+        )
+        assert response.status_code == 404, response.text
+    assert stub.sent == []
+
+    # Direct Ask v2 chat request on an ordinary journal still succeeds.
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": ordinary})), answered("Ordinary journal note.")]
+    response = await baby_api.client.post(
+        "/api/v1/baby/chat",
+        headers=HEADERS,
+        json={"request_id": str(uuid4()), "message": "Summarize my journal note", "record_id": ordinary, "ask_v2": True},
+    )
+    assert response.status_code == 200, response.text
+    assert "ORDINARY_V2_NOTE" in json.dumps(stub.sent)
+
+
+async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visible_history(baby_api, stub):  # noqa: F811
+    from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
+    from app.domains.baby.models import BabyConversation, BabyMembership, BabyMessage
+
+    await baby_api.client.patch("/api/v1/baby/profile", headers=HEADERS, json={"ai_consent": True, "acknowledge_ai_consent_version": 1})
+    convo_id = uuid4()
+    now_at = datetime.now(UTC)
+    async with baby_api.sessions() as db:
+        space = (await db.get(BabyMembership, "owner")).personal_space_id
+        db.add(BabyConversation(
+            id=convo_id, app_user_id="owner", space_id=space, generation=1,
+            title="Prior chat", scope="all", created_at=now_at, updated_at=now_at,
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="user", content={"message": "What happened earlier?"}, created_at=now_at - timedelta(minutes=4),
+        ))
+        # Pre-exclusion assistant reply quoting labor details with no citations and no server provenance.
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "Check showed 4 cm dilation: OLD_UNCITED_DB_SECRET", "citations": []},
+            created_at=now_at - timedelta(minutes=3),
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="user", content={"message": "How are feeds going?"}, created_at=now_at - timedelta(minutes=2),
+        ))
+        db.add(BabyMessage(
+            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True},
+            created_at=now_at - timedelta(minutes=1),
+        ))
+        await db.commit()
+
+    # Local visible conversation history still shows the old reply and hides provenance.
+    visible = (await baby_api.client.get(f"/api/v1/baby/conversations/{convo_id}", headers=HEADERS)).json()
+    assert any("OLD_UNCITED_DB_SECRET" in m["content"] for m in visible["messages"])
+    assert all(LABOR_SAFE_HISTORY_KEY not in m for m in visible["messages"])
+
+    # Follow-up Ask v2 request excludes the old uncited reply from provider input while keeping safe history.
+    stub.replies = [answered("Follow-up answer.")]
+    reply = await baby_api.client.post(
+        "/api/v1/baby/chat",
+        headers=HEADERS,
+        json={"request_id": str(uuid4()), "conversation_id": str(convo_id), "message": "Any tips?", "ask_v2": True},
+    )
+    assert reply.status_code == 200, reply.text
+    assert LABOR_SAFE_HISTORY_KEY not in reply.json()
+    sent_dump = json.dumps(stub.sent)
+    assert "OLD_UNCITED_DB_SECRET" not in sent_dump
+    assert "SAFE_DB_FOLLOWUP_REPLY" in sent_dump
+    assert "How are feeds going?" in sent_dump
+
+
+async def test_labor_classification_matches_stored_json_in_both_ask_versions(baby_api):
+    from sqlalchemy import select
+
+    from app.domains.baby.chat import retrieve
+    from app.domains.baby.models import BabyRecord
+    from app.domains.baby.queries import is_labor_record, not_labor_condition
+    from app.domains.baby.schemas import ChatRequest
+
+    # Old persisted JSON may differ from the current write schema.
+    expected = set()
+    for index, data in enumerate(({}, {"check": None}, {"water": ""}, {"sent_home": {}}, {"birth_step": "check"})):
+        key = await add(baby_api, HEADERS, kind="journal", title=f"Notebook {index}", body="Notebook entry")
+        async with baby_api.sessions() as db:
+            row = await db.get(BabyRecord, UUID(key))
+            row.data = data
+            if not is_labor_record(row):
+                expected.add(key)
+            await db.commit()
+    assert len(expected) == 3
+    async with baby_api.sessions() as db:
+        ids = await db.scalars(select(BabyRecord.id).where(BabyRecord.kind == "journal", not_labor_condition()))
+        assert {str(key) for key in ids} == expected
+        question = ChatRequest(request_id=uuid4(), message="What did I write in my notebook?", scope="journal")
+        context, _, _ = await retrieve(db, "owner", 1, question, GUAM)
+        assert {item["id"] for item in context} == expected
+    journal = await run(baby_api, make_tools(), "journal", query=None, from_date=None, to_date=None)
+    assert {item["id"] for item in journal["entries"]} == expected
