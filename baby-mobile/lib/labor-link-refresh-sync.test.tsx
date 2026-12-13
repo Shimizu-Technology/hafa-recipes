@@ -394,15 +394,15 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.state.records.find((row) => row.id === ARRIVAL_ID)?.revision).toBe(3);
   });
 
-  it.each(["paper", "journal"])("applies a whole-event deletion received during a %s restore", async kind => {
+  it.each(["paper", "journal", "uncached"])("applies a whole-event deletion during restore (%s)", async kind => {
     const boot = makeBootstrap(2);
     const event: BabyRecord = { ...makeArrival(), kind: "event", data: { birth_record: true } };
-    mock.saved = { ...emptyState(), bootstrap: boot, records: [event] };
+    mock.saved = { ...emptyState(), bootstrap: boot, records: kind === "uncached" ? [] : [event] };
     mock.api = baseApi(() => boot);
     await mount();
     mock.api.changes.mockImplementationOnce(async () => {
       const start = baby.latest();
-      await baby.commit(s => confirmedBirthRestore(start, s, kind === "journal" ? { ...makeArrival(), id: "restored" } : {
+      await baby.commit(s => confirmedBirthRestore(start, s, kind !== "paper" ? { ...makeArrival(), id: "restored" } : {
         ...event, revision: 3, data: { birth_record: true, attachment_ids: ["paper"] },
       }));
       return { spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 6,

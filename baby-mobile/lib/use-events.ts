@@ -82,12 +82,13 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           // every overlapping list could not have been deleted in one.
           // currentListRows checks individual removals. A reset or lost
           // history makes that check inconclusive even with a timestamp.
-          const timedList = calendar.newerList() && start.removalHistoryVersion === state.removalHistoryVersion;
+          const historyIntact = start.removalHistoryVersion === state.removalHistoryVersion;
           const updates = eligible.filter(row => {
             const prior = byId.get(row.id);
             if (prior) return newerBirthRevision(row, prior);
             if (row.kind !== "event" || row.data.birth_record !== true || !row.child_id) return false;
-            if (timedList && !row.cache_partial && calendar.predatesCreation(row.created_at)) return true;
+            if (historyIntact && !row.cache_partial &&
+                (!calendar.newerList() || calendar.predatesCreation(row.created_at))) return true;
             disputed.add(row.child_id);
             return false;
           });

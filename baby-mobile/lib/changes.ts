@@ -90,24 +90,32 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
 export function keepBirthRemovals(state: DeviceState, answer: ChangesAnswer) {
   const removed = new Map<string, ChangesPage>();
   for (const page of answer.spaces) {
-    if (page.reset) continue;
+    if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
     for (const item of page.items) {
       const key = removalKey(page.id, item.id);
       if (item.removed) removed.set(key, page);
       else removed.delete(key);
     }
   }
-  let next = state;
+  // Removals are untyped. An uncached ID may be a Birth event with
+  // a delayed detail or calendar reply. Keep its marker too.
   const records = state.records.filter(row => {
-    if (row.kind !== "event" || row.data.birth_record !== true) return true;
     const space = spaceOf(row, state.bootstrap?.personal_space_id);
     if (!space) return true;
-    const page = removed.get(removalKey(space, row.id));
-    if (!page || (row.generation !== undefined && page.generation !== row.generation)) return true;
-    next = { ...next, ...confirmedLaborRemoval(next, row, space) };
-    return false;
+    const key = removalKey(space, row.id), page = removed.get(key);
+    if (!page) return true;
+    if (row.kind === "event" && row.data.birth_record === true &&
+        (row.generation === undefined || page.generation === row.generation)) return false;
+    removed.delete(key);
+    return true;
   });
-  return next === state ? state : { ...next, records };
+  if (!removed.size) return state;
+  const retained = [...(state.removed ?? []).filter(key => !removed.has(key)), ...removed.keys()];
+  return { ...state, records, removed: retained.slice(-removedKept),
+    laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    calendarVersion: (state.calendarVersion ?? 0) + 1,
+    ...(retained.length > removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
+  };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */

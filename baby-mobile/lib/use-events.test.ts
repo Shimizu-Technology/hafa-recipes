@@ -458,7 +458,7 @@ it("withholds an omitted Birth event when an unrelated appointment sync interrup
   expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
 });
 
-it.each(["before", "before with edit", "before with removal", "reset", "overflow", "equal", "missing"])("keeps a new event only when the overlapping list predates creation (%s)", async timing => {
+it.each(["before", "before with edit", "before without second list", "before with removal", "reset", "overflow", "equal", "missing"])("keeps a new event only when the overlapping list predates creation (%s)", async timing => {
   const birth = { ...row(1), child_id: "baby", created_at: "2026-12-12T10:00:01Z", data: { birth_record: true } };
   let state: DeviceState = { ...emptyState(), changes: { access: { family: 1 }, cursor: {} } }, release!: (page: RecordPage) => void;
   const records = vi.fn().mockResolvedValueOnce({ items: [], total: 0, has_more: false,
@@ -468,9 +468,12 @@ it.each(["before", "before with edit", "before with removal", "reset", "overflow
     latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
     commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
   } as unknown as Parameters<typeof keepEvents>[0];
-  const background = keepEvents(account), papers = keepEvents(account, "birth", "baby");
+  const single = timing === "before without second list";
+  if (single) records.mockReset().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockRejectedValue(new ApiError("offline", 0));
+  const background = single ? undefined : keepEvents(account), papers = keepEvents(account, "birth", "baby");
   await background;
-  if (["before with edit", "before with removal", "reset", "overflow"].includes(timing)) {
+  if (["before with edit", "before without second list", "before with removal", "reset", "overflow"].includes(timing)) {
     state = applyChanges(state, {
       spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 400, reset: timing === "reset", has_more: false,
         items: [{ ...row(2), space_id: "family", generation: 1, entity: "record", seq: 3 },
