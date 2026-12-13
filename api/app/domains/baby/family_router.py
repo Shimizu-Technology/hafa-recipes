@@ -133,7 +133,7 @@ async def move_entry(db, access, identifier, body, generation, relocked=False):
     return await record_reply(db, row, access)
 
 
-async def erasure_access(request, db, actor, space_id, generation):
+async def erasure_access(request, db, actor, space_id, generation, member=None):
     from app.domains.baby.access import family_enabled
     from app.domains.baby.lifecycle import lock_family_data
 
@@ -141,7 +141,7 @@ async def erasure_access(request, db, actor, space_id, generation):
         raise HTTPException(404, "Not found")
     if request.headers.get("X-Baby-Client") != "3":
         raise HTTPException(403, "Update Baby before using family features")
-    grants = await lock_family_data(db, actor, space_id=space_id)
+    grants = await lock_family_data(db, actor, space_id=space_id, member=member)
     access = await access_for(db, actor, client="3", space_id=request.headers.get("X-Baby-Space"),
         stored_space_id=space_id, generation=generation, write=True, extra_space_ids=[g.id for g in grants])
     if access.target.space.kind != "family":
@@ -168,7 +168,7 @@ async def remove_member(space_id: UUID, actor: str, request: Request, user: User
                         generation: Generation):
     from app.domains.baby.lifecycle import end_family_membership
 
-    access, grants = await erasure_access(request, db, user.id, space_id, generation)
+    access, grants = await erasure_access(request, db, user.id, space_id, generation, member=actor)
     if access.target.role != "parent":
         raise HTTPException(403, "Only parents can remove a family member")
     prefixes = await end_family_membership(db, actor, access.target, grants, removed=True)
