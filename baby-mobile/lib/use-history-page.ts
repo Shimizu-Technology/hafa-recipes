@@ -25,15 +25,16 @@ export function useHistoryPage(filter: string, q: string) {
   viewKey.current = key;
   if (localChanges.current.key !== key) localChanges.current = { key, ids: new Set() };
   for (const change of b.state.outbox) if (change.type === "save") localChanges.current.ids.add(change.record.id);
-  const pager = useRef(createHistoryPager(async (filters, current) => {
+  const pager = useRef(createHistoryPager(async (filters, current, restart) => {
     const account = latest.current, lease = account.api.lease(),
       generation = account.state.bootstrap?.generation, capturedKey = viewKey.current;
     let snapshot = account.state;
-    // Retry the same offset once. A superseded page must not advance the pager.
+    // A newly synced arrival can change even an empty search or sort above
+    // the requested offset. Retry from the top once with the same filters.
     for (let attempt = 0; attempt < 2; attempt++) {
       const { bootstrap, laborArrivalVersion } = snapshot;
       const access = readAccessKey(bootstrap);
-      const response = await account.api.records(filters);
+      const response = await account.api.records(attempt ? { ...filters, offset: 0 } : filters);
       if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
       account.api.assertLease(lease);
       let retry = false;
@@ -41,7 +42,7 @@ export function useHistoryPage(filter: string, q: string) {
         account.api.assertLease(lease);
         if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
         if (!readStillFits(state, bootstrap ?? {}, access, snapshot.changes?.access) ||
-            (state.laborArrivalVersion !== laborArrivalVersion && response.items.some(row => row.kind === "journal" && row.data.birth_step))) {
+            (state.laborArrivalVersion !== laborArrivalVersion && filters.kinds?.includes("journal"))) {
           snapshot = state;
           retry = true;
           return state;
@@ -50,6 +51,7 @@ export function useHistoryPage(filter: string, q: string) {
         return { ...state, records: rows.reduce(replaceRecord, state.records) };
       });
       if (!retry || !current() || !account.current() || capturedKey !== viewKey.current) return response;
+      restart();
     }
     throw new Error("Entries changed while loading. Try again.");
   }));

@@ -304,6 +304,54 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
   });
 
+  it.each(["empty search", "older page"])("restarts a delayed %s when a new arrival sorts first", async (scenario) => {
+    const older = scenario === "older page";
+    const boot = makeBootstrap(2);
+    mock.saved = { ...emptyState(), bootstrap: boot };
+    mock.api = baseApi(() => boot);
+    await mount();
+    let journal!: ReturnType<typeof useHistoryPage>;
+    function Journal() {
+      journal = useHistoryPage("journal", older ? "" : "hospital");
+      return null;
+    }
+    const prior = Array.from({ length: 30 }, (_, i) => ({ ...makeArrival(), id: "prior-" + i }));
+    if (older) mock.api.records.mockResolvedValueOnce({ items: prior, total: 31, has_more: true });
+    let release!: (page: RecordPage) => void;
+    const held = new Promise<RecordPage>(resolve => { release = resolve; });
+    mock.api.records.mockReturnValueOnce(held);
+    await act(async () => {
+      renderer!.update(React.createElement(BabyProvider, null, React.createElement(Probe), React.createElement(Journal)));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(351); });
+    if (older) await act(async () => { journal.loadMore(); await settle(); });
+    expect(mock.api.records).toHaveLastReturnedWith(held);
+    expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(older ? 30 : 0);
+    await act(async () => {
+      await baby.commit(state => {
+        const page = { id: FAMILY_SPACE, generation: 2, access_version: older ? 3 : 2, cursor: 6 };
+        const reset = older ? applyChanges(state, {
+          spaces: [{ ...page, reset: true, has_more: true, items: [] }],
+          cursor: { [FAMILY_SPACE]: 0 }, has_more: true, removed_space_ids: [],
+        }, () => "uuid-synth").state : state;
+        return applyChanges(reset, {
+          spaces: [{ ...page, reset: false, has_more: false, items: [{ ...makeArrival(), entity: "record", seq: 6 }] }],
+          cursor: { [FAMILY_SPACE]: 6 }, has_more: false, removed_space_ids: [],
+        }, () => "uuid-synth").state;
+      });
+    });
+    mock.api.records.mockImplementation(async ({ offset }: { offset: number }) =>
+      offset === 0 ? { items: [makeArrival()], total: older ? 2 : 1, has_more: older } : emptyPage);
+    await act(async () => { release(emptyPage); await settle(); });
+    expect(journal.historyError).toBe("");
+    expect(journal.records.map(row => row.id)).toContain(ARRIVAL_ID);
+    expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(0);
+    if (older) {
+      await act(async () => { journal.loadMore(); await settle(); });
+      expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(1);
+    }
+  });
+
   it("ignores a recent list spanning an arrival deletion until the ordered feed confirms a restore", async () => {
     const boot = makeBootstrap(2);
     mock.saved = { ...emptyState(), bootstrap: boot, records: [makeArrival()] };
