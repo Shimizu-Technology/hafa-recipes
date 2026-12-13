@@ -6,7 +6,7 @@ import { useBaby } from "@/lib/context";
 import { same } from "../lib/same";
 import { friendlyTime } from "../lib/care-format";
 import { photoWords, waitingFiles } from "../lib/concerns";
-import { canChangeBaby, familySpaces } from "../lib/spaces";
+import { canChangeBaby, familySpaces, spacesLive } from "../lib/spaces";
 import {
   activeVisit,
   birthDayLines,
@@ -168,8 +168,12 @@ function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () =
       const id = Crypto.randomUUID();
       try {
         await b.commit(state => {
-          if (!state.bootstrap?.spaces?.some(space => space.id === note.space_id &&
-              space.generation === note.generation && space.role === "parent")) return state;
+          const boot = state.bootstrap;
+          if (!boot || boot.active === false) return state;
+          const allowed = spacesLive(boot)
+            ? boot.spaces?.some(space => space.id === note.space_id && space.generation === note.generation && space.role === "parent")
+            : !note.space_id && note.generation === boot.generation;
+          if (!allowed) return state;
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
         });
@@ -180,10 +184,10 @@ function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () =
     }
     close();
     if (deleting) {
-      Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
+      Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
     } else {
       Alert.alert("Check pending changes", kept
-        ? "Your unsent note is in Unfinished drafts. Review the other edit before changing this step."
+        ? "Your unsent text is in Unfinished drafts. Review the other edit before changing this step."
         : "This phone has a different edit waiting to sync. Review it before changing this step.", [
         { text: "Cancel", style: "cancel" },
         { text: "Review changes", onPress: () => router.push("/sync") },
@@ -196,7 +200,7 @@ function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () =
     void recover();
   });
   if (failed) return <>
-    <Notice error>Your note couldn’t be saved on this phone.</Notice>
+    <Notice error>Your text couldn’t be saved on this phone.</Notice>
     <Button secondary title="Try again" onPress={() => { setFailed(false); void recover(); }} />
   </>;
   return null;
@@ -214,7 +218,7 @@ export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
-    pendingNote = useRef<EditorDraft | undefined>(undefined),
+    pendingText = useRef<EditorDraft | undefined>(undefined),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -463,8 +467,8 @@ export default function BirthDay() {
     </Section>
 
     {blocked ? <BlockedEdit deleting={!draft}
-      note={pendingNote.current?.id === editing?.id && pendingNote.current?.body.trim() !== draft?.body.trim() ? pendingNote.current : undefined}
-      close={() => { pendingNote.current = undefined; setEditing(null); }} /> : !!open && (
+      note={pendingText.current?.id === editing?.id ? pendingText.current : undefined}
+      close={() => { pendingText.current = undefined; setEditing(null); }} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
@@ -473,14 +477,14 @@ export default function BirthDay() {
         call={!child.birth_date}
         logged={open.id === justLogged}
         autoFocus={!!editing?.focusNote}
-        onNoteDraft={body => {
-          // If sync interrupts the debounce, keep only the typed note for
-          // recovery. Never send the superseded edit or copy attachments.
-          pendingNote.current = { id: open.id, kind: "journal", title: open.title, body, child_id: open.child_id,
-            occurred_at: open.occurred_at, space_id: open.space_id, generation: open.generation ?? bootstrap.spaces?.find(space => space.id === open.space_id)?.generation,
-            revision: open.revision, existing: true, data: { birth_step: open.data.birth_step }, files: [] };
+        onDraftText={body => {
+          const spaceId = open.space_id ?? child.space_id ?? bootstrap.personal_space_id;
+          const generation = open.generation ?? bootstrap.spaces?.find(space => space.id === spaceId)?.generation ?? bootstrap.generation;
+          pendingText.current = body ? { id: open.id, kind: "journal", title: open.title, body, child_id: open.child_id,
+            occurred_at: open.occurred_at, space_id: spaceId, generation,
+            revision: open.revision, existing: true, data: {}, files: [] } : undefined;
         }}
-        onDone={() => { pendingNote.current = undefined; setEditing(null); setJustLogged(null); }}
+        onDone={() => { pendingText.current = undefined; setEditing(null); setJustLogged(null); }}
       />
     )}
     {addingNote && (

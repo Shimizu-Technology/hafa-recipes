@@ -202,6 +202,7 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
 }
 export function Copy({
   children,
+  selectable,
   kind = "body",
   tone,
   align,
@@ -211,6 +212,7 @@ export function Copy({
   fit = false,
 }: {
   children: React.ReactNode;
+  selectable?: boolean;
   kind?: "body" | "small" | "heading" | "title" | "label";
   tone?: "muted" | "error" | "accent";
   align?: "left" | "center";
@@ -225,6 +227,7 @@ export function Copy({
     style = type[kind];
   return (
     <Text
+      selectable={selectable}
       key={`${kind}:${fontScale}`}
       numberOfLines={fit ? 1 : lines}
       adjustsFontSizeToFit={fit}

@@ -152,10 +152,10 @@ function ReasonChips({ selected, onToggle }: { selected: readonly SentHomeReason
  * Undo. Uses KeyboardAvoidingView + automaticallyAdjustKeyboardInsets (matching components/sheet.tsx) so focused fields
  * and Done stay visible above the keyboard on an iPhone SE, and never moves the page behind it (UI-07).
  */
-export function StepEditor({ row, onDone, onNoteDraft, week, voice = "mine", call = true, logged = false, autoFocus = false }: {
+export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", call = true, logged = false, autoFocus = false }: {
   row: BabyRecord;
   onDone: () => void;
-  onNoteDraft?: (text: string) => void;
+  onDraftText?: (text: string) => void;
   week?: number;
   voice?: Voice;
   call?: boolean;
@@ -276,6 +276,7 @@ export function StepEditor({ row, onDone, onNoteDraft, week, voice = "mine", cal
         savedRef.current.weightUnit = parsedWeight !== null ? targetWeightUnit : null;
       }
       if (instructionsChanged) savedRef.current.instructions = trimmedInstructions;
+      if (mountedRef.current) captureDraft();
       return true;
     } catch (e) {
       if (mountedRef.current) setProblem(messageFor(e));
@@ -283,7 +284,21 @@ export function StepEditor({ row, onDone, onNoteDraft, week, voice = "mine", cal
     }
   }
 
+  // Capture only unsaved input, never the rest of the original entry.
+  // Keep even partially typed weights as text, in the unit used to enter them.
+  function captureDraft() {
+    const { note, instructions, weight } = draftRef.current, saved = savedRef.current;
+    const typed = weight.origin, lines: string[] = [];
+    if (note.trim() && note.trim() !== saved.note) lines.push(note.trim());
+    if (isCheck && typed?.input.trim() && (parseWeight(typed.input) !== saved.weight || typed.unit !== saved.weightUnit))
+      lines.push(`Weight: ${typed.input} ${typed.unit}`);
+    if (isSentHome && instructions.trim() && instructions.trim() !== saved.instructions)
+      lines.push(`What they said to do: ${instructions.trim()}`);
+    onDraftText?.(lines.join("\n"));
+  }
+
   const scheduleSave = () => {
+    captureDraft();
     clearPendingSave();
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
@@ -294,7 +309,6 @@ export function StepEditor({ row, onDone, onNoteDraft, week, voice = "mine", cal
   const onNoteChange = (text: string) => {
     setNote(text);
     draftRef.current.note = text;
-    onNoteDraft?.(text);
     scheduleSave();
   };
   const onWeightChange = (text: string) => {

@@ -957,6 +957,26 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it.each([
+    ["Check", "check", "Her weight, lb (optional)", "125.5", "Weight: 125.5 lb"],
+    ["Sent home", "sent_home", "What they said to do", "Synthetic instructions", "What they said to do: Synthetic instructions"],
+    ["Checked in", "checked_in", "Note (optional)", "Unsent words", "Unsent words"],
+  ])("preserves interrupted %s text without a second save on older solo accounts", async (title, step, label, value, expected) => {
+    const original = at(arrival.occurred_at, { id: "solo", title, data: { birth_step: step } as BabyRecord["data"],
+      space_id: undefined, generation: undefined, body: "Already saved" });
+    setup("parent", { ...expecting, space_id: undefined }, [original]);
+    const state = m.baby.state;
+    delete state.bootstrap.spaces;
+    delete state.bootstrap.personal_space_id;
+    state.outbox = [{ id: "edit", type: "save", generation: 4, files: [], record: original }];
+    await mount();
+    await press(stepTarget(title));
+    await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
+    await act(async () => { state.outbox[0].conflict = true; m.drawn(); });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: expected, files: [], generation: 4 } }]);
+    expect(saves()).toHaveLength(1);
+  });
+
   it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {
     linked([{ ...arrival, revision: 2 }], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict: true,
       arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);

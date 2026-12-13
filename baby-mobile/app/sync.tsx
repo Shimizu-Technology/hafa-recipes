@@ -109,8 +109,9 @@ export default function Sync() {
             (held.followups ?? []).every((m) => personalRecovery(b.state, m));
           return <Card key={held.id}>
           <Copy kind="heading">{held.draft.title || "Untitled draft"}</Copy>
-          <Copy>{held.draft.body || "Your unfinished details and files are kept here."}</Copy>
+          <Copy selectable>{held.draft.body || "Your unfinished details and files are kept here."}</Copy>
           <Copy kind="small" tone="muted">{held.draft.files.length ? `${held.draft.files.length} local file(s). ` : ""}{held.uncertain ? "This may be unfinished. Nothing here will be sent without your choice." : "This draft won’t sync."}{personal && " Keeping it saves a personal copy, without the family baby or visit link."}</Copy>
+          {!personal && !!held.draft.body && <Copy kind="small" tone="muted">Press and hold the text to copy it back into your entry.</Copy>}
           {personal && <Button secondary title="Keep this draft in my personal space" disabled={busy || b.syncing} onPress={() => Alert.alert("Keep this draft?", heldDraftWarning(held.followups?.length), [
             { text: "Cancel", style: "cancel" }, { text: "Keep this draft", onPress: () => void run(async () => {
               await b.commit((s) => keepHeldDraft(s, held.id, Crypto.randomUUID)); await b.sync();
