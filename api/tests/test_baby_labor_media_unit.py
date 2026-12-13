@@ -179,3 +179,13 @@ def test_family_news_schema_has_no_media_or_labor_entry_fields():
             to=["partner-user"],
             attachment_ids=[str(uuid4())],
         )
+
+
+def test_family_setup_keeps_mixed_entries_private_without_splitting_files():
+    from app.domains.baby.moves import family_candidates
+
+    labor = _row("journal", {"birth_step": "check", "attachment_ids": ["linked"]})
+    mixed = _row("journal", {"moment": True, "attachment_ids": ["linked", "ordinary"]})
+    milestone = _row("milestone", {"attachment_ids": ["linked"]})
+    ordinary = _row("journal", {"moment": True, "attachment_ids": ["ordinary"]})
+    assert family_candidates([mixed, ordinary, labor, milestone]) == [ordinary]

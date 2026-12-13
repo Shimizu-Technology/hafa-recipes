@@ -4,10 +4,16 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.domains.baby.access import SpaceAccess, touch
+from app.domains.baby.access import (
+    SpaceAccess,
+    is_labor_record,
+    labor_linked_ids,
+    labor_media_ids,
+    touch,
+)
 from app.domains.baby.attachments import (
     acquire_asset_lock,
     attachment_prefix,
@@ -56,6 +62,20 @@ def stays_personal(data):
     return data.get("just_me") is True or "paste_origin" in data
 
 
+def family_candidates(rows):
+    # Copying a shared file gives it a new ID and severs the privacy link to its labor entry.
+    protected = {key for row in rows for key in labor_media_ids(row)}
+    return [row for row in rows if (row.kind != "journal" or row.data.get("moment") is True)
+            and not is_labor_record(row) and not stays_personal(row.data) and not her_log(row)
+            and protected.isdisjoint(row.data.get("attachment_ids") or [])]
+
+
+async def guard_family_media(db, access, row):
+    ids = row.data.get("attachment_ids") or []
+    if ids and await labor_linked_ids(db, access, row.generation, ids):
+        raise HTTPException(422, "This entry has a Birth day file. Remove it from this entry before sharing.")
+
+
 async def prepare_move_files(db, actor, access, record_id=None):
     """Stage immutable copies before account/space locks; receipts cover retries."""
     from types import SimpleNamespace
@@ -69,12 +89,10 @@ async def prepare_move_files(db, actor, access, record_id=None):
         query = query.where(BabyRecord.id == record_id)
     else:
         query = query.where(BabyRecord.space_id == access.personal_space_id,
-                            or_(BabyRecord.kind != "journal", BabyRecord.data.contains({"moment": True})),
-                            BabyRecord.data["just_me"].as_boolean().is_distinct_from(True),
-                            ~BabyRecord.data.has_key("paste_origin"))
+                            BabyRecord.generation == access.target.generation)
     rows = list(await db.scalars(query))
     if record_id is None:
-        rows = [row for row in rows if not stays_personal(row.data)]
+        rows = family_candidates(rows)
     moving_ids = {row.id for row in rows}
     identifiers = {UUID(key) for row in rows for key in row.data.get("attachment_ids", [])}
     snapshots = [SimpleNamespace(id=asset.id, object_key=asset.object_key, byte_hash=asset.byte_hash,
@@ -179,6 +197,9 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
             row.data, row.revision, row.updated_at = data, row.revision + 1, now()
             await touch(row, source)
         return row
+    # Recheck after locking. Family creation already filtered the full locked batch.
+    if destination.space.kind == "family" and row.id not in batch_ids:
+        await guard_family_media(db, access, row)
     file_map = file_map if file_map is not None else {}
     # Discover every relation before the first row mutation/autoflush.
     data = dict(row.data)
@@ -288,8 +309,7 @@ async def create_family(db, access):
         BabyRecord.space_id == personal.id, BabyRecord.generation == personal.generation,
         BabyRecord.deleted_at.is_(None)).order_by(BabyRecord.id)))
     # A moment is shared by default, so one saved before there was a family goes to it, unless she kept it to herself (#988).
-    moving = [row for row in rows if (row.kind != "journal" or row.data.get("moment") is True)
-              and not stays_personal(row.data) and not her_log(row)]
+    moving = family_candidates(rows)
     children = list(await db.scalars(select(BabyChild).where(
         BabyChild.space_id == personal.id, BabyChild.generation == personal.generation,
         BabyChild.deleted_at.is_(None)).order_by(BabyChild.id)))

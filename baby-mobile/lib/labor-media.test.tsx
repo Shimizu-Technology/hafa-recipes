@@ -352,6 +352,20 @@ describe("mobile surfaces: Photos & papers, Photos for Today, and saved photo li
     expect(all("Row").some((r) => r.props.title === "Add photos")).toBe(true);
   });
 
+  it("retries a failed thumbnail and clears its stale error label", async () => {
+    const moment = row("moment-entry", "journal", { moment: true, attachment_ids: ["moment-img"] });
+    rememberAttachmentType("moment-img", "image/jpeg");
+    m.gallery = { rows: undefined, failed: true, retry: vi.fn(),
+      items: [{ id: "moment-img", record: moment, source: "moment" }] };
+    await act(async () => { renderer = create(<TodayPhotos />); });
+    const tile = all("AlbumTile")[0];
+    await act(async () => tile.props.onError());
+    expect(tile.props.accessibilityLabel).toContain("won’t open");
+    await act(async () => all("Button").find((b) => b.props.title === "Try again")!.props.onPress());
+    expect(all("AlbumTile")[0]).not.toBe(tile);
+    expect(all("AlbumTile")[0].props.accessibilityLabel).not.toContain("won’t open");
+  });
+
   it("preserves filters, timezone formatting, VoiceOver labels, and error retry on Photos & papers", async () => {
     m.fontScale = 2.0;
     const moment = row("moment-entry", "journal", { moment: true, attachment_ids: ["moment-img"] });

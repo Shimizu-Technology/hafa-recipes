@@ -23,6 +23,7 @@ since one of her phones read it, and a save from a phone that hasn't read the li
 off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
 """
 
+from dataclasses import replace
 from typing import NamedTuple
 from uuid import UUID
 
@@ -32,7 +33,12 @@ from sqlalchemy import Integer, String, cast, column, func, select, table, text,
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
-from app.domains.baby.access import labor_linked_attachment, labor_record_condition, touch
+from app.domains.baby.access import (
+    labor_linked_attachment,
+    labor_linked_ids,
+    labor_record_condition,
+    touch,
+)
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.lifecycle import owned
 from app.domains.baby.models import (
@@ -220,6 +226,10 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
         found = await usable(db, fresh)
         allowed = [identifier for identifier in fresh if fits(child, found, identifier)]
         if refuse_hidden and len(allowed) != len(fresh):
+            # Never disclose why a file in another space was refused.
+            here = replace(access, spaces=(access.grant(child, kinds=False),))
+            if await labor_linked_ids(db, here, child.generation, fresh):
+                raise HTTPException(422, "Birth day photos can’t go on Today. Choose another photo.")
             raise HTTPException(422, NOT_SHARED)
         fresh = allowed
     photos = fresh + kept

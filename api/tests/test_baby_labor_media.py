@@ -130,6 +130,7 @@ async def test_labor_media_blocked_and_stripped_from_today_photos(fam):
         json={"add": [labor_photo], "remove": []},
     )
     assert refused.status_code == 422, refused.text
+    assert "Birth day" in refused.text
 
     ok = await fam.c.post(
         f"{API}/children/{child['id']}/today-photos",
@@ -276,3 +277,24 @@ async def test_link_resets_caregiver_cache_and_preserves_hidden_milestone_photo(
         assert photo not in result.text
         milestone = (await fam.c.get(url, headers=fam.h)).json()
         assert milestone["data"]["attachment_ids"] == [photo]
+
+
+async def test_sharing_a_moment_cannot_rekey_a_private_labor_file(fam):
+    mine = recheck.records.headers(fam.personal, generation=1)
+    photo = await thumbs.photo(fam, fam.personal)
+    await _create_record(fam, "journal", {"birth_step": "check", "attachment_ids": [photo]}, headers=mine)
+    moment = await _create_record(fam, "journal", {"moment": True, "attachment_ids": [photo]}, headers=mine)
+    url = f"{API}/records/{moment['id']}"
+    denied = await fam.c.post(url + "/move", headers=mine,
+                              json={"revision": moment["revision"], "space_id": str(fam.family)})
+    assert denied.status_code == 422 and "Birth day" in denied.text
+    assert (await fam.c.get(url, headers=fam.ho)).status_code == 404
+    assert (await fam.c.get(url, headers=mine)).json()["data"]["attachment_ids"] == [photo]
+    # The moment itself can still be shared once the author removes the private file.
+    edited = await fam.c.patch(url, headers=mine, json={"revision": moment["revision"],
+                               "data": {"moment": True, "attachment_ids": []}})
+    assert edited.status_code == 200, edited.text
+    shared = await fam.c.post(url + "/move", headers=mine,
+                              json={"revision": edited.json()["revision"], "space_id": str(fam.family)})
+    assert shared.status_code == 200 and not shared.json()["data"]["attachment_ids"]
+    assert (await fam.c.get(f"{API}/attachments/{photo}", headers=mine)).status_code == 200

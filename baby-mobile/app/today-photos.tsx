@@ -33,6 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
+    [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
@@ -104,7 +105,7 @@ export default function TodayPhotos() {
     <Copy numeric fit kind="small">{`${kept.length + waiting.length} of ${room} chosen`}</Copy>
     {failed && <View style={{ gap: 8 }}>
       <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>
-      {retry && <Button secondary title="Try again" onPress={retry} />}
+      {retry && <Button secondary title="Try again" onPress={() => { setBroken([]); setRetryCount((n) => n + 1); retry(); }} />}
     </View>}
     {!rows && !failed && !photos.length && !waiting.length ? <Loading label="Looking for photos…" />
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
@@ -121,7 +122,7 @@ export default function TodayPhotos() {
           const on = kept.includes(item.id), off = broken.includes(item.id);
           // A tile that won't open stays where it is, without a mark, so nothing around it moves. The mark is over the photo,
           // so a tap changes only its own mark.
-          return <AlbumTile key={item.id} id={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
+          return <AlbumTile key={`${retryCount}:${item.id}`} id={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
             accessibilityLabel={`${off ? "Photo that won’t open" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, bootstrap?.profile.timezone))}`}
             onPress={() => toggle(item.id)} picked={off ? undefined : on}
             onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
