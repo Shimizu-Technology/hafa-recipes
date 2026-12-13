@@ -855,6 +855,8 @@ export interface MedicineCheck {
   remind_at?: string | null;
 }
 export interface DeviceState {
+  /** Display only. A unit toggle must never change the recorded measurement. */
+  checkDisplayUnits?: Record<string, { unit: "lb" | "kg"; space_id?: string; generation?: number }>;
   visitDefaults?: Record<string, { doctor: string | null; location: string | null } | null>;
   /** Each family's active parents as last read, by `space:generation`, so a visit's "Who is it for?" names them from its first draw, offline too. Only while she's a parent there. */
   familyParents?: Record<string, { id: string; name: string }[]>;
