@@ -1,3 +1,4 @@
+import { readRecord } from "./record-read";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -432,6 +433,26 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.latest().records.some(row => row.id === check.id)).toBe(more);
     expect((baby.latest().removed ?? []).includes(FAMILY_SPACE + ":" + check.id)).toBe(!more);
     expect(baby.latest().changes?.cursor[FAMILY_SPACE]).not.toBe(7);
+  });
+
+  it("rechecks an uncached move on an interrupted partial page without marking the live entry gone", async () => {
+    const boot = makeBootstrap(2), moved = makeArrival();
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [] };
+    mock.api = baseApi(() => boot);
+    await mount();
+    const start = baby.latest();
+    mock.api.changes.mockImplementationOnce(async () => {
+      await baby.commit(s => confirmedBirthRestore(start, s, { ...moved, id: "restored" }));
+      return { spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 6,
+        has_more: true, reset: false, items: [{ id: moved.id, removed: true, seq: 6 }] }],
+        cursor: { [FAMILY_SPACE]: 6 }, has_more: true, removed_space_ids: [] };
+    }).mockRejectedValue(new Error("offline"));
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.latest().removalHistoryVersion).not.toBe(start.removalHistoryVersion);
+    expect(baby.latest().removed ?? []).not.toContain(FAMILY_SPACE + ":" + moved.id);
+    mock.api.record = vi.fn().mockResolvedValue(moved);
+    await act(async () => { expect(await readRecord(baby, moved.id)).toBe(true); });
+    expect(baby.latest().records.some(row => row.id === moved.id)).toBe(true);
   });
 
   it.each(["paper", "journal", "uncached"])("applies a whole-event deletion during restore (%s)", async kind => {

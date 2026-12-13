@@ -97,30 +97,39 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
       else removed.delete(key);
     }
   }
-  // Removals are untyped. An uncached ID may be a Birth event with
-  // a delayed detail or calendar reply. Keep its marker too.
+  // Removals are untyped. Only a known Birth event is terminal
+  // before the final page. An unknown ID may have moved back.
   const before = new Map(start.records.map(row => [row.id, row]));
+  const terminal = new Set<string>();
   const records = state.records.filter(row => {
     const space = spaceOf(row, state.bootstrap?.personal_space_id);
     if (!space) return true;
     const key = removalKey(space, row.id), page = removed.get(key);
     if (!page) return true;
+    if (row.kind === "event" && row.data.birth_record === true) terminal.add(key);
     const prior = before.get(row.id);
-    // A move out and back can span pages. While the cursor is held,
-    // an unfinished space cannot establish that a movable row is gone.
     const unchanged = !page.has_more && prior && prior.space_id === row.space_id && prior.generation === row.generation &&
       prior.revision === row.revision;
-    if ((unchanged || (row.kind === "event" && row.data.birth_record === true)) &&
+    if ((unchanged || terminal.has(key)) &&
         (row.generation === undefined || page.generation === row.generation)) return false;
     removed.delete(key);
     return true;
   });
   if (!removed.size) return state;
+  // Invalidate older reads without blocking a fresh GET on an
+  // ambiguous move. The next ordered pull still owns the cursor.
+  let ambiguous = false;
+  for (const [key, page] of removed) {
+    if (page.has_more && !terminal.has(key)) {
+      removed.delete(key);
+      ambiguous = true;
+    }
+  }
   const retained = [...(state.removed ?? []).filter(key => !removed.has(key)), ...removed.keys()];
   return { ...state, records, removed: retained.slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
     calendarVersion: (state.calendarVersion ?? 0) + 1,
-    ...(retained.length > removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
+    ...(ambiguous || retained.length > removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
