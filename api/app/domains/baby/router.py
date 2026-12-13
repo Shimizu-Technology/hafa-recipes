@@ -62,6 +62,7 @@ from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import instant, retimed, same_action
 from app.domains.baby.imports import router as imports_router
+from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
 from app.domains.baby.labor_projection import (
     attach_labor_association,
     can_resolve_labor_associations,
@@ -1963,6 +1964,8 @@ async def delete_record(
         raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
+    # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
+    await retire_build85_mappings_for_record(db, row)
     removed_attachments = row.data.get("attachment_ids", [])
     previous_media = labor_media_ids(row)
     child_id, snapshot = row.child_id, entry_snapshot(row)

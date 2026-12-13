@@ -12,6 +12,9 @@ Contract invariants:
 - Deletion sets an irreversible ``deleted_at`` tombstone. ``personal_record_id`` uses
   ``ON DELETE SET NULL`` plus a DB guard trigger so physical removal of the personal
   ``baby_records`` row preserves the tombstone against stale Build 85 create replays.
+- A Journal soft delete retires every active mapping for its record in the same transaction
+  (``retire_build85_mappings_for_record()``), whatever personal revision a newer phone left,
+  and restore never revives it.
 - Account erase removes rows via ``app_user_id`` ``ON DELETE CASCADE`` and
   ``purge_user_build85_mappings()``.
 - Updates and deletes verify actor, scope, active state, expected lifecycle, and both
@@ -38,6 +41,7 @@ from sqlalchemy import (
     Integer,
     String,
     delete,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
@@ -502,6 +506,33 @@ async def _transition_mapping(
     row.updated_at = now
     await db.flush()
     return row
+
+
+async def retire_build85_mappings_for_record(db, record, *, at: datetime | None = None) -> int:
+    """Retire a Journal entry's active mappings as it's soft deleted or restored, in the caller's transaction.
+
+    The generic delete has already checked the entry's own revision, so this does not ask for the mapping's
+    personal revision: a newer phone may have advanced only that. Build 85 writes still go through
+    ``_transition_mapping`` and meet the tombstone. Lock order matches it: the record, then mappings by key.
+    Before migration 075, and for anything but a Journal entry, there's nothing to retire.
+    """
+    if getattr(record, "kind", None) != "journal" or not await build85_mapping_storage_available(db):
+        return 0
+    await db.get(BabyRecord, record.id, with_for_update=True)
+    rows = list(await db.scalars(
+        select(BabyLaborBuild85Mapping)
+        .where(BabyLaborBuild85Mapping.personal_record_id == record.id, BabyLaborBuild85Mapping.deleted_at.is_(None))
+        .order_by(BabyLaborBuild85Mapping.app_user_id, BabyLaborBuild85Mapping.family_space_id,
+                  BabyLaborBuild85Mapping.family_generation, BabyLaborBuild85Mapping.record_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ))
+    stamp = at or datetime.now(UTC)
+    for row in rows:
+        row.deleted_at, row.updated_at = stamp, stamp
+    if rows:
+        await db.flush()
+    return len(rows)
 
 
 async def purge_user_build85_mappings(db, *, app_user_id: str) -> int:
