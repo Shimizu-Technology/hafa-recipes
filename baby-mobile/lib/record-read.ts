@@ -17,6 +17,14 @@ export function startCalendarRead(api: object) {
   };
 }
 
+/** Overlapping reads cannot establish absence. A strictly newer revision
+ * of the same live Birth event can still advance its cached copy. */
+export function newerBirthRevision(row: BabyRecord, prior: BabyRecord | undefined) {
+  return prior?.kind === "event" && prior.data.birth_record === true &&
+    row.kind === "event" && row.data.birth_record === true && !row.cache_partial &&
+    row.id === prior.id && row.space_id === prior.space_id && row.generation === prior.generation && row.revision > prior.revision;
+}
+
 export class RecordReadInterrupted extends Error {}
 
 type Reader = {
@@ -45,13 +53,15 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       if (!active()) { outcome = "shown"; return s; }
       if (s.bootstrap?.generation !== generation || !readStillFits(s, start.bootstrap ?? {}, access, start.changes?.access)) return s;
       const birth = row.kind === "event" && row.data.birth_record === true;
-      if (birth && calendar.newerList()) return s;
+      const cached = s.records.find(item => item.id === id);
+      const advances = birth && newerBirthRevision(row, cached);
+      if (birth && calendar.newerList() && !advances) return s;
       // An unrelated removal advances the shared counter. Keep this read
       // only if the target itself is unchanged and its removal history is intact.
       const unrelated = start.removed !== s.removed && start.laborRestoreVersion === s.laborRestoreVersion &&
         !calendarReadOutdated(start, s) &&
-        start.records.find(item => item.id === id) === s.records.find(item => item.id === id);
-      const [kept] = currentListRows(s, [row], unrelated ? s.laborArrivalVersion : arrivalVersion);
+        start.records.find(item => item.id === id) === cached;
+      const [kept] = currentListRows(s, [row], advances || unrelated ? s.laborArrivalVersion : arrivalVersion);
       if (!kept) {
         // Only a later feed answer says whether a removed arrival is back.
         if (arrivalVersion === s.laborArrivalVersion) outcome = "hidden";

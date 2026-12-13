@@ -5,7 +5,7 @@ import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } f
 import { useBaby } from "./context";
 import { eventsByDay, visibleEvents, withEventRows } from "./events";
 import type { BabyRecord, EventOccurrence, RecordPage } from "./models";
-import { startCalendarRead } from "./record-read";
+import { newerBirthRevision, startCalendarRead } from "./record-read";
 import { mutationRecordIds } from "./outbox";
 import { addDays } from "./tracker";
 import { useDeleted } from "./use-care-summary";
@@ -63,12 +63,8 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           // revision. Only advance existing Birth records in the same grant.
           // Never infer additions or removals from this interrupted snapshot.
           const byId = new Map(state.records.map(row => [row.id, row]));
-          const updates = currentListRows(state, rows, state.laborArrivalVersion).filter(row => {
-            const prior = byId.get(row.id);
-            return prior?.kind === "event" && prior.data.birth_record === true &&
-              row.kind === "event" && row.data.birth_record === true && !row.cache_partial &&
-              row.space_id === prior.space_id && row.generation === prior.generation && row.revision > prior.revision;
-          });
+          const updates = currentListRows(state, rows, state.laborArrivalVersion)
+            .filter(row => newerBirthRevision(row, byId.get(row.id)));
           if (!updates.length) return state;
           applied = true;
           return withEventRows(state, updates, false);

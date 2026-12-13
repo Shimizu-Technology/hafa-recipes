@@ -331,3 +331,22 @@ it.each(["calendar", "birth"] as const)("a later %s read cannot release an in-fl
   expect(await keepEvents(account)).toBe(true);
   expect(await keepEvents(account, "birth", "baby")).toBe("offline");
 });
+
+it("keeps a newer Birth detail when the calendar commits an older revision first", async () => {
+  const birth = { ...row(1), space_id: "family", generation: 1, data: { birth_record: true } };
+  const restored = { ...birth, revision: 2, data: { ...birth.data, attachment_ids: ["paper"] } };
+  let state = emptyState(), release!: (r: BabyRecord) => void;
+  const record = vi.fn().mockReturnValueOnce(new Promise<BabyRecord>(resolve => { release = resolve; }))
+    .mockRejectedValueOnce(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records: async () => ({ items: [birth], total: 1, has_more: false }), record, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const delayed = readRecord(account, birth.id);
+  await keepEvents(account);
+  release(restored);
+  expect(await delayed).toBe(true);
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(state.records).toEqual([restored]);
+});
