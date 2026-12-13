@@ -455,6 +455,12 @@ def test_validation_guards_on_envelope_and_operation_id():
         )
 
 
+@pytest.mark.parametrize("key", [None, "", "invalid"])
+def test_writes_flag_alone_cannot_enable_writes(key):
+    settings = _make_settings(baby_labor_writes_enabled=True, baby_labor_receipt_hmac_key=key)
+    assert labor_writes_enabled(settings) is False
+
+
 def test_settings_writes_flag_off_by_default_and_secret_is_hidden_without_startup_failure():
     # Default settings boot cleanly with writes off and no HMAC key configured.
     default_settings = _make_settings()

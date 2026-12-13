@@ -93,8 +93,14 @@ def labor_hmac_key_from_settings(settings: Any) -> bytes:
 
 
 def labor_writes_enabled(settings: Any) -> bool:
-    """Return whether Baby labor writes are explicitly enabled on ``settings``."""
-    return getattr(settings, "baby_labor_writes_enabled", False) is True
+    """Require explicit opt-in and a usable key. Callers must also verify storage and access."""
+    if getattr(settings, "baby_labor_writes_enabled", False) is not True:
+        return False
+    try:
+        labor_hmac_key_from_settings(settings)
+    except LaborHmacKeyError:
+        return False
+    return True
 
 
 def _validate_uuid(value: Any, *, field_name: str) -> str:
