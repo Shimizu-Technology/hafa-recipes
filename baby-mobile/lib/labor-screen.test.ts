@@ -166,3 +166,16 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a local check-in visible on
   expect(show({ ...s, bootstrap: bootstrap("caregiver") }, screen).timeline).toEqual([]);
   expect(show({ ...s, outbox: [save(local, { arrivalAccessVersion: 1, generation: 6 })] }, screen).timeline).toEqual([]);
 });
+
+it.each(["birth_day", "call_sheet"] as const)("keeps Undo after the first save reply was lost and access refreshed on %s", screen => {
+  const local = { ...arrival, revision: 0, created_by: undefined };
+  const synced = { ...arrival, revision: 1, created_by: ME };
+  const queue: Mutation[] = [
+    save(local, { sent: true, arrivalAccessVersion: 1 }),
+    { id: "undo", type: "delete", generation: 7, space_id: FAMILY, record: local, arrivalAccessVersion: 1 },
+  ];
+  expect(show(state([synced], queue), screen).timeline).toEqual([]);
+  const corrected = { ...synced, revision: 2 };
+  expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
+  expect(laborSteps(show(state([arrival], queue), screen).timeline)).toEqual([arrival]);
+});
