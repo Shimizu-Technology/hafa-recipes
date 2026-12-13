@@ -2,6 +2,7 @@ import { readAccessKey, removedFrom } from "./changes";
 import { isBirthStep } from "./hospital-visit";
 import {
   isValidLaborAssociationShape,
+  isVisibleLaborArrival,
   resolveAuthorizedLaborChildScope,
   stripRevokedLaborAssociations,
 } from "./labor-association";
@@ -439,17 +440,22 @@ export function applyLaborLinkRefreshReply(
     }
 
     const parentSpace = activeParentById.get(nextAssoc.child_space_id);
+    const scope = resolveAuthorizedLaborChildScope(state.bootstrap, nextAssoc.child_id);
+    // Removal history survives a restore. Require a complete, visible arrival
+    // for this child before trusting a previously removed ID again.
+    const arrival = nextAssoc.visit_id ? recordsById.get(nextAssoc.visit_id) : undefined;
+    const removedArrival = nextAssoc.visit_id && removedFrom(state, nextAssoc.child_space_id, nextAssoc.visit_id);
     // A newer grant can reach the server before bootstrap. A removed arrival
     // can also race this request without changing the grant or check revision.
     if (
       (parentSpace && nextAssoc.access_version > parentSpace.access_version) ||
-      (nextAssoc.visit_id && removedFrom(state, nextAssoc.child_space_id, nextAssoc.visit_id))
+      (removedArrival && (!arrival || arrival.cache_partial || !scope || !isVisibleLaborArrival(arrival, scope)))
     ) {
       rejectedIds.push(id);
       continue;
     }
     if (
-      !resolveAuthorizedLaborChildScope(state.bootstrap, nextAssoc.child_id) &&
+      !scope &&
       parentSpace &&
       parentSpace.generation === nextAssoc.child_generation &&
       parentSpace.access_version === nextAssoc.access_version &&

@@ -601,6 +601,23 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const late = applyLaborLinkRefreshReply(removed, request, reply(2, ARRIVAL_ID), OWNER);
     expect(late.appliedIds).toEqual([]);
     expect(late.remainingIds).toEqual(request.recordIds);
+    const restore = (row: BabyRecord) => applyChanges(late.state, {
+      spaces: [{
+        id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 12, reset: false, has_more: false,
+        items: [{ ...row, entity: "record", seq: 12 }],
+      }],
+      cursor: { [FAMILY_SPACE]: 12 }, has_more: false, removed_space_ids: [],
+    }, () => "synth-uuid").state;
+    const restored = restore(makeArrival({ revision: 3 }));
+    expect(restored.removed).toEqual(removed.removed);
+    const refreshed = applyLaborLinkRefreshReply(restored, nextLaborLinkRefreshBatch(restored, OWNER)!, reply(2, ARRIVAL_ID), OWNER);
+    expect(refreshed.appliedIds).toEqual(request.recordIds);
+    expect(refreshed.remainingIds).toEqual([]);
+    for (const row of [makeArrival({ child_id: "other" }), makeArrival({ generation: 1 }), makeArrival({ cache_partial: true })]) {
+      const wrong = applyLaborLinkRefreshReply(restore(row), request, reply(2, ARRIVAL_ID), OWNER);
+      expect(wrong.appliedIds).toEqual([]);
+      expect(wrong.remainingIds).toEqual(request.recordIds);
+    }
     const unlinked = applyLaborLinkRefreshReply(late.state, nextLaborLinkRefreshBatch(late.state, OWNER)!, reply(2, null), OWNER);
     expect(unlinked.appliedIds).toEqual(request.recordIds);
     expect(unlinked.remainingIds).toEqual([]);
