@@ -247,7 +247,7 @@ function sanitizeLaborAssociations(
 ): DeviceState {
   const { resync, more, moreSpaces } = state.changes ?? {};
   const isPaging = (space: string) => !!resync?.includes(space) || (!!more && (!moreSpaces || moreSpaces.includes(space)));
-  const effectiveBootstrap = effectiveLaborBootstrap(state.bootstrap, state.changes);
+  const effectiveBootstrap = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor);
   const recordsBeforeStrip = state.records;
   const records = stripRevokedLaborAssociations(recordsBeforeStrip, effectiveBootstrap, currentUserId, isPaging);
   const sanitizeRecord = (row: BabyRecord) =>

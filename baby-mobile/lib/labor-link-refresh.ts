@@ -68,11 +68,13 @@ function stripAssociation(record: BabyRecord): BabyRecord {
 export function effectiveLaborBootstrap(
   bootstrap: Bootstrap | null | undefined,
   changes: DeviceState["changes"] | undefined,
+  floors?: DeviceState["laborGrantFloor"],
 ): Bootstrap | null | undefined {
-  if (!bootstrap?.spaces?.length || !changes?.access) return bootstrap;
+  if (!bootstrap?.spaces?.length || (!changes?.access && !floors)) return bootstrap;
   let changed = false;
   const spaces = bootstrap.spaces.map((space) => {
-    const seen = changes.access[space.id];
+    const floor = floors?.[space.id];
+    const seen = Math.max(changes?.access?.[space.id] ?? 0, floor?.generation === space.generation ? floor.version : 0);
     if (typeof seen === "number" && Number.isSafeInteger(seen) && seen > space.access_version) {
       changed = true;
       return { ...space, access_version: seen };
@@ -156,7 +158,15 @@ export function reconcileLaborLinkRefresh(
   if (!accessConfirmed(state.bootstrap)) return state;
   const currentUserId = options?.currentUserId;
   const personal = nonEmpty(currentUserId) ? activePersonalScope(state.bootstrap) : null;
-  const effectiveNow = effectiveLaborBootstrap(state.bootstrap, state.changes);
+  if (state.laborGrantFloor) {
+    const { laborGrantFloor, ...rest } = state;
+    const retained = Object.entries(laborGrantFloor).filter(([id, floor]) =>
+      personal && state.bootstrap?.spaces?.some(space => space.kind === "family" && space.role === "parent" &&
+        space.id === id && space.generation === floor.generation && space.access_version < floor.version));
+    if (!retained.length) state = rest;
+    else if (retained.length !== Object.keys(laborGrantFloor).length) state = { ...rest, laborGrantFloor: Object.fromEntries(retained) };
+  }
+  const effectiveNow = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor);
   const activeParents = personal ? activeFamilyParentSpaces(effectiveNow) : [];
 
   if (!personal || !nonEmpty(currentUserId) || !activeParents.length) {
@@ -191,7 +201,12 @@ export function reconcileLaborLinkRefresh(
     beforeStrip.length === state.records.length &&
     beforeStrip.every((row, index) => row === state.records[index]);
 
-  if (existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  const resetDuringGrantChange = isPagingSpace(state, personal.id) && !!prevParentById &&
+    activeParents.some(space => {
+      const prior = prevParentById.get(space.id);
+      return !prior || prior.generation !== space.generation || prior.access_version !== space.access_version;
+    });
+  if (!resetDuringGrantChange && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
@@ -231,7 +246,7 @@ export function reconcileLaborLinkRefresh(
   // Prune before deciding whether the window has room. A personal reset can
   // temporarily remove every original, so don't advance the scan until it ends.
   let nextIds = [...new Set(candidateIds)].filter(eligible);
-  let scanAfter = existingQueue?.scanAfter;
+  let scanAfter = resetDuringGrantChange ? "" : existingQueue?.scanAfter;
   if (nextIds.length > LABOR_LINK_REFRESH_MAX_QUEUE) {
     nextIds.sort();
     nextIds.length = LABOR_LINK_REFRESH_MAX_QUEUE;
@@ -275,7 +290,9 @@ export function nextLaborLinkRefreshBatch(
 
   const familyAccess: Record<string, number> = Object.create(null);
   for (const space of activeParents) {
-    if ((state.changes?.access?.[space.id] ?? 0) > space.access_version) return null;
+    const floor = state.laborGrantFloor?.[space.id];
+    if ((floor?.generation === space.generation && floor.version > space.access_version) ||
+        (state.changes?.access?.[space.id] ?? 0) > space.access_version) return null;
     familyAccess[space.id] = space.access_version;
   }
 
@@ -350,7 +367,9 @@ export function applyLaborLinkRefreshReply(
   if (!activeParents.length) return staleResult();
   const activeParentById = new Map(activeParents.map((space) => [space.id, space]));
   for (const space of activeParents) {
-    if ((state.changes?.access?.[space.id] ?? 0) > space.access_version) return staleResult();
+    const floor = state.laborGrantFloor?.[space.id];
+    if ((floor?.generation === space.generation && floor.version > space.access_version) ||
+        (state.changes?.access?.[space.id] ?? 0) > space.access_version) return staleResult();
     if (request.familyAccess[space.id] !== space.access_version) return staleResult();
   }
 
@@ -368,6 +387,18 @@ export function applyLaborLinkRefreshReply(
   }
 
   const recordsById = new Map(state.records.map((row) => [row.id, row]));
+  // Fence the whole batch before applying any row. A later response at the
+  // old version must not settle work while bootstrap is still catching up.
+  for (const [id, row] of replyById) {
+    const link = row.labor_association;
+    if (!queued.has(id) || failedSet.has(id) || !isValidLaborAssociationShape(link) ||
+        !isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, request.owner)) continue;
+    const space = activeParentById.get(link.child_space_id);
+    if (space && space.generation === link.child_generation && link.access_version > space.access_version) {
+      const laborGrantFloor = { ...state.laborGrantFloor, [space.id]: { generation: space.generation, version: link.access_version } };
+      return { ...staleResult(), state: { ...state, laborGrantFloor } };
+    }
+  }
   const updatedById = new Map<string, BabyRecord>();
   const settledIds = new Set<string>();
   const appliedIds: string[] = [];
@@ -448,7 +479,7 @@ export function applyLaborLinkRefreshReply(
     // A newer grant can reach the server before bootstrap. A removed arrival
     // can also race this request without changing the grant or check revision.
     if (
-      (parentSpace && nextAssoc.access_version > parentSpace.access_version) ||
+      (nextAssoc.visit_id && hasAnyPendingDelete(state.outbox, nextAssoc.visit_id)) ||
       (removedArrival && (!arrival || arrival.cache_partial || !scope || !isVisibleLaborArrival(arrival, scope)))
     ) {
       rejectedIds.push(id);

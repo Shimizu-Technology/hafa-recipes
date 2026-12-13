@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChanges, type ChangesAnswer, type ChangesPage } from "./changes";
+import { applyChanges, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { selectAuthorizedLaborAssociations } from "./labor-association";
 import {
@@ -582,6 +582,26 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(nextLaborLinkRefreshBatch(returned, OWNER)?.recordIds).toEqual(request.recordIds);
   });
 
+  it("discovers work when the grant changes on the same page that resets personal records", () => {
+    const before = makeState();
+    const reset = applyChanges(before, {
+      spaces: [
+        { id: PERSONAL_SPACE, generation: 1, access_version: 1, cursor: 0, reset: true, has_more: true, items: [] },
+        { id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 11, reset: false, has_more: false, items: [] },
+      ],
+      cursor: { [PERSONAL_SPACE]: 0, [FAMILY_SPACE]: 11 }, has_more: true, removed_space_ids: [],
+    }, () => "synth-uuid").state;
+    const reopened = simulateRelaunch(sanitizeFamilyAccess(reset, { previous: before, currentUserId: OWNER }));
+    expect(nextLaborLinkRefreshBatch(reopened, OWNER)).toBeNull();
+    const returned = simulateRelaunch({
+      ...reopened,
+      bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }),
+      changes: { cursor: { [PERSONAL_SPACE]: 43 }, access: { [FAMILY_SPACE]: 2 } },
+      records: [...reopened.records, makePrivateCheck("returned", { labor_association: undefined })],
+    });
+    expect(nextLaborLinkRefreshBatch(returned, OWNER)?.recordIds).toEqual(["returned"]);
+  });
+
   it("waits for a newer grant or a fresh unlink when an arrival disappears in flight", () => {
     const before = makeState();
     const atVersion = (access_version: number) => makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version })] });
@@ -593,11 +613,23 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const ahead = applyLaborLinkRefreshReply(bumped, request, reply(3, ARRIVAL_ID), OWNER);
     expect(ahead.remainingIds).toEqual(request.recordIds);
     expect(ahead.appliedIds).toEqual([]);
+    const fenced = simulateRelaunch(ahead.state);
+    expect(fenced.changes).toEqual(bumped.changes);
+    expect(nextLaborLinkRefreshBatch(fenced, OWNER)).toBeNull();
+    expect(backupState(fenced)).not.toHaveProperty("laborGrantFloor");
+    const older = applyLaborLinkRefreshReply(fenced, request, reply(2, ARRIVAL_ID), OWNER);
+    expect(older.stale).toBe(true);
+    expect(older.remainingIds).toEqual(request.recordIds);
+    expect(visibleLinks(older.state)).toEqual([]);
     const caughtUp = simulateRelaunch({ ...ahead.state, bootstrap: atVersion(3) });
     const retry = nextLaborLinkRefreshBatch(caughtUp, OWNER)!;
     expect(applyLaborLinkRefreshReply(caughtUp, retry, reply(3, ARRIVAL_ID), OWNER).appliedIds).toEqual(request.recordIds);
 
-    const removed = { ...bumped, removed: [FAMILY_SPACE + ":" + ARRIVAL_ID], records: bumped.records.filter(r => r.id !== ARRIVAL_ID) };
+    const deleting: DeviceState = { ...bumped, outbox: [{
+      id: "delete-arrival", type: "delete", record: makeArrival(), generation: 2, space_id: FAMILY_SPACE,
+    }] };
+    expect(applyLaborLinkRefreshReply(deleting, request, reply(2, ARRIVAL_ID), OWNER).appliedIds).toEqual([]);
+    const removed = { ...bumped, ...confirmedLaborRemoval(deleting, makeArrival()), records: bumped.records.filter(r => r.id !== ARRIVAL_ID) };
     const late = applyLaborLinkRefreshReply(removed, request, reply(2, ARRIVAL_ID), OWNER);
     expect(late.appliedIds).toEqual([]);
     expect(late.remainingIds).toEqual(request.recordIds);

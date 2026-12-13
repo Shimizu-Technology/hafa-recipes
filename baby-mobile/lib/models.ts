@@ -981,6 +981,8 @@ export interface DeviceState {
   changes?: { cursor: Record<string, number>; access: Record<string, number>; resync?: string[]; /** Pages of a pass are still to come: a baby missing now (moving between spaces, say) may be on a later one. */ more?: boolean; /** Which families' pages are still to come (a family's pages move when one of its rows is edited or deleted, so a half pass is no earlier state of it). Absent on a phone that last wrote `more` before this: then it means every family. */ moreSpaces?: string[] };
   /** Personal labor record IDs awaiting server visit-link revalidation after a confirmed family grant change (#1114). Excluded from backup. */
   laborLinkRefresh?: LaborLinkRefreshState;
+  /** Newer family grants seen by detail reads. Never advance the sync cursor or its access version here. */
+  laborGrantFloor?: Record<string, { generation: number; version: number }>;
 }
 /** `birthSynced` for the babies `keeps` still holds, or nothing when none are left. */
 export const birthSyncedFor = (state: Pick<DeviceState, "birthSynced">, keeps: (childId: string) => boolean) => {

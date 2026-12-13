@@ -105,7 +105,7 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, confirmedLaborRemoval, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import { withUploads } from "./moments";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
@@ -917,6 +917,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
+            ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
             records: result
               ? replaceRecord(s.records, result)
               : next.type === "delete"

@@ -62,6 +62,11 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
   return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
+/** A successful delete can precede its /changes removal by a full sync pass. */
+export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, space = record.space_id) {
+  if (!space || record.kind !== "journal" || !record.data.birth_step) return {};
+  return { removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept) };
+}
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
