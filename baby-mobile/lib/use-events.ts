@@ -78,13 +78,20 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
             });
             if (records.length !== state.records.length) {
               applied = true;
-              state = { ...state, records,
-                birthLookupPending: [...new Set([...(state.birthLookupPending ?? []), ...disputed])] };
+              state = { ...state, records };
             }
           }
           const byId = new Map(state.records.map(row => [row.id, row]));
-          const updates = currentListRows(state, rows, state.laborArrivalVersion)
-            .filter(row => newerBirthRevision(row, byId.get(row.id)));
+          const eligible = currentListRows(state, rows, state.laborArrivalVersion);
+          // Either snapshot may have missed a new Birth record. Keep the
+          // child gated across relaunch until a fresh listing settles it.
+          for (const row of eligible) {
+            if (row.kind === "event" && row.data.birth_record === true && row.child_id && !byId.has(row.id))
+              disputed.add(row.child_id);
+          }
+          if (disputed.size) state = { ...state,
+            birthLookupPending: [...new Set([...(state.birthLookupPending ?? []), ...disputed])] };
+          const updates = eligible.filter(row => newerBirthRevision(row, byId.get(row.id)));
           if (!updates.length) return state;
           applied = true;
           return withEventRows(state, updates, false);

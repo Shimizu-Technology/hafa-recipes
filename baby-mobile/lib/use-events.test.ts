@@ -327,6 +327,10 @@ it.each(["calendar", "birth"] as const)("a later %s read cannot release an in-fl
   release({ items: [{ ...row(1), child_id: "baby", data: { birth_record: true } }], total: 1, has_more: false });
   expect(await papers).toBe(false);
   expect(await keepEvents(account, "birth", "baby")).toBe(false);
+  state = JSON.parse(JSON.stringify(state));
+  const reopened = { ...account, api: { ...account.api, records, lease: () => 1, assertLease() {} } } as typeof account;
+  expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
+  expect(await keepEvents(reopened, "birth", "sibling")).toBe("offline");
   records.mockResolvedValueOnce({ items: [], total: 0, has_more: false });
   expect(await keepEvents(account)).toBe(true);
   expect(await keepEvents(account, "birth", "baby")).toBe("offline");
