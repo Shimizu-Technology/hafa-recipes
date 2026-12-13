@@ -10,6 +10,18 @@ import { stillHers } from "./reminder-due";
 import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
 import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
 
+// File removals invalidate the snapshot without replacing membership. Trust a key only
+// at the newest observed version. Older servers supply only the conservative version fence.
+export function birthGrant(state: DeviceState, id?: string | null) {
+  if (!id) return;
+  const boot = state.bootstrap?.spaces?.find(space => space.id === id);
+  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor)
+    ?.spaces?.find(space => space.id === id)?.access_version;
+  if (version == null) return;
+  const pageKey = state.changes?.access?.[id] === version && state.changes.memberships?.[id];
+  return pageKey || (boot?.access_version === version && boot.membership_key) || version;
+}
+
 type Scoped = { space_id?: string | null; generation?: number };
 
 export interface SanitizeOptions {
@@ -186,13 +198,15 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
 
   // A rejoin can replace a parent grant without changing the family generation.
   // Drop unresolved text on the first confirmed change, even if the create never replies.
-  const grants = effectiveLaborBootstrap(bootstrap, state.changes, state.laborGrantFloor)?.spaces;
   let revokedText = false;
   const heldDrafts = state.heldDrafts?.filter(row => {
     if (row.birthRecovery) {
-      const grant = grants?.find(space => space.id === row.draft.space_id);
+      const grant = families.get(row.draft.space_id ?? "");
+      const child = childById.get(row.birthRecovery.childId);
       if (grant?.kind !== "family" || grant.role !== "parent" || grant.generation !== row.draft.generation ||
-          grant.access_version !== row.birthRecovery.accessVersion) {
+          birthGrant(state, grant.id) !== row.birthRecovery.grant ||
+          (child ? child.space_id !== grant.id || (child.generation ?? grant.generation) !== grant.generation :
+            !resyncing.has(grant.id) && !(more && (!state.changes?.moreSpaces || state.changes.moreSpaces.includes(grant.id))))) {
         revokedText = true;
         return false;
       }

@@ -152,6 +152,7 @@ export interface Child {
 }
 /** One of this account's spaces: its own personal one, and a family it's in. */
 export interface BabySpace {
+  membership_key?: string;
   id: string;
   kind: "personal" | "family";
   role: "parent" | "caregiver";
@@ -610,7 +611,7 @@ export const deviceVersion = 4;
 /** Unfinished editor work is recovery content, never an outbox mutation. */
 export interface HeldDraft {
   /** Source grant for a family Birth day note and its pending create, if any. */
-  birthRecovery?: { mutationId?: string; accessVersion: number };
+  birthRecovery?: { mutationId?: string; grant: string | number; childId: string };
   id: string;
   slot?: string;
   /** Only late autosaves replace this row; departure snapshots stay separate. */
@@ -998,7 +999,7 @@ export interface DeviceState {
   version?: number;
   /** How far `/changes` has come in each space, and the access versions that came with it. */
   /** `resync`: families whose snapshot was reset and isn't all in yet. Their babies and rows are being brought back, so nothing is concluded from them being missing (#979). */
-  changes?: { cursor: Record<string, number>; access: Record<string, number>; resync?: string[]; /** Pages of a pass are still to come: a baby missing now (moving between spaces, say) may be on a later one. */ more?: boolean; /** Which families' pages are still to come (a family's pages move when one of its rows is edited or deleted, so a half pass is no earlier state of it). Absent on a phone that last wrote `more` before this: then it means every family. */ moreSpaces?: string[] };
+  changes?: { memberships?: Record<string, string>; cursor: Record<string, number>; access: Record<string, number>; resync?: string[]; /** Pages of a pass are still to come: a baby missing now (moving between spaces, say) may be on a later one. */ more?: boolean; /** Which families' pages are still to come (a family's pages move when one of its rows is edited or deleted, so a half pass is no earlier state of it). Absent on a phone that last wrote `more` before this: then it means every family. */ moreSpaces?: string[] };
   /** Personal labor record IDs awaiting server visit-link revalidation after a confirmed family grant change (#1114). Excluded from backup. */
   laborLinkRefresh?: LaborLinkRefreshState;
   /** Newer family grants seen by detail reads. Never advance the sync cursor or its access version here. */

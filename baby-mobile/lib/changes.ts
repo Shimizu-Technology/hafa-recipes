@@ -13,6 +13,7 @@ export type ChangeItem = { id: string; seq: number } & (
   | { entity: "attachment" | "import" | "conversation" | "message" | "capture" | "credential"; removed?: undefined; [key: string]: unknown }
 );
 export interface ChangesPage {
+  membership_key?: string;
   id: string;
   generation: number;
   access_version: number;
@@ -31,9 +32,9 @@ export interface ChangesAnswer {
 export const changePagesPerPass = 20;
 /** Whether two pulls left the sync marks the same, field by field (not as text: the order a mark was written in means nothing). */
 export function sameChanges(a: DeviceState["changes"], b: DeviceState["changes"]) {
-  const same = (x: Record<string, number> | undefined, y: Record<string, number> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
+  const same = <T,>(x: Record<string, T> | undefined, y: Record<string, T> | undefined) => { const xs = Object.keys(x ?? {}), ys = Object.keys(y ?? {}); return xs.length === ys.length && xs.every((key) => x![key] === y?.[key]); };
   const list = (x: string[] | undefined) => [...(x ?? [])].sort().join("\0");
-  return same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && (a?.moreSpaces === undefined) === (b?.moreSpaces === undefined) && list(a?.resync) === list(b?.resync);
+  return same(a?.memberships, b?.memberships) && same(a?.cursor, b?.cursor) && same(a?.access, b?.access) && !!a?.more === !!b?.more && list(a?.moreSpaces) === list(b?.moreSpaces) && (a?.moreSpaces === undefined) === (b?.moreSpaces === undefined) && list(a?.resync) === list(b?.resync);
 }
 
 /**
@@ -227,7 +228,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   const unknown = unlistedSpaces(state, answer);
   if (unknown.length) return { state, changed: false, more: false, unknown };
   const personal = state.bootstrap?.personal_space_id,
-    cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
+    memberships = { ...state.changes?.memberships }, cursor = { ...state.changes?.cursor }, access = { ...state.changes?.access }, removed: string[] = [], resync = new Set(state.changes?.resync), moreSpaces = new Set(state.changes?.moreSpaces);
   let next = state, changed = false, more = answer.has_more;
   for (const space of answer.removed_space_ids) {
     const left = withoutFamily(next, space, uuid);
@@ -235,6 +236,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     next = left;
     delete cursor[space];
     delete access[space];
+    delete memberships[space];
     resync.delete(space);
     moreSpaces.delete(space);
   }
@@ -244,6 +246,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
+    if (page.membership_key) memberships[page.id] = page.membership_key;
+    else delete memberships[page.id];
     access[page.id] = page.access_version;
     cursor[page.id] = page.cursor;
     // A reset drops the family's babies and rows and sends them again over the pages that follow: until the last, they're on their way, not gone.
@@ -333,7 +337,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
       // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
       // The pull loop compares these field by field (`sameChanges`), so the order they're written in means nothing.
-      changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
+      changes: { cursor, access, ...(Object.keys(memberships).length ? { memberships } : {}), ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       // A move out and back can share one page. The last event in that space wins.
       ...(removed.length || (restored.size && next.removed?.length) ? {
         removed: retained.slice(-removedKept),

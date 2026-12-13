@@ -27,7 +27,7 @@ import {
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
 import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
-import { effectiveLaborBootstrap } from "../lib/labor-link-refresh";
+import { birthGrant } from "../lib/family-access";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -158,19 +158,13 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
-// Sync pages can advance access before the next bootstrap. Use the same view at capture and recovery.
-function draftAccessVersion(state: DeviceState, spaceId?: string | null) {
-  return effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor)
-    ?.spaces?.find(space => space.id === spaceId)?.access_version;
-}
-
 type PendingText = {
   draft: EditorDraft;
-  accessVersion?: number;
+  grant?: string | number;
   childId: string;
   childSpace?: string;
   childGeneration?: number;
-  childAccess?: number;
+  childAccess?: string | number;
   interrupted?: boolean;
   removed?: boolean;
   recoveryId: string;
@@ -192,7 +186,7 @@ function awaitingChild(state: DeviceState, source: PendingText) {
       boot.children.some(child => child.id === source.childId)) return false;
   const grant = boot.spaces?.find(space => space.id === id);
   return grant?.role === "parent" && grant.generation === source.childGeneration &&
-    draftAccessVersion(state, id) === source.childAccess;
+    birthGrant(state, id) === source.childAccess;
 }
 
 function stillHasChild(state: DeviceState, source: PendingText) {
@@ -201,7 +195,7 @@ function stillHasChild(state: DeviceState, source: PendingText) {
   if (!boot || boot.active === false || !child || !canChangeBaby(boot, child)) return false;
   const space = boot.spaces?.find(item => item.id === child.space_id);
   return child.space_id === source.childSpace && (child.generation ?? space?.generation ?? boot.generation) === source.childGeneration
-    && draftAccessVersion(state, child.space_id) === source.childAccess;
+    && birthGrant(state, child.space_id) === source.childAccess;
 }
 
 /**
@@ -251,7 +245,7 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
           if (source.removed || !allowed(source.draft) || !allowed(note)) return state;
           if (spacesLive(boot)) {
             if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
-            if (draftAccessVersion(state, source.draft.space_id) !== source.accessVersion) return state;
+            if (birthGrant(state, source.draft.space_id) !== source.grant) return state;
           }
           if (awaitingChild(state, source)) {
             deferred = true;
@@ -270,8 +264,8 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
           const create = state.outbox.find(change =>
             change.type === "save" && !change.record.revision && change.record.id === draft.id &&
             change.space_id === draft.space_id && change.generation === draft.generation);
-          const birthRecovery = draft.space_id && draft.space_id !== boot.personal_space_id && source.accessVersion != null
-            ? { mutationId: create?.id, accessVersion: source.accessVersion } : undefined;
+          const birthRecovery = draft.space_id && draft.space_id !== boot.personal_space_id && source.grant != null
+            ? { mutationId: create?.id, grant: source.grant, childId: source.childId } : undefined;
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft, birthRecovery }] };
         });
@@ -668,10 +662,10 @@ export default function BirthDay() {
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
           const original = previous?.draft.id === open.id && !previous.recovering ? previous : {
             recoveryId: Crypto.randomUUID(),
-            accessVersion: draftAccessVersion(b.state, spaceId),
+            grant: birthGrant(b.state, spaceId),
             childId: child.id, childSpace: child.space_id,
             childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,
-            childAccess: draftAccessVersion(b.state, child.space_id),
+            childAccess: birthGrant(b.state, child.space_id),
           };
           pendingText.current = body ? {
             ...original,
