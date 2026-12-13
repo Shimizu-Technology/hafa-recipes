@@ -1061,13 +1061,28 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic directions" } }]);
   });
 
+  const expectAccessNotice = () => {
+    expect(m.alert.mock.calls).toEqual([["Unsent changes removed", "Access changed before this phone could save your edit."]]);
+  };
+
+  it.each([true, false])("drops text and reports child deletion once (render before recovery %s)", async redraw => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Synthetic instructions", async () => { resume = pauseWrites(); });
+    m.baby.state.bootstrap.children = [];
+    if (redraw) await act(async () => { m.drawn(); });
+    await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+    expectAccessNotice();
+  });
+
   it.each([{ role: "caregiver" }, { generation: 2 }, { access_version: 3 }])("rechecks the source before recovery after %o", async change => {
     let resume!: ReturnType<typeof pauseWrites>;
     await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => { resume = pauseWrites(); });
     Object.assign(m.baby.state.bootstrap.spaces[1], change);
     await resume();
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
-    expect(m.alert).not.toHaveBeenCalled();
+    expectAccessNotice();
   });
 
   it("uses the grant at typing even when changes reports a replacement before acknowledgment", async () => {
@@ -1075,7 +1090,7 @@ describe("her private checks on Birth day (#1114)", () => {
       m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
     });
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
-    expect(m.alert).not.toHaveBeenCalled();
+    expectAccessNotice();
   });
 
   it("does not recover old family text when the child reloads before the step after an access reset", async () => {
@@ -1092,7 +1107,7 @@ describe("her private checks on Birth day (#1114)", () => {
     });
     await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
-    expect(m.alert).not.toHaveBeenCalled();
+    expectAccessNotice();
   });
 
   it("keeps new text when changes refreshed access before typing and bootstrap is behind", async () => {

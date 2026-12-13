@@ -164,7 +164,31 @@ function draftAccessVersion(state: DeviceState, spaceId?: string | null) {
     ?.spaces?.find(space => space.id === spaceId)?.access_version;
 }
 
-type PendingText = { draft: EditorDraft; accessVersion?: number };
+type PendingText = {
+  draft: EditorDraft;
+  accessVersion?: number;
+  childId: string;
+  childSpace?: string;
+  childGeneration?: number;
+  childAccess?: number;
+  removed?: boolean;
+};
+
+// The screen and a queued recovery can observe the same revocation. Report it once, without any draft content.
+function removeUnsentText(source: PendingText) {
+  if (source.removed) return;
+  source.removed = true;
+  Alert.alert("Unsent changes removed", "Access changed before this phone could save your edit.");
+}
+
+function stillHasChild(state: DeviceState, source: PendingText) {
+  const boot = state.bootstrap;
+  const child = boot?.children.find(item => item.id === source.childId);
+  if (!boot || boot.active === false || !child || !canChangeBaby(boot, child)) return false;
+  const space = boot.spaces?.find(item => item.id === child.space_id);
+  return child.space_id === source.childSpace && (child.generation ?? space?.generation ?? boot.generation) === source.childGeneration
+    && draftAccessVersion(state, child.space_id) === source.childAccess;
+}
 
 /**
  * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
@@ -192,7 +216,7 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
             ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
             : !draft.space_id && draft.generation === boot.generation;
           // Recheck the source even when sync has not brought the step back yet.
-          if (!source || !allowed(source.draft) || !allowed(note)) return state;
+          if (!source || source.removed || !stillHasChild(state, source) || !allowed(source.draft) || !allowed(note)) return state;
           if (spacesLive(boot)) {
             if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
             if (draftAccessVersion(state, source.draft.space_id) !== source.accessVersion) return state;
@@ -206,7 +230,10 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
       }
     }
     close();
-    if (note && !kept) return;
+    if (note && !kept) {
+      if (source) removeUnsentText(source);
+      return;
+    }
     if (moved) {
       if (moved.personal) Alert.alert("Kept just for you", `${moved.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
       else if (kept) Alert.alert("Step removed", "Your unsent text is in Unfinished drafts.");
@@ -249,6 +276,14 @@ export default function BirthDay() {
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
+
+  useEffect(() => {
+    const pending = pendingText.current;
+    if (!pending || (child && canChangeBaby(bootstrap, child))) return;
+    pendingText.current = undefined;
+    setEditing(current => current?.id === pending.draft.id ? null : current);
+    removeUnsentText(pending);
+  });
 
   if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
@@ -526,10 +561,14 @@ export default function BirthDay() {
           // never another check, arrival or link to the original visit.
           const previous = pendingText.current;
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
-          const accessVersion = previous?.draft.id === open.id ? previous.accessVersion
-            : draftAccessVersion(b.state, spaceId);
+          const original = previous?.draft.id === open.id ? previous : {
+            accessVersion: draftAccessVersion(b.state, spaceId),
+            childId: child.id, childSpace: child.space_id,
+            childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,
+            childAccess: draftAccessVersion(b.state, child.space_id),
+          };
           pendingText.current = body ? {
-            accessVersion,
+            ...original,
             draft: { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
               occurred_at: open.occurred_at, space_id: spaceId, generation,
               revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] },
