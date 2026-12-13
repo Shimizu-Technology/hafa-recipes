@@ -268,3 +268,28 @@ describe("private labor writes (#1114)", () => {
     expect(labor()).toEqual([undefined, "1"]);
   });
 });
+
+it.each([false, true])("stops a private save if bootstrap withdraws writes during token fetch (401 retry %s)", async retry => {
+  let held = bootstrap();
+  const token = vi.fn(async () => "token");
+  const transport = vi.fn<typeof fetch>(async url =>
+    Response.json(String(url).endsWith("/bootstrap") ? held : optimisticRecord(step)));
+  const api = createBabyApi("https://service.example", token, () => true, transport, () => held);
+  await api.bootstrap();
+  let release!: (value: string) => void, started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  if (retry) {
+    token.mockResolvedValueOnce("token");
+    transport.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  }
+  token.mockImplementationOnce(() => new Promise<string>(resolve => { release = resolve; started(); }));
+  const saving = api.save(step, familyFence);
+  await waiting;
+  held = bootstrap({ labor_writes_available: false });
+  await api.bootstrap();
+  release("refreshed");
+  await expect(saving).rejects.toMatchObject({ status: 503 });
+  const writes = transport.mock.calls.filter(([url]) => String(url).endsWith("/records"));
+  expect(writes).toHaveLength(retry ? 1 : 0);
+  if (retry) expect(header(writes[0], "X-Baby-Labor")).toBe("1");
+});

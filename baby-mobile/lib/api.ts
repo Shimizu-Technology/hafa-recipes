@@ -256,6 +256,11 @@ export function createBabyApi(
         onSignInRequired(true);
         throw new ApiError("Sign in again to continue.", 401);
       }
+      // A bootstrap can change the grant while either token request is pending.
+      // Never retry an intended private save as a legacy shared write.
+      if (laborWrite && sendLabor !== canWriteLabor(known(), fence)) {
+        throw new ApiError("Birth day access changed. Retry this save after syncing.", 503);
+      }
       const abort = new AbortController();
       timer = setTimeout(() => abort.abort(), body instanceof FormData ? 90000 : 45000);
       const response = await transport(
