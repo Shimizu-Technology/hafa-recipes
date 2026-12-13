@@ -336,3 +336,28 @@ async def test_delete_winning_before_mapped_patch_keeps_the_edit_for_review(writ
     assert count == 1 and row.deleted_at is not None and row.revision == 2 and not row.body
     assert mappings[0].deleted_at is not None
     assert (await api.client.patch(path, json=draft, headers=headers(family_id, "other"))).status_code == 404
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_invalid_merged_patch_keeps_original_and_allows_correction(writes_on):
+    api = writes_on
+    family_id, child_id = await creates._family(api, partner=True)
+    record_id = uuid4()
+    wire = creates.step_wire(record_id, child_id=child_id)
+    path = f"/api/v1/baby/records/{record_id}"
+    auth = headers(family_id)
+    created = await api.client.post("/api/v1/baby/records", json=wire, headers=auth)
+    assert created.status_code == 200
+    before, _, _, _ = await _rows(api, record_id)
+
+    invalid = {"revision": 1, "data": {"birth_step": "check", "false_alarm": True}}
+    refused = await api.client.patch(path, json=invalid, headers=auth)
+    assert refused.status_code == 422
+    assert refused.json() == {"detail": "Enter valid details for this entry"}
+    row, mappings, _, _ = await _rows(api, record_id)
+    assert row.revision == mappings[0].wire_revision == mappings[0].personal_revision == 1
+    assert row.data == before.data and row.change_seq == before.change_seq
+
+    corrected = await api.client.patch(path, json={"revision": 1, "body": "Corrected"}, headers=auth)
+    assert corrected.status_code == 200 and corrected.json()["revision"] == 2

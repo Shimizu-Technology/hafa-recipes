@@ -18,6 +18,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 
 from app.config import get_settings
 from app.domains.baby.access import AccessChanged
@@ -145,6 +146,9 @@ async def build85_edit(db, access, generation: int, identifier: UUID, body: Reco
     try:
         edited = await edit_build85_private_record(
             db, access, identifier, body, family_space_id=access.target.id, family_generation=generation, key=key)
+    except ValidationError:
+        await db.rollback()
+        raise HTTPException(422, "Enter valid details for this entry") from None
     except (Build85WriteRejected, Build85NormalizeRejected) as rejected:
         # The guard has rechecked both parent grants and locked the mapping. Build 85
         # discards a file-free PATCH on 410. Preserve a competing edit for review
