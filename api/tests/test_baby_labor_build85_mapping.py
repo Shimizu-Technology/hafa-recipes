@@ -24,6 +24,7 @@ from app.domains.baby.models import BABY_TABLES, BabyChild, BabyRecord, BabySpac
 from app.domains.baby.schema import ALLOWED_FORMS
 from migrations import run as migration_runner
 from tests import test_baby_integration as shared
+from tests import test_baby_privacy_integration as privacy
 
 
 def _migration():
@@ -577,6 +578,7 @@ def test_queries_compile_for_postgresql():
 
 
 baby_api = shared.baby_api
+privacy_api = privacy.privacy_api
 
 
 @pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
@@ -967,3 +969,101 @@ async def test_private_check_delete_and_restore_work_before_migration_075(baby_a
     assert restored.status_code == 200, restored.text
     async with baby_api.sessions() as db:
         assert (await db.get(BabyRecord, record_id)).deleted_at is None
+
+
+async def _second_parent_keeps_family(baby_api):
+    from app.domains.baby.models import BabySpaceMember
+
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=scope["family_space_id"], app_user_id="other", role="parent"))
+        await db.commit()
+    return personal, record_id, scope
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_baby_only_erase_while_another_parent_keeps_the_family_leaves_only_a_blocking_marker(baby_api):
+    from app.domains.baby.access import access_for, touch
+    from app.domains.baby.models import BabySpaceMember
+
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, scope = await _second_parent_keeps_family(baby_api)
+    family_id = scope["family_space_id"]
+    async with baby_api.sessions() as db:
+        lifecycle = (await mapping_mod.get_build85_mapping(db, **scope)).lifecycle_id
+
+    # The Build 85 phone's own Baby-only erase: the family stays, with both parents.
+    erased = await baby_api.client.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
+    assert erased.status_code == 200, erased.text
+    async with baby_api.sessions() as db:
+        assert await db.get(BabySpace, family_id) is not None
+        assert await db.get(BabySpace, personal.id) is None
+        for actor in ("owner", "other"):
+            assert (await db.get(BabySpaceMember, (family_id, actor))).status == "active"
+        assert await db.get(BabyRecord, record_id) is None
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row is not None and row.deleted_at is not None
+        # Nothing ties the marker to the erased personal space or entry.
+        assert row.personal_space_id is None and row.personal_record_id is None
+
+    # A stale family create retry is refused whatever request it carries, so the request HMAC isn't what stops it.
+    for request_hmac in ("a" * 64, "b" * 64):
+        decision = classify_build85_create_retry(
+            row, create_request_hmac=request_hmac, expected_app_user_id="owner",
+            expected_family_space_id=family_id, expected_family_generation=1, expected_record_id=record_id)
+        assert decision.outcome == "tombstoned"
+    for transition in (mapping_mod.advance_build85_mapping, mapping_mod.tombstone_build85_mapping):
+        async with baby_api.sessions() as db:
+            with pytest.raises(ValueError, match="tombstoned"):
+                await transition(
+                    db, **scope, personal_space_id=personal.id, personal_generation=personal.generation,
+                    expected_lifecycle_id=lifecycle, expected_wire_revision=1, expected_personal_revision=1)
+            await db.rollback()
+
+    # After she enrolls again, even an entry with the erased ID in her new personal space can't be mapped back.
+    generation = erased.json()["generation"]
+    enrolled = await baby_api.client.post("/api/v1/baby/enroll", headers={"X-Baby-Generation": str(generation)})
+    assert enrolled.status_code == 200 and enrolled.json()["active"] is True
+    async with baby_api.sessions() as db:
+        fresh = (await access_for(db, "owner", client="2", write=True)).target
+        assert fresh.id != personal.id
+        revived = BabyRecord(
+            id=record_id, app_user_id="owner", space_id=fresh.id, generation=fresh.generation,
+            kind="journal", title="Synthetic replay", body="", occurred_at=datetime.now(UTC), creation_hash="b85",
+            data={"birth_step": "check", "just_me": True},
+        )
+        db.add(revived)
+        await touch(revived, fresh)
+        await db.flush()
+        with pytest.raises(ValueError, match="tombstoned"):
+            await mapping_mod.create_build85_mapping(
+                db, **scope, personal_space_id=fresh.id, personal_generation=fresh.generation,
+                create_request_hmac="a" * 64)
+        await db.rollback()
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at is not None and row.personal_record_id is None and row.personal_space_id is None
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_full_account_delete_removes_the_marker_while_another_parent_keeps_the_family(privacy_api):
+    from app.domains.baby.models import BabySpaceMember
+    from app.models.identity import AppUser
+
+    privacy_api.settings.baby_family_enabled = True
+    _personal, _record_id, scope = await _second_parent_keeps_family(privacy_api)
+    family_id = scope["family_space_id"]
+
+    deleted = await privacy_api.client.delete("/api/users/me")
+    assert deleted.status_code == 202, deleted.text
+    async with privacy_api.sessions() as db:
+        assert await db.get(AppUser, "owner") is None
+        assert await db.get(BabySpace, family_id) is not None
+        assert (await db.get(BabySpaceMember, (family_id, "other"))).status == "active"
+        assert await mapping_mod.get_build85_mapping(db, **scope) is None
+        assert await db.scalar(select(BabyLaborBuild85Mapping.record_id).where(
+            BabyLaborBuild85Mapping.app_user_id == "owner")) is None
