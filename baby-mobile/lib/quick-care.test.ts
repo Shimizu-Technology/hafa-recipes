@@ -111,7 +111,7 @@ describe("which unit an amount starts in", () => {
     const there = changeUnit({ amount: 3, unit: "oz" });
     expect(there).toMatchObject({ amount: 90, unit: "ml" });
     expect(changeUnit(there)).toEqual({ amount: 3, unit: "oz" });
-    expect(changeUnit({ amount: 4.5, unit: "oz" })).toMatchObject({ amount: 140, unit: "ml" });
+    expect(changeUnit({ amount: 4.5, unit: "oz" })).toMatchObject({ amount: 135, unit: "ml" });
     expect(changeUnit({ amount: 2.25, unit: "oz" }, pumpStep).amount % 5).toBe(0);
     expect(changeUnit(changeUnit({ amount: 2.25, unit: "oz" }, pumpStep), pumpStep)).toEqual({ amount: 2.25, unit: "oz" });
   });

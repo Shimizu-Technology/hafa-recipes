@@ -38,7 +38,7 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/api", () => ({ get sendsCareDetails() { return scope.details; } }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
-vi.mock("../components/ui", () => ({ PressTarget: "Pressable", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", easeOut: () => 0,
+vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "KeyboardDone", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", easeOut: () => 0,
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
@@ -477,12 +477,66 @@ it("has no next side to show before the first feed, and says so plainly", async 
 const bottle = (id: string, data: Partial<BabyRecord["data"]>, at = "2026-11-04T15:00:00.000Z") => ({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby",
   occurred_at: at, data: { method: "bottle", ...data }, revision: 1, created_at: at, updated_at: at }) as BabyRecord;
 
+const bottleField = () => renderer!.root.findAll((n) => String(n.type) === "TextInput" && /^Amount in /.test(n.props.accessibilityLabel))[0];
+const typeBottle = (value: string) => act(async () => bottleField().props.onChangeText(value));
+
+it("steps through the midpoint between 10 and 20 mL and queues that exact amount", async () => {
+  const rows = [bottle("last", { amount: 10, unit: "ml" })];
+  setup();
+  await mount(rows);
+  await press("Bottle", rows);
+  await press("More", rows);
+  expect(bottleField().props.value).toBe("15");
+  await press("Formula", rows);
+  expect(lastSave().data).toEqual({ method: "bottle", amount: 15, unit: "ml", contents: "formula" });
+  expect(target("Undo Formula, 15 mL")).toBeDefined();
+});
+
+it("keeps an exact typed bottle across unit changes and the next bottle", async () => {
+  setup();
+  await mount();
+  await press("Bottle");
+  await press("Milliliters");
+  await typeBottle("17");
+  await press("Ounces");
+  await press("Milliliters");
+  expect(bottleField().props.value).toBe("17");
+  await press("Breast milk");
+  expect(lastSave().data).toEqual({ method: "bottle", amount: 17, unit: "ml", contents: "breast_milk" });
+  const rows = [bottle("saved", lastSave().data)];
+  await refresh(rows);
+  await press("Bottle", rows);
+  expect(bottleField().props.value).toBe("17");
+  await press("More", rows);
+  expect(bottleField().props.value).toBe("22");
+});
+
+it("blocks an invalid bottle for either milk and lets her correct it", async () => {
+  setup();
+  await mount();
+  await press("Bottle");
+  for (const value of ["", "0", "-2", "1..5", "1e2", "10001"]) {
+    await typeBottle(value);
+    expect(target("Formula")!.props.disabled).toBe(true);
+    expect(target("Breast milk")!.props.disabled).toBe(true);
+    expect(saves()).toHaveLength(0);
+  }
+  await typeBottle("");
+  await press("Milliliters");
+  expect(target("Formula")!.props.disabled).toBe(true);
+  await press("Ounces");
+  await typeBottle("1.25");
+  expect(target("Formula")!.props.disabled).toBe(false);
+  await press("Formula");
+  expect(lastSave().data.amount).toBe(1.25);
+});
+
 it("starts a bottle from the last one and saves when a milk is chosen", async () => {
   const rows = [bottle("last", { amount: 2.5, unit: "oz", contents: "formula" })];
   setup();
   await mount(rows);
   await press("Bottle", rows);
-  expect(texts()).toContain("2.5");
+  expect(bottleField().props.value).toBe("2.5");
   expect(texts()).toContain("Same as last time");
   await press("Formula", rows);
   expect(lastSave().data).toEqual({ method: "bottle", amount: 2.5, unit: "oz", contents: "formula" });
@@ -494,19 +548,19 @@ it("defaults to ounces, steps the amount, and keeps the last unit used", async (
   setup();
   await mount();
   await press("Bottle");
-  expect(texts()).toContain("3");
+  expect(bottleField().props.value).toBe("3");
   await press("More");
-  expect(texts()).toContain("3.5");
+  expect(bottleField().props.value).toBe("3.5");
   await press("Less"); await press("Less");
-  expect(texts()).toContain("2.5");
+  expect(bottleField().props.value).toBe("2.5");
   await press("Milliliters");
-  expect(texts()).toContain("80");
+  expect(bottleField().props.value).toBe("75");
   await press("Breast milk");
-  expect(lastSave().data).toMatchObject({ amount: 80, unit: "ml", contents: "breast_milk" });
-  const rows = [bottle("ml", { amount: 80, unit: "ml" })];
+  expect(lastSave().data).toMatchObject({ amount: 75, unit: "ml", contents: "breast_milk" });
+  const rows = [bottle("ml", { amount: 75, unit: "ml" })];
   await act(async () => renderer!.update(view(rows)));
   await press("Bottle", rows);
-  expect(texts()).toContain("80");
+  expect(bottleField().props.value).toBe("75");
   expect(target("Milliliters")!.props.accessibilityState.selected).toBe(true);
 });
 
@@ -796,7 +850,7 @@ it("shrinks what just saved to one line when another log opens, so the dock neve
   expect(target("Green")).toBeDefined();
   await press("Bottle");
   expect(target("Green")).toBeUndefined();
-  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")).toHaveLength(0);
+  expect(renderer!.root.findAll((n) => String(n.type) === "TextInput")).toEqual([bottleField()]);
   expect(target("Undo Poo")).toBeDefined();
   // Closing the other log brings it back, while it's still there.
   await press("Bottle");
@@ -1274,27 +1328,27 @@ describe("ounces or milliliters", () => {
   const openBottle = async (rows = [] as BabyRecord[]) => { setup(); await mount(rows); await press("Bottle", rows); };
   it("starts in ounces, with one plain tap to milliliters and back, whatever the note says", async () => {
     await openBottle();
-    expect(texts()).toContain("3");
+    expect(bottleField().props.value).toBe("3");
     expect(target("Ounces")!.props.accessibilityState.selected).toBe(true);
     await press("Milliliters");
-    expect(texts()).toContain("90");
+    expect(bottleField().props.value).toBe("90");
     expect(target("Milliliters")!.props.accessibilityState.selected).toBe(true);
     await press("Ounces");
-    expect(texts()).toContain("3");
+    expect(bottleField().props.value).toBe("3");
   });
   it("still has the switch when the note says it's the same as last time", async () => {
     await openBottle([bottle("last", { amount: 2.5, unit: "oz", contents: "formula" })]);
     expect(texts()).toContain("Same as last time");
     expect(target("Milliliters")).toBeDefined();
     await press("Milliliters");
-    expect(texts()).toContain("80");
+    expect(bottleField().props.value).toBe("75");
   });
   it("switching twice gives the same bottle back, and what's saved holds only the amount and unit", async () => {
     await openBottle([bottle("last", { amount: 10, unit: "ml", contents: "formula" })]);
     await press("Ounces");
-    expect(texts()).toContain("0.5");
+    expect(bottleField().props.value).toBe("0.5");
     await press("Milliliters");
-    expect(texts()).toContain("10");
+    expect(bottleField().props.value).toBe("10");
     await press("Ounces");
     await press("Breast milk");
     expect(lastSave().data).toEqual({ method: "bottle", amount: 0.5, unit: "oz", contents: "breast_milk" });
@@ -1302,13 +1356,13 @@ describe("ounces or milliliters", () => {
   it("tapping the unit it's already in changes nothing", async () => {
     await openBottle();
     await press("Ounces");
-    expect(texts()).toContain("3");
+    expect(bottleField().props.value).toBe("3");
     expect(target("Ounces")!.props.accessibilityState.selected).toBe(true);
   });
   it("remembers milliliters from the last bottle", async () => {
     await openBottle([bottle("last", { amount: 120, unit: "ml", contents: "formula" })]);
     expect(target("Milliliters")!.props.accessibilityState.selected).toBe(true);
-    expect(texts()).toContain("120");
+    expect(bottleField().props.value).toBe("120");
   });
 });
 
@@ -1915,7 +1969,7 @@ describe("a panel's times and notes never move what she's reaching for (UI-07, #
     const note = () => renderer!.root.findAll((n) => String(n.type) === "Text" && n.props.style?.position === "absolute").map((n) => n.props.children);
     expect(note()).toEqual(["Same as last time"]);
     await expectNothingAboveMoves(renderer!, () => target("Formula"), () => press("More", rows));
-    expect(note()).toEqual([""]);
+    expect(note()).toEqual(["Tap the number to type it"]);
   });
   it("in large text the unit sits under the number, so a step to a wider number can't wrap it there", async () => {
     scope.fontScale = 2;
@@ -1952,7 +2006,7 @@ it.each([
   expect(heading.props.maxFontSizeMultiplier).toBe(statusTextLimit);
   // The bottle's amount and its line stop growing at the same size, so its milks are in sight too.
   if (tile === "Bottle") {
-    const amount = renderer!.root.findAll((n) => String(n.type) === "Text" && / (mL|oz)$/.test(n.props.accessibilityLabel ?? ""));
+    const amount = renderer!.root.findAll((n) => String(n.type) === "TextInput" && / (mL|oz)$/.test(n.props.accessibilityLabel ?? ""));
     expect(amount).toHaveLength(1);
     expect(amount[0].props.maxFontSizeMultiplier).toBe(statusTextLimit);
   }

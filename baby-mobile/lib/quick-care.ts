@@ -333,7 +333,7 @@ export function queueSessionAction(b: Pick<Account, "queue" | "state">, recordId
 }
 
 const ozToMl = 30;
-const bottleStep = { oz: 0.5, ml: 10 } as const;
+const bottleStep = { oz: 0.5, ml: 5 } as const;
 /** Where a first bottle starts, before there is a last time to copy. */
 const firstAmount = { oz: 3, ml: 90 } as const;
 
@@ -365,6 +365,11 @@ export const pumpStep = { oz: 0.25, ml: 5 } as const;
 
 export function stepAmount(choice: Pick<BottleChoice, "amount" | "unit">, direction: 1 | -1, steps: Record<"oz" | "ml", number> = bottleStep) {
   const step = steps[choice.unit];
+  if (steps === bottleStep) {
+    // Keep a typed amount between steps. Less must never increase a tiny bottle.
+    const next = Number((choice.amount + direction * step).toFixed(8));
+    return next > 0 ? next : choice.amount;
+  }
   return Math.max(step, Math.round((choice.amount + direction * step) / step) * step);
 }
 
