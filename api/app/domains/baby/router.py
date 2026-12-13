@@ -2089,12 +2089,14 @@ from app.domains.baby.changes import router as changes_router  # noqa: E402
 from app.domains.baby.family_news import router as family_news_router  # noqa: E402
 from app.domains.baby.family_router import router as family_router  # noqa: E402
 from app.domains.baby.invites import router as invites_router  # noqa: E402
+from app.domains.baby.labor_router import router as labor_router  # noqa: E402
 from app.domains.baby.push import router as push_router  # noqa: E402
 from app.domains.baby.today import router as today_router  # noqa: E402
 
 router.include_router(invites_router)
 router.include_router(changes_router)
 router.include_router(family_router)
+router.include_router(labor_router)
 router.include_router(attachments_router)
 router.include_router(upload_router)
 router.include_router(chat_router)
