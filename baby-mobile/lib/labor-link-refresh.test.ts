@@ -3,7 +3,7 @@ vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 vi.mock("expo-file-system/legacy", () => ({}));
 vi.mock("expo-crypto", () => ({}));
 import { persistedCache } from "./device-vault";
-import { applyChanges, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
+import { applyChanges, confirmedBirthRestore, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { selectAuthorizedLaborAssociations } from "./labor-association";
 import {
@@ -761,6 +761,10 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const unlinked = applyLaborLinkRefreshReply(late.state, nextLaborLinkRefreshBatch(late.state, OWNER)!, reply(2, null), OWNER);
     expect(unlinked.appliedIds).toEqual(request.recordIds);
     expect(unlinked.remainingIds).toEqual([]);
+    const local = sanitizeFamilyAccess(confirmedBirthRestore(unlinked.state, unlinked.state, makeArrival({ revision: 3 })), {
+      previous: unlinked.state, currentUserId: OWNER,
+    });
+    expect(nextLaborLinkRefreshBatch(local, OWNER)?.recordIds).toEqual(request.recordIds);
     const returned = sanitizeFamilyAccess(restore(makeArrival({ revision: 3 }), unlinked.state), {
       previous: unlinked.state, currentUserId: OWNER,
     });

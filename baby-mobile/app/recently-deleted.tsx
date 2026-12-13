@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
-import { messageFor, type TrashItem } from "../lib/models";
+import { messageFor, type BabyRecord, type DeviceState, type TrashItem } from "../lib/models";
+import { startCalendarRead } from "../lib/record-read";
+import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
 import { daysLeft, trashCaption } from "../lib/recently-deleted";
@@ -10,6 +12,14 @@ import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, Screen, fonts, typeScale, useColors, useToast } from "@/components/ui";
+
+// An overlapping calendar snapshot that still contains the event can be
+// reconciled by revision. An absent event may have been deleted again.
+function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state: DeviceState, row: BabyRecord) {
+  return row.kind === "event" && calendar.newerList() &&
+    !state.records.some(item => item.id === row.id && item.kind === "event" &&
+      item.space_id === row.space_id && item.generation === row.generation);
+}
 
 /**
  * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
@@ -59,7 +69,44 @@ export default function RecentlyDeleted() {
       setBusy(false);
     }
   }
-  const restore = (item: TrashItem) => void act(item, (fenced) => b.api.restoreTrash(item, fenced), "Restored.", true);
+  const restore = (item: TrashItem) => void act(item, async fenced => {
+    const start = b.latest(), lease = b.api.lease(), calendar = startCalendarRead(b.api);
+    const { record } = await b.api.restoreTrash(item, fenced);
+    if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
+    // The server already restored it. Sync still runs if local storage is unavailable.
+    try {
+      let interrupted = false;
+      await b.commit(state => {
+        b.api.assertLease(lease);
+        // Restoring a paper can return its calendar event. A later list
+        // may already have observed that event being deleted again.
+        interrupted = start.laborArrivalVersion !== state.laborArrivalVersion ||
+          !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access) ||
+          calendarLostEvent(calendar, state, record);
+        if (interrupted) return state;
+        return confirmedBirthRestore(start, state, record);
+      });
+      // Access may have changed since restore began, or a delayed removal
+      // may describe a new delete. Confirm once under the current grant.
+      if (!interrupted) return;
+      b.api.assertLease(lease);
+      const before = b.latest(), confirmation = startCalendarRead(b.api);
+      if (!before.bootstrap?.spaces?.some(space => space.id === record.space_id && space.generation === record.generation && space.role === "parent")) return;
+      // The restore succeeded. Let the screen acknowledge it and start
+      // sync immediately, even if this optional confirmation stalls.
+      void b.api.record(record.id).then(live => {
+        if (live.id !== record.id || live.space_id !== record.space_id || live.generation !== record.generation ||
+            live.revision < record.revision || live.kind !== record.kind) return;
+        return b.commit(state => {
+          b.api.assertLease(lease);
+          if (calendarLostEvent(confirmation, state, live)) return state;
+          return confirmedBirthRestore(before, state, live);
+        });
+      }).catch(() => undefined);
+    } catch {
+      // Leave the marker for ordered sync if confirmation failed.
+    }
+  }, "Restored.", true);
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
     { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },

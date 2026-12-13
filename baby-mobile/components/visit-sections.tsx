@@ -230,11 +230,19 @@ const useToday = () => {
   const zone = useBaby().state.bootstrap?.profile.timezone;
   return dayKey(profileToday(new Date(), zone));
 };
+function AppointmentRetry({ resolution }: { resolution: ReturnType<typeof useVisitEvent> }) {
+  if (!resolution.retry) return null;
+  return <View style={{ gap: 8 }}>
+    <Copy kind="small" tone="muted">Couldn’t open the appointment for questions.</Copy>
+    <Button secondary title="Try again" disabled={resolution.retrying} busy={resolution.retrying} onPress={resolution.retry} />
+  </View>;
+}
+
 /** On Today: the next appointment's questions, under the next event, which may be something else. */
 export function NextVisitQuestions({ items, separate, drafts }: { items: readonly EventOccurrence[]; separate?: boolean; drafts?: ReturnType<typeof useVisitDrafts> }) {
-  const b = useBaby(), own = useVisitDrafts(), timeZone = b.state.bootstrap?.profile.timezone, today = useToday(), visit = nextAppointment(items, new Date(), timeZone), event = useVisitEvent(visit?.event_id).event;
+  const b = useBaby(), own = useVisitDrafts(), timeZone = b.state.bootstrap?.profile.timezone, today = useToday(), visit = nextAppointment(items, new Date(), timeZone), resolution = useVisitEvent(visit?.event_id), event = resolution.event;
   useVisitRecords(visit?.event_id);
-  if (!visit || !event) return null;
+  if (!visit || !event) return visit ? <AppointmentRetry resolution={resolution} /> : null;
   return <View style={{ gap: 8 }}>
     {separate && <Copy numeric kind="small" tone="muted">{`Questions for ${visit.title}, ${eventWhen(visit, today, timeZone)}`}</Copy>}
     <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} drafts={drafts ?? own} />
@@ -245,7 +253,8 @@ export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
   const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(b.state.selectedChild, today),
     // The next visit any of these fit, not just the soonest of anyone's.
     visit = nextFitting(items, b.records, new Date(), timeZone, (one) => looseQuestions(rows, b.owner, one).length > 0),
-    event = useVisitEvent(visit?.event_id).event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);
+    resolution = useVisitEvent(visit?.event_id), event = resolution.event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);
+  if (visit && !event) return <AppointmentRetry resolution={resolution} />;
   if (!visit || !event || !loose.length) return null;
   const count = loose.length === 1 ? "this question" : `these ${loose.length} questions`;
   return <Row numericDetail icon="link-outline" title={`Add ${count} to ${visit.title}`} detail={visit.repeats ? "Every date of this repeating visit" : eventWhen(visit, today, timeZone)} onPress={() => void (async () => {
@@ -293,9 +302,13 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
     change = (id: string | null, message: string) => void b.queue(linked(b, record, id)).then(() => toast(message)).catch((e) => toast(messageFor(e)));
   const series = !!event?.data.recurrence;
   if (eventId) return <Grouped>
-    {unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : record.kind === "custom" ? herLog(record) ? "Appointment unavailable. Your numbers stay in Tracker." : "Appointment unavailable. This shot stays in Well visits & shots." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Repeats" : ""}` : "Linked appointment"} detail={series ? "Belongs to every date of this repeating visit" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
+    {resolution.retry && !event ? <>
+      <Copy kind="small" tone="muted">Couldn’t open the linked appointment.</Copy>
+      <Button secondary title="Try again" disabled={resolution.retrying} busy={resolution.retrying} onPress={resolution.retry} />
+    </> : unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : record.kind === "custom" ? herLog(record) ? "Appointment unavailable. Your numbers stay in Tracker." : "Appointment unavailable. This shot stays in Well visits & shots." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Repeats" : ""}` : "Linked appointment"} detail={series ? "Belongs to every date of this repeating visit" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
     {(record.kind === "question" || record.kind === "growth") && <Row title={series ? "Take off this repeating visit" : "Take off this visit"} detail={record.kind === "growth" ? "It stays in Growth" : "It stays in Journal"} icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this repeating visit." : "Taken off this visit.")} />}
   </Grouped>;
+  if (record.kind === "question" && visit && !resolved) return <AppointmentRetry resolution={resolution} />;
   return record.kind === "question" && visit && resolved && questionFits(record, { ...resolved, child_id: visit.child_id }, b.owner) ? <Row numericDetail title={`Add to ${visit.title}`} detail={visit.repeats ? "Every date of this repeating visit" : eventWhen(visit, today, timeZone)} icon="link-outline" onPress={() => change(visit.event_id, `Added to ${visit.title}${visit.repeats ? ", every date" : ""}.`)} /> : null;
 }
 

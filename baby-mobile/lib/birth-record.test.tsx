@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type Child, type DeviceState } from "./models";
 import { withPendingBirths, withoutBirth } from "./outbox";
 
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void> => undefined),
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void | boolean | "offline"> => undefined),
   alert: vi.fn(), remove: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({ View: "View", Alert: { alert: m.alert }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("../components/record-menu", () => ({ deleteWithUndo: m.remove }));
@@ -82,8 +82,49 @@ describe("the birth record (#986)", () => {
     await act(async () => { finish(); });
     expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["theirs"]);
   });
+  it("withdraws a fresh holder when this child's empty lookup becomes disputed", async () => {
+    await mount();
+    m.baby.state.birthLookupPending = ["sibling"];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("VisitPapers")).toHaveLength(1);
+    m.baby.state.birthLookupPending = ["c"];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(all("VisitPapers")).toHaveLength(0);
+    m.keep.mockImplementationOnce(async () => { m.baby.state.birthLookupPending = []; return true; });
+    await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
+    expect(all("VisitPapers")).toHaveLength(1);
+  });
+  it("does not offer a new paper holder when an open record disappears during a refresh", async () => {
+    m.baby.records = [{ id: "rec", kind: "event", child_id: "c", data: { birth_record: true } }];
+    await mount();
+    expect(all("VisitPapers")[0].props.event.id).toBe("rec");
+    m.keep.mockResolvedValueOnce("offline");
+    m.baby.records = [];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(m.keep).toHaveBeenCalledTimes(1);
+    expect(all("VisitPapers")).toHaveLength(0);
+    expect(all("Button").some(button => button.props.title === "Try again")).toBe(true);
+  });
+  it("offers a retry instead of duplicate papers after two superseded calendar reads", async () => {
+    m.keep.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      m.baby.records = [{ id: "existing", kind: "event", child_id: "c", data: { birth_record: true } }];
+      return true;
+    });
+    await mount();
+    expect(all("VisitPapers")).toHaveLength(0);
+    await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
+    expect(m.keep).toHaveBeenCalledTimes(2);
+    expect(all("VisitPapers").map(node => node.props.event.id)).toEqual(["existing"]);
+  });
+  it("keeps paper creation closed when a manual retry goes offline", async () => {
+    m.keep.mockResolvedValueOnce(false).mockResolvedValueOnce("offline");
+    await mount();
+    await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
+    expect(all("VisitPapers")).toHaveLength(0);
+    expect(all("Button").some(button => button.props.title === "Try again")).toBe(true);
+  });
   it("with no signal, still lets her add the first paper", async () => {
-    m.keep.mockRejectedValue(Error("offline"));
+    m.keep.mockResolvedValue("offline");
     await mount();
     expect(all("VisitPapers")[0].props.event).toMatchObject({ revision: 0, data: { birth_record: true } });
   });

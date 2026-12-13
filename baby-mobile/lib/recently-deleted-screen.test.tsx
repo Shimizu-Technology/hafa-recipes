@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TrashItem } from "./models";
+import { emptyState, optimisticRecord, type DeviceState, type TrashItem } from "./models";
 
 const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn() }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Alert: { alert: mock.alert } }));
@@ -13,6 +13,8 @@ vi.mock("../components/album-tile", () => ({ tileCell: {} }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
   Screen: "Screen", fonts: {}, typeScale: { footnote: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }), useToast: () => mock.toast }));
+import { startCalendarRead } from "./record-read";
+import { currentListRows } from "./changes";
 import RecentlyDeleted from "../app/recently-deleted";
 import { ApiError } from "./api";
 import { clearPhotoCaches } from "./photo-cache";
@@ -23,11 +25,11 @@ const item = (id: string, more: Partial<TrashItem> = {}): TrashItem => ({ id, ki
   entry: { kind: "journal", occurred_at: "2026-12-09T00:00:00Z", child_id: null, title: `Moment ${id}`, moment: true },
   files: [{ id: `${id}-photo`, name: "a.webp", mime_type: "image/webp" }], ...more });
 function setup({ items = [item("a"), item("b", { files: [] })], role = "parent", days = 30 }: { items?: TrashItem[]; role?: string; days?: number } = {}) {
-  const state = { bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, recently_deleted: { days },
-    spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 4 }] } };
-  const api = { trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
+  const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, recently_deleted: { days },
+    spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 4, access_version: 1 }] } };
+  const api = { record: vi.fn(), lease: () => 1, assertLease: vi.fn(), trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
     trashFileUrl: (a: string, f: string) => `https://api/trash/${a}/files/${f}`, fileHeaders: () => ({}), attachment: vi.fn(), attachmentUrl: vi.fn() };
-  mock.baby = { state, latest: () => mock.baby.state, api, getToken: async () => "header.e30.sig", sync: vi.fn(async () => undefined) };
+  mock.baby = { state, commit: async (fn: (s: DeviceState) => DeviceState) => { mock.baby.state = fn(mock.baby.state); }, latest: () => mock.baby.state, api, getToken: async () => "header.e30.sig", sync: vi.fn(async () => undefined) };
   return api;
 }
 const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
@@ -85,6 +87,117 @@ describe("Recently Deleted", () => {
     expect(mock.toast).toHaveBeenCalledWith("Restored.");
     expect(api.trash).toHaveBeenCalledTimes(2);
     expect(mock.baby.sync).toHaveBeenCalled();
+  });
+  it.each([false, true])("accepts fresh Birth record reads after restore unless another delete won (%s)", async deletedAgain => {
+    const api = setup();
+    const birth = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 3 };
+    Object.assign(mock.baby.state, { removed: ["fam:r-a", "fam:other"], laborArrivalVersion: 1 });
+    api.restoreTrash.mockImplementationOnce(async () => {
+      if (deletedAgain) mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 2 };
+      return { record: birth };
+    });
+    await mount();
+    await choose(0, "Restore");
+    const state = mock.baby.state;
+    expect(currentListRows(state, [birth], 1)).toEqual([]);
+    expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
+    expect(state.removed).toContain("fam:other");
+  });
+  it.each([true, false])("confirms a paper under the refreshed grant before caching it (online %s)", async online => {
+    const api = setup();
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 3 };
+    const live = { ...event, revision: 4, data: { ...event.data, attachment_ids: ["paper"] } };
+    api.restoreTrash.mockImplementationOnce(async () => {
+      const boot = mock.baby.state.bootstrap!;
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...boot, spaces: boot.spaces!.map(
+        (space: { id: string }) => space.id === "fam" ? { ...space, access_version: 2 } : space) } };
+      return { record: event };
+    });
+    if (online) api.record.mockResolvedValueOnce(live);
+    else api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledWith(event.id);
+    expect(mock.baby.state.records).toEqual(online ? [live] : []);
+  });
+  it("keeps a restored paper on an uncached event when a different detail finishes first", async () => {
+    const api = setup({ items: [item("a", { kind: "file" })] });
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true, attachment_ids: ["paper"] } }), space_id: "fam", generation: 4, revision: 3 };
+    api.restoreTrash.mockImplementationOnce(async () => {
+      const other = { ...event, id: "other", child_id: "sibling" };
+      mock.baby.state.records = [other];
+      startCalendarRead(api).keepDetail();
+      return { record: event };
+    });
+    api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore photo");
+    expect(mock.baby.state.records).toContainEqual(event);
+    expect(api.record).not.toHaveBeenCalled();
+  });
+  it("keeps a restored paper offline across an unchanged calendar snapshot", async () => {
+    const api = setup();
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 2 };
+    const restored = { ...event, revision: 3, data: { ...event.data, attachment_ids: ["paper"] } };
+    mock.baby.state.records = [event];
+    api.restoreTrash.mockImplementationOnce(async () => {
+      startCalendarRead(api).keepList();
+      return { record: restored };
+    });
+    api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore");
+    expect(mock.baby.state.records).toEqual([restored]);
+  });
+  it.each(["POST", "confirmation"])("ignores an old Birth paper restore after a calendar commit during %s", async when => {
+    const api = setup();
+    const birth = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 3 };
+    Object.assign(mock.baby.state, { removed: ["fam:r-a"], laborArrivalVersion: 1 });
+    api.restoreTrash.mockImplementationOnce(async () => {
+      if (when === "POST") startCalendarRead(api).keepList();
+      else mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 2 };
+      return { record: birth };
+    });
+    api.record.mockImplementationOnce(async () => {
+      if (when === "POST") throw new ApiError("Gone", 404);
+      startCalendarRead(api).keepList();
+      return birth;
+    });
+    await mount();
+    await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledTimes(1);
+    expect(api.record).toHaveBeenCalledWith(birth.id);
+    expect(mock.baby.state.records).toEqual([]);
+    expect(mock.baby.state.removed).toContain("fam:r-a");
+  });
+  it.each(["live", "missing", "removed during confirmation", "slow"])("rechecks a delayed feed deletion during restore: %s", async outcome => {
+    const api = setup();
+    const note = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Arrival", body: "", kind: "journal",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_step: "checked_in" } }), space_id: "fam", generation: 4, revision: 3 };
+    Object.assign(mock.baby.state, { removed: ["fam:r-a"], laborArrivalVersion: 1 });
+    api.restoreTrash.mockImplementationOnce(async () => {
+      mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 2, removed: ["fam:r-a", "fam:r-a"] };
+      return { record: note };
+    });
+    api.record.mockImplementationOnce(async () => {
+      if (outcome === "slow") return new Promise(() => {});
+      if (outcome === "missing") throw new ApiError("Gone", 404);
+      if (outcome === "removed during confirmation") mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 3 };
+      return note;
+    });
+    await mount();
+    await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledWith(note.id);
+    expect(mock.toast).toHaveBeenCalledWith("Restored.");
+    expect(mock.baby.sync).toHaveBeenCalled();
+    const state = mock.baby.state;
+    expect(state.records).toEqual(outcome === "live" ? [note] : []);
+    expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);
   });
   it("asks before Delete now, and erases only when she says so", async () => {
     const api = setup();

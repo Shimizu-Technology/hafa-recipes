@@ -164,7 +164,11 @@ export function occurrenceAt(row: Series, at?: string | null) {
  */
 export function visibleEvents(state: DeviceState, remote: readonly EventOccurrence[] | undefined, local: ReadonlySet<string>, gone: ReadonlySet<string>,
   childId: string | null, first: string, last: string, timeZone?: string | null) {
-  const answered = (remote ?? []).filter((item) => !local.has(item.event_id) && !gone.has(item.event_id)),
+  // Occurrences carry only the event ID. Suppress stale results even
+  // offline, but keep a live copy that moved between spaces.
+  const removed = new Set(state.removed?.map(key => key.slice(key.lastIndexOf(":") + 1)));
+  if (removed.size) for (const row of state.records) if (row.kind === "event") removed.delete(row.id);
+  const answered = (remote ?? []).filter((item) => !local.has(item.event_id) && !gone.has(item.event_id) && !removed.has(item.event_id)),
     worked = pendingRecords(state).filter((row) => row.kind === "event" && !gone.has(row.id) && (!remote || local.has(row.id)) && (!childId || !row.child_id || row.child_id === childId))
       .flatMap((row) => eventOccurrences(row, first, last, timeZone));
   return [...answered, ...worked].sort(byStart);

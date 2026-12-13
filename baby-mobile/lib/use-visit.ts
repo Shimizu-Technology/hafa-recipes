@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { ApiError } from "./api";
 import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import type { BabyRecord, Kind } from "./models";
 import { allPages } from "./use-events";
-import { replaceRecord } from "./outbox";
+import { readRecord, RecordReadInterrupted } from "./record-read";
 import { withVisitRows } from "./visits";
 
 /**
@@ -49,21 +50,28 @@ export function useVisitRecords(id: string | undefined, loose = false) {
 /** Occurrence lists omit the event's space; resolve it before offering a write. */
 export function useVisitEvent(id: string | undefined) {
   const b = useBaby(), event = id ? b.records.find((row) => row.id === id && row.kind === "event") : undefined,
-    [unavailable, setUnavailable] = useState(false), [, redraw] = useState(0), latest = useRef(b);
+    [failure, setFailure] = useState<"missing" | "interrupted" | "retrying">(), [attempt, setAttempt] = useState(0), [, redraw] = useState(0), latest = useRef(b);
   latest.current = b;
   useEffect(() => {
     if (!id || event && !event.cache_partial) return;
-    let active = true; setUnavailable(false);
-    const account = latest.current, lease = account.api.lease(), generation = account.state.bootstrap?.generation;
-    void account.api.record(id).then(async (found) => {
-      if (!active || !account.current()) return;
-      await account.commit((state) => {
-        account.api.assertLease(lease);
-        return state.bootstrap?.generation === generation ? { ...state, records: replaceRecord(state.records, found) } : state;
-      });
-      if (active && account.current()) redraw((value) => value + 1);
-    }).catch(() => { if (active) setUnavailable(true); });
+    let active = true; setFailure(prior => prior === "retrying" ? prior : undefined);
+    const account = latest.current, current = () => active && account.current();
+    void readRecord(account, id, current).then((shown) => {
+      if (!current()) return;
+      if (shown) { setFailure(undefined); redraw((value) => value + 1); }
+      else setFailure("missing");
+    }).catch(error => {
+      const transient = error instanceof RecordReadInterrupted ||
+        (error instanceof ApiError && (error.status === 0 || error.status === 429 || (error.local && error.status === 410) || error.status >= 500));
+      if (current()) setFailure(transient ? "interrupted" : "missing");
+    });
     return () => { active = false; };
-  }, [id, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
-  return { event, unavailable };
+  }, [id, attempt, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
+  const retrying = failure === "retrying";
+  const retry = () => {
+    if (retrying) return;
+    setFailure("retrying");
+    setAttempt(n => n + 1);
+  };
+  return { event, unavailable: !!failure, retrying, retry: retrying || failure === "interrupted" ? retry : undefined };
 }

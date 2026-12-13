@@ -1,13 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { ApiError } from "./api";
+import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "./context";
 import { eventsByDay, visibleEvents, withEventRows } from "./events";
 import type { BabyRecord, EventOccurrence, RecordPage } from "./models";
+import { newerBirthRevision, startCalendarRead } from "./record-read";
 import { mutationRecordIds } from "./outbox";
 import { addDays } from "./tracker";
 import { useDeleted } from "./use-care-summary";
 
 const pageLimit = 100, keptFor = 30_000;
+// Reopening the screen offline must not turn an interrupted lookup into proof of absence.
+const interrupted = new WeakMap<object, { active: Map<object, string>; failed: Map<string, object> }>();
 const lastKept = new WeakMap<object, number>();
 
 /** Every page of a listing. A row that a new one shifts onto the next page still counts once. */
@@ -21,14 +26,137 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
   return [...rows.values()];
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
-export async function keepEvents(b: ReturnType<typeof useBaby>) {
-  const lease = b.api.lease(), generation = b.state.bootstrap?.generation,
-    rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
-  if (!b.current()) return;
-  await b.commit((state) => {
-    b.api.assertLease(lease);
-    return state.bootstrap?.generation === generation ? withEventRows(state, rows, true) : state;
-  });
+export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calendar" | "birth" = "calendar", childId = "") {
+  // A complete snapshot can settle older failures, never another lookup
+  // that is still reading pages. Keep one failed marker per child.
+  const pending = interrupted.get(b.api) ?? { active: new Map<object, string>(), failed: new Map<string, object>() };
+  interrupted.set(b.api, pending);
+  const failures = new Map(pending.failed);
+  const activeForChild = () => [...pending.active.values()].includes(childId);
+  const first = !failures.has(childId) && !activeForChild();
+  const token = {};
+  if (purpose === "birth") pending.active.set(token, childId);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const start = b.latest(), access = readAccessKey(start.bootstrap), lease = b.api.lease();
+    const calendar = startCalendarRead(b.api);
+    let firstPage = true, through = 0;
+    try {
+      const rows = await allPages(async (page) => {
+        const answer = await b.api.records({ kinds: ["event"], ...page });
+        // Missing or invalid times make the entire snapshot inconclusive.
+        through = Math.max(through, Date.parse(answer.server_now ?? ""));
+        firstPage = false;
+        return answer;
+      });
+      if (!b.current()) break;
+      const disputed = new Set<string>();
+      let retry = false, complete = false, childComplete = false, applied = false;
+      await b.commit((state) => {
+        b.api.assertLease(lease);
+        if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
+        // Request order need not match server read order. Recheck an overlap
+        // instead of assuming either snapshot proves that an event is absent.
+        if (!readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
+          retry = true;
+          return state;
+        }
+        if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state)) {
+          retry = true;
+          // An omission is disputed regardless of which read interrupted
+          // this list. Preserve queued work and events created after the list.
+          const present = new Set(rows.map(row => row.id));
+          const queued = new Set(state.outbox.flatMap(mutationRecordIds));
+          const records = state.records.filter(row => {
+            if (row.kind !== "event" || row.data.birth_record !== true || present.has(row.id) || queued.has(row.id) ||
+                (through > 0 && Date.parse(row.created_at) > through)) return true;
+            if (row.child_id) disputed.add(row.child_id);
+            return false;
+          });
+          if (records.length !== state.records.length) {
+            applied = true;
+            state = { ...state, records };
+          }
+          const byId = new Map(state.records.map(row => [row.id, row]));
+          const eligible = currentListRows(state, rows, state.laborArrivalVersion);
+          // As for detail reads, a new event created strictly after
+          // every overlapping list could not have been deleted in one.
+          // currentListRows checks individual removals. A reset or lost
+          // history makes that check inconclusive even with a timestamp.
+          const historyIntact = start.removalHistoryVersion === state.removalHistoryVersion;
+          const updates = eligible.filter(row => {
+            const prior = byId.get(row.id);
+            if (prior) return newerBirthRevision(row, prior);
+            if (row.kind !== "event" || row.data.birth_record !== true || !row.child_id) return false;
+            if (historyIntact && !row.cache_partial &&
+                (!calendar.newerList() || calendar.predatesCreation(row.created_at))) return true;
+            disputed.add(row.child_id);
+            return false;
+          });
+          if (disputed.size) state = { ...state,
+            birthLookupPending: [...new Set([...(state.birthLookupPending ?? []), ...disputed])] };
+          if (!updates.length) return state;
+          applied = true;
+          return withEventRows(state, updates, false);
+        }
+        // Removals have no kind on the wire. Match an uncached deletion by ID
+        // instead of rejecting the entire calendar for an unrelated deletion.
+        const kept = currentListRows(state, rows, state.laborArrivalVersion);
+        if (kept.length !== rows.length && state.removed !== start.removed) {
+          retry = true;
+          return state;
+        }
+        complete = kept.length === rows.length;
+        // A sibling awaiting ordered restore makes the calendar partial,
+        // but does not make this child's paper lookup incomplete.
+        if (!complete) {
+          const ids = new Set(kept.map(row => row.id));
+          if (purpose === "birth" && childId) {
+            childComplete = rows.every(row => ids.has(row.id) || (row.child_id && row.child_id !== childId));
+          }
+          // All pages arrived. Preserve uncertain Birth records while
+          // reconciling ordinary appointments against the complete list.
+          for (const row of state.records) {
+            if (row.kind === "event" && row.data.birth_record === true && !ids.has(row.id)) kept.push(row);
+          }
+        }
+        const next = withEventRows(state, kept, true);
+        applied = complete || next !== state;
+        if (!next.birthLookupPending?.length || !(complete || childComplete)) return next;
+        return { ...next, birthLookupPending: complete ? [] : next.birthLookupPending.filter(id => id !== childId) };
+      });
+      // A partial snapshot can still add a Birth record. Older reads
+      // must recheck before treating its absence as authoritative.
+      if (applied) calendar.keepList(through);
+      for (const id of disputed) {
+        // Only this retry or a later complete read may settle the omission.
+        pending.failed.set(id, token);
+        failures.set(id, token);
+      }
+      if (complete || childComplete) {
+        pending.active.delete(token);
+        for (const [id, prior] of failures) {
+          if ((complete || id === childId) && pending.failed.get(id) === prior) pending.failed.delete(id);
+        }
+        return true;
+      }
+      if (!retry || !b.current()) break;
+    } catch (error) {
+      if (!b.current()) break;
+      if (error instanceof ApiError && error.local && error.status === 410) continue;
+      // Only a first network failure permits offline creation. A failed commit proves nothing about existing papers.
+      pending.active.delete(token);
+      if (firstPage && !attempt && first && !b.latest().birthLookupPending?.includes(childId) && !pending.failed.has(childId) && !activeForChild() &&
+          error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
+        lastKept.delete(b.api);
+        return "offline";
+      }
+      break;
+    }
+  }
+  pending.active.delete(token);
+  if (purpose === "birth") pending.failed.set(childId, token);
+  lastKept.delete(b.api);
+  return false;
 }
 
 /**
@@ -57,7 +185,7 @@ export function useEvents(childId: string | null, first: string, last: string) {
     return () => { active = false; };
   }, [key, waiting, tick]));
   const remote = answer?.key === key ? answer.items : undefined, { records, outbox } = b.state,
-    items = useMemo(() => visibleEvents(b.state, remote, local.current, gone, childId, first, last, timezone), [records, outbox, remote, childId, first, last, timezone]),
+    items = useMemo(() => visibleEvents(b.state, remote, local.current, gone, childId, first, last, timezone), [records, outbox, b.state.removed, remote, childId, first, last, timezone]),
     byDay = useMemo(() => eventsByDay(items, first, last, timezone), [items, first, last, timezone]);
   return { items, byDay, failed, complete: answer?.key === key ? answer.complete : true };
 }

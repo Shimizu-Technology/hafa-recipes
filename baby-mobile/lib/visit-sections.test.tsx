@@ -1,6 +1,8 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
+import { applyChanges } from "./changes";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type EventOccurrence, type Mutation } from "./models";
 
 const mock = vi.hoisted(() => ({ saved: vi.fn(), baby: null as any, params: {} as Record<string, string>, focuses: new Set<() => void>(), upcoming: [] as any[], push: vi.fn(), toast: vi.fn(), ids: 0, deferEffects: false }));
@@ -46,7 +48,7 @@ const appointment = (id: string, at: string, title = "OB visit", category: Event
 function setup(records: BabyRecord[]) {
   const account: any = { owner: "kami", state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children: [], profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
     get records() { return [...account.state.records, ...account.state.outbox.map((m: Mutation) => (m as any).record).filter(Boolean)]; },
-    current: () => true, api: { record: vi.fn(async (id: string) => record(id, "event", { category: "appointment", timezone: guam })), lease: () => ({}), assertLease: vi.fn() }, sync: vi.fn(async () => undefined), commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
+    latest: () => account.state, current: () => true, api: { record: vi.fn(async (id: string) => record(id, "event", { category: "appointment", timezone: guam })), lease: () => ({}), assertLease: vi.fn() }, sync: vi.fn(async () => undefined), commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }) };
   mock.baby = account;
   return account;
@@ -192,6 +194,53 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   await act(async () => { await row("Take off this visit").props.onPress(); });
   // Explicit null: the API keeps a link that's only left out.
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
+});
+
+it.each(["changed", "503", "lease"])("retries a linked appointment without reopening the note after %s", async failure => {
+  const note = record("note", "journal", { event_id: "visit" }), b = setup([note]);
+  const visit = record("visit", "event", { category: "appointment" });
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+  let version = 1;
+  const interrupt = async () => {
+    b.state = { ...b.state, changes: { cursor: {}, access: { fam: ++version } } };
+    return visit;
+  };
+  let finish!: (value: BabyRecord) => void;
+  b.api.record.mockImplementationOnce(interrupt)
+    .mockImplementationOnce(failure === "changed" ? interrupt : async () => { throw new ApiError("temporary", failure === "lease" ? 410 : 503, failure === "lease"); })
+    .mockReturnValueOnce(new Promise<BabyRecord>(resolve => { finish = resolve; }));
+  await mount(<RecordVisit record={note} />);
+  expect(b.api.record).toHaveBeenCalledTimes(2);
+  expect(b.records).toEqual([note]);
+  const retry = all("Button").find(button => button.props.title === "Try again");
+  expect(retry).toBeDefined();
+  await act(async () => { retry!.props.onPress(); });
+  expect(b.api.record).toHaveBeenCalledTimes(3);
+  expect(row("Linked appointment")).toBeUndefined();
+  expect(all("Button").find(button => button.props.title === "Try again")?.props.disabled).toBe(true);
+  await act(async () => { finish(visit); });
+  expect(row("For visit")).toBeDefined();
+  expect(all("Button").some(button => button.props.title === "Try again")).toBe(false);
+});
+
+it("does not restore a deleted Birth record through a delayed linked note", async () => {
+  const note = { ...record("note", "journal", { event_id: "birth" }), space_id: "fam" };
+  const birth = { ...record("birth", "event", { category: "other", birth_record: true }), space_id: "fam", generation: 1 };
+  const b = setup([note]);
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+  let release!: (value: BabyRecord) => void;
+  b.api.record.mockReturnValueOnce(new Promise<BabyRecord>(resolve => { release = resolve; })).mockResolvedValue(birth);
+  await mount(<RecordVisit record={note} />);
+  expect(b.api.record).toHaveBeenCalledWith("birth");
+  b.state = applyChanges(b.state, {
+    spaces: [{ id: "fam", generation: 1, access_version: 1, cursor: 2, has_more: false, reset: false,
+      items: [{ id: "birth", removed: true, seq: 2 }] }],
+    cursor: { fam: 2 }, removed_space_ids: [], has_more: false,
+  }, () => "id").state;
+  await act(async () => { release(birth); });
+  expect(b.records.map((item: BabyRecord) => item.id)).toEqual(["note"]);
+  expect(all("Button").some(button => button.props.title === "Try again")).toBe(false);
+  expect(all("Copy").map(n => n.props.children)).toContain("Appointment unavailable. Your note stays in Journal.");
 });
 
 it("on measurements taken at a visit: the visit, a way off it that keeps them in Growth, and Growth's words when it's gone (#978)", async () => {
@@ -624,12 +673,27 @@ it("does not offer a cross-space saved question on Today, in LinkQuestions, or i
   expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { kind: "question", data: { event_id: event.id } } });
 });
 
-it.each(["today", "journal", "record"])("resolves an uncached event before %s capture or linking", async (screen) => {
+it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(interrupted => ({ screen, interrupted }))))(
+  "resolves an uncached event before $screen capture or linking (interrupted $interrupted)", async ({ screen, interrupted }) => {
   const question = { ...record("q", "question"), space_id: "f" }, event = { ...record("visit", "event", { category: "appointment", timezone: guam }), space_id: "f" }, b = setup([question]);
-  b.current = () => true; b.api = { record: vi.fn(async () => event), lease: () => ({}), assertLease: vi.fn() };
-  b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1 }, { id: "f", kind: "family", role: "parent", generation: 1 }] };
+  let version = 1;
+  const interrupt = async () => {
+    b.state = { ...b.state, changes: { cursor: {}, access: { f: ++version } } };
+    return event;
+  };
+  const read = vi.fn(async () => event);
+  if (interrupted) read.mockImplementationOnce(interrupt).mockImplementationOnce(interrupt);
+  b.current = () => true; b.api = { record: read, lease: () => ({}), assertLease: vi.fn() };
+  b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }] };
   mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")];
   await mount(screen === "today" ? <NextVisitQuestions items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} /> : <RecordVisit record={question} />);
+  if (interrupted) {
+    expect(b.api.record).toHaveBeenCalledTimes(2);
+    const retry = all("Button").find(button => button.props.title === "Try again");
+    expect(retry).toBeDefined();
+    await act(async () => retry!.props.onPress());
+    expect(b.api.record).toHaveBeenCalledTimes(3);
+  }
   expect(b.api.record).toHaveBeenCalledWith("visit");
   if (screen === "today") { await add("Add a question for the doctor", "Add question", "saved from Today"); expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { data: { event_id: "visit" } } }); }
   else expect(all("Row").some((node) => String(node.props.title).startsWith("Add "))).toBe(true);

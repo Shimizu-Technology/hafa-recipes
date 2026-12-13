@@ -40,13 +40,28 @@ export default function BirthRecord() {
     [fresh] = useState(() => Crypto.randomUUID()), records = child ? birthRecords(b.records ?? [], child.id) : [];
   // With none on this phone yet, every event is read first, so a birth record the other phone made isn't made twice.
   // With no signal, a new one is made, and both show (`birthRecords`).
-  const [looked, setLooked] = useState(records.length > 0);
+  const [lookup, setLookup] = useState<"loading" | "retrying" | "ready" | "retry">(records.length ? "ready" : "loading");
+  const disputed = !records.length && !!child && b.state.birthLookupPending?.includes(child.id);
   useEffect(() => {
-    if (looked) return;
+    if (disputed && lookup === "ready") setLookup("retry");
+  }, [disputed, lookup]);
+  const hadPapers = useRef(records.length > 0);
+  const lostPapers = hadPapers.current && !records.length;
+  useEffect(() => {
+    hadPapers.current = records.length > 0;
+    if (lostPapers) setLookup("retrying");
+  }, [records.length, lostPapers]);
+  useEffect(() => {
+    if (lookup !== "loading" && lookup !== "retrying") return;
     let active = true;
-    void keepEvents(b).catch(() => undefined).finally(() => { if (active) setLooked(true); });
+    void keepEvents(b, "birth", child?.id).then(
+      result => {
+        if (active) setLookup(result === false || (result === "offline" && lookup === "retrying") ? "retry" : "ready");
+      },
+      () => { if (active) setLookup("retry"); },
+    );
     return () => { active = false; };
-  }, []);
+  }, [lookup, child?.id]);
   if (!child?.birth_date) return <Screen title="Birth record" back>
     <Notice>This baby’s birth isn’t on this phone. Add the birth from Today first.</Notice>
   </Screen>;
@@ -107,7 +122,10 @@ export default function BirthRecord() {
   return <Screen title="Birth record" back footer={<Button size="lg" title="Save" busy={saving} onPress={() => void save()} />}>
     <Copy tone="muted">{`The hospital papers and your baby’s photos. Everything here is optional.${family ? " Both parents see the papers; caregivers don’t." : ""}`}</Copy>
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
-    {!looked && !records.length ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
+    {!records.length && (lookup === "retry" || (disputed && lookup === "ready")) ? <>
+      <Notice>Birth records changed while loading. Check again before adding papers.</Notice>
+      <Button secondary title="Try again" onPress={() => setLookup("retrying")} />
+    </> : !records.length && (lostPapers || lookup !== "ready") ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
     <BirthPhotos child={child} babyName={babyName} family={family} />
     {/* When they left, checked in and labor started, then the birth: logged on the day, fixed here. */}
     <View style={{ gap: 10 }}>

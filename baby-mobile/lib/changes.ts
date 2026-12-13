@@ -1,6 +1,7 @@
+import { isBirthStep } from "./hospital-visit";
 import { isLaborArrivalStep } from "./labor-association";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
-import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
+import { askingAgain, replaceRecord, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
 import { mergeChildToday, sharedToday, withToday } from "./child-today";
 
@@ -66,24 +67,139 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
   return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
+/** If the removal history rolled past the start of the read, an ID check alone is inconclusive. */
+export function calendarReadOutdated(start: DeviceState, state: DeviceState) {
+  return start.calendarVersion !== state.calendarVersion;
+}
+// The Birth record is a calendar event. Labor steps are Journal entries.
+export const isBirthEntry = (row: BabyRecord) =>
+  (row.kind === "event" && row.data.birth_record === true) || isBirthStep(row);
 /** A successful delete can precede its /changes removal by a full sync pass. */
 export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, space = record.space_id) {
-  if (!space || record.kind !== "journal" || !record.data.birth_step) return {};
+  if (!space || !isBirthEntry(record)) return {};
   return {
     removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    ...((state.removed?.length ?? 0) >= removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
+    ...(record.kind === "event" || (state.removed?.length ?? 0) >= removedKept ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
+  };
+}
+function mergeFeedChild(state: DeviceState, children: Child[], item: Extract<ChangeItem, { entity: "child" }>) {
+  const { seq: _, entity: __, ...child } = item, prior = children.find(known => known.id === child.id);
+  // Today's shared photos change independently of the child profile.
+  const today = mergeChildToday(prior, child, sharedToday(state.bootstrap));
+  if (prior && prior.revision > child.revision && today !== child) return children;
+  return [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter(known => known.id !== child.id)];
+}
+
+/** A delayed page may predate a local Journal restore or deletion. Do
+ * not advance its cursor, but honor removals for unchanged records.
+ * Whole Birth events cannot be restored, even when their papers can. */
+export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer) {
+  const removed = new Map<string, ChangesPage>();
+  let children = state.bootstrap?.children ?? [];
+  for (const page of answer.spaces) {
+    if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
+    for (const item of page.items) {
+      const key = removalKey(page.id, item.id);
+      // Child changes cannot conflict with a Journal restore. Apply both
+      // sides of a move, even when holding back the record cursor.
+      if (item.removed) {
+        removed.set(key, page);
+        if (children.some(child => child.id === item.id && spaceOf(child, state.bootstrap?.personal_space_id) === page.id))
+          children = children.filter(child => child.id !== item.id);
+      } else {
+        removed.delete(key);
+        if (item.entity === "child") children = mergeFeedChild(state, children, item);
+      }
+    }
+  }
+  if (state.bootstrap && children !== state.bootstrap.children) state = { ...state, bootstrap: { ...state.bootstrap, children } };
+  // Removals are untyped. Only a known Birth event is terminal
+  // before the final page. An unknown ID may have moved back.
+  const before = new Map(start.records.map(row => [row.id, row]));
+  const terminal = new Set<string>();
+  const records = state.records.filter(row => {
+    const space = spaceOf(row, state.bootstrap?.personal_space_id);
+    if (!space) return true;
+    const key = removalKey(space, row.id), page = removed.get(key);
+    if (!page) return true;
+    if (row.kind === "event" && row.data.birth_record === true) terminal.add(key);
+    const prior = before.get(row.id);
+    const unchanged = !page.has_more && prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+      prior.revision === row.revision;
+    if ((unchanged || terminal.has(key)) &&
+        (row.generation === undefined || page.generation === row.generation)) return false;
+    removed.delete(key);
+    return true;
+  });
+  if (!removed.size) return state;
+  // Invalidate older reads without blocking a fresh GET on an
+  // ambiguous move. The next ordered pull still owns the cursor.
+  let ambiguous = false;
+  for (const [key, page] of removed) {
+    if (page.has_more && !terminal.has(key)) {
+      removed.delete(key);
+      ambiguous = true;
+    }
+  }
+  const retained = [...(state.removed ?? []).filter(key => !removed.has(key)), ...removed.keys()];
+  return { ...state, records, removed: retained.slice(-removedKept),
+    laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    calendarVersion: (state.calendarVersion ?? 0) + 1,
+    ...(ambiguous || retained.length > removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 
+function withoutStaleVisit(row: BabyRecord, children: ReadonlyMap<string, number>) {
+  const link = row.labor_association;
+  if (link?.visit_id !== null ||
+      children.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) return row;
+  const { labor_association: _, ...original } = row;
+  return original;
+}
+
+/** The restore POST itself confirms this entry is back. Only reads started
+ * afterwards may use that confirmation, and a newer removal always wins. */
+export function confirmedBirthRestore(start: DeviceState, state: DeviceState, row: BabyRecord) {
+  if (!isBirthEntry(row) || row.cache_partial || !row.space_id || row.generation === undefined ||
+      start.laborArrivalVersion !== state.laborArrivalVersion ||
+      !state.bootstrap?.spaces?.some(space => space.id === row.space_id && space.generation === row.generation) ||
+      !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access)) return state;
+  // Confirmation can invalidate a feed page already in flight. Persist the
+  // confirmed copy now so it is available offline even if sync cannot retry.
+  const prior = state.records.find(item => item.id === row.id);
+  if (prior && (prior.space_id !== row.space_id || prior.generation !== row.generation)) return state;
+  const key = removalKey(row.space_id, row.id);
+  const restored = prior && (prior.revision > row.revision || (prior.revision === row.revision && !prior.cache_partial))
+    ? prior : row;
+  let records = restored === prior ? state.records : replaceRecord(state.records, restored);
+  if (restored.kind === "journal" && restored.child_id && isLaborArrivalStep(restored.data.birth_step)) {
+    const children = new Map([[removalKey(row.space_id, restored.child_id), row.generation]]);
+    records = records.map(item => item === restored ? item : withoutStaleVisit(item, children));
+  }
+  return {
+    ...state, removed: state.removed?.filter(item => item !== key),
+    records,
+    // Restoring a paper updates a live event. Keep the feed running
+    // so a concurrent whole-event deletion wins. Only clearing a removal
+    // or restoring a Journal step invalidates older arrival reads.
+    ...(row.kind === "journal" || state.removed?.includes(key) ? {
+      laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    } : {}),
+    ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
+  };
+}
+
 /** Journal, visit and recent lists can finish after the ordered feed.
- * Only the feed can confirm that a removed labor entry has returned. */
+ * A removed entry needs confirmation from the feed or a successful restore. */
 export function currentListRows(state: DeviceState, items: readonly BabyRecord[], arrivalVersion: number | undefined) {
   const cached = new Map(state.records.map((row) => [row.id, row]));
   return items.filter((row) =>
-    row.kind !== "journal" || !row.data.birth_step ||
+    !isBirthEntry(row) ||
     (arrivalVersion === state.laborArrivalVersion &&
       !removedFrom(state, spaceOf(row, state.bootstrap?.personal_space_id), row.id))
   ).map((row) => {
@@ -124,7 +240,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   }
   const restored = new Set<string>();
   const arrivalChildren = new Map<string, number>();
-  let arrivalChanged = false;
+  let arrivalChanged = false, calendarChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
@@ -137,7 +253,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     if (page.has_more) moreSpaces.add(page.id); else moreSpaces.delete(page.id);
     if (page.reset) {
       // A reset evicts records without individual removal markers.
-      arrivalChanged = true;
+      arrivalChanged = calendarChanged = true;
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
       changed = more = true;
@@ -158,6 +274,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
           changed = true;
         }
         const row = rows.get(item.id);
+        if (row?.kind === "event") calendarChanged = true;
         if (row && spaceOf(row, personal) === page.id) { rows.delete(item.id); changed = true; }
         const child = children.find((known) => known.id === item.id);
         if (child && spaceOf(child, personal) === page.id) { children = children.filter((known) => known !== child); changed = true; }
@@ -167,16 +284,16 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
         // A delete and restore between pulls appear as just the current row.
         // Even a cached copy at this revision may have come from a later read.
-        if ((row.kind === "journal" && row.data.birth_step) ||
-            (prior?.kind === "journal" && prior.data.birth_step)) arrivalChanged = true;
+        if (row.kind === "event" || prior?.kind === "event") calendarChanged = true;
+        if (isBirthEntry(row) || (prior && isBirthEntry(prior))) arrivalChanged = true;
         // A paginated record read may predate the delete. Only the ordered
-        // change feed can confirm that a previously removed arrival is back.
-        if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
+        // change feed can confirm that a previously removed birth entry is back.
+        if (isBirthEntry(row) && !row.cache_partial &&
             row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
           // A child can arrive later in this snapshot. This only invalidates
           // a cached result. Applying a new link still requires the live child.
-          if (row.child_id && isLaborArrivalStep(row.data.birth_step)) {
+          if (row.kind === "journal" && row.child_id && isLaborArrivalStep(row.data.birth_step)) {
             arrivalChildren.set(removalKey(page.id, row.child_id), page.generation);
           }
         }
@@ -184,11 +301,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         rows.set(row.id, row);
         changed = true;
       } else if (item.entity === "child") {
-        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id),
-          // Today's shared photos change apart from the baby (`today_revision`): the newer of each is kept.
-          today = mergeChildToday(prior, child, sharedToday(state.bootstrap));
-        if (prior && prior.revision > child.revision && today !== child) continue;
-        children = [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter((known) => known.id !== child.id)];
+        const updated = mergeFeedChild(state, children, item);
+        if (updated === children) continue;
+        children = updated;
         changed = true;
       }
     }
@@ -198,10 +313,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   if (arrivalChildren.size) {
     const cached = new Set(state.records);
     for (const [id, row] of rows) {
-      const link = row.labor_association;
-      if (link?.visit_id !== null || !cached.has(row) ||
-          arrivalChildren.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) continue;
-      const { labor_association: _, ...original } = row;
+      if (!cached.has(row)) continue;
+      const original = withoutStaleVisit(row, arrivalChildren);
+      if (original === row) continue;
       rows.set(id, original);
       changed = true;
     }
@@ -211,6 +325,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   // Only once nothing is coming: no pass has pages left and no family is still being sent again (another space's page finishing doesn't settle that).
   const everRemoved = [...(next.removed ?? []), ...removed], alerts = !more && resync.size === 0 && next.laborAlerts
     ? Object.fromEntries(Object.entries(next.laborAlerts).filter(([id]) => children.some((child) => child.id === id) || !everRemoved.some((key) => key.endsWith(`:${id}`)))) : undefined;
+  // Once a key is evicted, a later restore can shrink the history again.
+  // Advance the read clock at eviction, while the loss is observable.
+  const retained = everRemoved.filter(key => !restored.has(key));
   const refreshed: DeviceState = {
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
@@ -219,8 +336,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       // A move out and back can share one page. The last event in that space wins.
       ...(removed.length || (restored.size && next.removed?.length) ? {
-        removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
+        removed: retained.slice(-removedKept),
       } : {}),
+      ...(answer.spaces.some(page => page.reset) || retained.length > removedKept
+        ? { removalHistoryVersion: (next.removalHistoryVersion ?? 0) + 1 } : {}),
+      ...(calendarChanged || retained.length > removedKept ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
       ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),

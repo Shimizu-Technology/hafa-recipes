@@ -78,6 +78,31 @@ const editorDelete = async (params: Record<string, string>) => { mock.params = {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it("lets her retry opening an event after both reads cross an access change", async () => {
+  const account = setup([]);
+  mock.params = { id: "class" };
+  const changeAccess = () => {
+    const boot = account.state.bootstrap;
+    const version = (boot.spaces?.[0]?.access_version ?? 0) + 1;
+    account.state = { ...account.state, bootstrap: { ...boot, spaces: [
+      { id: "family", kind: "family", role: "parent", generation: 1, access_version: version },
+    ] } };
+    return event();
+  };
+  account.api.record.mockImplementationOnce(changeAccess).mockImplementationOnce(changeAccess).mockResolvedValue(event());
+  await mount(EventDetail);
+  expect(account.api.record).toHaveBeenCalledTimes(2);
+  expect(account.records).toEqual([]);
+  expect(mock.title).toBe("Event unavailable");
+  expect(found("Button", p => p.title === "Try again")).toBeDefined();
+  await press("Button", "Try again");
+  expect(account.api.record).toHaveBeenCalledTimes(3);
+  await act(async () => renderer!.update(React.createElement(EventDetail)));
+  expect(account.records[0].id).toBe("class");
+  expect(sheetItem("Edit")).toBeDefined();
+  expect(found("Notice", p => p.error)).toBeUndefined();
+});
+
 it("asks which dates an edit to a repeating event reaches, in plain words, before opening the editor", async () => {
   setup([event()]);
   mock.params = { id: "class", at: "2026-11-16T00:00:00.000Z" };

@@ -69,7 +69,10 @@ function paperHolder(state: DeviceState, event: BabyRecord, on: PaperHolder) {
   const child = state.bootstrap?.children.find((one) => one.id === event.child_id);
   if (!child?.birth_date || !canChangeBaby(state.bootstrap, child)) return undefined;
   // Made from the baby as it is now, with the same id: a birth date corrected while the picker was open is the record's day.
-  return birthRecords(rows, child.id)[0] ?? newBirthRecord(child, event.id, state.bootstrap?.profile?.timezone || event.data.timezone || "UTC");
+  const existing = birthRecords(rows, child.id)[0];
+  if (existing) return existing;
+  if (state.birthLookupPending?.includes(child.id)) throw Error("Check the birth record again before adding a paper.");
+  return newBirthRecord(child, event.id, state.bootstrap?.profile?.timezone || event.data.timezone || "UTC");
 }
 
 /** Adding and taking off a visit's papers, from its Photo of a paper button or the birth record's Papers & photos. */

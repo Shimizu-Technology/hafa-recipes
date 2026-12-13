@@ -253,11 +253,21 @@ describe("on the baby's birth record (#986)", () => {
     expect(b.state.outbox[1]).toMatchObject({ record: { id: "birth", revision: 0 } });
     expect(b.state.outbox[1].files.map((f: { id: string }) => f.id)).toEqual(["local-discharge.jpg", "local-apgar.jpg"]);
   });
+  it("drops a picked photo if the empty birth lookup became disputed", async () => {
+    const b = await mountBirth();
+    mock.camera.mockImplementationOnce(async () => {
+      b.state = { ...b.state, birthLookupPending: ["mia"] };
+      return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "mine.jpg", mimeType: "image/jpeg" }] };
+    });
+    await choose("Take a photo");
+    expect(b.state.outbox).toHaveLength(0);
+    expect(mock.removeLocal).toHaveBeenCalledWith("owner", "file:///shot.jpg");
+  });
   it("the first paper goes on a birth record that arrived while the picker was open, never a second one", async () => {
     const b = await mountBirth();
     const theirs = { ...record(), id: "theirs", revision: 3, created_at: "2026-12-08T01:00:00.000Z", data: { ...record().data, attachment_ids: ["their-paper"] } };
     mock.camera.mockImplementationOnce(async () => {
-      b.state = { ...b.state, records: [theirs] };
+      b.state = { ...b.state, records: [theirs], birthLookupPending: ["mia"] };
       return { canceled: false, assets: [{ uri: "file:///shot.jpg", fileName: "mine.jpg", mimeType: "image/jpeg" }] };
     });
     await choose("Take a photo");

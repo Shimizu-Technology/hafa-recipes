@@ -105,7 +105,7 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -514,8 +514,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
-        const arrivalVersion = ref.current.laborArrivalVersion;
-        const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
+        const start = ref.current, arrivalVersion = start.laborArrivalVersion;
+        const held = start.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
         // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
@@ -532,16 +532,28 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         heldAnswers.current = { pass: -1, count: 0 };
-        let result: ReturnType<typeof applyChanges> | undefined;
+        let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
-          if (s.laborArrivalVersion !== arrivalVersion) return s;
+          if (s.laborArrivalVersion !== arrivalVersion) {
+            // A restore must never suppress revocation. Apply access losses
+            // now, leaving ordinary pages at their previous cursors.
+            const resets = answer.spaces.filter(page => page.reset);
+            const safe = keepBirthRemovals(start, s, answer);
+            if (!answer.removed_space_ids.length && !resets.length) {
+              removedDuringRestore = safe !== s;
+              return safe;
+            }
+            result = applyChanges(safe, { ...answer, spaces: resets, has_more: true }, Crypto.randomUUID);
+            if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
+            return result.state;
+          }
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
-        if (result?.changed && current()) setChangeTick((tick) => tick + 1);
+        if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
         if (!result || result.unknown?.length) return false;

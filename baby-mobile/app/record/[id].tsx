@@ -16,7 +16,8 @@ import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { datedOnly } from "../../lib/well-visits";
 import { keyDate, recordDay } from "@/lib/tracker";
-import { inheritedFiles, mutationRecordId, replaceRecord } from "@/lib/outbox";
+import { inheritedFiles, mutationRecordId } from "@/lib/outbox";
+import { readRecord } from "../../lib/record-read";
 import { PrivateAttachment } from "@/components/private-attachment";
 import { Button, Card, Chips, Choice, Copy, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
 import { RecordRow } from "@/components/record-row";
@@ -64,13 +65,17 @@ export default function RecordDetail() {
   }, [contractionStartMs]);
   /** Reads it from the service, and says plainly when it's gone: deleted, or the other parent made it private. */
   function load(active = () => true) {
-    return b.api.record(id)
-      .then((row) => {
-        if (active()) void b.commit((s) => ({ ...s, records: replaceRecord(s.records, row) }));
+    const gone = "This entry isn’t here any more. It may have been deleted, or someone made it private.";
+    return readRecord(b, id, active)
+      .then((shown) => {
+        if (!shown && active()) {
+          setError(gone);
+          setMissing(true);
+        }
       })
       .catch((e) => {
         if (active()) {
-          setError(e instanceof ApiError && e.status === 404 ? "This entry isn’t here any more. It may have been deleted, or someone made it private." : messageFor(e));
+          setError(e instanceof ApiError && e.status === 404 ? gone : messageFor(e));
           setMissing(true);
         }
       });
