@@ -36,6 +36,8 @@ export const forgetAttachmentTypes = () => knownTypes.clear();
 export const knownNotPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === false;
 /** Read as a photo. Unknown isn't one: what can't be undone (taking it off its entry) waits until this phone knows. */
 export const knownPhoto = (id: string) => knownTypes.get(id)?.startsWith("image/") === true;
+/** Read as a video: kept out of summary and report exports (#1112). */
+export const knownVideo = (id: string) => knownTypes.get(id)?.startsWith("video/") === true;
 /**
  * What an entry holds, by type where that's known. A diaper or milestone takes photos only (Edit offers no files for one). A concern's
  * saved items can be either: once their metadata is read they're photos or files, and until then attachments (which `photoWords`

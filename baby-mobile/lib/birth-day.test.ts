@@ -35,7 +35,7 @@ import {
   toggleSentHomeReason,
 } from "./birth-day";
 import { savedDetails } from "./saved-details";
-import { summaryHtml } from "./doctor-summary";
+import { selectableHospitalLines, summaryHtml } from "./doctor-summary";
 import { callSheet, callSheetText } from "./contractions";
 
 const row = (id: string, at: string, data: BabyRecord["data"], kind: BabyRecord["kind"] = "journal", title = "Step", child = "c"): BabyRecord =>
@@ -357,7 +357,7 @@ describe("hospital checks, outcomes and multi-visit grouping (Leon & Kami, Dec 1
       prepared: new Date("2026-12-12T14:30:00Z"),
       questions: [],
       notes: [],
-      hospitalSteps: fixture,
+      hospitalLines: selectableHospitalLines(fixture, { name: "Baby", due_date: "2026-12-10" }, tz, { active: true }),
     });
     expect(html).toContain("<h2>Hospital visits &amp; checks</h2>");
     expect(html).toContain("Last check: 2–3 cm at 11:01 PM");
