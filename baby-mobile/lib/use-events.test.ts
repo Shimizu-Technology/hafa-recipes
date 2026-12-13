@@ -214,3 +214,22 @@ it("an older background calendar cannot clear an interrupted paper lookup", asyn
   expect(await papers).toBe(false);
   expect(await keepEvents(account, "birth")).toBe(false);
 });
+
+it("rechecks a later-started empty lookup when an earlier request already committed a new Birth record", async () => {
+  const birth = { ...row(1), data: { birth_record: true } };
+  let state = emptyState(), finish!: (page: RecordPage) => void, release!: (page: RecordPage) => void;
+  const latest = { items: [birth], total: 1, has_more: false };
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { finish = resolve; }))
+    .mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; })).mockResolvedValue(latest);
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const background = keepEvents(account), papers = keepEvents(account, "birth");
+  finish(latest);
+  await background;
+  release({ items: [], total: 0, has_more: false });
+  expect(await papers).toBe(true);
+  expect(state.records).toEqual([birth]);
+  expect(records).toHaveBeenCalledTimes(3);
+});

@@ -3,6 +3,7 @@ import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type TrashItem } from "../lib/models";
+import { confirmedBirthRestore, isBirthEntry } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
 import { daysLeft, trashCaption } from "../lib/recently-deleted";
@@ -59,7 +60,16 @@ export default function RecentlyDeleted() {
       setBusy(false);
     }
   }
-  const restore = (item: TrashItem) => void act(item, (fenced) => b.api.restoreTrash(item, fenced), "Restored.", true);
+  const restore = (item: TrashItem) => void act(item, async fenced => {
+    const start = b.latest(), lease = b.api.lease();
+    const { record } = await b.api.restoreTrash(item, fenced);
+    if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
+    // The server already restored it. Sync still runs if local storage is unavailable.
+    await b.commit(state => {
+      b.api.assertLease(lease);
+      return confirmedBirthRestore(start, state, record);
+    }).catch(() => undefined);
+  }, "Restored.", true);
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
     { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },

@@ -2,18 +2,18 @@ import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } f
 import type { BabyRecord, DeviceState } from "./models";
 import { replaceRecord } from "./outbox";
 
-// The ordered feed need not move between two calendar snapshots. Order successful
-// reads by when they started, including a Birth record opened from another screen.
-const calendars = new WeakMap<object, { started: number; list: number; detail: number }>();
+// The feed need not move during overlapping reads. A commit during a request
+// invalidates its snapshot regardless of which request started first.
+const calendars = new WeakMap<object, { list: number; detail: number }>();
 export function startCalendarRead(api: object) {
-  const clock = calendars.get(api) ?? { started: 0, list: 0, detail: 0 };
+  const clock = calendars.get(api) ?? { list: 0, detail: 0 };
   calendars.set(api, clock);
-  const order = ++clock.started;
+  const { list, detail } = clock;
   return {
-    newerList: () => clock.list > order,
-    newerDetail: () => clock.detail > order,
-    keepList: () => { clock.list = Math.max(clock.list, order); },
-    keepDetail: () => { clock.detail = Math.max(clock.detail, order); },
+    newerList: () => clock.list !== list,
+    newerDetail: () => clock.detail !== detail,
+    keepList: () => { clock.list++; },
+    keepDetail: () => { clock.detail++; },
   };
 }
 

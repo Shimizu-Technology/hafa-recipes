@@ -196,7 +196,7 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
 });
 
-it.each(["changed", "503"])("retries a linked appointment without reopening the note after %s", async failure => {
+it.each(["changed", "503", "lease"])("retries a linked appointment without reopening the note after %s", async failure => {
   const note = record("note", "journal", { event_id: "visit" }), b = setup([note]);
   const visit = record("visit", "event", { category: "appointment" });
   b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
@@ -207,7 +207,7 @@ it.each(["changed", "503"])("retries a linked appointment without reopening the 
   };
   let finish!: (value: BabyRecord) => void;
   b.api.record.mockImplementationOnce(interrupt)
-    .mockImplementationOnce(failure === "503" ? async () => { throw new ApiError("temporary", 503); } : interrupt)
+    .mockImplementationOnce(failure === "changed" ? interrupt : async () => { throw new ApiError("temporary", failure === "lease" ? 410 : 503, failure === "lease"); })
     .mockReturnValueOnce(new Promise<BabyRecord>(resolve => { finish = resolve; }));
   await mount(<RecordVisit record={note} />);
   expect(b.api.record).toHaveBeenCalledTimes(2);

@@ -75,7 +75,7 @@ export function calendarReadOutdated(start: DeviceState, state: DeviceState) {
   return !last || !state.removed.includes(last);
 }
 // The Birth record is a calendar event. Labor steps are Journal entries.
-const isBirthEntry = (row: BabyRecord) =>
+export const isBirthEntry = (row: BabyRecord) =>
   (row.kind === "event" && row.data.birth_record === true) || isBirthStep(row);
 /** A successful delete can precede its /changes removal by a full sync pass. */
 export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, space = record.space_id) {
@@ -90,8 +90,23 @@ const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 
+/** The restore POST itself confirms this entry is back. Only reads started
+ * afterwards may use that confirmation, and a newer removal always wins. */
+export function confirmedBirthRestore(start: DeviceState, state: DeviceState, row: BabyRecord) {
+  if (!isBirthEntry(row) || row.cache_partial || !row.space_id ||
+      start.laborArrivalVersion !== state.laborArrivalVersion ||
+      !state.bootstrap?.spaces?.some(space => space.id === row.space_id && space.generation === row.generation) ||
+      !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access)) return state;
+  const key = removalKey(row.space_id, row.id);
+  return {
+    ...state, removed: state.removed?.filter(item => item !== key),
+    laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
+  };
+}
+
 /** Journal, visit and recent lists can finish after the ordered feed.
- * Only the feed can confirm that a removed labor entry has returned. */
+ * A removed entry needs confirmation from the feed or a successful restore. */
 export function currentListRows(state: DeviceState, items: readonly BabyRecord[], arrivalVersion: number | undefined) {
   const cached = new Map(state.records.map((row) => [row.id, row]));
   return items.filter((row) =>

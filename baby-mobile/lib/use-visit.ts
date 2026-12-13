@@ -62,7 +62,7 @@ export function useVisitEvent(id: string | undefined) {
       else setFailure("missing");
     }).catch(error => {
       const transient = error instanceof RecordReadInterrupted ||
-        (error instanceof ApiError && (error.status === 0 || error.status === 429 || error.status >= 500));
+        (error instanceof ApiError && (error.status === 0 || error.status === 429 || (error.local && error.status === 410) || error.status >= 500));
       if (current()) setFailure(transient ? "interrupted" : "missing");
     });
     return () => { active = false; };
