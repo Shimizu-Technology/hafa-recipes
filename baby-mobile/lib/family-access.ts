@@ -239,9 +239,11 @@ function omitLaborAssociation<T extends object>(row: T): T {
  * without deleting personal originals, and never allow generic writes or drafts to carry `labor_association` (#1114).
  */
 function sanitizeLaborAssociations(state: DeviceState, currentUserId: string | null | undefined): DeviceState {
-  const records = stripRevokedLaborAssociations(state.records, state.bootstrap, currentUserId);
+  const { resync, more, moreSpaces } = state.changes ?? {};
+  const isPaging = (space: string) => !!resync?.includes(space) || (!!more && (!moreSpaces || moreSpaces.includes(space)));
+  const records = stripRevokedLaborAssociations(state.records, state.bootstrap, currentUserId, isPaging);
   const sanitizeRecord = (row: BabyRecord) =>
-    row.labor_association === undefined ? row : stripRevokedLaborAssociations([row], state.bootstrap, currentUserId)[0];
+    row.labor_association === undefined ? row : stripRevokedLaborAssociations([row], state.bootstrap, currentUserId, isPaging)[0];
   const sanitizeMutation = (m: Mutation): Mutation => {
     if (m.type === "delete") {
       const record = sanitizeRecord(m.record);

@@ -958,6 +958,35 @@ describe("labor_association cache sanitization and device text backup (#1114)", 
     expect(result.drafts).toEqual(input.drafts);
   });
 
+  it.each([
+    { resync: ["f"] },
+    { more: true, moreSpaces: ["f"] },
+    { more: true },
+  ])("keeps a hidden visit link across partial family sync and vault reopen %j", (paging) => {
+    const before = stateWithCheck();
+    const options = { currentUserId: authorId };
+    const partial = sanitizeFamilyAccess({
+      ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] },
+      changes: { cursor: {}, access: {}, ...paging },
+    }, { ...options, previous: before });
+    const reopened = sanitizeFamilyAccess(partial, options);
+    const link = (s: DeviceState) => s.records.find((r) => r.id === "synth-private-check-1")?.labor_association;
+    const visible = (s: DeviceState) => selectAuthorizedLaborAssociations({
+      bootstrap: s.bootstrap, currentUserId: authorId, childId: "family-child", records: s.records,
+    }).items;
+    expect(link(reopened)).toEqual(familyAssociation);
+    expect(reopened.imports.find((job) => job.id === "synth-imp-baseline")?.baseline?.labor_association).toEqual(familyAssociation);
+    expect(visible(reopened)).toEqual([]);
+    expect(JSON.stringify(backupState(reopened))).not.toContain("labor_association");
+    expect(visible(sanitizeFamilyAccess({ ...reopened, bootstrap: before.bootstrap, changes: undefined }, options))).toHaveLength(1);
+    expect(link(sanitizeFamilyAccess({ ...reopened, changes: undefined }, options))).toBeUndefined();
+    expect(link(sanitizeFamilyAccess({ ...reopened, changes: { cursor: {}, access: {}, more: true, moreSpaces: ["p"] } }, options))).toBeUndefined();
+    expect(link(sanitizeFamilyAccess(reopened, { currentUserId: otherParentId }))).toBeUndefined();
+    for (const grant of [{ ...family, role: "caregiver" as const }, { ...family, access_version: 2 }, { ...family, generation: 3 }]) {
+      expect(link(sanitizeFamilyAccess({ ...reopened, bootstrap: { ...reopened.bootstrap!, spaces: [personal, grant] } }, options))).toBeUndefined();
+    }
+  });
+
   it("strips stray top-level labor_association from generic save mutations and drafts", () => {
     const base = stateWithCheck([personal, family]);
     const leakySave: Mutation = {

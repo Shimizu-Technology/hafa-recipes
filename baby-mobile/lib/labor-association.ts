@@ -145,20 +145,29 @@ export function resolveAuthorizedLaborChildScope(
   bootstrap: LaborAssociationBootstrap | null | undefined,
   childId: string | null | undefined,
 ): LaborChildScope | null {
+  return resolveChildScope(bootstrap, childId);
+}
+
+// Only cache cleanup can defer a missing child. Reads always require the child itself.
+function resolveChildScope(
+  bootstrap: LaborAssociationBootstrap | null | undefined,
+  childId: string | null | undefined,
+  pendingSpace?: string,
+): LaborChildScope | null {
   if (!nonEmpty(childId)) return null;
   const personal = resolvePersonalScope(bootstrap);
   if (!personal || !bootstrap) return null;
   const child = bootstrap.children.find((one) => one.id === childId);
-  if (!child) return null;
-  const childSpaceId = child.space_id ?? personal.personalSpaceId;
+  const childSpaceId = child ? child.space_id ?? personal.personalSpaceId : pendingSpace;
+  if (!childSpaceId) return null;
   const childSpace = bootstrap.spaces?.find((space) => space.id === childSpaceId);
   if (!childSpace) return null;
   if (childSpace.kind === "family" && childSpace.role !== "parent") return null;
   if (childSpace.kind === "personal" && childSpace.id !== personal.personalSpaceId) return null;
-  if (child.generation !== undefined && child.generation !== childSpace.generation) return null;
+  if (child?.generation !== undefined && child.generation !== childSpace.generation) return null;
   return {
     ...personal,
-    childId: child.id,
+    childId,
     childSpaceId: childSpace.id,
     childGeneration: childSpace.generation,
     childAccessVersion: childSpace.access_version,
@@ -430,13 +439,16 @@ export function stripRevokedLaborAssociations(
   records: readonly BabyRecord[],
   bootstrap: LaborAssociationBootstrap | null | undefined,
   currentUserId: string | null | undefined,
+  isPaging?: (spaceId: string) => boolean,
 ): BabyRecord[] {
   const scopeCache = new Map<string, LaborChildScope | null>();
-  const scopeFor = (childId: string) => {
-    if (!scopeCache.has(childId)) {
-      scopeCache.set(childId, resolveAuthorizedLaborChildScope(bootstrap, childId));
+  const scopeFor = ({ child_id, child_space_id }: LaborAssociation) => {
+    const key = JSON.stringify([child_id, child_space_id]);
+    if (!scopeCache.has(key)) {
+      const pendingSpace = isPaging?.(child_space_id) ? child_space_id : undefined;
+      scopeCache.set(key, resolveChildScope(bootstrap, child_id, pendingSpace));
     }
-    return scopeCache.get(childId)!;
+    return scopeCache.get(key)!;
   };
 
   return records.map((row) => {
@@ -445,7 +457,7 @@ export function stripRevokedLaborAssociations(
       nonEmpty(currentUserId) &&
       isValidLaborAssociationShape(row.labor_association)
     ) {
-      const scope = scopeFor(row.labor_association.child_id);
+      const scope = scopeFor(row.labor_association);
       if (
         scope &&
         validateCandidate({
