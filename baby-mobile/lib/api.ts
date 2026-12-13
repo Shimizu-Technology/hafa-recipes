@@ -59,6 +59,8 @@ const seriesLimit = "You can keep up to 200 repeating events";
 /** The API's answer to a Just me photo for the family's Today (today.py `NOT_SHARED`). */
 export const notSharedDetail = "Just me photos can’t go on Today. Share the moment with the family first";
 export const laborPhotoDetail = "Birth day photos can’t go on Today. Choose another photo";
+const familyFileDetail = "A child entry uses a Birth day file. Remove the file from the child entry before starting a family";
+export const familyFileMessage = `${familyFileDetail}.`;
 export const seriesLimitMessage = `${seriesLimit}. Delete one you no longer need, or save this one without repeating.`;
 /** Fixed server-owned 422 messages that tell the parent what to do next. Any other detail stays private. */
 const knownDetails = new Set([
@@ -76,7 +78,7 @@ const knownDetails = new Set([
   notSharedDetail,
   laborPhotoDetail,
   "This entry has a Birth day file. Remove it from this entry before sharing",
-  "A child entry uses a Birth day file. Remove the file from the child entry before starting a family",
+  familyFileDetail,
   "A Birth day file is on another entry. Remove it from the other entry before moving this one",
 ]);
 export interface RecordFilters {

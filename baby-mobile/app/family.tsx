@@ -7,7 +7,7 @@ import { messageFor, type BabyRecord } from "@/lib/models";
 import { exportFile } from "@/lib/files";
 import { installationId, nativeSharingAvailable } from "@/modules/hafa-baby-share/src";
 import { Button, Card, Choice, Copy, Field, Grouped, Loading, Notice, Row, Screen, Section, useToast } from "@/components/ui";
-import { ApiError, PhonesNotReady } from "../lib/api";
+import { ApiError, familyFileMessage, PhonesNotReady } from "../lib/api";
 import { familyNotice, looksLikeCode } from "../lib/family";
 import { isMoment } from "../lib/moments";
 import { takeJoinLink } from "../lib/join-link";
@@ -42,8 +42,11 @@ function codeProblem(failure: unknown) {
 /** Leaving, removing and deleting can find the family or this account isn't what the screen showed. The API doesn't say which. */
 const changedUnderneath = (failure: unknown) => failure instanceof ApiError && !failure.local && (failure.status === 404 || failure.status === 409);
 /** Making an invite sends no code, so a 422 there isn't the code's fault. */
-const inviteProblem = (failure: unknown) => failure instanceof ApiError && !failure.local && failure.status === 422
-  ? "We couldn’t make the invite. Update Håfa Baby, then try again." : codeProblem(failure);
+function inviteProblem(failure: unknown) {
+  if (!(failure instanceof ApiError) || failure.local || failure.status !== 422) return codeProblem(failure);
+  if (failure.message === familyFileMessage) return familyFileMessage;
+  return "We couldn’t make the invite. Update Håfa Baby, then try again.";
+}
 const familyActionProblem = (failure: unknown) => changedUnderneath(failure) ? "Something here just changed. Check the list and try again." : codeProblem(failure);
 type Role = "parent" | "caregiver";
 /** Nothing is picked for her: which access someone gets is a decision, so the invite waits until she makes it. */

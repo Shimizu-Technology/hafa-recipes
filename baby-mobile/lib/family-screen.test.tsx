@@ -14,7 +14,7 @@ vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
 vi.mock("@/modules/hafa-baby-share/src", () => ({ nativeSharingAvailable: true, installationId: async () => "this-phone" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", useToast: () => f.toast }));
 import Family from "../app/family";
-import { ApiError, PhonesNotReady } from "./api";
+import { ApiError, createBabyApi, PhonesNotReady } from "./api";
 import { emptyState, optimisticRecord } from "./models";
 import { disclosureVersion, familyNotice, forgetInvite } from "./family";
 import { leftFamilyNotice } from "./outbox";
@@ -153,6 +153,18 @@ describe("before there's a family", () => {
     await press("Invite someone");
     expect(text()).toMatch(/Checking what you’ve saved/);
     expect(all("Copy").map((n) => n.props.children)).toContain(familyNotice);
+  });
+  it("explains how to resolve a Birth day file blocking family setup", async () => {
+    const detail = "A child entry uses a Birth day file. Remove the file from the child entry before starting a family";
+    const api = createBabyApi("https://api.test", async () => "token", () => true,
+      async () => Response.json({ detail }, { status: 422 }));
+    setup([own], { createInvite: api.createInvite });
+    await open();
+    await press("Invite someone");
+    await pick("Parent");
+    await press("Share and get a code");
+    expect(said()).toContain(detail + ".");
+    expect(said()).not.toContain("Update Håfa Baby");
   });
   it("doesn't call a refused invite a bad code", async () => {
     setup([own], { createInvite: vi.fn(async () => { throw new ApiError("no", 422); }) });
