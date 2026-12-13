@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,10 +20,10 @@ from app.domains.baby.labor_projection import (
     _active_personal_grant,
     _is_eligible_personal_original,
     attach_labor_association,
+    parent_labor_links,
     resolve_labor_associations,
 )
 from app.domains.baby.labor_storage import labor_capability_requested, labor_storage_available
-from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.schemas import DomainModel
 from app.domains.baby.security import BabyRoute
@@ -137,18 +136,15 @@ async def refresh_labor_links(
                 )
                 # Ordinary Journal links allow caregivers. Labor refresh must
                 # also require parent access for pre-association child and visit IDs.
-                parents = tuple(grant for grant in locked_access.spaces if grant.role == "parent")
-                link_access = replace(locked_access, spaces=parents, member_spaces=parents)
-                journal_children = await readable_journal_children(db, eligible_rows, link_access)
-                visit_links = await readable_visit_events(db, eligible_rows, link_access)
+                links = await parent_labor_links(db, eligible_rows, locked_access, request.headers)
                 hidden_attachments = await caregiver_labor_attachments(db, eligible_rows, locked_access)
                 records = [
                     attach_labor_association(
                         record_response(
                             row,
                             locked_access,
-                            journal_children,
-                            visit_links,
+                            links.children,
+                            links.visits,
                             hidden_attachments,
                         ),
                         row,

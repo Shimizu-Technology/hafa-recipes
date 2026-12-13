@@ -11,8 +11,9 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select, text, update
 
+from app.domains.baby import labor_projection as labor_projection_mod
 from app.domains.baby import router as baby_router
-from app.domains.baby.access import AccessChanged, access_for, touch
+from app.domains.baby.access import AccessChanged, BabyAccess, access_for, touch
 from app.domains.baby.labor_projection import resolve_labor_associations
 from app.domains.baby.labor_storage import upsert_labor_association
 from app.domains.baby.models import (
@@ -389,6 +390,64 @@ async def test_get_record_capable_personal_labor_record_locks_full_grants_and_at
     assert "labor_association" not in result["data"]
     assert row.data == {"birth_step": "check", "check": {"dilation_cm": 5}, "just_me": True}
     assert db.rollbacks == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("family_role", ["parent", "caregiver"])
+async def test_get_record_capable_labor_links_use_only_current_parent_grants(monkeypatch, family_role):
+    personal_space_id, family_space_id, child_id, visit_id = uuid4(), uuid4(), uuid4(), uuid4()
+    data = {"birth_step": "check", "own_event_id": str(visit_id)}
+    row = _make_record(space_id=personal_space_id, child_id=child_id, data=data)
+    snapshot = _make_access(
+        personal_space_id=personal_space_id, family_space_id=family_space_id, family_role=family_role
+    )
+    locked_access = BabyAccess(
+        actor="owner", member=snapshot.member, spaces=snapshot.spaces, target=None, enabled=True,
+        client="3", member_spaces=snapshot.spaces,
+    )
+    parent_calls = []
+
+    async def fake_owned(_db, _model, _access, _generation, _identifier):
+        return row
+
+    async def caregiver_reply(_db, target_row, owner_access):
+        # The ordinary #1027 reply still keeps a caregiver's own Journal links.
+        assert owner_access is locked_access
+        return _reply_payload(target_row)
+
+    async def locked(_session, _actor, **_kwargs):
+        return locked_access
+
+    async def no_projection(*_args, **_kwargs):
+        return {}
+
+    def parent_only(rows, link_access, value):
+        parent_calls.append(([r.id for r in rows], {grant.role for grant in link_access.spaces}))
+        return {value(r) for r in rows} if family_space_id in {grant.id for grant in link_access.spaces} else set()
+
+    async def parent_children(_db, rows, link_access):
+        return parent_only(rows, link_access, lambda r: r.child_id)
+
+    async def parent_visits(_db, rows, link_access):
+        return parent_only(rows, link_access, lambda r: r.id)
+
+    monkeypatch.setattr(baby_router, "owned", fake_owned)
+    monkeypatch.setattr(baby_router, "record_reply", caregiver_reply)
+    monkeypatch.setattr(baby_router, "access_for", locked)
+    monkeypatch.setattr(baby_router, "resolve_labor_associations", no_projection)
+    monkeypatch.setattr(labor_projection_mod, "readable_journal_children", parent_children)
+    monkeypatch.setattr(labor_projection_mod, "readable_visit_events", parent_visits)
+
+    result = await baby_router.get_record(
+        row.id, SimpleNamespace(id="owner"), _FakeDb(), SimpleNamespace(headers=LABOR_HEADERS),
+        client="3", access=snapshot,
+    )
+
+    keeps = family_role == "parent"
+    assert result["child_id"] == (child_id if keeps else None)
+    assert ("own_event_id" in result["data"]) is keeps
+    assert row.data == data
+    assert parent_calls == [([row.id], {"parent"})] * 2
 
 
 @pytest.mark.asyncio

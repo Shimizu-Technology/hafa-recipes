@@ -11,7 +11,12 @@ from app.domains.baby.attachments import attachment_visibility, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.imports import import_response
-from app.domains.baby.labor_projection import attach_labor_association, resolve_labor_associations
+from app.domains.baby.labor_projection import (
+    attach_labor_association,
+    narrow_labor_links,
+    parent_labor_links,
+    resolve_labor_associations,
+)
 from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 from app.domains.baby.models import (
     BabyAttachment,
@@ -107,6 +112,7 @@ async def changes(db: Database, access: ChangesAccess,
             if live_personal_records
             else {}
         )
+        labor_links = await parent_labor_links(db, live_personal_records, access, headers)
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
         hidden_attachments = await caregiver_labor_attachments(db, records, access)
@@ -123,7 +129,11 @@ async def changes(db: Database, access: ChangesAccess,
                 payload = {"id": str(row.record_id if entity == "removed" else row.id), "removed": True}
             elif entity == "record":
                 payload = attach_labor_association(
-                    record_response(row, access, journal_children, visit_links, hidden_attachments),
+                    narrow_labor_links(
+                        record_response(row, access, journal_children, visit_links, hidden_attachments),
+                        row,
+                        labor_links,
+                    ),
                     row,
                     labor_associations,
                 )

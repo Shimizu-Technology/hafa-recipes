@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from sqlalchemy import event, select, update
 
 from app.auth import ClerkUser
+from app.domains.baby import labor_projection as labor_projection_mod
 from app.domains.baby import labor_router as labor_router_mod
 from app.domains.baby import router as baby_router_mod
 from app.domains.baby.access import AccessChanged, BabyAccess, access_for, touch
@@ -420,8 +421,8 @@ async def test_refresh_access_changed_retries_once_and_propagates_409_when_persi
     monkeypatch.setattr(labor_router_mod, "access_for", flaky_access_for)
     monkeypatch.setattr(labor_router_mod, "labor_storage_available", fake_storage_available)
     monkeypatch.setattr(labor_router_mod, "resolve_labor_associations", fake_resolve)
-    monkeypatch.setattr(labor_router_mod, "readable_journal_children", fake_empty_set)
-    monkeypatch.setattr(labor_router_mod, "readable_visit_events", fake_empty_set)
+    monkeypatch.setattr(labor_projection_mod, "readable_journal_children", fake_empty_set)
+    monkeypatch.setattr(labor_projection_mod, "readable_visit_events", fake_empty_set)
     monkeypatch.setattr(labor_router_mod, "caregiver_labor_attachments", fake_empty_set)
     app = _build_test_app(db)
 
@@ -511,8 +512,8 @@ async def test_refresh_delegates_one_batch_and_returns_uniform_gone(monkeypatch)
     monkeypatch.setattr(labor_router_mod, "access_for", fake_access_for)
     monkeypatch.setattr(labor_router_mod, "labor_storage_available", fake_storage_available)
     monkeypatch.setattr(labor_router_mod, "resolve_labor_associations", fake_resolve)
-    monkeypatch.setattr(labor_router_mod, "readable_journal_children", fake_empty_set)
-    monkeypatch.setattr(labor_router_mod, "readable_visit_events", fake_empty_set)
+    monkeypatch.setattr(labor_projection_mod, "readable_journal_children", fake_empty_set)
+    monkeypatch.setattr(labor_projection_mod, "readable_visit_events", fake_empty_set)
     monkeypatch.setattr(labor_router_mod, "caregiver_labor_attachments", fake_empty_set)
     app = _build_test_app(db)
 

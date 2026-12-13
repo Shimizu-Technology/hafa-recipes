@@ -21,7 +21,8 @@ Contract invariants:
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from typing import Any
+from dataclasses import replace
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from sqlalchemy import select
@@ -35,6 +36,7 @@ from app.domains.baby.labor_storage import (
     labor_storage_available,
     project_association,
 )
+from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 from app.domains.baby.models import BabyChild, BabyRecord
 
 LABOR_ASSOCIATION_FIELD = "labor_association"
@@ -370,3 +372,64 @@ def attach_labor_association(
     if projected is None:
         return {key: value for key, value in result.items() if key != LABOR_ASSOCIATION_FIELD}
     return {**result, LABOR_ASSOCIATION_FIELD: dict(projected)}
+
+
+class LaborLinks(NamedTuple):
+    """Legacy ``child_id`` and ``data.own_event_id`` links current parent grants keep on labor originals."""
+
+    ids: frozenset[UUID] = frozenset()
+    children: frozenset[UUID] = frozenset()
+    visits: frozenset[UUID] = frozenset()
+
+
+async def parent_labor_links(
+    db: Any,
+    rows: Iterable[Any],
+    access: Any,
+    headers: Mapping[str, str] | None,
+) -> LaborLinks:
+    """Batch-check a capable author's legacy links on her live personal labor originals against parent grants only.
+
+    Ordinary Journal keeps #1027 caregiver links, and readers without ``X-Baby-Labor: 1`` are untouched. Uses the
+    caller's locked grant snapshot and at most one query each for children and visits, whatever the batch size.
+    """
+    if not labor_capability_requested(headers):
+        return LaborLinks()
+    personal_grant = _active_personal_grant(access)
+    if personal_grant is None:
+        return LaborLinks()
+    labor = [
+        row
+        for row in rows
+        if _is_eligible_personal_original(
+            row,
+            actor=access.actor,
+            personal_space_id=personal_grant.id,
+            personal_generation=personal_grant.generation,
+        )
+    ]
+    if not labor:
+        return LaborLinks()
+    ids = frozenset(row.id for row in labor)
+    if not any(row.child_id or row.data.get("own_event_id") for row in labor):
+        return LaborLinks(ids)
+    parents = tuple(grant for grant in access.spaces if grant.role == "parent")
+    link_access = replace(access, spaces=parents, member_spaces=parents)
+    return LaborLinks(
+        ids,
+        frozenset(await readable_journal_children(db, labor, link_access)),
+        frozenset(await readable_visit_events(db, labor, link_access)),
+    )
+
+
+def narrow_labor_links(result: Mapping[str, Any], row: Any, links: LaborLinks) -> Mapping[str, Any]:
+    """Clear links on a labor original that ``links`` no longer authorizes. Never adds one back."""
+    if getattr(row, "id", None) not in links.ids:
+        return result
+    narrowed = dict(result)
+    if row.child_id not in links.children:
+        narrowed["child_id"] = None
+    data = narrowed.get("data")
+    if isinstance(data, dict) and "own_event_id" in data and row.id not in links.visits:
+        narrowed["data"] = {key: value for key, value in data.items() if key != "own_event_id"}
+    return narrowed

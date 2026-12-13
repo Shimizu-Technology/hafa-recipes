@@ -65,6 +65,8 @@ from app.domains.baby.imports import router as imports_router
 from app.domains.baby.labor_projection import (
     attach_labor_association,
     can_resolve_labor_associations,
+    narrow_labor_links,
+    parent_labor_links,
     resolve_labor_associations,
 )
 from app.domains.baby.labor_storage import labor_storage_available
@@ -1465,7 +1467,11 @@ async def _get_labor_record(
                 identifier,
             )
             locked_visible = visible_to(locked_row, client)
-            result = await record_reply(db, locked_visible, locked_access)
+            result = narrow_labor_links(
+                await record_reply(db, locked_visible, locked_access),
+                locked_visible,
+                await parent_labor_links(db, [locked_visible], locked_access, headers),
+            )
             projections = await resolve_labor_associations(
                 db,
                 [locked_visible],
