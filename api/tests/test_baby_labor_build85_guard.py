@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import text, update
 
 from app.domains.baby import labor_build85_guard as guard
 from app.domains.baby import labor_build85_mapping as mapping_mod
@@ -56,26 +56,27 @@ async def _create(db, family_id, record_id, request_hmac, *, child_id=None):
         record_id=record_id, create_request_hmac=request_hmac)
     if locked.outcome != "new":
         return locked
-    personal = locked.personal
-    original = BabyRecord(
-        id=record_id, app_user_id="owner", space_id=personal.id, generation=personal.generation,
-        kind="journal", title="Synthetic check", body="", occurred_at=datetime.now(UTC), creation_hash="b85-guard",
-        data={"birth_step": "check", "check": {"dilation_cm": 3}, "just_me": True},
-    )
-    await touch(original, personal)
-    await db.flush()
-    lifecycle = None
-    if child_id is not None:
-        link = await upsert_labor_association(
-            db, record_id=record_id, app_user_id="owner", personal_space_id=personal.id,
-            personal_generation=personal.generation, child_id=child_id, child_space_id=family_id,
-            child_generation=1, visit_id=None, phase="pre_delivery", time_precision="exact",
-            expected_lifecycle_id=None, expected_revision=None)
-        lifecycle = link.lifecycle_id
-    await mapping_mod.create_build85_mapping(
-        db, app_user_id="owner", family_space_id=family_id, family_generation=1, record_id=record_id,
-        personal_space_id=personal.id, personal_generation=personal.generation,
-        create_request_hmac=request_hmac, lifecycle_id=lifecycle)
+    async with guard.build85_create_insert(db):
+        personal = locked.personal
+        original = BabyRecord(
+            id=record_id, app_user_id="owner", space_id=personal.id, generation=personal.generation,
+            kind="journal", title="Synthetic check", body="", occurred_at=datetime.now(UTC), creation_hash="b85-guard",
+            data={"birth_step": "check", "check": {"dilation_cm": 3}, "just_me": True},
+        )
+        await touch(original, personal)
+        await db.flush()
+        lifecycle = None
+        if child_id is not None:
+            link = await upsert_labor_association(
+                db, record_id=record_id, app_user_id="owner", personal_space_id=personal.id,
+                personal_generation=personal.generation, child_id=child_id, child_space_id=family_id,
+                child_generation=1, visit_id=None, phase="pre_delivery", time_precision="exact",
+                expected_lifecycle_id=None, expected_revision=None)
+            lifecycle = link.lifecycle_id
+        await mapping_mod.create_build85_mapping(
+            db, app_user_id="owner", family_space_id=family_id, family_generation=1, record_id=record_id,
+            personal_space_id=personal.id, personal_generation=personal.generation,
+            create_request_hmac=request_hmac, lifecycle_id=lifecycle)
     return locked
 
 
@@ -380,12 +381,12 @@ async def test_unrelated_families_cannot_both_claim_one_record_id(baby_api):
         db.add(BabySpaceMember(space_id=other_id, app_user_id="other", role="parent", access_version=1))
         await db.commit()
 
-    ready = asyncio.Event()
+    ready = asyncio.get_running_loop().create_future()
 
     async def competing_create():
         async with baby_api.sessions() as db:
             access = await access_for(db, "other", client="3", space_id=other_id, generation=1, write=True)
-            ready.set()
+            ready.set_result(await db.scalar(text("SELECT pg_backend_pid()")))
             try:
                 return (await guard.lock_build85_create(
                     db, access, family_space_id=other_id, family_generation=1,
@@ -396,10 +397,22 @@ async def test_unrelated_families_cannot_both_claim_one_record_id(baby_api):
     async with baby_api.sessions() as first:
         assert (await _create(first, family_id, record_id, FIRST)).outcome == "new"
         pending = asyncio.create_task(competing_create())
-        await asyncio.wait_for(ready.wait(), timeout=5)
-        await asyncio.wait({pending}, timeout=0.2)
-        await first.commit()
-        assert await asyncio.wait_for(pending, timeout=5) == "conflict"
+        try:
+            async with asyncio.timeout(5):
+                pid = await ready
+                while not await first.scalar(text("""
+                    SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid)) AND EXISTS (
+                        SELECT 1 FROM pg_locks WHERE pid = :pid AND locktype = 'advisory' AND NOT granted
+                    )
+                """), {"pid": pid}):
+                    assert not pending.done(), "Competing create did not wait for the record ID"
+                    await asyncio.sleep(0.01)
+            await first.commit()
+            assert await asyncio.wait_for(pending, timeout=5) == "conflict"
+        finally:
+            if not pending.done():
+                pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 @pytest.mark.parametrize("baby_api", [75], indirect=True)
@@ -456,3 +469,49 @@ async def test_partial_create_rollback_requires_fresh_grants_for_expired_spaces(
             assert caught.value.reason == "access_changed"
             assert (await _write(db, family_id, record_id)).outcome == "write"
             assert (await _create(db, family_id, new_id, FIRST)).outcome == "new"
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_active_ancestor_savepoint_keeps_write_grants(baby_api):
+    family_id, record_id = await _created(baby_api)
+    async with baby_api.sessions() as db, db.begin(), db.begin_nested():
+        access = await _build85_access(db, family_id)
+        async with db.begin_nested():
+            created = await guard.lock_build85_create(
+                db, access, family_space_id=family_id, family_generation=1,
+                record_id=uuid4(), create_request_hmac=FIRST)
+            assert created.outcome == "new"
+            edited = await guard.lock_build85_mapped_write(
+                db, access, family_space_id=family_id, family_generation=1,
+                record_id=record_id, expected_wire_revision=1)
+            assert edited.outcome == "write"
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_ordinary_writer_winning_after_guard_returns_conflict(baby_api):
+    family_id, _ = await _family(baby_api)
+    record_id = uuid4()
+    async with baby_api.sessions() as db:
+        locked = await guard.lock_build85_create(
+            db, await _build85_access(db, family_id), family_space_id=family_id,
+            family_generation=1, record_id=record_id, create_request_hmac=FIRST)
+        assert locked.outcome == "new"
+        async with baby_api.sessions() as other:
+            space = (await access_for(other, "other", client="2", write=True)).target
+            await touch(BabyRecord(
+                id=record_id, app_user_id="other", space_id=space.id, generation=space.generation,
+                kind="journal", title="Ordinary note", body="", occurred_at=datetime.now(UTC),
+                creation_hash="ordinary-note", data={}), space)
+            await other.commit()
+        with pytest.raises(guard.Build85WriteRejected) as caught:
+            async with guard.build85_create_insert(db):
+                await touch(BabyRecord(
+                    id=record_id, app_user_id="owner", space_id=locked.personal.id,
+                    generation=locked.personal.generation, kind="journal", title="Synthetic check", body="",
+                    occurred_at=datetime.now(UTC), creation_hash="b85-conflict",
+                    data={"birth_step": "check", "just_me": True}), locked.personal)
+        assert caught.value.reason == "conflict"
+        assert (await db.get(BabyRecord, record_id)).app_user_id == "other"
+        await db.rollback()

@@ -4,10 +4,10 @@ The save routes are not wired yet. A Build 85 create, edit or delete aimed at a 
 ``access_for(db, actor, client="3", space_id=family, generation=..., write=True)`` first, then one
 of the ``lock_build85_*`` helpers in the same transaction, before touching the personal original.
 
-Lock order follows ``access_for``: users, then spaces (taken there), then the record, the mapping
-and the association, matching ``_transition_mapping`` and ``retire_build85_mappings_for_record``.
-Concurrent first creates of one record serialize on the family and personal space locks, so the
-second sees the first's committed mapping and replays or conflicts.
+Lock users and spaces via ``access_for``, then the advisory record ID lock for creates,
+then the record, mapping, association and linked child. For a new record, wrap the original
+insert and mapping in ``build85_create_insert`` so an ordinary writer winning the ID race
+returns a conflict. Propagate rejection out of the transaction before responding.
 
 Every check fails closed with ``Build85WriteRejected``; nothing falls back to a shared write.
 
@@ -20,12 +20,14 @@ locked transaction. Any future in-place parent demotion must do the same.
 from __future__ import annotations
 
 import hmac
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import inspect, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.domains.baby.labor_build85_mapping import (
     BabyLaborBuild85Mapping,
@@ -74,6 +76,32 @@ def _locked_here(db, grant) -> bool:
     return current is not None and getattr(grant, "transaction", None) is current
 
 
+def _holds_savepoint(db, savepoint) -> bool:
+    if savepoint is None:
+        return True
+    current = db.sync_session.get_nested_transaction()
+    while current is not None:
+        if current is savepoint.sync_transaction:
+            return current.is_active
+        current = current.parent
+    return False
+
+
+@asynccontextmanager
+async def build85_create_insert(db):
+    """After a new decision, start this block before staging any part of the save."""
+    async with db.begin_nested():
+        try:
+            yield
+            await db.flush()
+        except IntegrityError as exc:
+            cause = exc.orig.__cause__
+            if (getattr(cause, "sqlstate", None) != "23505"
+                    or getattr(cause, "constraint_name", None) != "baby_records_pkey"):
+                raise
+            raise Build85WriteRejected("conflict", "This record ID is already in use") from None
+
+
 async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generation: int):
     """Check the access_for grants, then re-read them from the locked rows."""
     if not await build85_mapping_storage_available(db):
@@ -83,8 +111,7 @@ async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generat
         raise Build85WriteRejected("access_changed", "Build 85 saves need a family-enabled client 3")
     # Check before reading possibly expired ORM rows. Require fresh grants after leaving
     # the lock-acquiring savepoint, including when the outer transaction is unchanged.
-    if (not _locked_here(db, access.target)
-            or (access.lock_savepoint is not None and access.lock_savepoint is not db.get_nested_transaction())):
+    if not _locked_here(db, access.target) or not _holds_savepoint(db, access.lock_savepoint):
         raise Build85WriteRejected("access_changed", "Build 85 locks need to be reacquired")
     family = access.target
     member = access.member
