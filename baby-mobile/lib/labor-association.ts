@@ -22,6 +22,7 @@ export interface LaborChildScope {
   childId: string;
   childSpaceId: string;
   childGeneration: number;
+  childAccessVersion: number;
   isFamilyChild: boolean;
 }
 
@@ -30,14 +31,18 @@ export interface PendingLaborProjection {
   record: BabyRecord;
   /** Optional local pending author-only association projection (overrides `record.labor_association` when defined). */
   labor_association?: LaborAssociation | null;
-  /** Optional local author ID when `record.created_by` has not yet been stamped by the API. */
-  author_id?: string | null;
+  /** Capture the actor and target grant at enqueue time, including for deletes. */
+  author_id: string;
+  child_id: string;
+  child_space_id: string;
+  child_generation: number;
+  access_version: number;
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
   revoked?: boolean;
-  /** Optional record-space generation captured when this pending item was staged. */
-  generation?: number;
+  /** Generation of the original record space at enqueue time. */
+  generation: number;
 }
 
 export interface SelectLaborAssociationsInput {
@@ -150,6 +155,7 @@ export function resolveAuthorizedLaborChildScope(
     childId: child.id,
     childSpaceId: childSpace.id,
     childGeneration: childSpace.generation,
+    childAccessVersion: childSpace.access_version,
     isFamilyChild: childSpace.kind === "family",
   };
 }
@@ -257,7 +263,8 @@ export function selectAuthorizedLaborAssociations({
   const savedById = new Map<string, BabyRecord>();
   for (const row of records) {
     const existing = savedById.get(row.id);
-    if (!existing || row.revision >= existing.revision) {
+    if (!existing || row.revision > existing.revision ||
+      (row.revision === existing.revision && (!row.cache_partial || existing.cache_partial))) {
       savedById.set(row.id, row);
     }
   }
@@ -266,6 +273,17 @@ export function selectAuthorizedLaborAssociations({
   // while never reviving a record marked deleted or revoked.
   const latestPendingById = new Map<string, PendingLaborProjection>();
   for (const entry of pending ?? []) {
+    const row = entry.record;
+    if (entry.author_id !== currentUserId || entry.child_id !== scope.childId ||
+      entry.child_space_id !== scope.childSpaceId || entry.child_generation !== scope.childGeneration ||
+      entry.access_version !== scope.childAccessVersion || !Number.isInteger(entry.access_version)) continue;
+    const personal = row.space_id === scope.personalSpaceId;
+    if (!personal && row.space_id !== scope.childSpaceId) continue;
+    if (entry.generation !== (personal ? scope.personalGeneration : scope.childGeneration) ||
+      (row.generation !== undefined && row.generation !== entry.generation)) continue;
+    if (personal && row.created_by !== undefined && row.created_by !== currentUserId) continue;
+    const saved = savedById.get(row.id);
+    if (saved && (saved.space_id !== row.space_id || saved.revision > row.revision)) continue;
     if (entry.deleted || entry.revoked) {
       deletedIds.add(entry.record.id);
     }
@@ -294,11 +312,6 @@ export function selectAuthorizedLaborAssociations({
     const useQueued = queued && (!saved || queued.record.revision >= saved.revision);
     const row = useQueued ? queued.record : saved;
     if (!row || row.cache_partial) continue;
-    if (useQueued && (
-      (queued.generation !== undefined && queued.generation !== scope.childGeneration) ||
-      (queued.author_id !== undefined && queued.author_id !== currentUserId) ||
-      (!scope.isFamilyChild && row.created_by !== undefined && row.created_by !== currentUserId)
-    )) continue;
     if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
     else invalidAnchors.add(id);
   }

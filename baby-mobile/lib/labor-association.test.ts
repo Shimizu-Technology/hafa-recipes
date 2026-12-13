@@ -19,6 +19,11 @@ const FAMILY_CHILD = "child-synth-fam-1";
 const OTHER_FAMILY_CHILD = "child-synth-fam-2";
 const PERSONAL_CHILD = "child-synth-pers-1";
 
+const fence = {
+  author_id: AUTHOR_A, child_id: FAMILY_CHILD, child_space_id: FAMILY_SPACE,
+  child_generation: 7, access_version: 2, generation: 3,
+};
+
 function makeBootstrap(overrides?: Partial<LaborAssociationBootstrap>): LaborAssociationBootstrap {
   return {
     active: true,
@@ -211,7 +216,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
   it("keeps a queued visit link through partial history and resolves only the selected arrival", () => {
     const arrival = makeSharedArrival({ revision: 0 });
     const check = makePrivateCheck({ revision: 0, labor_association: undefined });
-    const pendingCheck = { record: check, labor_association: makeAssociation() };
+    const pendingCheck = { ...fence, record: check, labor_association: makeAssociation() };
     const input = { bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD };
     for (const records of [[], [{ ...arrival, cache_partial: true }]]) {
       const result = selectAuthorizedLaborAssociations({ ...input, records, pending: [pendingCheck] });
@@ -219,7 +224,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
         visitStatus: "anchor_unresolved", visitId: null, association: { visit_id: arrival.id },
       });
     }
-    const queued = { record: arrival, generation: 7, author_id: AUTHOR_A };
+    const queued = { ...fence, record: arrival, generation: 7, author_id: AUTHOR_A };
     const offline = (generation: number) => selectAuthorizedLaborAssociations({
       ...input, records: [], pending: [{ ...queued, generation }, pendingCheck],
     });
@@ -237,11 +242,11 @@ describe("labor-association pure read-side selector (#1114)", () => {
     const select = (author_id: string) => selectAuthorizedLaborAssociations({
       bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
       records: [arrival, makePrivateCheck()],
-      pending: [{ record: corrected, author_id, generation: 7 }],
+      pending: [{ ...fence, record: corrected, author_id, generation: 7 }],
     });
     expect(select(AUTHOR_A).arrivalsById[arrival.id]).toEqual(corrected);
     expect(select(AUTHOR_A).items[0].visitId).toBe(arrival.id);
-    expect(select(PARTNER_B).items[0].visitId).toBeNull();
+    expect(select(PARTNER_B).arrivalsById[arrival.id]).toEqual(arrival);
   });
 
   it("inherits an authorized check link on ordinary edits but honors explicit clears", () => {
@@ -252,14 +257,44 @@ describe("labor-association pure read-side selector (#1114)", () => {
       bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
       records: [arrival, check], pending,
     });
-    expect(select({ record }).items[0]).toMatchObject({
+    expect(select({ ...fence, record }).items[0]).toMatchObject({
       pending: true, visitId: arrival.id, record: { body: "edited" },
     });
-    expect(select({ record, labor_association: null }).items).toEqual([]);
-    expect(select({ record: { ...record, labor_association: null } }).items).toEqual([]);
-    expect(select({ record, labor_association: null }, { record }).items).toEqual([]);
-    expect(select({ record, author_id: PARTNER_B }).items).toEqual([]);
-    expect(select({ record, generation: 2 }).items).toEqual([]);
+    expect(select({ ...fence, record, labor_association: null }).items).toEqual([]);
+    expect(select({ ...fence, record: { ...record, labor_association: null } }).items).toEqual([]);
+    expect(select({ ...fence, record, labor_association: null }, { ...fence, record }).items).toEqual([]);
+    expect(select({ ...fence, record, author_id: PARTNER_B }).items[0].record).toEqual(check);
+    expect(select({ ...fence, record, generation: 2 }).items[0].record).toEqual(check);
+  });
+
+  it("ignores stale queue projections and tombstones before applying them to saved rows", () => {
+    const check = makePrivateCheck();
+    const arrival = makeSharedArrival();
+    for (const change of [{ author_id: PARTNER_B }, { access_version: 1 }, { child_generation: 6 },
+      { child_space_id: PERSONAL_SPACE }, { child_id: OTHER_FAMILY_CHILD }]) {
+      const stale = { ...fence, ...change };
+      const result = selectAuthorizedLaborAssociations({
+        bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records: [arrival, check],
+        pending: [
+          { ...stale, record: check, deleted: true },
+          { ...stale, generation: 7, record: arrival, revoked: true },
+          { ...stale, record: makePrivateCheck({ id: "stale", revision: 0 }) },
+        ],
+      });
+      expect(result.items.map(item => [item.id, item.visitId])).toEqual([[check.id, arrival.id]]);
+    }
+  });
+
+  it("prefers a complete arrival on overlapping pages in either order", () => {
+    const arrival = makeSharedArrival();
+    const partial = { ...arrival, cache_partial: true };
+    for (const page of [[arrival, partial], [partial, arrival]]) {
+      const result = selectAuthorizedLaborAssociations({
+        bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+        records: [...page, makePrivateCheck()],
+      });
+      expect(result.items[0].visitId).toBe(arrival.id);
+    }
   });
 
   it("rejects invalid visit anchors (deleted, wrong child, wrong space, stale generation, or non-arrival step) without guessing", () => {
@@ -474,7 +509,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       data: { birth_step: "check", check: { dilation_cm: 2 } },
     });
     const pendingLostReply: PendingLaborProjection = {
-      record: makePrivateCheck({
+      ...fence,      record: makePrivateCheck({
         id: "chk-lost-reply",
         revision: 0,
         created_by: undefined,
@@ -493,7 +528,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       data: { birth_step: "check", check: { dilation_cm: 3 } },
     });
     const pendingEdit: PendingLaborProjection = {
-      record: makePrivateCheck({
+      ...fence,      record: makePrivateCheck({
         id: "chk-edited",
         revision: 1,
         occurred_at: "2026-12-12T23:20:00Z",
@@ -504,7 +539,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
 
     // 3. Brand-new offline pending check (revision 0, no created_by yet).
     const pendingNew: PendingLaborProjection = {
-      record: makePrivateCheck({
+      ...fence,      record: makePrivateCheck({
         id: "chk-new-offline",
         revision: 0,
         created_by: undefined,
@@ -522,17 +557,17 @@ describe("labor-association pure read-side selector (#1114)", () => {
       occurred_at: "2026-12-12T23:35:00Z",
     });
     const pendingDelete: PendingLaborProjection = {
-      record: savedDeleted,
+      ...fence,      record: savedDeleted,
       deleted: true,
     };
     const trailingRetryAfterDelete: PendingLaborProjection = {
-      record: savedDeleted,
+      ...fence,      record: savedDeleted,
       labor_association: makeAssociation(),
     };
 
     // 5. Pending projection with stale child generation is hidden.
     const pendingStale: PendingLaborProjection = {
-      record: makePrivateCheck({
+      ...fence,      record: makePrivateCheck({
         id: "chk-stale-pending",
         revision: 0,
         created_by: undefined,
@@ -548,7 +583,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       created_by: PARTNER_B,
     });
     const hijackPending: PendingLaborProjection = {
-      record: makePrivateCheck({
+      ...fence,      record: makePrivateCheck({
         id: "chk-partner-row",
         revision: 1,
         created_by: undefined,
