@@ -79,6 +79,7 @@ function setup() {
   const b = {
     owner: "kami",
     get records() { return pendingRecords(b.state); },
+    latest: () => b.state,
     state: { ...emptyState(), bootstrap: { generation: 2, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }],
       profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } } as DeviceState,
     commit: vi.fn(async (change: (state: DeviceState) => DeviceState) => { b.state = change(b.state); }),
@@ -2108,12 +2109,12 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
     await act(async () => { await button("Share text")[0].props.onPress(); });
     expect(scope.share.mock.lastCall![0].message).toContain("Water broke: 9:00 AM, gush, clear or pale");
-    // Older than two days, it's from before this labor.
+    // Even older than two days, the chronologically latest accessible water event stays on screen and remains opt-in.
     b.state = { ...b.state, records: [water("w", 49)] };
     await refresh();
-    expect(words()).not.toContain("Water broke:");
+    expect(words()).toContain("Water broke:");
     await openCopyPreview();
-    expect(previewChoices()).toHaveLength(0);
+    expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([["Water broke", false]]);
     await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
   });
@@ -3000,7 +3001,7 @@ describe("hospital call sheet preview (#1113)", () => {
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
     await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
 
-    // 1) Content change while preview is open: invalidates preview and disables Copy text
+    // 1) Content change while preview is open: invalidates preview, hides stale content, and disables Copy text
     b.state = {
       ...b.state,
       records: [waterOwn, { ...chkShared, revision: 2, data: { birth_step: "check", check: { dilation_cm: 4 } } }],
@@ -3008,18 +3009,31 @@ describe("hospital call sheet preview (#1113)", () => {
     await refresh();
     expect(button("Copy text")[0].props.disabled).toBe(true);
     expect(words()).toContain("Details updated while this preview was open.");
+    expect(previewChoices()).toHaveLength(0);
 
-    // Updating preview refreshes content while preserving both valid selections (and leaving unselected ones unchecked)
+    // Updating preview refreshes content: unchanged water stays checked, changed check is unchecked for re-confirmation
     await act(async () => { button("Update preview")[0].props.onPress(); });
     expect(button("Copy text")[0].props.disabled).toBe(false);
     expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
       ["Water broke", true],
-      ["Latest check", true],
+      ["Latest check", false],
       ["Hospital visit 1", false],
     ]);
-    expect(words()).toContain("Last check: 4 cm");
+    expect(words()).toContain("4 cm");
 
-    // 2) Access change (demoted to caregiver) while preview is open: invalidates preview and drops revoked choices
+    // 1b) Adding a private check to a selected shared visit (same visit key) unchecks the visit on refresh
+    await act(async () => previewChoices().find((c) => c.props.label === "Hospital visit 1")!.props.onPress());
+    const privateCheck = stepRow("chk-priv", 1.5, "Check", { birth_step: "check", check: { dilation_cm: 5 }, just_me: true }, { space_id: "pers-a", generation: 1 });
+    b.state = {
+      ...b.state,
+      records: [waterOwn, { ...chkShared, revision: 2, data: { birth_step: "check", check: { dilation_cm: 4 } } }, privateCheck],
+    };
+    await refresh();
+    await act(async () => { button("Update preview")[0].props.onPress(); });
+    expect(previewChoices().find((c) => c.props.label === "Hospital visit 1")!.props.selected).toBe(false);
+    expect(previewChoices().find((c) => c.props.label === "Water broke")!.props.selected).toBe(true);
+
+    // 2) Access change (demoted to caregiver) while preview is open: invalidates preview, hides revoked details immediately, and clears selections on refresh
     b.state = {
       ...b.state,
       bootstrap: {
@@ -3033,6 +3047,15 @@ describe("hospital call sheet preview (#1113)", () => {
     await refresh();
     expect(button("Copy text")[0].props.disabled).toBe(true);
     expect(words()).toContain("Access changed while this preview was open.");
+    // Revoked information must be unavailable even in the stale open preview
+    expect(previewChoices()).toHaveLength(0);
+    expect(previewSheet()!.findAll((n) => String(n.props.accessibilityLabel).startsWith("Outgoing text preview."))).toHaveLength(0);
+    const staleSheetText = previewSheet()!.findAll((n) => ["Copy", "Text", "Notice", "Choice", "SheetProblem"].includes(String(n.type)))
+      .map((n) => [n.props.label, n.props.detail, n.props.children].flat().filter(Boolean).join(" "))
+      .join(" | ");
+    expect(staleSheetText).not.toContain("Water broke");
+    expect(staleSheetText).not.toContain("5 cm");
+
     await act(async () => { button("Update preview")[0].props.onPress(); });
     expect(previewChoices()).toHaveLength(0);
     await act(async () => { await button("Copy text")[0].props.onPress(); });
@@ -3040,7 +3063,56 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.copy.mock.lastCall![0]).not.toContain("Last check");
   });
 
-  it("preserves Other symptoms draft across navigation back/reload, supports large text, and offers next steps on errors", async () => {
+  it("confirms against b.latest() before copying/sharing even when access revocation or content commits before React re-renders", async () => {
+    const b = familySetup();
+    const chkShared = stepRow("chk-1", 2, "Check", { birth_step: "check", check: { dilation_cm: 2 } }, { created_by: "parent-b" });
+    b.state = { ...b.state, records: [ended("c1", 5, 50), chkShared] };
+    await mount();
+
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+
+    // 1) Content commits to b.latest() BEFORE React re-renders: confirm must refuse to copy stale text
+    const updatedState: DeviceState = {
+      ...b.state,
+      records: [ended("c1", 5, 50), { ...chkShared, revision: 2, data: { birth_step: "check", check: { dilation_cm: 6 } } }],
+    };
+    b.latest = () => updatedState;
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy).not.toHaveBeenCalled();
+    expect(previewSheet()!.findAll((n) => String(n.type) === "SheetProblem")[0].props.children).toContain("Details updated, so nothing was sent.");
+
+    // Refresh picks up b.latest()
+    b.state = updatedState;
+    await act(async () => { button("Update preview")[0].props.onPress(); });
+    await refresh();
+
+    // 2) Access revocation commits to b.latest() BEFORE React re-renders: confirm must refuse to share and hide revoked preview
+    await act(async () => { button("Close")[0].props.onPress(); });
+    await openSharePreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    const revokedState: DeviceState = {
+      ...b.state,
+      bootstrap: {
+        ...b.state.bootstrap!,
+        spaces: [
+          { id: "pers-a", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+          { id: "fam-1", kind: "family", role: "caregiver", generation: 2, access_version: 2 },
+        ],
+      },
+    };
+    b.latest = () => revokedState;
+    await act(async () => { await button("Share text")[0].props.onPress(); });
+    expect(scope.share).not.toHaveBeenCalled();
+    expect(previewSheet()!.findAll((n) => String(n.type) === "SheetProblem")[0].props.children).toContain("Access changed, so nothing was sent.");
+    expect(previewChoices()).toHaveLength(0);
+    const revokedSheetText = previewSheet()!.findAll((n) => ["Copy", "Text", "Notice", "Choice", "SheetProblem"].includes(String(n.type)))
+      .map((n) => [n.props.label, n.props.detail, n.props.children].flat().filter(Boolean).join(" "))
+      .join(" | ");
+    expect(revokedSheetText).not.toContain("6 cm");
+  });
+
+  it("preserves Other symptoms draft across navigation back/reload, purges on erase/demotion/owner switch, supports large text, and offers next steps on errors", async () => {
     const b = familySetup();
     scope.fontScale = 2;
     scope.careError = "Could not connect.";
@@ -3048,12 +3120,26 @@ describe("hospital call sheet preview (#1113)", () => {
     // Error state offers Try again next step
     expect(button("Try again").length).toBeGreaterThan(0);
 
-    // Type symptoms draft, unmount (navigate back/reload), remount -> draft preserved
+    // Type symptoms draft, unmount (navigate back/reload), remount -> draft preserved for same authorized owner/child/space
     const symptomsField = () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Other symptoms")!;
     await act(async () => symptomsField().props.onChange("Mild cramping"));
     await act(async () => renderer!.unmount());
     await mount();
     expect(symptomsField().props.value).toBe("Mild cramping");
+
+    // Different owner does not see previous owner's draft
+    b.owner = "parent-b";
+    await refresh();
+    expect(symptomsField().props.value).toBe("");
+    b.owner = "parent-a";
+    await refresh();
+    expect(symptomsField().props.value).toBe("Mild cramping");
+
+    // Erase clears draft completely
+    b.state = { ...emptyState(), bootstrap: b.state.bootstrap };
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(symptomsField().props.value).toBe("");
 
     // Copy failure keeps preview open with SheetProblem so the parent can retry or close
     scope.copy.mockRejectedValueOnce(new Error("clipboard busy"));

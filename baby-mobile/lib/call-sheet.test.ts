@@ -5,7 +5,9 @@ import {
   callSheetAccessSignature,
   callSheetContentSignature,
   callSheetExportText,
+  callSheetSymptomsScope,
   pruneCallSheetSelection,
+  readCallSheetSymptoms,
 } from "./call-sheet";
 import { callSheet } from "./contractions";
 import { optimisticRecord, type BabyRecord, type Bootstrap, type Child, type DeviceState } from "./models";
@@ -122,6 +124,37 @@ describe("call-sheet authorization and on-screen display", () => {
     });
   });
 
+  it("selects chronological latest accessible water including newer false alarms and events older than 48h", () => {
+    const earlierReal = step("water-real", 6, "Water broke", {
+      birth_step: "other",
+      water: { amount: "gush", color: "clear" },
+    });
+    const newerFalseAlarm = step("water-false", 1, "Water broke", {
+      birth_step: "other",
+      water: { amount: "trickle" },
+      false_alarm: true,
+      just_me: true,
+    }, { space_id: "pers-a", generation: 1, created_by: "parent-a" });
+    const latestModel = buildCallSheetModel([earlierReal, newerFalseAlarm], child, parentBootstrap(), "parent-a", NOW, TZ);
+    expect(latestModel.water).toMatchObject({
+      id: "water-false",
+      falseAlarm: true,
+      isPrivate: true,
+      line: "Possible water break (false alarm): 1:00 PM, trickle",
+    });
+
+    const olderThan48h = step("water-old", 72, "Water broke", {
+      birth_step: "other",
+      water: { amount: "trickle", color: "clear" },
+    });
+    const oldModel = buildCallSheetModel([olderThan48h], child, parentBootstrap(), "parent-a", NOW, TZ);
+    expect(oldModel.water).toMatchObject({
+      id: "water-old",
+      falseAlarm: false,
+    });
+    expect(oldModel.options.find((o) => o.kind === "water")).toMatchObject({ key: "water:water-old" });
+  });
+
   it("returns nothing for caregivers, born children, or unheld spaces", () => {
     const sharedWater = step("w", 1, "Water broke", { birth_step: "other", water: { amount: "gush" } });
     const caregiverBoot = parentBootstrap({
@@ -217,10 +250,11 @@ describe("call-sheet opt-in export text", () => {
     expect(checkOnly).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
     expect(checkOnly).not.toContain("185 lb");
 
-    // Check + weight: includes weight inline without duplicating
+    // Check + weight: check line omits weight; weight exports as standalone chosen line
     const checkAndWeight = callSheetExportText(blankSheet(), "", model, new Set([byKind("check"), byKind("weight")]));
-    expect(checkAndWeight).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station, 185 lb)");
-    expect(checkAndWeight).not.toContain("Maternal weight:");
+    expect(checkAndWeight).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
+    expect(checkAndWeight).not.toContain("2–3 cm at 10:00 AM (60% effaced, -1 station, 185 lb)");
+    expect(checkAndWeight).toContain("Maternal weight: 185 lb (10:00 AM)");
 
     // Weight alone: renders standalone line so checking weight visibly changes preview
     const weightOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("weight")]));
@@ -239,6 +273,39 @@ describe("call-sheet opt-in export text", () => {
     // Discharge alone: renders standalone line
     const dischargeOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("discharge")]));
     expect(dischargeOnly).toContain("What they said to do: Walk and rest");
+  });
+
+  it("never exports unselected earlier weights when selecting latest weight with an earlier visit or multi-check visit", () => {
+    // Multiple visits with differing weights: Visit 1 has 180 lb, Visit 2 has 185 lb (latest weight).
+    const multiVisit: BabyRecord[] = [
+      step("v1-in", 10, "Checked in", { birth_step: "checked_in" }),
+      step("v1-chk", 9, "Check", { birth_step: "check", check: { dilation_cm: 1, weight: 180, weight_unit: "lb" } }),
+      step("v1-out", 8, "Sent home", { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"] } }),
+      step("v2-in", 4, "Checked in", { birth_step: "checked_in" }),
+      step("v2-chk", 3, "Check", { birth_step: "check", check: { dilation_cm: 4, weight: 185, weight_unit: "lb" } }),
+    ];
+    const multiModel = buildCallSheetModel(multiVisit, child, parentBootstrap(), "parent-a", NOW, TZ);
+    // On-screen display still shows authorized content including weights
+    expect(multiModel.hospitalLines.join("\n")).toContain("180 lb");
+    expect(multiModel.hospitalLines.join("\n")).toContain("185 lb");
+
+    // Selecting Visit 1 + Maternal weight exports Visit 1 without 180 lb and exports standalone 185 lb
+    const exportedMulti = callSheetExportText(blankSheet(), "", multiModel, new Set(["visit:v1-in", "weight:v2-chk"]));
+    expect(exportedMulti).toContain("Hospital visit 1:");
+    expect(exportedMulti).not.toContain("180 lb");
+    expect(exportedMulti).toContain("Maternal weight: 185 lb");
+
+    // Same visit with two checks of differing weights: 178 lb earlier, 184 lb later
+    const sameVisit: BabyRecord[] = [
+      step("sv-in", 6, "Checked in", { birth_step: "checked_in" }),
+      step("sv-chk1", 5, "Check", { birth_step: "check", check: { dilation_cm: 2, weight: 178, weight_unit: "lb" } }),
+      step("sv-chk2", 2, "Check", { birth_step: "check", check: { dilation_cm: 4, weight: 184, weight_unit: "lb" } }),
+    ];
+    const sameModel = buildCallSheetModel(sameVisit, child, parentBootstrap(), "parent-a", NOW, TZ);
+    const exportedSame = callSheetExportText(blankSheet(), "", sameModel, new Set(["visit:sv-in", "weight:sv-chk2"]));
+    expect(exportedSame).toContain("Hospital visit 1:");
+    expect(exportedSame).not.toContain("178 lb");
+    expect(exportedSame).toContain("Maternal weight: 184 lb");
   });
 });
 
@@ -259,25 +326,76 @@ describe("preview staleness and selection stability", () => {
     // Time zone change invalidates access signature
     expect(callSheetAccessSignature(state1, "parent-a", child.id, "America/Los_Angeles")).not.toBe(sig1);
 
+    // Child birth or removal invalidates access signature
+    const bootBorn = parentBootstrap({ children: [{ ...child, birth_date: "2026-12-13" }] });
+    expect(callSheetAccessSignature({ bootstrap: bootBorn }, "parent-a", child.id, TZ)).not.toBe(sig1);
+    const bootNoChild = parentBootstrap({ children: [] });
+    expect(callSheetAccessSignature({ bootstrap: bootNoChild }, "parent-a", child.id, TZ)).not.toBe(sig1);
+
     const water = step("w1", 1, "Water broke", { birth_step: "other", water: { amount: "gush" } });
+    const arr = step("v1", 4, "Checked in", { birth_step: "checked_in" });
     const check = step("c1", 2, "Check", { birth_step: "check", check: { dilation_cm: 2 } });
-    const model1 = buildCallSheetModel([water, check], child, boot1, "parent-a", NOW, TZ);
+    const model1 = buildCallSheetModel([arr, water, check], child, boot1, "parent-a", NOW, TZ);
     const content1 = callSheetContentSignature(blankSheet(), "", model1);
 
     // Same data -> identical content signature
-    const modelSame = buildCallSheetModel([water, check], child, boot1, "parent-a", NOW, TZ);
+    const modelSame = buildCallSheetModel([arr, water, check], child, boot1, "parent-a", NOW, TZ);
     expect(callSheetContentSignature(blankSheet(), "", modelSame)).toBe(content1);
 
-    // Edited check -> content signature changes
+    // Edited check (same key, changed text) -> content signature changes AND prune unchecks check:c1 & visit:v1 while keeping unchanged water:w1
     const checkEdited = step("c1", 2, "Check", { birth_step: "check", check: { dilation_cm: 4 } }, { revision: 2 });
-    const modelEdited = buildCallSheetModel([water, checkEdited], child, boot1, "parent-a", NOW, TZ);
+    const modelEdited = buildCallSheetModel([arr, water, checkEdited], child, boot1, "parent-a", NOW, TZ);
     expect(callSheetContentSignature(blankSheet(), "", modelEdited)).not.toBe(content1);
 
-    // Selection stays stable for surviving keys and drops removed ones
-    const selected = new Set(["water:w1", "check:c1"]);
-    expect([...pruneCallSheetSelection(selected, modelEdited.options)]).toEqual(["water:w1", "check:c1"]);
+    const selected = new Set(["water:w1", "check:c1", "visit:v1"]);
+    expect([...pruneCallSheetSelection(selected, model1.options, modelEdited.options)]).toEqual(["water:w1"]);
 
-    const modelWaterRemoved = buildCallSheetModel([checkEdited], child, boot1, "parent-a", NOW, TZ);
-    expect([...pruneCallSheetSelection(selected, modelWaterRemoved.options)]).toEqual(["check:c1"]);
+    // Adding a private check to a selected shared visit (same visit key, changed text & privacy) -> unchecks visit:v1
+    const privateCheck = step("c2", 1.5, "Check", { birth_step: "check", check: { dilation_cm: 3 }, just_me: true }, { space_id: "pers-a", generation: 1 });
+    const modelWithPrivateInVisit = buildCallSheetModel([arr, water, check, privateCheck], child, boot1, "parent-a", NOW, TZ);
+    expect([...pruneCallSheetSelection(new Set(["water:w1", "visit:v1"]), model1.options, modelWithPrivateInVisit.options)]).toEqual(["water:w1"]);
+
+    // Changing audience/privacy on the same key without changing text -> unchecks it
+    const privateWater = step("w1", 1, "Water broke", { birth_step: "other", water: { amount: "gush" }, just_me: true }, { space_id: "pers-a", generation: 1 });
+    const modelPrivateWater = buildCallSheetModel([arr, privateWater, check], child, boot1, "parent-a", NOW, TZ);
+    expect([...pruneCallSheetSelection(new Set(["water:w1"]), model1.options, modelPrivateWater.options)]).toEqual([]);
+  });
+
+  it("scopes local symptoms drafts by owner, child, space and generation without unscoped fallback leakage", () => {
+    const boot = parentBootstrap();
+    const scope = callSheetSymptomsScope(boot, "parent-a", child);
+    expect(scope).toEqual({ key: "parent-a:baby-1", owner: "parent-a", child_id: "baby-1", space_id: "fam-1", generation: 2 });
+
+    const state = {
+      bootstrap: boot,
+      callSheetSymptoms: {
+        "parent-a:baby-1": { text: "Mild cramping", owner: "parent-a", child_id: "baby-1", space_id: "fam-1", generation: 2 },
+        _default: "Leaked unscoped draft" as never,
+      },
+    } as Pick<DeviceState, "bootstrap" | "callSheetSymptoms">;
+
+    expect(readCallSheetSymptoms(state, "parent-a", child)).toBe("Mild cramping");
+    expect(readCallSheetSymptoms(state, "parent-b", child)).toBe("");
+    expect(readCallSheetSymptoms(state, "parent-a", null)).toBe("");
+    expect(readCallSheetSymptoms(state, "parent-a", { ...child, birth_date: "2026-12-13" })).toBe("");
+    expect(readCallSheetSymptoms(state, "parent-a", { ...child, id: "baby-2" })).toBe("");
+    expect(readCallSheetSymptoms({
+      ...state,
+      bootstrap: parentBootstrap({
+        spaces: [
+          { id: "pers-a", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+          { id: "fam-1", kind: "family", role: "parent", generation: 3, access_version: 1 },
+        ],
+      }),
+    }, "parent-a", child)).toBe("");
+    expect(readCallSheetSymptoms({
+      ...state,
+      bootstrap: parentBootstrap({
+        spaces: [
+          { id: "pers-a", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+          { id: "fam-1", kind: "family", role: "caregiver", generation: 2, access_version: 2 },
+        ],
+      }),
+    }, "parent-a", child)).toBe("");
   });
 });

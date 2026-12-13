@@ -4,13 +4,11 @@ import { callSheetText, type CallSheet } from "./contractions";
 import { holdsSpace } from "./family-access";
 import {
   birthSteps,
-  checkExtrasWords,
-  checkWords,
   dilationWords,
   groupBirthTimeline,
+  hospitalSummaryLines,
   isAdmittedStep,
   isCheckStep,
-  isFalseAlarm,
   isSentHomeStep,
   isWaterStep,
   latestCheck,
@@ -20,11 +18,8 @@ import {
   stationWords,
   type VisitGroup,
 } from "./hospital-visit";
-import { canChangeBaby, familySpaces, spacesLive } from "./spaces";
+import { canChangeBaby, familySpaces, generationOf, spacesLive } from "./spaces";
 import { waterWords } from "./water";
-
-/** How long a water event stays current for the call sheet (matches `waterRecent` in birth-day.ts). */
-const WATER_RECENT_MS = 48 * 3600_000;
 
 export interface CallSheetWater {
   id: string;
@@ -43,6 +38,8 @@ export interface CallSheetOption {
   label: string;
   detail: string;
   isPrivate: boolean;
+  /** Content, source, and audience fingerprint used to uncheck changed options on preview refresh. */
+  fingerprint: string;
 }
 
 export interface CallSheetModel {
@@ -58,26 +55,20 @@ export interface CallSheetModel {
 interface VisitExportPart {
   key: string;
   number: number;
-  isPrivate: boolean;
-  lineWithoutWeight: string;
-  lineWithWeight: string;
-  hasWeight: boolean;
+  /** Exported visit line without maternal weight and without discharge instructions. */
+  line: string;
   dischargeKey?: string;
   dischargeInstructions?: string;
 }
 
 interface CheckExportPart {
   key: string;
-  isPrivate: boolean;
-  lineWithoutWeight: string;
-  lineWithWeight: string;
-  hasWeight: boolean;
+  /** Exported latest-check line without maternal weight. */
+  line: string;
 }
 
 interface WeightExportPart {
   key: string;
-  isPrivate: boolean;
-  label: string;
   standaloneLine: string;
 }
 
@@ -86,6 +77,53 @@ interface CallSheetExportParts {
   latestCheck?: CheckExportPart;
   weight?: WeightExportPart;
   visits: VisitExportPart[];
+}
+
+export interface CallSheetSymptomsScope {
+  key: string;
+  owner: string;
+  child_id: string;
+  space_id?: string;
+  generation?: number;
+}
+
+/** Scope for persisting "Other symptoms" locally. Returns null unless the viewer is an authorized parent of an unborn child. */
+export function callSheetSymptomsScope(
+  bootstrap: Pick<Bootstrap, "generation" | "personal_space_id" | "spaces"> | null | undefined,
+  owner: string | null | undefined,
+  child: Pick<Child, "id" | "birth_date" | "space_id"> | null | undefined,
+): CallSheetSymptomsScope | null {
+  if (!owner || !child || child.birth_date || !canChangeBaby(bootstrap, child)) return null;
+  const spaceId = child.space_id ?? bootstrap?.personal_space_id ?? undefined;
+  const generation = generationOf(bootstrap ?? undefined, spaceId);
+  return {
+    key: `${owner}:${child.id}`,
+    owner,
+    child_id: child.id,
+    ...(spaceId ? { space_id: spaceId } : {}),
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+/** Read the authorized local symptoms draft for this exact owner, child, space, and generation; never falls back to an unscoped key. */
+export function readCallSheetSymptoms(
+  state: Pick<DeviceState, "bootstrap" | "callSheetSymptoms">,
+  owner: string | null | undefined,
+  child: Pick<Child, "id" | "birth_date" | "space_id"> | null | undefined,
+): string {
+  const scope = callSheetSymptomsScope(state.bootstrap, owner, child);
+  if (!scope) return "";
+  const draft = state.callSheetSymptoms?.[scope.key];
+  if (!draft || typeof draft !== "object" || typeof draft.text !== "string") return "";
+  if (
+    draft.owner !== scope.owner ||
+    draft.child_id !== scope.child_id ||
+    draft.space_id !== scope.space_id ||
+    draft.generation !== scope.generation
+  ) {
+    return "";
+  }
+  return draft.text;
 }
 
 /** Whether a birth-step row is private (personal space or marked `just_me`). */
@@ -141,6 +179,33 @@ export function authorizedCallSheetSteps(
   });
 }
 
+function sourceFingerprint(rows: readonly BabyRecord[]): unknown[] {
+  return rows.map((row) => [
+    row.id,
+    row.child_id ?? null,
+    row.space_id ?? null,
+    row.generation ?? null,
+    row.created_by ?? null,
+    row.data.just_me === true,
+  ]);
+}
+
+function optionFingerprint(
+  option: Pick<CallSheetOption, "key" | "kind" | "label" | "detail" | "isPrivate">,
+  exportedLine: string,
+  sources: readonly BabyRecord[],
+): string {
+  return JSON.stringify([
+    option.key,
+    option.kind,
+    option.label,
+    option.detail,
+    option.isPrivate,
+    exportedLine,
+    sourceFingerprint(sources),
+  ]);
+}
+
 /** Check details omitting maternal weight and omitting any additional clinical fields. */
 function checkWordsWithoutWeight(check?: CheckDetails): string {
   if (!check) return "";
@@ -160,31 +225,28 @@ function checkExtrasWithoutWeight(check?: CheckDetails): string {
   ].filter(Boolean).join(" · ");
 }
 
-function formatLatestCheckLine(
+function formatCheckLineWithoutWeight(
   row: BabyRecord,
   timeZone: string | null | undefined,
   now: Date,
-  includeWeight: boolean,
 ): string {
   const at = friendlyTime(row.occurred_at, now, timeZone);
   const dilation = dilationWords(row.data.check);
-  const extras = includeWeight ? checkExtrasWords(row.data.check) : checkExtrasWithoutWeight(row.data.check);
+  const extras = checkExtrasWithoutWeight(row.data.check);
   if (dilation) {
     const base = `Last check: ${dilation} at ${at}`;
     return extras ? `${base} (${extras.replace(/ · /g, ", ")})` : base;
   }
-  const details = includeWeight ? checkWords(row.data.check) : checkWordsWithoutWeight(row.data.check);
+  const details = checkWordsWithoutWeight(row.data.check);
   return details ? `Last check: ${details} at ${at}` : `Last check: ${at}`;
 }
 
-function formatVisitLine(
+function formatVisitForExport(
   visit: VisitGroup,
   timeZone: string | null | undefined,
   now: Date,
   born: Date | null | undefined,
-  includeWeight: boolean,
-  includeDischarge: boolean,
-): { line: string; hasWeight: boolean; dischargeKey?: string; dischargeInstructions?: string; isPrivate: boolean } {
+): { line: string; dischargeRow?: BabyRecord; dischargeInstructions?: string } {
   const at = (row: BabyRecord) => friendlyTime(row.occurred_at, now, timeZone);
   const parts: string[] = [];
   const checkedIn = visit.steps.find((row) => row.data.birth_step === "checked_in");
@@ -192,14 +254,12 @@ function formatVisitLine(
   if (checkedIn) parts.push(`checked in ${at(checkedIn)}`);
   else if (leftHome) parts.push(`left for hospital ${at(leftHome)}`);
 
-  let hasWeight = false;
   const checksWithDetails = visit.steps
     .filter(isCheckStep)
-    .map((row) => {
-      if (maternalWeightWords(row.data.check?.weight, row.data.check?.weight_unit)) hasWeight = true;
-      const details = (includeWeight ? checkWords(row.data.check) : checkWordsWithoutWeight(row.data.check)).replace(/ · /g, ", ");
-      return { row, details };
-    })
+    .map((row) => ({
+      row,
+      details: checkWordsWithoutWeight(row.data.check).replace(/ · /g, ", "),
+    }))
     .filter(({ details }) => !!details);
 
   for (const { row, details } of checksWithDetails) {
@@ -208,8 +268,8 @@ function formatVisitLine(
 
   const sentHomes = visit.steps.filter((row) => isSentHomeStep(row, born));
   const admitted = visit.steps.find(isAdmittedStep);
+  let dischargeRow: BabyRecord | undefined;
   let dischargeInstructions = "";
-  let dischargeKey: string | undefined;
   if (sentHomes.length > 0) {
     const mergedReasons = sentHomeReasons
       .map((one) => one.value)
@@ -218,17 +278,15 @@ function formatVisitLine(
     parts.push(`sent home ${at(sentHomes[0])}${reasons ? ` (${reasons})` : ""}`);
     const withInstructions = sentHomes.find((row) => !!row.data.sent_home?.instructions?.trim());
     if (withInstructions) {
+      dischargeRow = withInstructions;
       dischargeInstructions = withInstructions.data.sent_home!.instructions!.trim();
-      dischargeKey = `discharge:${withInstructions.id}`;
     }
   } else if (admitted) {
     parts.push(`staying (admitted) ${at(admitted)}`);
   }
 
-  if (!parts.length) return { line: "", hasWeight, dischargeKey, dischargeInstructions, isPrivate: false };
-  const baseLine = `Hospital visit ${visit.number}: ${parts.join(", ")}`;
-  const line = includeDischarge && dischargeInstructions ? `${baseLine}. What they said to do: ${dischargeInstructions}` : baseLine;
-  return { line, hasWeight, dischargeKey, dischargeInstructions, isPrivate: false };
+  const line = parts.length ? `Hospital visit ${visit.number}: ${parts.join(", ")}` : "";
+  return { line, dischargeRow, dischargeInstructions: dischargeInstructions || undefined };
 }
 
 /** Format the water event line matching `callSheetText`. */
@@ -236,28 +294,30 @@ export function formatWaterLine(water: Pick<CallSheetWater, "at" | "words" | "fa
   return `${water.falseAlarm ? "Possible water break (false alarm)" : "Water broke"}: ${[water.at, water.words].filter(Boolean).join(", ")}`;
 }
 
-/** Latest accessible recent water event (within 48h, real water break preferred over false alarm). */
+/** Chronologically latest accessible water event, including false alarms and events older than 48 hours. */
 function latestAccessibleWater(
   steps: readonly BabyRecord[],
   now: Date,
   timeZone: string | null | undefined,
   bootstrap: Pick<Bootstrap, "personal_space_id" | "spaces"> | null | undefined,
-): CallSheetWater | undefined {
-  const recent = (falseAlarm: boolean) =>
-    steps.filter((row) => isWaterStep(row) && isFalseAlarm(row) === falseAlarm && now.getTime() - Date.parse(row.occurred_at) <= WATER_RECENT_MS).at(-1);
-  const row = recent(false) ?? recent(true);
+): { water: CallSheetWater; row: BabyRecord } | undefined {
+  const row = steps.filter(isWaterStep).at(-1);
   if (!row) return undefined;
   const at = friendlyTime(row.occurred_at, now, timeZone);
   const words = waterWords(row.data.water, false);
   const falseAlarm = row.data.false_alarm === true;
   const isPrivate = isPrivateBirthStep(row, bootstrap);
-  return { id: row.id, at, words, falseAlarm, isPrivate, line: formatWaterLine({ at, words, falseAlarm }) };
+  return {
+    row,
+    water: { id: row.id, at, words, falseAlarm, isPrivate, line: formatWaterLine({ at, words, falseAlarm }) },
+  };
 }
 
 /**
  * Build the complete call sheet model:
  * - On-screen display (`water` + `hospitalLines`) shows all authorized checks, visits, and latest accessible water.
  * - Export `options` lists every selectable water, check, weight, visit, and discharge detail, all unchecked by default.
+ * - Exported visit and check lines never include maternal weight; selecting maternal weight adds only the chosen standalone weight line.
  * - Strictly omits additional clinical fields (vitals, meds, procedures, notes/body, etc.).
  */
 export function buildCallSheetModel(
@@ -274,113 +334,115 @@ export function buildCallSheetModel(
     return { hospitalLines: [], options: [], exportParts: { visits: [] } };
   }
 
-  const water = latestAccessibleWater(steps, now, timeZone, bootstrap);
+  const latestWater = latestAccessibleWater(steps, now, timeZone, bootstrap);
+  const water = latestWater?.water;
   const options: CallSheetOption[] = [];
   const exportParts: CallSheetExportParts = { visits: [] };
 
-  if (water) {
+  if (latestWater && water) {
     const key = `water:${water.id}`;
     exportParts.water = { ...water, key };
     const detailBase = [water.at, water.words].filter(Boolean).join(", ");
-    options.push({
+    const baseOption = {
       key,
-      kind: "water",
+      kind: "water" as const,
       label: water.falseAlarm ? "Possible water break (false alarm)" : "Water broke",
       detail: water.isPrivate ? `${detailBase} · Private` : detailBase,
       isPrivate: water.isPrivate,
+    };
+    options.push({
+      ...baseOption,
+      fingerprint: optionFingerprint(baseOption, water.line, [latestWater.row]),
     });
   }
 
-  const hospitalLines: string[] = [];
+  const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
+  const hospitalLines = [onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
+
   const latest = latestCheck(steps);
   if (latest) {
-    const onScreenCheck = formatLatestCheckLine(latest, timeZone, now, true);
-    if (onScreenCheck) hospitalLines.push(onScreenCheck);
-    const checkWithoutWeight = formatLatestCheckLine(latest, timeZone, now, false);
-    const checkWithWeight = onScreenCheck;
-    const hasWeight = !!maternalWeightWords(latest.data.check?.weight, latest.data.check?.weight_unit);
+    const line = formatCheckLineWithoutWeight(latest, timeZone, now);
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
     const key = `check:${latest.id}`;
-    exportParts.latestCheck = {
+    exportParts.latestCheck = { key, line };
+    const checkDetail = line.replace(/^Last check:\s*/, "");
+    const baseOption = {
       key,
-      isPrivate,
-      lineWithoutWeight: checkWithoutWeight,
-      lineWithWeight: checkWithWeight,
-      hasWeight,
-    };
-    const checkDetail = checkWithoutWeight.replace(/^Last check:\s*/, "");
-    options.push({
-      key,
-      kind: "check",
+      kind: "check" as const,
       label: "Latest check",
       detail: isPrivate ? `${checkDetail} · Private` : checkDetail,
       isPrivate,
+    };
+    options.push({
+      ...baseOption,
+      fingerprint: optionFingerprint(baseOption, line, [latest]),
     });
   }
 
-  // Maternal weight: kept as its own opt-in choice whenever any authorized check has a weight.
+  // Maternal weight: bound to its exact latest authorized source check and exported only as a standalone line.
   const latestWeightCheck = steps.filter((row) => isCheckStep(row) && !!maternalWeightWords(row.data.check?.weight, row.data.check?.weight_unit)).at(-1);
   if (latestWeightCheck) {
     const weightText = maternalWeightWords(latestWeightCheck.data.check?.weight, latestWeightCheck.data.check?.weight_unit);
     const weightAt = friendlyTime(latestWeightCheck.occurred_at, now, timeZone);
     const isPrivate = isPrivateBirthStep(latestWeightCheck, bootstrap);
     const key = `weight:${latestWeightCheck.id}`;
-    exportParts.weight = {
+    const standaloneLine = `Maternal weight: ${weightText} (${weightAt})`;
+    exportParts.weight = { key, standaloneLine };
+    const baseOption = {
       key,
-      isPrivate,
-      label: `${weightText} (${weightAt})`,
-      standaloneLine: `Maternal weight: ${weightText} (${weightAt})`,
-    };
-    options.push({
-      key,
-      kind: "weight",
+      kind: "weight" as const,
       label: "Maternal weight",
       detail: isPrivate ? `${weightText}, ${weightAt} · Private` : `${weightText}, ${weightAt}`,
       isPrivate,
+    };
+    options.push({
+      ...baseOption,
+      fingerprint: optionFingerprint(baseOption, standaloneLine, [latestWeightCheck]),
     });
   }
 
   const visitGroups = groupBirthTimeline(steps, born).filter((item): item is VisitGroup => item.kind === "visit");
   for (const visit of visitGroups) {
-    const onScreen = formatVisitLine(visit, timeZone, now, born, true, true);
-    if (onScreen.line) hospitalLines.push(onScreen.line);
-
-    const withoutWeight = formatVisitLine(visit, timeZone, now, born, false, false);
-    const withWeight = formatVisitLine(visit, timeZone, now, born, true, false);
+    const exported = formatVisitForExport(visit, timeZone, now, born);
     const firstId = visit.steps[0]?.id ?? String(visit.number);
     const visitKey = `visit:${firstId}`;
     const visitPrivate = visit.steps.some((step) => isPrivateBirthStep(step, bootstrap));
+    const dischargeKey = exported.dischargeRow ? `discharge:${exported.dischargeRow.id}` : undefined;
 
-    if (withoutWeight.line) {
+    if (exported.line) {
       exportParts.visits.push({
         key: visitKey,
         number: visit.number,
-        isPrivate: visitPrivate,
-        lineWithoutWeight: withoutWeight.line,
-        lineWithWeight: withWeight.line,
-        hasWeight: withWeight.hasWeight,
-        dischargeKey: onScreen.dischargeKey,
-        dischargeInstructions: onScreen.dischargeInstructions,
+        line: exported.line,
+        dischargeKey,
+        dischargeInstructions: exported.dischargeInstructions,
       });
-      const visitDetail = withoutWeight.line.replace(/^Hospital visit \d+:\s*/, "");
-      options.push({
+      const visitDetail = exported.line.replace(/^Hospital visit \d+:\s*/, "");
+      const baseOption = {
         key: visitKey,
-        kind: "visit",
+        kind: "visit" as const,
         label: `Hospital visit ${visit.number}`,
         detail: visitPrivate ? `${visitDetail} · Private` : visitDetail,
         isPrivate: visitPrivate,
+      };
+      options.push({
+        ...baseOption,
+        fingerprint: optionFingerprint(baseOption, exported.line, visit.steps),
       });
     }
 
-    if (onScreen.dischargeKey && onScreen.dischargeInstructions) {
-      const sentHomeRow = visit.steps.find((step) => `discharge:${step.id}` === onScreen.dischargeKey);
-      const dischargePrivate = sentHomeRow ? isPrivateBirthStep(sentHomeRow, bootstrap) : visitPrivate;
-      options.push({
-        key: onScreen.dischargeKey,
-        kind: "discharge",
+    if (dischargeKey && exported.dischargeRow && exported.dischargeInstructions) {
+      const dischargePrivate = isPrivateBirthStep(exported.dischargeRow, bootstrap);
+      const baseOption = {
+        key: dischargeKey,
+        kind: "discharge" as const,
         label: visitGroups.length > 1 ? `Discharge instructions (visit ${visit.number})` : "Discharge instructions",
-        detail: dischargePrivate ? `${onScreen.dischargeInstructions} · Private` : onScreen.dischargeInstructions,
+        detail: dischargePrivate ? `${exported.dischargeInstructions} · Private` : exported.dischargeInstructions,
         isPrivate: dischargePrivate,
+      };
+      options.push({
+        ...baseOption,
+        fingerprint: optionFingerprint(baseOption, exported.dischargeInstructions, [exported.dischargeRow]),
       });
     }
   }
@@ -391,6 +453,7 @@ export function buildCallSheetModel(
 /**
  * Exact outgoing plain text for both Copy and Share, online and offline.
  * Nothing in `water`, `check`, `weight`, `visit`, or `discharge` is included unless its key is in `selectedKeys`.
+ * Exported check and visit lines never embed maternal weights; selecting weight adds only the chosen standalone weight line.
  */
 export function callSheetExportText(
   sheet: CallSheet,
@@ -403,25 +466,17 @@ export function callSheetExportText(
     ? { at: exportParts.water.at, words: exportParts.water.words, falseAlarm: exportParts.water.falseAlarm }
     : undefined;
 
-  const includeWeight = !!exportParts.weight && selectedKeys.has(exportParts.weight.key);
   const hospital: string[] = [];
-  let weightIncludedInCheckOrVisit = false;
 
-  if (exportParts.latestCheck && selectedKeys.has(exportParts.latestCheck.key)) {
-    const line = includeWeight ? exportParts.latestCheck.lineWithWeight : exportParts.latestCheck.lineWithoutWeight;
-    if (line) hospital.push(line);
-    if (includeWeight && exportParts.latestCheck.hasWeight) weightIncludedInCheckOrVisit = true;
+  if (exportParts.latestCheck && selectedKeys.has(exportParts.latestCheck.key) && exportParts.latestCheck.line) {
+    hospital.push(exportParts.latestCheck.line);
   }
 
   for (const visit of exportParts.visits) {
     const visitSelected = selectedKeys.has(visit.key);
     const dischargeSelected = !!visit.dischargeKey && selectedKeys.has(visit.dischargeKey);
-    if (visitSelected) {
-      const base = includeWeight ? visit.lineWithWeight : visit.lineWithoutWeight;
-      if (base) {
-        hospital.push(dischargeSelected && visit.dischargeInstructions ? `${base}. What they said to do: ${visit.dischargeInstructions}` : base);
-      }
-      if (includeWeight && visit.hasWeight) weightIncludedInCheckOrVisit = true;
+    if (visitSelected && visit.line) {
+      hospital.push(dischargeSelected && visit.dischargeInstructions ? `${visit.line}. What they said to do: ${visit.dischargeInstructions}` : visit.line);
     } else if (dischargeSelected && visit.dischargeInstructions) {
       hospital.push(exportParts.visits.length > 1
         ? `Hospital visit ${visit.number} — what they said to do: ${visit.dischargeInstructions}`
@@ -429,24 +484,36 @@ export function callSheetExportText(
     }
   }
 
-  if (includeWeight && !weightIncludedInCheckOrVisit && exportParts.weight) {
+  if (exportParts.weight && selectedKeys.has(exportParts.weight.key)) {
     hospital.push(exportParts.weight.standaloneLine);
   }
 
   return callSheetText(sheet, symptoms, selectedWater, hospital);
 }
 
-/** Keep only selections whose option keys still exist after a refresh or access update. */
-export function pruneCallSheetSelection(selected: ReadonlySet<string>, options: readonly CallSheetOption[]): Set<string> {
-  const valid = new Set(options.map((option) => option.key));
-  const next = new Set<string>();
+/**
+ * Keep only selections whose option still exists with identical authorized content, source, and audience.
+ * Any option whose text, privacy, or underlying records changed is unchecked so the parent must re-confirm it.
+ */
+export function pruneCallSheetSelection(
+  selected: ReadonlySet<string>,
+  previousOptions: readonly CallSheetOption[],
+  nextOptions: readonly CallSheetOption[],
+): Set<string> {
+  const prevByKey = new Map(previousOptions.map((option) => [option.key, option.fingerprint]));
+  const nextByKey = new Map(nextOptions.map((option) => [option.key, option.fingerprint]));
+  const kept = new Set<string>();
   for (const key of selected) {
-    if (valid.has(key)) next.add(key);
+    const before = prevByKey.get(key);
+    const after = nextByKey.get(key);
+    if (before !== undefined && after !== undefined && before === after) {
+      kept.add(key);
+    }
   }
-  return next;
+  return kept;
 }
 
-/** Access fingerprint for invalidating open previews when permissions, spaces, owner, child, or timezone change. */
+/** Access fingerprint for invalidating open previews when permissions, spaces, children, owner, or timezone change. */
 export function callSheetAccessSignature(
   state: Pick<DeviceState, "bootstrap">,
   owner: string | null | undefined,
@@ -464,12 +531,15 @@ export function callSheetAccessSignature(
     (bootstrap?.spaces ?? [])
       .map(({ id, kind, role, generation, access_version }) => [id, kind, role, generation, access_version])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    (bootstrap?.children ?? [])
+      .map(({ id, space_id, birth_date }) => [id, space_id ?? null, birth_date ?? null])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   ]);
 }
 
 /**
  * Content fingerprint for invalidating open previews when underlying contraction stats, symptoms, or any available
- * optional detail changes. Stable across harmless 1-second timer ticks that don't alter any displayed value.
+ * optional detail (including its source/audience) changes. Stable across harmless 1-second timer ticks.
  */
 export function callSheetContentSignature(
   sheet: CallSheet,
@@ -477,8 +547,8 @@ export function callSheetContentSignature(
   model: CallSheetModel,
 ): string {
   const baseText = callSheetText(sheet, symptoms);
-  const optionTexts = model.options.map((option) => [option.key, option.label, option.detail, option.isPrivate]);
+  const optionFingerprints = model.options.map((option) => option.fingerprint);
   const allSelected = new Set(model.options.map((option) => option.key));
   const fullText = callSheetExportText(sheet, symptoms, model, allSelected);
-  return JSON.stringify([baseText, optionTexts, fullText]);
+  return JSON.stringify([baseText, optionFingerprints, fullText]);
 }
