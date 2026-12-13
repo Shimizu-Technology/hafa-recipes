@@ -84,19 +84,37 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
     ...(record.kind === "event" || (state.removed?.length ?? 0) >= removedKept ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };
 }
+function mergeFeedChild(state: DeviceState, children: Child[], item: Extract<ChangeItem, { entity: "child" }>) {
+  const { seq: _, entity: __, ...child } = item, prior = children.find(known => known.id === child.id);
+  // Today's shared photos change independently of the child profile.
+  const today = mergeChildToday(prior, child, sharedToday(state.bootstrap));
+  if (prior && prior.revision > child.revision && today !== child) return children;
+  return [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter(known => known.id !== child.id)];
+}
+
 /** A delayed page may predate a local Journal restore or deletion. Do
  * not advance its cursor, but honor removals for unchanged records.
  * Whole Birth events cannot be restored, even when their papers can. */
 export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer) {
   const removed = new Map<string, ChangesPage>();
+  let children = state.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
     if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
     for (const item of page.items) {
       const key = removalKey(page.id, item.id);
-      if (item.removed) removed.set(key, page);
-      else removed.delete(key);
+      // Child changes cannot conflict with a Journal restore. Apply both
+      // sides of a move, even when holding back the record cursor.
+      if (item.removed) {
+        removed.set(key, page);
+        if (children.some(child => child.id === item.id && spaceOf(child, state.bootstrap?.personal_space_id) === page.id))
+          children = children.filter(child => child.id !== item.id);
+      } else {
+        removed.delete(key);
+        if (item.entity === "child") children = mergeFeedChild(state, children, item);
+      }
     }
   }
+  if (state.bootstrap && children !== state.bootstrap.children) state = { ...state, bootstrap: { ...state.bootstrap, children } };
   // Removals are untyped. Only a known Birth event is terminal
   // before the final page. An unknown ID may have moved back.
   const before = new Map(start.records.map(row => [row.id, row]));
@@ -283,11 +301,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         rows.set(row.id, row);
         changed = true;
       } else if (item.entity === "child") {
-        const { seq: _, entity: __, ...child } = item, prior = children.find((known) => known.id === child.id),
-          // Today's shared photos change apart from the baby (`today_revision`): the newer of each is kept.
-          today = mergeChildToday(prior, child, sharedToday(state.bootstrap));
-        if (prior && prior.revision > child.revision && today !== child) continue;
-        children = [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter((known) => known.id !== child.id)];
+        const updated = mergeFeedChild(state, children, item);
+        if (updated === children) continue;
+        children = updated;
         changed = true;
       }
     }

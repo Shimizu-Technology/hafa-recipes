@@ -435,6 +435,28 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.latest().changes?.cursor[FAMILY_SPACE]).not.toBe(7);
   });
 
+  it.each([false, true])("honors a child removal during a different restore, including moves (moved=%s)", async moved => {
+    const boot = makeBootstrap(2), other = { ...boot.children[0], id: "other-child" };
+    boot.children.push(other);
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [] };
+    mock.api = baseApi(() => boot);
+    await mount();
+    mock.api.changes.mockImplementationOnce(async () => {
+      const start = baby.latest();
+      await baby.commit(s => confirmedBirthRestore(start, s, makeArrival()));
+      const family = { id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 6,
+        has_more: false, reset: false, items: [{ id: other.id, removed: true, seq: 6 }] };
+      const personal = { id: PERSONAL_SPACE, generation: 1, access_version: 1, cursor: 7, has_more: false, reset: false,
+        items: [{ ...other, entity: "child", space_id: PERSONAL_SPACE, generation: 1, revision: 2, seq: 7 }] };
+      return { spaces: moved ? [family, personal] : [family], cursor: {}, has_more: false, removed_space_ids: [] };
+    }).mockRejectedValue(new Error("offline"));
+    await act(async () => { await baby.sync(); await settle(); });
+    const children = baby.latest().bootstrap!.children;
+    expect(children.filter(child => child.id === other.id).map(child => child.space_id)).toEqual(moved ? [PERSONAL_SPACE] : []);
+    expect(children.some(child => child.id === CHILD_ID)).toBe(true);
+    expect(baby.latest().records.some(row => row.id === ARRIVAL_ID)).toBe(true);
+  });
+
   it("rechecks an uncached move on an interrupted partial page without marking the live entry gone", async () => {
     const boot = makeBootstrap(2), moved = makeArrival();
     mock.saved = { ...emptyState(), bootstrap: boot, records: [] };
