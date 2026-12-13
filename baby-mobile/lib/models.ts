@@ -889,6 +889,8 @@ export interface MedicineCheck {
  * Never stores family space IDs, child IDs, visit IDs, or medical content, and stays out of device text backups.
  */
 export interface LaborLinkRefreshState {
+  /** Continue an overflow scan in personal record ID order after relaunch. */
+  scanAfter?: string;
   owner: string;
   generation: number;
   record_ids: string[];

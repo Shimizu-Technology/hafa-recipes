@@ -190,7 +190,7 @@ export function reconcileLaborLinkRefresh(
     beforeStrip.length === state.records.length &&
     beforeStrip.every((row, index) => row === state.records[index]);
 
-  if (existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  if (!existingQueue?.scanAfter && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
@@ -218,6 +218,11 @@ export function reconcileLaborLinkRefresh(
     }
   }
 
+  let scanAfter = existingQueue?.scanAfter;
+  if (scanAfter && existingIds.length < LABOR_LINK_REFRESH_MAX_QUEUE) {
+    candidateIds.push(...[...recordsById.keys()].filter(id => id > scanAfter!).sort());
+    scanAfter = undefined;
+  }
   const seen = new Set<string>();
   const nextIds: string[] = [];
   for (const id of candidateIds) {
@@ -233,14 +238,28 @@ export function reconcileLaborLinkRefresh(
       continue;
     }
     nextIds.push(id);
-    if (nextIds.length >= LABOR_LINK_REFRESH_MAX_QUEUE) break;
+    if (nextIds.length > LABOR_LINK_REFRESH_MAX_QUEUE) {
+      // Restart in stable ID order on new overflow. A missing link outside this
+      // window can be rediscovered even after the original grant was stripped.
+      const eligible = state.records.filter(row =>
+        row.labor_association === undefined &&
+        isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) &&
+        !hasUnheldPendingDelete(state.outbox, row.id)
+      ).map(row => row.id).sort();
+      const continuing = existingQueue?.scanAfter && !parentGrantRejoinedOrRegenerated && noStripChange;
+      const window = continuing ? nextIds : eligible;
+      const ids = window.slice(0, LABOR_LINK_REFRESH_MAX_QUEUE);
+      scanAfter = ids[ids.length - 1];
+      nextIds.splice(0, nextIds.length, ...ids);
+      break;
+    }
   }
 
   if (nextIds.length === 0) return withoutLaborLinkRefresh(state);
-  if (existingQueue && sameStringList(existingQueue.record_ids, nextIds)) return state;
+  if (existingQueue && existingQueue.scanAfter === scanAfter && sameStringList(existingQueue.record_ids, nextIds)) return state;
   return {
     ...state,
-    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds },
+    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds, ...(scanAfter ? { scanAfter } : {}) },
   };
 }
 
@@ -342,6 +361,9 @@ export function applyLaborLinkRefreshReply(
     if (request.familyAccess[space.id] !== space.access_version) return staleResult();
   }
 
+  const queue = validQueue(state.laborLinkRefresh, request.owner, personal.generation);
+  if (!queue) return staleResult();
+  const queued = new Set(queue.record_ids);
   const requestedSet = new Set(request.recordIds);
   const goneSet = new Set(reply.goneIds ?? []);
   const failedSet = new Set(reply.failedIds ?? []);
@@ -360,7 +382,7 @@ export function applyLaborLinkRefreshReply(
   const rejectedIds: string[] = [];
 
   for (const id of request.recordIds) {
-    if (failedSet.has(id)) continue;
+    if (!queued.has(id) || failedSet.has(id)) continue;
     if (hasAnyPendingDelete(state.outbox, id)) {
       rejectedIds.push(id);
       if (hasUnheldPendingDelete(state.outbox, id)) settledIds.add(id);
@@ -374,6 +396,11 @@ export function applyLaborLinkRefreshReply(
       continue;
     }
 
+    if (existing.labor_association !== undefined || existing.revision !== request.baseRevisions[id]) {
+      rejectedIds.push(id);
+      if (existing.labor_association !== undefined) settledIds.add(id);
+      continue;
+    }
     if (goneSet.has(id)) {
       const clean = stripAssociation(existing);
       if (clean !== existing) updatedById.set(id, clean);
@@ -435,12 +462,7 @@ export function applyLaborLinkRefreshReply(
       request.owner,
     )[0];
 
-    if (
-      !validated.labor_association ||
-      (existing.labor_association &&
-        incoming.revision === existing.revision &&
-        validated.labor_association.revision < existing.labor_association.revision)
-    ) {
+    if (!validated.labor_association) {
       rejectedIds.push(id);
       settledIds.add(id);
       continue;
@@ -452,18 +474,13 @@ export function applyLaborLinkRefreshReply(
   }
 
   const nextRecords = updatedById.size ? state.records.map((row) => updatedById.get(row.id) ?? row) : state.records;
-  const queue = validQueue(state.laborLinkRefresh, request.owner, personal.generation);
-  const remainingIds = queue ? queue.record_ids.filter((id) => !settledIds.has(id)) : [];
-
-  let nextState: DeviceState = nextRecords === state.records ? state : { ...state, records: nextRecords };
-  if (remainingIds.length === 0) {
-    nextState = withoutLaborLinkRefresh(nextState);
-  } else if (!queue || !sameStringList(queue.record_ids, remainingIds)) {
-    nextState = {
-      ...nextState,
-      laborLinkRefresh: { owner: request.owner, generation: personal.generation, record_ids: remainingIds },
-    };
-  }
-
+  // Move failed or unanswered IDs behind work that has not been attempted.
+  const pending = queue.record_ids.filter(id => !settledIds.has(id));
+  const record_ids = [...pending.filter(id => !requestedSet.has(id)), ...pending.filter(id => requestedSet.has(id))];
+  const nextState = reconcileLaborLinkRefresh(
+    { ...state, records: nextRecords, laborLinkRefresh: { ...queue, record_ids } },
+    { currentUserId, recordsBeforeStrip: nextRecords },
+  );
+  const remainingIds = nextState.laborLinkRefresh?.record_ids ?? [];
   return { state: nextState, appliedIds, clearedIds, rejectedIds, remainingIds, stale: false };
 }

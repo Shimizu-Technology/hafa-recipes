@@ -514,16 +514,16 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
       OWNER,
     );
     expect(afterBatch1.appliedIds).toEqual(["chk-synth-1"]);
-    expect(afterBatch1.remainingIds).toEqual(["chk-synth-2", "chk-synth-3", "chk-synth-4", "chk-synth-5", "chk-synth-6"]);
+    expect(afterBatch1.remainingIds).toEqual(["chk-synth-4", "chk-synth-5", "chk-synth-6", "chk-synth-2", "chk-synth-3"]);
 
     // Relaunch offline/online preserves remaining 5 IDs.
     const reopened = simulateRelaunch(afterBatch1.state);
     expect(reopened.laborLinkRefresh?.record_ids).toEqual([
-      "chk-synth-2",
-      "chk-synth-3",
       "chk-synth-4",
       "chk-synth-5",
       "chk-synth-6",
+      "chk-synth-2",
+      "chk-synth-3",
     ]);
 
     // Upper batch limit is strictly clamped.
@@ -545,6 +545,16 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
       },
     );
     expect(bounded.laborLinkRefresh?.record_ids).toHaveLength(LABOR_LINK_REFRESH_MAX_QUEUE);
+    let current = simulateRelaunch(bounded);
+    const visited = new Set<string>();
+    for (let i = 0; i < 25; i++) {
+      const batch = nextLaborLinkRefreshBatch(current, OWNER);
+      if (!batch) break;
+      batch.recordIds.forEach(id => visited.add(id));
+      current = applyLaborLinkRefreshReply(current, batch, { goneIds: batch.recordIds }, OWNER).state;
+    }
+    expect(visited.size).toBe(manyChecks.length);
+    expect(current.laborLinkRefresh).toBeUndefined();
   });
 
   it("guards refresh replies against late grant changes, wrong author/space, newer revisions, pending deletes, unsolicited rows, and stale replies while preserving private originals", () => {
@@ -656,6 +666,15 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(updated.body).toBe("Private check notes");
     expect(updated.data).toEqual({ birth_step: "check", just_me: true, check: { dilation_cm: 4, effacement_pct: 70 } });
     expect(updated.labor_association).toEqual(freshAssoc);
+
+    // A late reply cannot undo a completed refresh or override a newer sync.
+    expect(applyLaborLinkRefreshReply(applied.state, batch, { goneIds: batch.recordIds }, OWNER).state).toBe(applied.state);
+    const concurrent = { ...bumped, records: applied.state.records };
+    expect(applyLaborLinkRefreshReply(concurrent, batch, { goneIds: batch.recordIds }, OWNER).state.records).toBe(concurrent.records);
+    expect(applyLaborLinkRefreshReply(goneState(), batch, { records: [modifiedReply] }, OWNER).appliedIds).toEqual([]);
+    function goneState() {
+      return applyLaborLinkRefreshReply(bumped, batch, { goneIds: batch.recordIds }, OWNER).state;
+    }
 
     // 7. Server-confirmed 404 (`goneIds`) clears from queue without deleting personal original or looping.
     const gone = applyLaborLinkRefreshReply(bumped, batch, { goneIds: ["chk-synth-1"] }, OWNER);
