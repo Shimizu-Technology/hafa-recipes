@@ -10,8 +10,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import AwareDatetime, Field, ValidationError
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import array
+from sqlalchemy.orm import aliased
 
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
@@ -73,6 +74,7 @@ from app.domains.baby.labor_projection import (
     resolve_labor_associations,
 )
 from app.domains.baby.labor_storage import (
+    BabyLaborAssociation,
     clear_visit_anchor,
     labor_storage_available,
     visit_anchor_holders,
@@ -102,6 +104,7 @@ from app.domains.baby.models import (
     BabyMessage,
     BabyMovedOut,
     BabyRecord,
+    BabySpace,
     BabySpaceMember,
 )
 from app.domains.baby.queries import (
@@ -1058,6 +1061,60 @@ async def patch_child(
     return (await child_responses(db, access, [row]))[0]
 
 
+async def child_association_holders(db, access, child):
+    """Live private labor originals pointing at this child whose authors still parent it, read under its row lock (#1114).
+
+    The ordinary delete loop resends records with a direct child_id. Association-only links
+    need an explicit resend even in the same personal space. Recompute after relocking.
+    """
+    if not access.enabled or not await labor_storage_available(db):
+        return None
+    link = BabyLaborAssociation
+    personal = aliased(BabySpaceMember)
+    rows = await db.scalars(
+        select(BabyRecord)
+        .join(link, link.record_id == BabyRecord.id)
+        .join(BabySpaceMember, (BabySpaceMember.space_id == link.child_space_id)
+              & (BabySpaceMember.app_user_id == link.app_user_id))
+        .join(personal, (personal.space_id == link.personal_space_id) & (personal.app_user_id == link.app_user_id))
+        .join(BabyMembership, BabyMembership.app_user_id == link.app_user_id)
+        .join(BabySpace, BabySpace.id == link.personal_space_id)
+        .where(
+            link.child_id == child.id, link.child_space_id == child.space_id,
+            link.child_generation == child.generation,
+            BabyRecord.child_id.is_(None),
+            BabySpaceMember.status == "active", BabySpaceMember.role == "parent",
+            personal.status == "active", personal.role == "parent",
+            BabyMembership.status == "active", BabyMembership.personal_space_id == link.personal_space_id,
+            BabyMembership.generation == link.personal_generation,
+            BabySpace.status == "active", BabySpace.kind == "personal", BabySpace.created_by == link.app_user_id,
+            BabySpace.generation == link.personal_generation,
+            BabyRecord.app_user_id == link.app_user_id, BabyRecord.space_id == link.personal_space_id,
+            BabyRecord.generation == link.personal_generation, BabyRecord.deleted_at.is_(None),
+        ).execution_options(populate_existing=True)
+    )
+    return [(row.id, row.space_id) for row in rows if is_labor_record(row)]
+
+
+async def release_child_associations(db, access, child, holders):
+    """Detach every private labor link to a deleted child and resend each live original to its author only.
+
+    The originals stay in their personal spaces unchanged apart from the revision. Links are dropped rather than
+    cleared, so no later save can bring one back. Stale links of former parents go without touching their feeds.
+    """
+    if holders is None:
+        return
+    if holders:
+        spaces = {grant.id: grant for grant in access.locked_spaces}
+        for original in await db.scalars(
+            select(BabyRecord).where(BabyRecord.id.in_([record_id for record_id, _ in holders]))
+            .order_by(BabyRecord.id).with_for_update().execution_options(populate_existing=True)
+        ):
+            original.revision, original.updated_at = original.revision + 1, now()
+            await touch(original, spaces[original.space_id])
+    await db.execute(delete(BabyLaborAssociation).where(BabyLaborAssociation.child_id == child.id))
+
+
 @router.delete("/children/{identifier}", status_code=204)
 async def delete_child(
     identifier: UUID,
@@ -1065,13 +1122,27 @@ async def delete_child(
     db: Database,
     generation: Generation,
     revision: Annotated[int, Query(ge=1)],
+    client: Client = None,
     access: Access = None,
 ):
-    access.check_generation(generation)
-    row = await owned(db, BabyChild, access, generation, identifier)
-    revision_matches(row, revision)
-    if access.enabled and access.target.role != "parent":
-        raise HTTPException(403, "Only a parent can delete a child profile")
+    for attempt in range(2):
+        access.check_generation(generation)
+        row = await owned(db, BabyChild, access, generation, identifier)
+        revision_matches(row, revision)
+        if access.enabled and access.target.role != "parent":
+            raise HTTPException(403, "Only a parent can delete a child profile")
+        holders = await child_association_holders(db, access, row)
+        missing = {space_id for _, space_id in (holders or ())} - {grant.id for grant in access.locked_spaces}
+        if not missing:
+            break
+        if attempt:
+            raise AccessChanged()
+        # Another parent's private entries point at this child: start over, locking their spaces in order too.
+        target_id = access.target.id
+        await db.rollback()
+        access = await access_for(db, access.actor, client=client, space_id=target_id,
+                                  write=True, extra_space_ids=missing)
+    await release_child_associations(db, access, row, holders)
     for model in (BabyRecord, BabyConversation):
         for item in await db.scalars(
             select(model).where(
