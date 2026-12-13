@@ -6,8 +6,8 @@ import { addMutation, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: 1 }),
+const m = vi.hoisted(() => ({ fontScale: 1, baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: m.fontScale, width: 402 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -65,10 +65,19 @@ function Live({ children }: { children: () => React.ReactElement }) {
 const mount = async () => { await act(async () => { renderer = create(<Live>{() => <BirthDay />}</Live>); }); };
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(NOW)); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; m.reader = false; setup(); });
+  m.toast.mockClear(); m.push.mockClear(); m.params = { child: "c" }; m.n = 0; m.fontScale = 1; m.reader = false; setup(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("the birth day screen (Kami, Dec 9)", () => {
+  it("stacks each pair at accessibility sizes without flexing the button height", async () => {
+    m.fontScale = 2;
+    await mount();
+    for (const label of ["Left for hospital", "Check", "Sent home"]) {
+      const cell = button(label)(renderer!.root).parent!;
+      expect(cell.parent!.props.style.flexDirection).toBe("column");
+      expect(cell.props.style?.flex).toBeUndefined();
+    }
+  });
   it("shows all six quick actions with no hidden menu, and logs offline for both parents with Undo", async () => {
     await mount();
     expect(all("Copy")[0].props.children).toContain("Both parents see this; caregivers don’t.");
