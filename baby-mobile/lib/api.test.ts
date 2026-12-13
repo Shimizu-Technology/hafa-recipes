@@ -341,11 +341,12 @@ describe("daily AI limit privacy boundary", () => {
   });
 
   it.each([
+    ["Birth day photos can’t go on Today. Choose another photo", "Birth day photos can’t go on Today. Choose another photo."],
     ["Add the birth date to see what is relevant now", "Add the birth date to see what is relevant now."],
     ["Choose which child to show timing for", "Choose which child to show timing for."],
     ["private provider detail", "Some details need review. Check your entries and try again."],
     [{ msg: "Add the birth date to see what is relevant now" }, "Some details need review. Check your entries and try again."],
-  ])("shows only the server's fixed timing 422 messages (%s)", async (detail, message) => {
+  ])("shows only the server's fixed 422 messages (%s)", async (detail, message) => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,
       async () => Response.json({ detail }, { status: 422 }));
     await expect(api.records({ timing: "now" })).rejects.toMatchObject({ status: 422, message });

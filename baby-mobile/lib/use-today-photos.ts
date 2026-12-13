@@ -1,12 +1,19 @@
 import { useEffect } from "react";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { ApiError, notSharedDetail, type ProfileChange } from "./api";
+import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
+import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
 
 type Baby = ReturnType<typeof useBaby>;
+
+function visibleChoices(state: DeviceState, choices: TodayPhoto[]) {
+  const hidden = laborAttachmentIds(pendingRecords(state), state.outbox);
+  return choices.filter(({ id }) => !hidden.has(id));
+}
 
 /** Each account's writes of her list, one after another, so two never race and the later one builds on the earlier's answer. */
 const queues = new WeakMap<object, Promise<unknown>>();
@@ -27,7 +34,7 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
 type Saved = { profile: Profile } | { children: Child[] };
 const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) ? e
-  : new ApiError(e.message === notShared || e.message === notSharedDetail ? notShared : todayFull, 422);
+  : new ApiError(todayRefusal(e.message), 422);
 /**
  * Saves only the babies she changed. With Today shared, each one's photos added and taken off, which the API applies to
  * the list as it is now, so the other parent's change made meanwhile stays. Before that, each changed baby's list goes
@@ -122,7 +129,7 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
     await reconcile(b);
-    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(now, state);
+    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
     const result = await saved(b, saveChanged(b, now, next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
@@ -155,14 +162,15 @@ export function useTodayPhotos(childId: string) {
     if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
   const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
-    waiting = waitingFor(state, childId),
+    hidden = laborAttachmentIds(pendingRecords(state), state.outbox),
+    waiting = waitingFor(state, childId).filter((file) => !hidden.has(file.id) && !(file.uploaded_id && hidden.has(file.uploaded_id))),
     heldPending = !!held && ("children" in held.saved
       ? held.saved.children.some((one) => {
         const known = state.bootstrap?.children.find((child) => child.id === one.id);
         return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
-  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])], waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
+  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**
@@ -173,6 +181,7 @@ export function useShowOnToday() {
   const b = useBaby();
   return async (record: string, child: string) => {
     const state = b.latest();
+    if (isLaborRecordId(state, record)) return laborPhoto;
     if (!canChangeToday(state.bootstrap, state.bootstrap?.children.find((one) => one.id === child))) return onlyParent;
     if (!pendingShares(state, { record, child })) return notShared;
     if (!roomOnToday(state, child)) return todayFull;
@@ -201,7 +210,7 @@ function settle(b: Baby) {
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, withLanded(now, ready, sharedToday(state.bootstrap)), state), state);
+      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap)), state), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.

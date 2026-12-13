@@ -92,6 +92,27 @@ it("asks only for this baby's entries with files, and shows a parent every one",
   expect(records).toHaveBeenCalledWith(expect.objectContaining({ files: true, child_id: "mia", kinds: ["event", "milestone", "diaper", "journal"] }));
   expect(tiles()).toEqual(read.map((one) => `${one.id}-file`));
 });
+it("rechecks a late detail and a restored file without drawing omitted photos", async () => {
+  const records = setup("parent");
+  await mount();
+  const detail = row("late", "milestone", {});
+  const update = async (record: BabyRecord) => {
+    mock.baby.records = [record];
+    mock.baby.state = { ...mock.baby.state, records: [record] };
+    await act(async () => { renderer!.update(<Photos />); });
+  };
+  await update(detail);
+  expect(records).toHaveBeenCalledTimes(2);
+  expect(tiles()).not.toContain("late-file");
+  expect(mock.thumbs).not.toContain("late-file");
+  const restored = { ...detail, revision: 2, data: { attachment_ids: ["late-file", "restored"] } };
+  records.mockImplementation(async () => ({ items: [...read, { ...restored, data: { attachment_ids: ["restored"] } }],
+    total: read.length + 1, has_more: false }));
+  await update(restored);
+  expect(tiles()).toContain("restored");
+  expect(tiles()).not.toContain("late-file");
+  expect(mock.thumbs).not.toContain("late-file");
+});
 it("never asks for a caregiver's hidden files, even when a read lists them", async () => {
   setup("caregiver");
   await mount();

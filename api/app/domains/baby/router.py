@@ -20,9 +20,15 @@ from app.domains.baby.access import (
     VISIT_PRIVATE_FIELDS,
     access_for,
     an_appointment,
+    caregiver_labor_attachments,
     family_enabled,
     family_open_to,
+    has_non_labor_attachment,
+    labor_linked_ids,
+    labor_media_ids,
+    labor_record_condition,
     parents_visit,
+    refresh_labor_media_access,
     touch,
 )
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
@@ -320,7 +326,7 @@ PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at",
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
-def record_response(row, access=None, child_ids=None, visit_links=frozenset()):
+def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset()):
     result = {
         key: getattr(row, key)
         for key in (
@@ -349,12 +355,13 @@ def record_response(row, access=None, child_ids=None, visit_links=frozenset()):
         result["data"] = {key: value for key, value in result["data"].items() if key != "own_event_id"}
     from app.domains.baby.access import visit_response
 
-    return visit_response(row, result, access)
+    return visit_response(row, result, access, hidden_attachments)
 
 
 async def record_reply(db, row, access):
     readable = await readable_journal_children(db, [row], access)
-    return record_response(row, access, readable, await readable_visit_events(db, [row], access))
+    hidden = await caregiver_labor_attachments(db, [row], access)
+    return record_response(row, access, readable, await readable_visit_events(db, [row], access), hidden)
 
 
 # Clients that predate these fields omit them; only an explicit null clears one.
@@ -521,12 +528,13 @@ def occurred_between(occurred_from, occurred_to):
 def with_files(access):
     """Records holding a file this reader may open (#990): the same rule as opening one, so a caregiver's list never
     says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count on a milestone, the
-    only place a caregiver adds any and the only one `visit_response` leaves them on."""
+    only place a caregiver adds any and the only one `visit_response` leaves them on. Labor entries and entries whose
+    only files are labor-linked stay out (#1111) so pagination and totals remain exact."""
     ids = BabyRecord.data["attachment_ids"]
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable]
+    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
 
 
 def revision_matches(row, revision):
@@ -621,6 +629,15 @@ async def bootstrap_state(user, db, *, create, request):
     profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
     if today is not None and access.client == "3":
         profile["today_photos"] = mirrored(babies, today)
+    elif profile.get("today_photos"):
+        from types import SimpleNamespace
+
+        reader = access or SimpleNamespace(actor=user.id, enabled=False)
+        hidden_labor = await labor_linked_ids(
+            db, reader, member.generation, [item["id"] for item in profile["today_photos"] if isinstance(item, dict) and item.get("id")]
+        )
+        if hidden_labor:
+            profile["today_photos"] = [item for item in profile["today_photos"] if item.get("id") not in hidden_labor]
     result = {
         "profile": profile,
         # Always here, so a phone can tell this API keeps them: an older one would drop them, and the app hides the fields until it sees this.
@@ -800,6 +817,16 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
         if len(values["today_photos"]) > MAX_TODAY_PHOTOS:
             raise HTTPException(422, TODAY_FULL)
+    if not shared_today and values.get("today_photos"):
+        hidden_labor = await labor_linked_ids(
+            db, access, member.generation,
+            [item["id"] if isinstance(item, dict) else item.id for item in values["today_photos"]],
+        )
+        if hidden_labor:
+            values["today_photos"] = [
+                item for item in values["today_photos"]
+                if (item["id"] if isinstance(item, dict) else item.id) not in hidden_labor
+            ]
     try:
         profile = Profile.model_validate(values)
     except ValidationError:
@@ -1131,8 +1158,9 @@ async def record_list(
     rows = rows[:limit]
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
+    hidden = await caregiver_labor_attachments(db, rows, owner)
     return {
-        "items": [record_response(row, owner, readable, links) for row in rows],
+        "items": [record_response(row, owner, readable, links, hidden) for row in rows],
         # Raised only by a page that has rows: an empty one past the end says nothing about how many there are.
         "total": max(total, offset + len(rows) + has_more) if rows else total,
         "has_more": has_more,
@@ -1272,6 +1300,22 @@ async def records(
         extra=extra,
         client=client,
     )
+    if files and page.get("items"):
+        # Linked media: strip any attachment ID also linked to a live labor entry so Photos & papers never surfaces it (#1111).
+        candidate_ids = [
+            identifier
+            for item in page["items"]
+            for identifier in (item.get("data") or {}).get("attachment_ids") or []
+        ]
+        hidden_labor = await labor_linked_ids(db, access, member.generation, candidate_ids)
+        if hidden_labor:
+            filtered = []
+            for item in page["items"]:
+                data = item.get("data") or {}
+                kept_ids = [identifier for identifier in data.get("attachment_ids") or [] if identifier not in hidden_labor]
+                if kept_ids:
+                    filtered.append({**item, "data": {**data, "attachment_ids": kept_ids}})
+            page["items"] = filtered
     # Read after the rows, from lifecycle's now(): the clock every BabyRecord created_at is stamped with (on the API
     # host, not the database's). A phone marks "seen up to here" with it instead of its own clock. Additive, so older
     # builds ignore it.
@@ -1506,6 +1550,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     )
     db.add(row)
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, row.child_id, changed=row.id)
     await db.commit()
@@ -1631,9 +1676,14 @@ async def patch_record(
     valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind,
                                  child_id=valid.child_id, edited=True)
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
-    checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
-                                                 if str(value) in access.own_assets]}
-               if caregiver_hidden_photos(row, access) else valid.data)
+    checked = valid.data
+    hidden = await caregiver_labor_attachments(db, [row], access)
+    only_own = caregiver_hidden_photos(row, access)
+    if hidden or only_own:
+        checked = {**valid.data, "attachment_ids": [
+            value for value in valid.data.get("attachment_ids", [])
+            if str(value) not in hidden and (not only_own or str(value) in access.own_assets)
+        ]}
     await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
     if row.kind == "event":
@@ -1653,10 +1703,12 @@ async def patch_record(
         await db.execute(update(BabySpaceMember).where(
             BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active"
         ).values(access_version=BabySpaceMember.access_version + 1))
+    previous_media = labor_media_ids(row)
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
         # What's about another baby no longer fits this visit.
         await let_go_of_visit(db, access, row, generation,
@@ -1837,10 +1889,12 @@ async def delete_record(
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     removed_attachments = row.data.get("attachment_ids", [])
+    previous_media = labor_media_ids(row)
     child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
     if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
         await retire_unreferenced_attachments(db, access, generation, removed_attachments)
@@ -1874,6 +1928,7 @@ async def export(user: User, db: Database, client: Client = None):
     family = await contacts_for(db, member)
     readable = await readable_journal_children(db, records, access)
     links = await readable_visit_events(db, records, access)
+    hidden = await caregiver_labor_attachments(db, records, access)
     children = [row for row in await rows(BabyChild) if row.deleted_at is None]
     profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
     if (today := await today_lists(db, access, children)) is not None:
@@ -1889,7 +1944,7 @@ async def export(user: User, db: Database, client: Client = None):
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": await child_responses(db, access, children, today),
-        "records": [record_response(row, access, readable, links) for row in records],
+        "records": [record_response(row, access, readable, links, hidden) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],

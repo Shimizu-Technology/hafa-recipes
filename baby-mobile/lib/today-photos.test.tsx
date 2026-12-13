@@ -1647,6 +1647,16 @@ describe("Today photos fix round: settling safely", () => {
     expect(account.api.profile).toHaveBeenLastCalledWith({ today_photos_by_child: { mia: ["b-file", "a-file"] } }, 1);
     expect(account.state.todayPending).toEqual([]);
   });
+  it("uses the slot hidden by a labor photo when an upload lands", async () => {
+    const chosen = Array.from({ length: 12 }, (_, i) => ({ id: "p" + i, child: "mia" }));
+    const account = setup("parent", chosen, [landed("a"), ...rows]);
+    const labor = { ...landed("check"), data: { birth_step: "check", attachment_ids: ["p0"] } };
+    account.state = { ...account.state, todayPending: [{ record: "a", child: "mia" }], records: [landed("a"), labor] };
+    await mount(<Today />);
+    await flush();
+    expect(account.api.profile).toHaveBeenCalledWith({ today_photos_by_child: { mia: ["a-file", ...chosen.slice(1).map(p => p.id)] } }, 1);
+    expect(account.state.todayPending).toEqual([]);
+  });
   it("keeps one that failed to send, and tries again on the next sync", async () => {
     const account = setup("parent", [], [landed("a"), ...rows]);
     account.api.profile.mockRejectedValueOnce(new Error("offline"));
@@ -1740,6 +1750,9 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Just me photos can’t go on Today. Share the moment with the family first.", 422));
     await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"])))
       .rejects.toThrow("Just me photos can’t go on Today. Share the moment with the family first.");
+    const refused = "Birth day photos can’t go on Today. Choose another photo.";
+    account.api.todayPhotos.mockRejectedValueOnce(new ApiError(refused, 422));
+    await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toThrow(refused);
     account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Some details need review.", 422));
     await expect(changeTodayPhotos(account, (list) => listWith(list, "mia", ["moment-file"]))).rejects.toThrow(todayFull);
   });

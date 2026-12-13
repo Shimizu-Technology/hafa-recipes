@@ -23,6 +23,7 @@ since one of her phones read it, and a save from a phone that hasn't read the li
 off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
 """
 
+from dataclasses import replace
 from typing import NamedTuple
 from uuid import UUID
 
@@ -32,7 +33,12 @@ from sqlalchemy import Integer, String, cast, column, func, select, table, text,
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
-from app.domains.baby.access import touch
+from app.domains.baby.access import (
+    labor_linked_attachment,
+    labor_linked_ids,
+    labor_record_condition,
+    touch,
+)
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.lifecycle import owned
 from app.domains.baby.models import (
@@ -48,6 +54,7 @@ from app.domains.baby.security import BabyRoute
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 # The app's own words for these refusals (today-photos.ts), which it shows for them.
 TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
+LABOR_PHOTO = "Birth day photos can’t go on Today. Choose another photo"
 NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
 # Migration 073's columns, read and written only here.
 LISTS = table("baby_children", column("id", PGUUID(as_uuid=True)), column("today_photos", JSONB),
@@ -92,20 +99,41 @@ def as_uuids(ids):
     return result
 
 
+def usable_query(wanted):
+    """Joined query for ready images on live non-labor entries never linked to a labor entry."""
+    return (
+        select(
+            BabyAttachment.id,
+            BabyAttachment.space_id,
+            BabyAttachment.generation,
+            BabyAttachment.created_at,
+            BabyRecord.child_id,
+        )
+        .join(
+            BabyRecord,
+            (BabyRecord.space_id == BabyAttachment.space_id)
+            & (BabyRecord.generation == BabyAttachment.generation)
+            & BabyRecord.deleted_at.is_(None)
+            & ~labor_record_condition(BabyRecord)
+            & BabyRecord.data["attachment_ids"].contains(
+                func.jsonb_build_array(cast(BabyAttachment.id, String))
+            ),
+        )
+        .where(
+            BabyAttachment.id.in_(wanted),
+            BabyAttachment.state == "ready",
+            BabyAttachment.mime_type.startswith("image/"),
+            ~labor_linked_attachment(BabyAttachment),
+        )
+    )
+
+
 async def usable(db, ids):
-    """Of these ids, the ready images on a live entry in their own space: each with its space, when it was added, and the
-    babies those entries are for (None for an entry on no baby)."""
+    """Of these ids, the ready images on a live non-labor entry in their own space (never linked to a labor entry):
+    each with its space, when it was added, and the babies those entries are for (None for an entry on no baby)."""
     if not (wanted := as_uuids(ids)):
         return {}
-    rows = await db.execute(select(BabyAttachment.id, BabyAttachment.space_id, BabyAttachment.generation,
-                                   BabyAttachment.created_at, BabyRecord.child_id)
-                            .join(BabyRecord, (BabyRecord.space_id == BabyAttachment.space_id)
-                                  & (BabyRecord.generation == BabyAttachment.generation)
-                                  & BabyRecord.deleted_at.is_(None)
-                                  & BabyRecord.data["attachment_ids"].contains(
-                                      func.jsonb_build_array(cast(BabyAttachment.id, String))))
-                            .where(BabyAttachment.id.in_(wanted), BabyAttachment.state == "ready",
-                                   BabyAttachment.mime_type.startswith("image/")))
+    rows = await db.execute(usable_query(wanted))
     found = {}
     for row in rows:
         found.setdefault(str(row.id), (row, set()))[1].add(row.child_id)
@@ -199,6 +227,10 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
         found = await usable(db, fresh)
         allowed = [identifier for identifier in fresh if fits(child, found, identifier)]
         if refuse_hidden and len(allowed) != len(fresh):
+            # Never disclose why a file in another space was refused.
+            here = replace(access, spaces=(access.grant(child, kinds=False),))
+            if await labor_linked_ids(db, here, child.generation, fresh):
+                raise HTTPException(422, LABOR_PHOTO)
             raise HTTPException(422, NOT_SHARED)
         fresh = allowed
     photos = fresh + kept

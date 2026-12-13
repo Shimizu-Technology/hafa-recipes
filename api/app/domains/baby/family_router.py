@@ -19,7 +19,7 @@ router = APIRouter(tags=["baby"], route_class=BabyRoute)
 
 async def family_access(request: Request, user: User, db: Database):
     from app.domains.baby.access import family_enabled
-    from app.domains.baby.moves import check_move, prepare_move_files
+    from app.domains.baby.moves import check_move, guard_family_media, prepare_move_files
 
     moving = request.method == "POST" and request.url.path.endswith("/move")
     inviting = request.method == "POST" and request.url.path.endswith("/family/invites")
@@ -50,6 +50,7 @@ async def family_access(request: Request, user: User, db: Database):
                 if destination is None:
                     raise HTTPException(403, "Baby space unavailable")
                 check_move(discovery, row, destination)
+                await guard_family_media(db, discovery, row, destination)
         if inviting:
             from app.domains.baby.invites import InviteCreate, check_invite_creation
 

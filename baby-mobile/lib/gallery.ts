@@ -1,5 +1,6 @@
 import type { BabyRecord, Bootstrap, Kind } from "./models";
 import { isConcern, knownNotPhoto } from "./concerns";
+import { isLaborRecord, laborAttachmentIds } from "./labor-media";
 import { isMoment, shownToCaregivers } from "./moments";
 import { familySpaces } from "./spaces";
 
@@ -17,6 +18,7 @@ export const sourceWords: Record<GallerySource, string> = {
 export const galleryKinds: readonly Kind[] = ["event", "milestone", "diaper", "journal"];
 
 export function sourceOf(row: Pick<BabyRecord, "kind" | "data">): GallerySource | undefined {
+  if (isLaborRecord(row)) return undefined;
   if (row.kind === "event") return row.data.birth_record === true ? "birth" : "visit";
   if (row.kind === "milestone" || row.kind === "diaper") return row.kind;
   if (row.kind === "journal") return isConcern(row) ? "concern" : isMoment(row) ? "moment" : "journal";
@@ -47,13 +49,15 @@ export const takesUnassigned = (bootstrap: Pick<Bootstrap, "children"> | undefin
 export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootstrap, "spaces"> | undefined, childId: string, own: ReadonlySet<string>,
   unassigned = false) {
   const caregiverSpaces = new Set(familySpaces(bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id)),
+    laborIds = laborAttachmentIds(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
-  const sorted = rows.filter((row) => row.child_id === childId || (unassigned && !row.child_id)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  const sorted = rows.filter((row) => !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
+    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   for (const record of sorted) {
     const source = sourceOf(record);
     if (!source) continue;
     for (const id of visibleIds(record, caregiverSpaces, own)) {
-      if (seen.has(id)) continue;
+      if (laborIds.has(id) || seen.has(id)) continue;
       seen.add(id);
       items.push({ id, record, source });
     }
@@ -61,13 +65,74 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
   return items;
 }
 
+/** Only an entry in the requested child's gallery can be withheld by that read. */
+export function galleryReadRevisions(rows: readonly BabyRecord[], childId: string, unassigned: boolean) {
+  return new Map(rows.filter((row) => galleryKinds.includes(row.kind)
+    && (row.child_id === childId || (unassigned && !row.child_id))).map((row) => [row.id, { revision: row.revision, ids: row.cache_partial ? undefined : [...(row.data.attachment_ids ?? [])] }]));
+}
+
+export interface MergeOptions {
+  /** Settled revisions when a completed gallery request began. */
+  readRevisions?: ReturnType<typeof galleryReadRevisions>;
+  /** Record IDs with a live queued save/edit in this phone's outbox. */
+  pending?: ReadonlySet<string>;
+  uploads?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Pre-outbox cached copies (`state.records`), used to preserve server-stripped attachments on pending edits. */
+  cached?: readonly BabyRecord[];
+}
+
+function stripRemovedAttachments(row: BabyRecord, serverIds: ReadonlySet<string>, baseIds: readonly string[]): BabyRecord {
+  const stripped = new Set(baseIds.filter((id) => !serverIds.has(id)));
+  if (!stripped.size || !row.data.attachment_ids?.length) return row;
+  const kept = row.data.attachment_ids.filter((id) => !stripped.has(id));
+  return { ...row, data: { ...row.data, attachment_ids: kept } };
+}
+
 /**
  * Rows read for the gallery, with this phone's own copies over them: a change waiting to sync shows as it will be, and
- * an entry deleted here stays gone. A newer read wins over an older copy.
+ * an entry deleted here stays gone. A newer read wins over an older copy. At the same revision, the server's read wins
+ * over a synced cached copy so stripped `files=true` results aren't overwritten by unstripped cache entries; pending
+ * local edits at the same revision still show while preserving server-stripped attachment exclusions.
  */
-export function mergeRows(read: readonly BabyRecord[], local: readonly BabyRecord[], deleted: ReadonlySet<string>) {
+export function mergeRows(
+  read: readonly BabyRecord[],
+  local: readonly BabyRecord[],
+  deleted: ReadonlySet<string>,
+  options?: MergeOptions,
+) {
   const rows = new Map(read.map((row) => [row.id, row]));
-  for (const row of local) if ((rows.get(row.id)?.revision ?? -1) <= row.revision) rows.set(row.id, row);
+  const cachedById = new Map((options?.cached ?? []).map((row) => [row.id, row]));
+  for (const row of local) {
+    const existing = rows.get(row.id);
+    const start = options?.readRevisions?.get(row.id);
+    const base = cachedById.get(row.id);
+    const editing = options?.pending?.has(row.id);
+    const movingHere = editing && base && base.child_id !== row.child_id && !start;
+    // Without a matching, complete baseline we cannot tell a retained hidden file from
+    // an addition. Only the gallery response and known local uploads can authorize it.
+    if (!isLaborRecord(row) && options && (existing
+      ? row.revision > existing.revision || (row.revision === existing.revision && editing)
+      : options.readRevisions && !movingHere && (start || base || editing))) {
+      const revision = existing?.revision ?? start?.revision;
+      const baseline = start && start.revision === revision ? start.ids
+        : base && base.revision === revision && !base.cache_partial ? base.data.attachment_ids ?? [] : undefined;
+      const allowed = new Set(existing?.data.attachment_ids ?? []);
+      if (!baseline) for (const id of options.uploads?.get(row.id) ?? []) allowed.add(id);
+      const filtered = stripRemovedAttachments(row, allowed, baseline ?? row.data.attachment_ids ?? []);
+      if (existing || filtered.data.attachment_ids?.length) rows.set(row.id, filtered);
+    } else if (!existing) {
+      rows.set(row.id, row);
+    } else if (row.revision > existing.revision) {
+      rows.set(row.id, row);
+    } else if (row.revision === existing.revision) {
+      if (!options?.pending) {
+        const localIds = row.data.attachment_ids ?? [], readIds = existing.data.attachment_ids ?? [];
+        const localSet = new Set(localIds);
+        const readIsSubset = readIds.length < localIds.length && readIds.every((id) => localSet.has(id));
+        rows.set(row.id, readIsSubset ? { ...row, data: { ...row.data, attachment_ids: readIds } } : row);
+      }
+    }
+  }
   return [...rows.values()].filter((row) => !deleted.has(row.id));
 }
 

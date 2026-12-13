@@ -3,7 +3,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
 import { ownUploads } from "./family-access";
 import { readAccessKey, removedFrom } from "./changes";
-import { galleryItems, galleryKinds, mergeRows, takesUnassigned } from "./gallery";
+import { galleryItems, galleryKinds, galleryReadRevisions, mergeRows, takesUnassigned } from "./gallery";
 import { spaceOf } from "./spaces";
 import { allPages } from "./use-events";
 import { useDeleted } from "./use-care-summary";
@@ -51,23 +51,66 @@ export function settledRecords(state: State) {
  */
 export function useGallery(childId?: string) {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, unassigned = takesUnassigned(bootstrap), key = readKey(b.state, childId),
-    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
+    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: ReturnType<typeof galleryReadRevisions> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
+  // Refresh older gallery results after a detail edit, including saves without a /changes pass.
+  // Newly created entries are independent of that read and can still land immediately.
+  const stale = useMemo(() => {
+    const read = new Map(rows?.map((row) => [row.id, row.revision]));
+    if (!rows || !childId) return "";
+    return b.state.records.filter((row) => galleryKinds.includes(row.kind) && row.data.attachment_ids?.length
+      && (row.child_id === childId || (unassigned && !row.child_id))
+      && !(row.revision === 1 && b.state.todayPending?.some((choice) => choice.record === row.id))
+      && row.revision > (read.get(row.id) ?? found?.revisions.get(row.id)?.revision ?? -1))
+      .map((row) => `${row.id}:${row.revision}`).join(",");
+  }, [rows, found, childId, unassigned, b.state.records, b.state.todayPending]);
+  useEffect(() => { if (stale) setAttempt((n) => n + 1); }, [stale]);
   useEffect(() => {
     if (!childId) return;
     let active = true;
     const lease = b.api.lease(), seen = removedAt(b.latest ? b.latest() : b.state);
+    const revisions = galleryReadRevisions(settledRecords(b.state), childId, unassigned);
     setFailed(false);
     void allPages((page) => b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}), kinds: galleryKinds, ...page })).then((rows) => {
       b.api.assertLease(lease);
       // A read that lands after what she may see moved is dropped, and the one started after the move is kept.
-      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen });
+      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen, revisions });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [key, unassigned, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
-  // With no signal, what's on this phone shows.
-  const items = useMemo(() => galleryItems(mergeRows(rows ?? [], settledRecords(state), deleted), bootstrap, childId ?? "", ownUploads(b.state, rows), unassigned),
-    [rows, b.records, b.state, deleted, bootstrap, childId, unassigned]);
+  // With no signal, what's on this phone shows. When `rows` is present, it is an authoritative `files=true` result so
+  // equal-revision synced cached copies never overwrite stripped attachments while pending edits still show.
+  const items = useMemo(() => {
+    const pending = new Set<string>(), uploads = new Map<string, Set<string>>();
+    for (const change of b.state.outbox) {
+      if (change.left_space || (change.type === "save" && change.gone)) continue;
+      if (change.type === "save") {
+        pending.add(change.record.id);
+        const files = uploads.get(change.record.id) ?? new Set<string>();
+        for (const file of change.files ?? []) files.add(file.uploaded_id ?? b.state.fileUploads?.[file.id] ?? file.id);
+        uploads.set(change.record.id, files);
+      }
+      else if (change.type === "event_split") { pending.add(change.series.id); pending.add(change.event.id); }
+    }
+    // A freshly created Today moment can finish while the chooser is still open.
+    for (const choice of b.state.todayPending ?? []) {
+      const saved = b.state.records.find((row) => row.id === choice.record);
+      if (saved?.revision === 1 && !pending.has(saved.id) && !found?.revisions.has(saved.id)) {
+        uploads.set(saved.id, new Set(saved.data.attachment_ids ?? []));
+      }
+    }
+    return galleryItems(
+      mergeRows(rows ?? [], settledRecords(state), deleted, {
+        readRevisions: rows ? found?.revisions : undefined,
+        pending, uploads,
+        cached: b.state.records,
+      }),
+      bootstrap,
+      childId ?? "",
+      ownUploads(b.state, rows),
+      unassigned,
+    );
+  }, [rows, found, b.records, b.state, deleted, bootstrap, childId, unassigned]);
   return { rows, failed, items, retry: () => setAttempt((n) => n + 1) };
 }

@@ -8,6 +8,8 @@ import { messageFor } from "@/lib/models";
 import { knownNotPhoto } from "../lib/concerns";
 import { recordDay } from "../lib/tracker";
 import { sourceWords } from "../lib/gallery";
+import { laborAttachmentIds } from "../lib/labor-media";
+import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
 import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
@@ -26,20 +28,22 @@ const pageSize = 24;
 export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    { rows, failed, items } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
+    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
+    [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
-    keep = (list: string[]) => settled ? list.filter((id) => ids.has(id)) : list, kept = keep(picked),
+    hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
+    keep = (list: string[]) => list.filter((id) => !hidden.has(id) && (!settled || ids.has(id))), kept = keep(picked),
     // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
     // way, is what this one can't have.
     room = sharedToday(bootstrap) ? maxTodayPhotos
-      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId).length - (waitingFor(b.state).length - waiting.length),
+      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
@@ -99,7 +103,10 @@ export default function TodayPhotos() {
     {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="New ones come back ticked" icon="camera-outline" onPress={() => add(child.id, true, toast)} />}
     {/* One line whose number changes, so nothing under it moves as she taps. */}
     <Copy numeric fit kind="small">{`${kept.length + waiting.length} of ${room} chosen`}</Copy>
-    {failed && <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>}
+    {failed && <View style={{ gap: 8 }}>
+      <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>
+      {retry && <Button secondary title="Try again" onPress={() => { setBroken([]); setRetryCount((n) => n + 1); retry(); }} />}
+    </View>}
     {!rows && !failed && !photos.length && !waiting.length ? <Loading label="Looking for photos…" />
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
       : <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
@@ -115,7 +122,7 @@ export default function TodayPhotos() {
           const on = kept.includes(item.id), off = broken.includes(item.id);
           // A tile that won't open stays where it is, without a mark, so nothing around it moves. The mark is over the photo,
           // so a tap changes only its own mark.
-          return <AlbumTile key={item.id} id={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
+          return <AlbumTile key={`${retryCount}:${item.id}`} id={item.id} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: !on && (full || off) }}
             accessibilityLabel={`${off ? "Photo that won’t open" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, bootstrap?.profile.timezone))}`}
             onPress={() => toggle(item.id)} picked={off ? undefined : on}
             onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
