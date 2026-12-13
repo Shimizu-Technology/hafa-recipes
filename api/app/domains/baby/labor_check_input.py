@@ -7,7 +7,9 @@ saves a new private check as one request with three parts:
 - ``record``: the personal journal original, a ``check`` birth step with its stable ``id``. It holds no
   child, visit, event, file or sharing link. ``just_me`` may be omitted or ``true`` and is always forced on;
 - ``association``: the selected child, its space and generation, an optional explicit arrival
-  ``visit_id``, and an explicit labor ``phase`` and ``time_precision``. Nothing is defaulted or inferred.
+  ``visit_id``, and an explicit labor ``phase`` and ``time_precision``. This single-timestamp contract
+  accepts exact and approximate times. Ranges need both bounds and unknown times need a local date
+  without an invented clock time before they can be saved.
 
 ``parse_labor_check_create`` validates all three, refuses files, event references, sharing and any detail
 outside the check allowlist, and returns the normalized personal record, the separate association and the
@@ -162,7 +164,11 @@ def parse_labor_check_create(
         )
     except ValueError as exc:
         raise LaborCheckInputRejected("malformed", "Choose a known labor phase and time precision") from exc
+    if association.time_precision not in {"exact", "approximate"}:
+        raise LaborCheckInputRejected("malformed", "This check requires an exact or approximate time")
     original = RecordCreate.model_validate(dict(record))
+    if "\x00" in original.title or "\x00" in original.body:
+        raise LaborCheckInputRejected("malformed", "Check text contains an unsupported character")
     if association.visit_id == original.id:
         raise LaborCheckInputRejected("unsafe_reference", "A check cannot be its own visit")
 

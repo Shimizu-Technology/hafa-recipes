@@ -269,3 +269,18 @@ def test_fingerprint_never_contains_request_content():
     parsed = parse(request(record={"body": "private synthetic note"}))
     assert "private" not in parsed.request_fingerprint
     assert set(parsed.request_fingerprint) <= set("0123456789abcdef")
+
+
+@pytest.mark.parametrize("precision", ["range", "unknown"])
+def test_single_timestamp_cannot_represent_a_range_or_date_only(precision):
+    with pytest.raises(LaborCheckInputRejected) as error:
+        parse(request(association={"time_precision": precision}))
+    assert error.value.reason == "malformed"
+
+
+@pytest.mark.parametrize("field", ["title", "body"])
+def test_rejects_nul_before_storing_journal_text(field):
+    with pytest.raises(LaborCheckInputRejected) as error:
+        parse(request(record={field: "synthetic\x00continued"}))
+    assert error.value.reason == "malformed"
+    assert "synthetic" not in str(error.value)
