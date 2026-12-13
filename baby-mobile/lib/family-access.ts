@@ -1,5 +1,6 @@
 import { purgeUnheldContacts } from "./contacts";
 import { stripRevokedLaborAssociations } from "./labor-association";
+import { effectiveLaborBootstrap, reconcileLaborLinkRefresh } from "./labor-link-refresh";
 import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
 import { birthSyncedFor } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
@@ -12,7 +13,7 @@ import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
 type Scoped = { space_id?: string | null; generation?: number };
 
 export interface SanitizeOptions {
-  previous?: Pick<DeviceState, "bootstrap" | "records">;
+  previous?: Pick<DeviceState, "bootstrap" | "records" | "changes" | "laborLinkRefresh">;
   strict?: boolean;
   /** Viewer's stable application user ID for validating author-only `labor_association` projections (#1114). */
   currentUserId?: string | null;
@@ -225,7 +226,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));
-  return retainCheckUnits(sanitizeLaborAssociations(cleaned, options?.currentUserId));
+  return retainCheckUnits(sanitizeLaborAssociations(cleaned, options?.currentUserId, options?.previous));
 }
 
 function omitLaborAssociation<T extends object>(row: T): T {
@@ -236,14 +237,21 @@ function omitLaborAssociation<T extends object>(row: T): T {
 
 /**
  * Strip unauthorized top-level `labor_association` projections across cached records and embedded record snapshots
- * without deleting personal originals, and never allow generic writes or drafts to carry `labor_association` (#1114).
+ * without deleting personal originals, never allow generic writes or drafts to carry `labor_association`, and
+ * durably track personal record IDs needing visit-link revalidation after confirmed family grant changes (#1114).
  */
-function sanitizeLaborAssociations(state: DeviceState, currentUserId: string | null | undefined): DeviceState {
+function sanitizeLaborAssociations(
+  state: DeviceState,
+  currentUserId: string | null | undefined,
+  previous?: SanitizeOptions["previous"],
+): DeviceState {
   const { resync, more, moreSpaces } = state.changes ?? {};
   const isPaging = (space: string) => !!resync?.includes(space) || (!!more && (!moreSpaces || moreSpaces.includes(space)));
-  const records = stripRevokedLaborAssociations(state.records, state.bootstrap, currentUserId, isPaging);
+  const effectiveBootstrap = effectiveLaborBootstrap(state.bootstrap, state.changes);
+  const recordsBeforeStrip = state.records;
+  const records = stripRevokedLaborAssociations(recordsBeforeStrip, effectiveBootstrap, currentUserId, isPaging);
   const sanitizeRecord = (row: BabyRecord) =>
-    row.labor_association === undefined ? row : stripRevokedLaborAssociations([row], state.bootstrap, currentUserId, isPaging)[0];
+    row.labor_association === undefined ? row : stripRevokedLaborAssociations([row], effectiveBootstrap, currentUserId, isPaging)[0];
   const sanitizeMutation = (m: Mutation): Mutation => {
     if (m.type === "delete") {
       const record = sanitizeRecord(m.record);
@@ -303,24 +311,27 @@ function sanitizeLaborAssociations(state: DeviceState, currentUserId: string | n
     return { ...held, draft, ...(followups ? { followups } : {}) };
   });
 
-  if (
+  const sanitized: DeviceState =
     records.every((row, index) => row === state.records[index]) &&
     !outboxChanged &&
     !importsChanged &&
     !draftsChanged &&
     !heldChanged
-  ) {
-    return state;
-  }
+      ? state
+      : {
+          ...state,
+          records,
+          ...(outboxChanged ? { outbox } : {}),
+          ...(importsChanged ? { imports } : {}),
+          ...(draftsChanged ? { drafts: Object.fromEntries(draftsEntries) } : {}),
+          ...(heldChanged && heldDrafts ? { heldDrafts } : {}),
+        };
 
-  return {
-    ...state,
-    records,
-    ...(outboxChanged ? { outbox } : {}),
-    ...(importsChanged ? { imports } : {}),
-    ...(draftsChanged ? { drafts: Object.fromEntries(draftsEntries) } : {}),
-    ...(heldChanged && heldDrafts ? { heldDrafts } : {}),
-  };
+  return reconcileLaborLinkRefresh(sanitized, {
+    previous,
+    recordsBeforeStrip,
+    currentUserId,
+  });
 }
 
 /** During a reset, keep the scope alongside the unit so access loss still wins over pagination. */

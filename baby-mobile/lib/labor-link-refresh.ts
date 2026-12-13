@@ -1,0 +1,469 @@
+import { readAccessKey } from "./changes";
+import { isBirthStep } from "./hospital-visit";
+import {
+  isValidLaborAssociationShape,
+  resolveAuthorizedLaborChildScope,
+  stripRevokedLaborAssociations,
+} from "./labor-association";
+import type { BabyRecord, BabySpace, Bootstrap, DeviceState, LaborLinkRefreshState, Mutation } from "./models";
+import { accessConfirmed, spacesLive } from "./spaces";
+
+export const LABOR_LINK_REFRESH_BATCH_SIZE = 25;
+export const LABOR_LINK_REFRESH_MAX_BATCH_SIZE = 50;
+export const LABOR_LINK_REFRESH_MAX_QUEUE = 500;
+export const LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS = 4;
+
+export interface ReconcileLaborLinkRefreshOptions {
+  previous?: Pick<DeviceState, "bootstrap" | "records" | "changes" | "laborLinkRefresh">;
+  recordsBeforeStrip?: readonly BabyRecord[];
+  currentUserId?: string | null;
+}
+
+/**
+ * Grant-fenced integration contract for one bounded private visit-link refresh batch (#1114).
+ * Future network callers fetch only `recordIds` (without resetting the personal `/changes` cursor)
+ * and pass the response plus this request token to `applyLaborLinkRefreshReply`.
+ */
+export interface LaborLinkRefreshRequest {
+  owner: string;
+  personalSpaceId: string;
+  personalGeneration: number;
+  accessKey: string;
+  familyAccess: Record<string, number>;
+  recordIds: string[];
+  baseRevisions: Record<string, number>;
+}
+
+export interface LaborLinkRefreshReply {
+  records?: readonly BabyRecord[];
+  goneIds?: readonly string[];
+  failedIds?: readonly string[];
+}
+
+export interface ApplyLaborLinkRefreshResult {
+  state: DeviceState;
+  appliedIds: string[];
+  clearedIds: string[];
+  rejectedIds: string[];
+  remainingIds: string[];
+  stale: boolean;
+}
+
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+
+function withoutLaborLinkRefresh(state: DeviceState): DeviceState {
+  if (state.laborLinkRefresh === undefined) return state;
+  const { laborLinkRefresh: _dropped, ...rest } = state;
+  return rest;
+}
+
+function stripAssociation(record: BabyRecord): BabyRecord {
+  if (record.labor_association === undefined) return record;
+  const { labor_association: _stripped, ...clean } = record;
+  return clean;
+}
+
+/** Reflects any higher `changes.access` version onto `bootstrap.spaces` so stale links strip immediately. */
+export function effectiveLaborBootstrap(
+  bootstrap: Bootstrap | null | undefined,
+  changes: DeviceState["changes"] | undefined,
+): Bootstrap | null | undefined {
+  if (!bootstrap?.spaces?.length || !changes?.access) return bootstrap;
+  let changed = false;
+  const spaces = bootstrap.spaces.map((space) => {
+    const seen = changes.access[space.id];
+    if (typeof seen === "number" && Number.isSafeInteger(seen) && seen > space.access_version) {
+      changed = true;
+      return { ...space, access_version: seen };
+    }
+    return space;
+  });
+  return changed ? { ...bootstrap, spaces } : bootstrap;
+}
+
+function activePersonalScope(bootstrap: Bootstrap | null | undefined): { id: string; generation: number } | null {
+  if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap) || !nonEmpty(bootstrap.personal_space_id)) {
+    return null;
+  }
+  const personal = bootstrap.spaces?.find(
+    (space) => space.id === bootstrap.personal_space_id && space.kind === "personal",
+  );
+  return personal && personal.generation === bootstrap.generation
+    ? { id: personal.id, generation: personal.generation }
+    : null;
+}
+
+const activeFamilyParentSpaces = (bootstrap: Bootstrap | null | undefined): BabySpace[] =>
+  (bootstrap?.spaces ?? []).filter((space) => space.kind === "family" && space.role === "parent");
+
+function isEligiblePersonalLaborOriginal(
+  row: BabyRecord,
+  personalSpaceId: string,
+  personalGeneration: number,
+  currentUserId: string,
+): boolean {
+  return (
+    row.kind === "journal" &&
+    isBirthStep(row) &&
+    row.space_id === personalSpaceId &&
+    (row.generation === undefined || row.generation === personalGeneration) &&
+    row.child_id === null &&
+    row.created_by === currentUserId
+  );
+}
+
+const hasAnyPendingDelete = (outbox: readonly Mutation[], recordId: string) =>
+  outbox.some((m) => m.type === "delete" && !m.left_space && m.record.id === recordId);
+
+const hasUnheldPendingDelete = (outbox: readonly Mutation[], recordId: string) =>
+  outbox.some((m) => m.type === "delete" && !m.left_space && m.record.id === recordId && !m.hold_until && !m.conflict);
+
+const isPagingSpace = (state: Pick<DeviceState, "changes">, spaceId: string) => {
+  const { resync, more, moreSpaces } = state.changes ?? {};
+  return !!resync?.includes(spaceId) || (!!more && (!moreSpaces || moreSpaces.includes(spaceId)));
+};
+
+const sameStringList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index]);
+
+function validQueue(
+  queue: LaborLinkRefreshState | undefined,
+  currentUserId: string,
+  personalGeneration: number,
+): LaborLinkRefreshState | null {
+  if (
+    !queue ||
+    typeof queue !== "object" ||
+    queue.owner !== currentUserId ||
+    queue.generation !== personalGeneration ||
+    !Array.isArray(queue.record_ids)
+  ) {
+    return null;
+  }
+  return queue;
+}
+
+/**
+ * Reconciles the durable, bounded `laborLinkRefresh` queue against the sanitized device state (#1114).
+ * Tracks only personal record IDs (never family identifiers), clears on revocation/demotion/owner or
+ * personal generation change, and avoids per-keystroke work on steady-state commits.
+ */
+export function reconcileLaborLinkRefresh(
+  state: DeviceState,
+  options?: ReconcileLaborLinkRefreshOptions,
+): DeviceState {
+  if (!accessConfirmed(state.bootstrap)) return state;
+  const currentUserId = options?.currentUserId;
+  const personal = nonEmpty(currentUserId) ? activePersonalScope(state.bootstrap) : null;
+  const effectiveNow = effectiveLaborBootstrap(state.bootstrap, state.changes);
+  const activeParents = personal ? activeFamilyParentSpaces(effectiveNow) : [];
+
+  if (!personal || !nonEmpty(currentUserId) || !activeParents.length) {
+    return withoutLaborLinkRefresh(state);
+  }
+
+  const activeParentById = new Map(activeParents.map((space) => [space.id, space]));
+  const prevBootstrap = options?.previous?.bootstrap;
+  const prevEffective = accessConfirmed(prevBootstrap)
+    ? effectiveLaborBootstrap(prevBootstrap, options?.previous?.changes)
+    : undefined;
+  const prevParentById = prevEffective
+    ? new Map(activeFamilyParentSpaces(prevEffective).map((space) => [space.id, space]))
+    : null;
+
+  let parentGrantRejoinedOrRegenerated = false;
+  if (prevParentById) {
+    for (const [id, space] of activeParentById) {
+      const prior = prevParentById.get(id);
+      if (!prior || prior.generation !== space.generation) {
+        parentGrantRejoinedOrRegenerated = true;
+        break;
+      }
+    }
+  }
+
+  const existingQueue = validQueue(state.laborLinkRefresh, currentUserId, personal.generation);
+  const existingIds = existingQueue ? existingQueue.record_ids.filter(nonEmpty) : [];
+  const beforeStrip = options?.recordsBeforeStrip;
+  const noStripChange =
+    beforeStrip !== undefined &&
+    beforeStrip.length === state.records.length &&
+    beforeStrip.every((row, index) => row === state.records[index]);
+
+  if (existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+    return withoutLaborLinkRefresh(state);
+  }
+
+  const recordsById = new Map(state.records.map((row) => [row.id, row]));
+  const candidateIds: string[] = [...existingIds];
+
+  const sourceBefore = beforeStrip ?? options?.previous?.records;
+  if (sourceBefore && !noStripChange) {
+    for (const prevRow of sourceBefore) {
+      const prevAssoc = prevRow.labor_association;
+      if (!isValidLaborAssociationShape(prevAssoc) || !activeParentById.has(prevAssoc.child_space_id)) continue;
+      const currentRow = recordsById.get(prevRow.id);
+      if (currentRow && currentRow.labor_association === undefined) candidateIds.push(currentRow.id);
+    }
+  }
+
+  if (parentGrantRejoinedOrRegenerated) {
+    for (const row of state.records) {
+      if (
+        row.labor_association === undefined &&
+        isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId)
+      ) {
+        candidateIds.push(row.id);
+      }
+    }
+  }
+
+  const seen = new Set<string>();
+  const nextIds: string[] = [];
+  for (const id of candidateIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const row = recordsById.get(id);
+    if (
+      !row ||
+      row.labor_association !== undefined ||
+      !isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) ||
+      hasUnheldPendingDelete(state.outbox, id)
+    ) {
+      continue;
+    }
+    nextIds.push(id);
+    if (nextIds.length >= LABOR_LINK_REFRESH_MAX_QUEUE) break;
+  }
+
+  if (nextIds.length === 0) return withoutLaborLinkRefresh(state);
+  if (existingQueue && sameStringList(existingQueue.record_ids, nextIds)) return state;
+  return {
+    ...state,
+    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds },
+  };
+}
+
+/**
+ * Selects the next bounded batch of personal record IDs needing visit-link revalidation with a grant fence.
+ * Waits until `bootstrap.spaces` has caught up to `changes.access` to prevent fetch/strip loops.
+ */
+export function nextLaborLinkRefreshBatch(
+  state: DeviceState,
+  currentUserId: string | null | undefined,
+  options?: { limit?: number },
+): LaborLinkRefreshRequest | null {
+  if (!nonEmpty(currentUserId) || !accessConfirmed(state.bootstrap)) return null;
+  const personal = activePersonalScope(state.bootstrap);
+  const queue = personal ? validQueue(state.laborLinkRefresh, currentUserId, personal.generation) : null;
+  if (!personal || !queue) return null;
+
+  const activeParents = activeFamilyParentSpaces(state.bootstrap);
+  if (!activeParents.length) return null;
+
+  const familyAccess: Record<string, number> = Object.create(null);
+  for (const space of activeParents) {
+    if ((state.changes?.access?.[space.id] ?? 0) > space.access_version) return null;
+    familyAccess[space.id] = space.access_version;
+  }
+
+  const limit = Math.max(
+    1,
+    Math.min(LABOR_LINK_REFRESH_MAX_BATCH_SIZE, Math.floor(options?.limit ?? LABOR_LINK_REFRESH_BATCH_SIZE)),
+  );
+  const recordsById = new Map(state.records.map((row) => [row.id, row]));
+  const recordIds: string[] = [];
+  const baseRevisions: Record<string, number> = Object.create(null);
+
+  for (const id of queue.record_ids) {
+    if (recordIds.length >= limit) break;
+    const row = recordsById.get(id);
+    if (
+      !row ||
+      row.labor_association !== undefined ||
+      !isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) ||
+      hasAnyPendingDelete(state.outbox, id)
+    ) {
+      continue;
+    }
+    recordIds.push(id);
+    baseRevisions[id] = row.revision;
+  }
+
+  if (!recordIds.length) return null;
+  return {
+    owner: currentUserId,
+    personalSpaceId: personal.id,
+    personalGeneration: personal.generation,
+    accessKey: readAccessKey(state.bootstrap),
+    familyAccess,
+    recordIds,
+    baseRevisions,
+  };
+}
+
+/**
+ * Applies a refreshed batch reply under grant, owner, space, revision, and pending-delete guards.
+ * Updates only top-level `labor_association` on eligible personal originals, preserving all original and ordinary data.
+ */
+export function applyLaborLinkRefreshReply(
+  state: DeviceState,
+  request: LaborLinkRefreshRequest,
+  reply: LaborLinkRefreshReply,
+  currentUserId: string | null | undefined,
+): ApplyLaborLinkRefreshResult {
+  const staleResult = (): ApplyLaborLinkRefreshResult => ({
+    state,
+    appliedIds: [],
+    clearedIds: [],
+    rejectedIds: [...request.recordIds],
+    remainingIds: [...(state.laborLinkRefresh?.record_ids ?? [])],
+    stale: true,
+  });
+
+  if (!nonEmpty(currentUserId) || currentUserId !== request.owner || !accessConfirmed(state.bootstrap)) {
+    return staleResult();
+  }
+  const personal = activePersonalScope(state.bootstrap);
+  if (
+    !personal ||
+    personal.id !== request.personalSpaceId ||
+    personal.generation !== request.personalGeneration ||
+    readAccessKey(state.bootstrap) !== request.accessKey
+  ) {
+    return staleResult();
+  }
+
+  const activeParents = activeFamilyParentSpaces(state.bootstrap);
+  if (!activeParents.length) return staleResult();
+  const activeParentById = new Map(activeParents.map((space) => [space.id, space]));
+  for (const space of activeParents) {
+    if ((state.changes?.access?.[space.id] ?? 0) > space.access_version) return staleResult();
+    if (request.familyAccess[space.id] !== space.access_version) return staleResult();
+  }
+
+  const requestedSet = new Set(request.recordIds);
+  const goneSet = new Set(reply.goneIds ?? []);
+  const failedSet = new Set(reply.failedIds ?? []);
+  const replyById = new Map<string, BabyRecord>();
+  for (const row of reply.records ?? []) {
+    if (!requestedSet.has(row.id)) continue;
+    const prev = replyById.get(row.id);
+    if (!prev || row.revision >= prev.revision) replyById.set(row.id, row);
+  }
+
+  const recordsById = new Map(state.records.map((row) => [row.id, row]));
+  const updatedById = new Map<string, BabyRecord>();
+  const settledIds = new Set<string>();
+  const appliedIds: string[] = [];
+  const clearedIds: string[] = [];
+  const rejectedIds: string[] = [];
+
+  for (const id of request.recordIds) {
+    if (failedSet.has(id)) continue;
+    if (hasAnyPendingDelete(state.outbox, id)) {
+      rejectedIds.push(id);
+      if (hasUnheldPendingDelete(state.outbox, id)) settledIds.add(id);
+      continue;
+    }
+
+    const existing = recordsById.get(id);
+    if (!existing || !isEligiblePersonalLaborOriginal(existing, personal.id, personal.generation, request.owner)) {
+      rejectedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    if (goneSet.has(id)) {
+      const clean = stripAssociation(existing);
+      if (clean !== existing) updatedById.set(id, clean);
+      clearedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    const incoming = replyById.get(id);
+    if (!incoming) continue;
+
+    if (!isEligiblePersonalLaborOriginal(incoming, personal.id, personal.generation, request.owner)) {
+      rejectedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    const baseRev = request.baseRevisions[id] ?? 0;
+    if (
+      typeof incoming.revision !== "number" ||
+      !Number.isSafeInteger(incoming.revision) ||
+      incoming.revision < existing.revision ||
+      incoming.revision < baseRev
+    ) {
+      rejectedIds.push(id);
+      if (existing.revision <= baseRev) settledIds.add(id);
+      continue;
+    }
+
+    const nextAssoc = incoming.labor_association;
+    if (nextAssoc === null || nextAssoc === undefined) {
+      const clean = stripAssociation(existing);
+      if (clean !== existing) updatedById.set(id, clean);
+      clearedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    if (!isValidLaborAssociationShape(nextAssoc)) {
+      rejectedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    const parentSpace = activeParentById.get(nextAssoc.child_space_id);
+    if (
+      !resolveAuthorizedLaborChildScope(state.bootstrap, nextAssoc.child_id) &&
+      parentSpace &&
+      parentSpace.generation === nextAssoc.child_generation &&
+      parentSpace.access_version === nextAssoc.access_version &&
+      isPagingSpace(state, parentSpace.id)
+    ) {
+      continue;
+    }
+
+    const validated = stripRevokedLaborAssociations(
+      [{ ...existing, labor_association: nextAssoc }],
+      state.bootstrap,
+      request.owner,
+    )[0];
+
+    if (
+      !validated.labor_association ||
+      (existing.labor_association &&
+        incoming.revision === existing.revision &&
+        validated.labor_association.revision < existing.labor_association.revision)
+    ) {
+      rejectedIds.push(id);
+      settledIds.add(id);
+      continue;
+    }
+
+    updatedById.set(id, { ...existing, labor_association: validated.labor_association });
+    appliedIds.push(id);
+    settledIds.add(id);
+  }
+
+  const nextRecords = updatedById.size ? state.records.map((row) => updatedById.get(row.id) ?? row) : state.records;
+  const queue = validQueue(state.laborLinkRefresh, request.owner, personal.generation);
+  const remainingIds = queue ? queue.record_ids.filter((id) => !settledIds.has(id)) : [];
+
+  let nextState: DeviceState = nextRecords === state.records ? state : { ...state, records: nextRecords };
+  if (remainingIds.length === 0) {
+    nextState = withoutLaborLinkRefresh(nextState);
+  } else if (!queue || !sameStringList(queue.record_ids, remainingIds)) {
+    nextState = {
+      ...nextState,
+      laborLinkRefresh: { owner: request.owner, generation: personal.generation, record_ids: remainingIds },
+    };
+  }
+
+  return { state: nextState, appliedIds, clearedIds, rejectedIds, remainingIds, stale: false };
+}

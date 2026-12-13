@@ -883,6 +883,16 @@ export interface MedicineCheck {
   /** "HH:MM" on the family's clock (the profile's time zone), or none for no reminder. */
   remind_at?: string | null;
 }
+/**
+ * Durable, bounded worklist of personal labor record IDs whose author-only visit links
+ * need server revalidation after a confirmed family grant change (#1114).
+ * Never stores family space IDs, child IDs, visit IDs, or medical content, and stays out of device text backups.
+ */
+export interface LaborLinkRefreshState {
+  owner: string;
+  generation: number;
+  record_ids: string[];
+}
 export interface DeviceState {
   /** Display only. A unit toggle must never change the recorded measurement. */
   checkDisplayUnits?: Record<string, { unit: "lb" | "kg"; space_id?: string; generation?: number }>;
@@ -967,6 +977,8 @@ export interface DeviceState {
   /** How far `/changes` has come in each space, and the access versions that came with it. */
   /** `resync`: families whose snapshot was reset and isn't all in yet. Their babies and rows are being brought back, so nothing is concluded from them being missing (#979). */
   changes?: { cursor: Record<string, number>; access: Record<string, number>; resync?: string[]; /** Pages of a pass are still to come: a baby missing now (moving between spaces, say) may be on a later one. */ more?: boolean; /** Which families' pages are still to come (a family's pages move when one of its rows is edited or deleted, so a half pass is no earlier state of it). Absent on a phone that last wrote `more` before this: then it means every family. */ moreSpaces?: string[] };
+  /** Personal labor record IDs awaiting server visit-link revalidation after a confirmed family grant change (#1114). Excluded from backup. */
+  laborLinkRefresh?: LaborLinkRefreshState;
 }
 /** `birthSynced` for the babies `keeps` still holds, or nothing when none are left. */
 export const birthSyncedFor = (state: Pick<DeviceState, "birthSynced">, keeps: (childId: string) => boolean) => {

@@ -178,7 +178,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
     (state.bootstrap && state.bootstrap.generation !== generation) ||
     (state.routine_sync && state.routine_sync.generation !== generation)
   ) {
-    const { routine_sync: _, feedTimer, laborAlerts, feedNotices: ___, settled, birthSynced: _birth, callSheetSymptoms, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
+    const { routine_sync: _, feedTimer, laborAlerts, laborLinkRefresh: _laborLinkRefresh, feedNotices: ___, settled, birthSynced: _birth, callSheetSymptoms, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
       kept = (id?: string) => !!id && surviving.has(id),
       familyBaby = (id?: string | null) => kept(state.bootstrap?.children?.find((child) => child.id === id)?.space_id),
       outbox = state.outbox.filter((m) => kept(m.space_id)),
@@ -482,8 +482,9 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
   // (`leftFamilies`), so if it comes back as another generation, what's queued for this one still retires.
   const was = generationOf(state.bootstrap, space);
   state = { ...purgeFamilyContacts(state, space), ...(was !== undefined ? { leftFamilies: { ...state.leftFamilies, [space]: was } } : {}) };
-  const { birthSynced: _birth, callSheetSymptoms: _symptoms, ...kept } = state;
-  return withNotice({ ...kept, ...birthSyncedFor(state, (id) => !lost.has(id)), ...filterCallSheetSymptoms(state, (draft) => draft.space_id !== space && !lost.has(draft.child_id)), version: deviceVersion, drafts, heldDrafts,
+  const { birthSynced: _birth, callSheetSymptoms: _symptoms, laborLinkRefresh, ...kept } = state;
+  const keepsRefresh = !!laborLinkRefresh && familySpaces(state.bootstrap).some((one) => one.id !== space && one.role === "parent");
+  return withNotice({ ...kept, ...(keepsRefresh ? { laborLinkRefresh } : {}), ...birthSyncedFor(state, (id) => !lost.has(id)), ...filterCallSheetSymptoms(state, (draft) => draft.space_id !== space && !lost.has(draft.child_id)), version: deviceVersion, drafts, heldDrafts,
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
     ...filterCheckUnits(state, (_, scope) => scope.space_id !== space),
