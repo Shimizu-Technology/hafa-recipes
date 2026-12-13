@@ -183,15 +183,17 @@ async def remove_member(space_id: UUID, actor: str, request: Request, user: User
 @router.delete("/family/{space_id}")
 async def delete_family(space_id: UUID, request: Request, user: User, db: Database, generation: Generation):
     from app.domains.baby.attachments import cleanup_job
-    from app.domains.baby.lifecycle import erase_space
+    from app.domains.baby.lifecycle import erase_space, release_family_labor_links
 
-    access, grants = await erasure_access(request, db, user.id, space_id, generation)
+    access, grants = await erasure_access(request, db, user.id, space_id, generation, member=user.id)
     if access.target.role != "parent":
         raise HTTPException(403, "Only parents can delete the family")
     if await db.scalar(select(BabySpaceMember.app_user_id).where(
         BabySpaceMember.space_id == space_id, BabySpaceMember.status == "active",
         BabySpaceMember.role == "parent", BabySpaceMember.app_user_id != user.id).limit(1)):
         raise HTTPException(409, "Only the last parent can delete the family")
+    # The cascade below would drop the links without telling the author's other phones (#1114).
+    await release_family_labor_links(db, user.id, space_id, grants)
     prefixes = await erase_space(db, access.target.space, grants)
     if prefixes:
         db.add(cleanup_job(user.id, prefixes))
