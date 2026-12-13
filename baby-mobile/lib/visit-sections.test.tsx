@@ -195,6 +195,27 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
 });
 
+it("retries an interrupted linked appointment without reopening the note", async () => {
+  const note = record("note", "journal", { event_id: "visit" }), b = setup([note]);
+  const visit = record("visit", "event", { category: "appointment" });
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+  let version = 1;
+  const interrupt = async () => {
+    b.state = { ...b.state, changes: { cursor: {}, access: { fam: ++version } } };
+    return visit;
+  };
+  b.api.record.mockImplementationOnce(interrupt).mockImplementationOnce(interrupt).mockResolvedValue(visit);
+  await mount(<RecordVisit record={note} />);
+  expect(b.api.record).toHaveBeenCalledTimes(2);
+  expect(b.records).toEqual([note]);
+  const retry = all("Button").find(button => button.props.title === "Try again");
+  expect(retry).toBeDefined();
+  await act(async () => { retry!.props.onPress(); });
+  expect(b.api.record).toHaveBeenCalledTimes(3);
+  expect(row("For visit")).toBeDefined();
+  expect(all("Button").some(button => button.props.title === "Try again")).toBe(false);
+});
+
 it("does not restore a deleted Birth record through a delayed linked note", async () => {
   const note = { ...record("note", "journal", { event_id: "birth" }), space_id: "fam" };
   const birth = { ...record("birth", "event", { category: "other", birth_record: true }), space_id: "fam", generation: 1 };
@@ -211,6 +232,7 @@ it("does not restore a deleted Birth record through a delayed linked note", asyn
   }, () => "id").state;
   await act(async () => { release(birth); });
   expect(b.records.map((item: BabyRecord) => item.id)).toEqual(["note"]);
+  expect(all("Button").some(button => button.props.title === "Try again")).toBe(false);
   expect(all("Copy").map(n => n.props.children)).toContain("Appointment unavailable. Your note stays in Journal.");
 });
 

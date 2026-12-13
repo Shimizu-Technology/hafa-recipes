@@ -17,6 +17,8 @@ export function startCalendarRead(api: object) {
   };
 }
 
+export class RecordReadInterrupted extends Error {}
+
 type Reader = {
   api: { record: (id: string) => Promise<BabyRecord>; lease: () => number };
   latest: () => DeviceState;
@@ -57,5 +59,5 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
     if (savedBirth) calendar.keepDetail();
     if (outcome !== "retry") return outcome === "shown";
   }
-  throw new Error("This entry changed while opening. Try again.");
+  throw new RecordReadInterrupted("This entry changed while opening. Try again.");
 }

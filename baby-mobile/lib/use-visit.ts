@@ -4,7 +4,7 @@ import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import type { BabyRecord, Kind } from "./models";
 import { allPages } from "./use-events";
-import { readRecord } from "./record-read";
+import { readRecord, RecordReadInterrupted } from "./record-read";
 import { withVisitRows } from "./visits";
 
 /**
@@ -49,18 +49,20 @@ export function useVisitRecords(id: string | undefined, loose = false) {
 /** Occurrence lists omit the event's space; resolve it before offering a write. */
 export function useVisitEvent(id: string | undefined) {
   const b = useBaby(), event = id ? b.records.find((row) => row.id === id && row.kind === "event") : undefined,
-    [unavailable, setUnavailable] = useState(false), [, redraw] = useState(0), latest = useRef(b);
+    [failure, setFailure] = useState<"missing" | "interrupted">(), [attempt, setAttempt] = useState(0), [, redraw] = useState(0), latest = useRef(b);
   latest.current = b;
   useEffect(() => {
     if (!id || event && !event.cache_partial) return;
-    let active = true; setUnavailable(false);
+    let active = true; setFailure(undefined);
     const account = latest.current, current = () => active && account.current();
     void readRecord(account, id, current).then((shown) => {
       if (!current()) return;
       if (shown) redraw((value) => value + 1);
-      else setUnavailable(true);
-    }).catch(() => { if (current()) setUnavailable(true); });
+      else setFailure("missing");
+    }).catch(error => {
+      if (current()) setFailure(error instanceof RecordReadInterrupted ? "interrupted" : "missing");
+    });
     return () => { active = false; };
-  }, [id, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
-  return { event, unavailable };
+  }, [id, attempt, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
+  return { event, unavailable: !!failure, retry: failure === "interrupted" ? () => setAttempt(n => n + 1) : undefined };
 }
