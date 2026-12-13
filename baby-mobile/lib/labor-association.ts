@@ -98,6 +98,9 @@ const nonEmpty = (value: unknown): value is string => typeof value === "string" 
 export function isValidLaborAssociationShape(value: unknown): value is LaborAssociation {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const candidate = value as Record<string, unknown>;
+  for (const version of [candidate.access_version, candidate.revision]) {
+    if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) return false;
+  }
   if (!nonEmpty(candidate.child_id)) return false;
   if (!nonEmpty(candidate.child_space_id)) return false;
   if (
@@ -199,7 +202,7 @@ function validateCandidate({
   if (!isValidLaborAssociationShape(association)) return null;
   if (association.child_id !== scope.childId) return null;
   if (association.child_space_id !== scope.childSpaceId) return null;
-  if (association.child_generation !== scope.childGeneration) return null;
+  if (association.child_generation !== scope.childGeneration || association.access_version !== scope.childAccessVersion) return null;
 
   // Must be a personal labor journal original; never project family rows or ordinary non-labor notes.
   if (record.kind !== "journal" || !isBirthStep(record)) return null;
@@ -261,10 +264,20 @@ export function selectAuthorizedLaborAssociations({
 
   const deletedIds = new Set<string>(deletedRecordIds ?? []);
   const savedById = new Map<string, BabyRecord>();
+  const linkRank = (row: BabyRecord) => validateCandidate({
+    record: row, association: row.labor_association, scope, currentUserId, pending: false,
+  })?.revision ?? 0;
   for (const row of records) {
     const existing = savedById.get(row.id);
-    if (!existing || row.revision > existing.revision ||
-      (row.revision === existing.revision && (!row.cache_partial || existing.cache_partial))) {
+    if (existing && existing.revision > row.revision) continue;
+    if (existing && existing.revision === row.revision) {
+      // The server can unlink an arrival without changing the journal text.
+      // Rank the association separately from the completeness of cached data.
+      const complete = row.cache_partial && !existing.cache_partial ? existing : row;
+      const other = complete === row ? existing : row;
+      const newer = linkRank(other) > linkRank(complete) ? other : complete;
+      savedById.set(row.id, newer);
+    } else {
       savedById.set(row.id, row);
     }
   }
@@ -309,7 +322,7 @@ export function selectAuthorizedLaborAssociations({
     if (deletedIds.has(id)) continue;
     const saved = savedById.get(id);
     const queued = latestPendingById.get(id);
-    const useQueued = queued && (!saved || queued.record.revision >= saved.revision);
+    const useQueued = queued && (!saved || queued.record.revision > saved.revision || !queued.record.cache_partial);
     const row = useQueued ? queued.record : saved;
     if (!row || row.cache_partial) continue;
     if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
@@ -331,6 +344,9 @@ export function selectAuthorizedLaborAssociations({
     // Only an omitted field inherits. A null from either pending source clears
     // the link, and a saved link must belong to this author and generation.
     let rawAssociation = edit?.labor_association !== undefined ? edit.labor_association : record.labor_association;
+    if (edit && saved && rawAssociation && rawAssociation.revision < linkRank(saved)) {
+      rawAssociation = saved.labor_association;
+    }
     if (rawAssociation === undefined && edit && saved && saved.revision === record.revision) {
       rawAssociation = validateCandidate({
         record: saved, association: saved.labor_association, scope, currentUserId, pending: false,

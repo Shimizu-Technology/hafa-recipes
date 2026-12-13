@@ -44,6 +44,7 @@ function makeBootstrap(overrides?: Partial<LaborAssociationBootstrap>): LaborAss
 
 function makeAssociation(overrides?: Partial<LaborAssociation>): LaborAssociation {
   return {
+    access_version: 2, revision: 1,
     child_id: FAMILY_CHILD,
     child_space_id: FAMILY_SPACE,
     child_generation: 7,
@@ -283,6 +284,45 @@ describe("labor-association pure read-side selector (#1114)", () => {
       });
       expect(result.items.map(item => [item.id, item.visitId])).toEqual([[check.id, arrival.id]]);
     }
+  });
+
+  it("strips saved links from an earlier grant without deleting the personal journal", () => {
+    const bootstrap = makeBootstrap();
+    const check = makePrivateCheck();
+    const input = { bootstrap, currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records: [check] };
+    bootstrap.spaces!.find(space => space.id === FAMILY_SPACE)!.access_version++;
+    expect(selectAuthorizedLaborAssociations(input).items).toEqual([]);
+    const [clean] = stripRevokedLaborAssociations([check], bootstrap, AUTHOR_A);
+    expect(clean.labor_association).toBeUndefined();
+    expect(clean.body).toBe(check.body);
+    const fresh = makePrivateCheck({ labor_association: makeAssociation({ access_version: 3, visit_id: null }) });
+    for (const records of [[fresh, check], [check, fresh]]) {
+      expect(selectAuthorizedLaborAssociations({ ...input, records }).items[0].visitStatus).toBe("ungrouped");
+    }
+  });
+
+  it("keeps a confirmed unlink despite late pages or an older queued projection", () => {
+    const check = makePrivateCheck();
+    const cleared = makePrivateCheck({ labor_association: makeAssociation({ revision: 2, visit_id: null }) });
+    for (const rows of [[check, cleared], [cleared, check]]) {
+      const input = { bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+        records: [...rows, makeSharedArrival()] };
+      for (const pending of [[], [{ ...fence, record: check }]]) {
+        expect(selectAuthorizedLaborAssociations({ ...input, pending }).items[0]).toMatchObject({
+          visitStatus: "ungrouped", association: { revision: 2, visit_id: null },
+        });
+      }
+    }
+  });
+
+  it("keeps a complete arrival when its pending copy is partial at the same revision", () => {
+    const arrival = makeSharedArrival();
+    const result = selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+      records: [arrival, makePrivateCheck()],
+      pending: [{ ...fence, generation: 7, record: { ...arrival, cache_partial: true } }],
+    });
+    expect(result.items[0].visitId).toBe(arrival.id);
   });
 
   it("prefers a complete arrival on overlapping pages in either order", () => {
@@ -637,7 +677,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       labor_association: makeAssociation({
         child_id: PERSONAL_CHILD,
         child_space_id: PERSONAL_SPACE,
-        child_generation: 3,
+        child_generation: 3, access_version: 1,
         visit_id: "arr-pers-1",
       }),
     });
@@ -651,7 +691,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       labor_association: makeAssociation({
         child_id: PERSONAL_CHILD,
         child_space_id: PERSONAL_SPACE,
-        child_generation: 3,
+        child_generation: 3, access_version: 1,
         visit_id: "arr-pers-1",
       }),
     });

@@ -363,6 +363,9 @@ export type LaborTimePrecision = "exact" | "approximate" | "range" | "unknown";
  * child and optional shared arrival record ID. Never stored in generic `RecordData` or family payloads.
  */
 export interface LaborAssociation {
+  /** Child grant at read time and independent association revision. */
+  access_version: number;
+  revision: number;
   child_id: string;
   child_space_id: string;
   child_generation: number;
