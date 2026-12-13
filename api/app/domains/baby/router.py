@@ -77,6 +77,7 @@ from app.domains.baby.labor_storage import (
     BabyLaborAssociation,
     clear_visit_anchor,
     labor_storage_available,
+    retire_record_receipts,
     visit_anchor_holders,
 )
 from app.domains.baby.lifecycle import (
@@ -2125,6 +2126,8 @@ async def delete_record(
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).
     await retire_build85_mappings_for_record(db, row)
+    if row.kind == "journal" and await labor_storage_available(db):
+        await retire_record_receipts(db, record_id=row.id)
     removed_attachments = row.data.get("attachment_ids", [])
     previous_media = labor_media_ids(row)
     child_id, snapshot = row.child_id, entry_snapshot(row)

@@ -397,10 +397,13 @@ async def test_leave_rejoin_delete_and_restore_cannot_revive_an_edit_receipt(bab
     headers = {"X-Baby-Client": "3", "X-Test-Owner": "owner", "X-Baby-Space": str(personal), "X-Baby-Generation": "1"}
     deleted = await baby_api.client.delete(f"/api/v1/baby/records/{record_id}?revision=2", headers=headers)
     assert deleted.status_code == 204, deleted.text
+    retired = await _receipts(baby_api, record_id)
+    assert len(retired) == 1 and retired[0][-1] is not None
     await _refused(baby_api, family_id, record_id, patch, Build85WriteRejected, "tombstoned")
     items = (await baby_api.client.get("/api/v1/baby/trash", headers=headers)).json()["items"]
     restored = await baby_api.client.post(f"/api/v1/baby/trash/{items[0]['id']}/restore", headers=headers)
     assert restored.status_code == 200, restored.text
+    assert await _receipts(baby_api, record_id) == retired
     settled = await _state(baby_api, family_id, record_id)
     await _refused(baby_api, family_id, record_id, patch, Build85WriteRejected, "tombstoned")
     assert await _state(baby_api, family_id, record_id) == settled
@@ -420,6 +423,8 @@ async def test_queued_delete_after_a_lost_edit_reply_and_its_replay(baby_api):
         await db.commit()
     gone = await _state(baby_api, family_id, record_id)
     assert gone["mappings"][0][4] is not None
+    receipts = await _receipts(baby_api, record_id)
+    assert len(receipts) == 1 and receipts[0][-1] == gone["mappings"][0][4]
     # A late copy of the edit can't answer for the deleted step or bring anything back.
     await _refused(baby_api, family_id, record_id, patch, Build85WriteRejected, "tombstoned")
     assert await _state(baby_api, family_id, record_id) == gone

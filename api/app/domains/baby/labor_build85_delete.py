@@ -35,6 +35,7 @@ from app.domains.baby.labor_build85_mapping import (
     tombstone_build85_mapping,
 )
 from app.domains.baby.labor_build85_normalize import Build85NormalizeRejected
+from app.domains.baby.labor_storage import retire_record_receipts
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.trash import entry_snapshot, keep_entry
@@ -111,6 +112,7 @@ async def delete_build85_private_record(
     await _drop_from_collections(db, row, personal)
     # Any other mapping of this entry goes with it, as a Journal delete retires them.
     await retire_build85_mappings_for_record(db, row, at=stamp)
+    await retire_record_receipts(db, record_id=row.id, retired_at=stamp)
     snapshot = entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = stamp, "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, stamp
