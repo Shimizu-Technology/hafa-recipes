@@ -19,7 +19,7 @@ vi.mock("@/lib/files", () => ({ exportOnePagePdf: vi.fn() }));
 vi.mock("@/lib/family-access", () => ({ accessFence: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Section: "Section", useColors: () => ({}),
+vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section", useColors: () => ({}),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => { mock.footer = footer; return [children, footer]; } }));
 import DoctorSummary from "../app/doctor-summary";
 
@@ -44,4 +44,19 @@ it("at large text puts them in the page, where they can't take half the screen",
   await mount();
   expect(mock.footer).toBeFalsy();
   expect(share()).toBeDefined();
+});
+it("at large text puts preview confirm and back buttons in the page instead of docking them", async () => {
+  mock.fontScale = 1.5;
+  mock.baby.state.records = [{
+    id: "q1", kind: "question", title: "Rash", body: "Check rash?", child_id: "baby",
+    occurred_at: new Date().toISOString(), data: {}, revision: 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  }];
+  mock.baby.api.records = vi.fn(async (filters: { kinds: string[] }) => ({
+    items: filters.kinds.includes("question") ? mock.baby.state.records : [], total: 1, has_more: false,
+  }));
+  await mount();
+  const pickedBtn = renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Share questions and notes")!;
+  await act(async () => { pickedBtn.props.onPress(); });
+  expect(mock.footer).toBeFalsy();
+  expect(renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title)).toEqual(["Confirm & share PDF", "Back to edit"]);
 });

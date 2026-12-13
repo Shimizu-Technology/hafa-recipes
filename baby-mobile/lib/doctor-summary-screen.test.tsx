@@ -40,9 +40,17 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const totals = () => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === "Totals");
 const rangeChips = () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Summary range")!;
 const footerButton = () => button("Share PDF")!;
+const confirmButton = () => button("Confirm & share PDF");
 const notices = () => renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children);
 async function mount() { await act(async () => { renderer = create(<DoctorSummary />); await new Promise((resolve) => setTimeout(resolve, 5)); }); }
-const share = () => act(async () => { await footerButton().props.onPress(); });
+const share = async () => {
+  await act(async () => { await footerButton().props.onPress(); });
+  if (confirmButton()) await act(async () => { await confirmButton()!.props.onPress(); });
+};
+const sharePicked = async () => {
+  await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+  if (confirmButton()) await act(async () => { await confirmButton()!.props.onPress(); });
+};
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 const later = <T,>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const child = (id: string, name: string) => ({ id, name, revision: 1, birth_date: "2026-10-10" });
@@ -118,7 +126,7 @@ describe("the newborn reference line", () => {
     expect(words().some((text) => text.includes("CDC reference"))).toBe(false);
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }];
     await update();
-    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    await sharePicked();
     expect(mock.shared.at(-1)).not.toContain("CDC reference");
   });
 });
@@ -159,11 +167,19 @@ describe("naming the doctor", () => {
     await settle(); expect(offer()!.props.selected).toBe(false);
     await share(); expect(mock.shared.at(-1)).not.toContain("For Dr. B");
   });
-  it("locks the doctor choice while a PDF share is in progress", async () => {
-    setupDoctors(); await mount(); const done = later<void>(); mock.exportWait = done.promise;
+  it("locks the doctor choice while preparing the preview and locks preview actions while a PDF share is in progress", async () => {
+    setupDoctors(); await mount();
+    const loading = later<any>(); mock.refresh = vi.fn(() => loading.promise);
     await act(async () => { void footerButton().props.onPress(); });
     expect(offer()!.props.disabled).toBe(true);
-    await act(async () => done.resolve()); expect(offer()!.props.disabled).toBe(false);
+    await act(async () => loading.resolve(mock.stats));
+    expect(confirmButton()).toBeDefined();
+    const done = later<void>(); mock.exportWait = done.promise;
+    await act(async () => { void confirmButton()!.props.onPress(); });
+    expect(confirmButton()!.props.disabled).toBe(true);
+    expect(button("Back to edit")!.props.disabled).toBe(true);
+    await act(async () => done.resolve());
+    expect(offer()!.props.disabled).toBe(false);
   });
 
 });
@@ -447,7 +463,7 @@ describe("when the full page can't be right", () => {
 describe("questions and notes with no network", () => {
   const offline = () => { mock.error = "You're offline."; mock.stats = undefined; mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline."))); mock.baby.api.records = vi.fn(() => Promise.reject(Error("You're offline."))); };
   const outgoing = () => button("Share questions and notes")!;
-  const send = () => act(async () => { await outgoing().props.onPress(); });
+  const send = () => sharePicked();
   it("lists what's on this phone and what's queued, and shares the ones ticked, asking Håfa for nothing", async () => {
     offline();
     mock.baby.state.records = [question, secret];
@@ -521,7 +537,7 @@ describe("the extra logs on the screen", () => {
   it("leaves logs off a page of just questions and notes, since this phone may not hold them all", async () => {
     setupWith({ birth_date: "2026-10-10" }, [dose, log("q", "question", "Rash", {}, "Is this fine?")]);
     await mount();
-    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    await sharePicked();
     expect(mock.shared.at(-1)).toContain("Rash");
     expect(mock.shared.at(-1)).not.toContain("Tylenol");
   });
@@ -573,10 +589,10 @@ it("labels every question's baby and leaves another baby's question off this bab
   await mount();
   const other = choices().find((n) => n.props.label === "Noa question")!;
   expect(other.props.selected).toBe(false); expect(other.props.detail).toContain("For Noa");
-  await act(async () => button("Share questions and notes")!.props.onPress());
+  await sharePicked();
   expect(mock.shared[0]).not.toContain("For Mia:"); expect(mock.shared[0]).not.toContain("Noa only words");
-  await act(async () => other.props.onPress());
-  await act(async () => button("Share questions and notes")!.props.onPress());
+  await act(async () => choices().find((n) => n.props.label === "Noa question")!.props.onPress());
+  await sharePicked();
   expect(mock.shared[1]).toContain("For Noa");
 });
 
@@ -604,7 +620,7 @@ it("keeps another baby's visit question and its tick when showing other saved qu
   await act(async () => choices().find((n) => n.props.label === "Noa question")!.props.onPress());
   await act(async () => choices().find((n) => n.props.label === "Show other saved questions")!.props.onPress());
   expect(choices().find((n) => n.props.label === "Noa question")?.props.selected).toBe(true);
-  await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+  await sharePicked();
   expect(mock.shared.at(-1)).toContain("For Noa:");
 });
 it("offers an unlinked private question on the upcoming visit day unticked and prints it as a question without a future time", async () => {
@@ -615,7 +631,7 @@ it("offers an unlinked private question on the upcoming visit day unticked and p
   const entry = () => choices().find((n) => n.props.label === "Question for Mia");
   expect(entry()).toBeDefined();expect(entry()!.props.selected).toBe(false);
   await act(async () => entry()!.props.onPress());
-  await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+  await sharePicked();
   const html = mock.shared.at(-1)!;
   expect(html).toContain("<h2>Questions for the doctor</h2>"); expect(html).toContain("Private future question");
   expect(html).not.toContain("<h2>Notes</h2>");
@@ -669,5 +685,160 @@ describe("health concerns (#977)", () => {
     expect(choices().find((n) => n.props.label === "Just between us")!.props.selected).toBe(false);
     await share();
     expect(mock.shared[0]).not.toContain("Just between us");
+  });
+});
+
+describe("hospital details opt-in and exact preview (#1112)", () => {
+  const familySpaces = (role: "parent" | "caregiver" = "parent") => ({
+    personal_space_id: "me",
+    spaces: [
+      { id: "me", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+      { id: "fam", kind: "family" as const, role, generation: 1, access_version: 1 },
+    ],
+  });
+  const recent = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const sharedCheckIn: BabyRecord = { ...row("h-in", "journal", "Arrived at L&D", "Checked in"), space_id: "fam", occurred_at: recent(3), data: { birth_step: "checked_in" } };
+  const sharedCheck: BabyRecord = { ...row("h-chk", "journal", "Check note", "Check"), space_id: "fam", occurred_at: recent(2.5), data: { birth_step: "check", check: { dilation_cm: 2, dilation_to_cm: 3, weight: 189, weight_unit: "lb" } } };
+  const sharedSentHome: BabyRecord = { ...row("h-home", "journal", "Rest at home", "Sent home"), space_id: "fam", occurred_at: recent(2), data: { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"], instructions: "Return at 5-1-1" } } };
+  const privateBirthCheck: BabyRecord = { ...row("h-priv", "journal", "Private labor note", "Private check"), space_id: "me", occurred_at: recent(1.5), data: { birth_step: "check", check: { dilation_cm: 5, weight: 190, weight_unit: "lb" } } };
+  const privateWater: BabyRecord = { ...row("h-water", "journal", "Private water note", "Water broke"), space_id: "me", occurred_at: recent(1.2), data: { birth_step: "other", water: { amount: "gush" } } };
+  const ordinaryJournal: BabyRecord = { ...row("j-ord", "journal", "Walked in the park", "Park walk"), space_id: "fam", occurred_at: recent(1), data: {} };
+
+  const allRecords = [sharedCheckIn, sharedCheck, sharedSentHome, privateBirthCheck, privateWater, ordinaryJournal, question];
+  const serveAll = () => {
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    mock.baby.state.records = allRecords;
+    mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => {
+      const items = allRecords.filter((item) => filters.kinds.includes(item.kind));
+      return { items, total: items.length, has_more: false };
+    });
+  };
+  const section = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === title);
+  const renderedText = () => JSON.stringify(renderer!.toJSON());
+
+  it("excludes birth entries from Your journal, leaves legacy hospital lines unchecked, shows exact preview before share, and resets opt-in on each export", async () => {
+    serveAll();
+    await mount();
+
+    // Your journal contains only the ordinary journal entry, never birth entries.
+    const journalChoices = section("Your journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label);
+    expect(journalChoices).toEqual(["Park walk"]);
+
+    // Legacy shared hospital lines start unchecked; private entries and maternal weight are absent.
+    const hospitalSection = section("Hospital visits & checks")!;
+    const hospitalChoices = hospitalSection.findAll((n) => String(n.type) === "Choice");
+    expect(hospitalChoices).toHaveLength(2);
+    expect(hospitalChoices.every((n) => n.props.selected === false)).toBe(true);
+    expect(hospitalChoices.map((n) => n.props.label).join(" ")).not.toContain("189");
+    expect(hospitalChoices.map((n) => n.props.label).join(" ")).not.toContain("5 cm");
+    expect(hospitalChoices.map((n) => n.props.label).join(" ")).not.toContain("Water");
+
+    // Tapping Share PDF opens exact preview without calling system share yet.
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(section("Exact preview")).toBeDefined();
+    const initialPreviewText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
+    expect(initialPreviewText).not.toContain("Return at 5-1-1");
+    expect(initialPreviewText).not.toContain("Last check:");
+    expect(renderedText()).not.toContain("189");
+
+    // Back to edit preserves form state without sharing (UX-05).
+    await act(async () => { button("Back to edit")!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(section("Your journal")).toBeDefined();
+
+    // Open preview again, opt in to only the first hospital line inside preview, verify exact preview updates, then confirm share.
+    await act(async () => { await footerButton().props.onPress(); });
+    const previewHospitalChoices = () => section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice");
+    expect(previewHospitalChoices().every((n) => n.props.selected === false)).toBe(true);
+    await act(async () => { previewHospitalChoices()[0].props.onPress(); });
+    const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
+    expect(previewCardText).toContain("Last check: 2–3 cm");
+    expect(previewCardText).not.toContain("Return at 5-1-1");
+    expect(previewCardText).not.toContain("189");
+
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toHaveLength(1);
+    expect(mock.shared[0]).toContain("Last check: 2–3 cm");
+    expect(mock.shared[0]).not.toContain("Return at 5-1-1");
+    expect(mock.shared[0]).not.toContain("189");
+    expect(mock.shared[0]).not.toContain("Private labor note");
+
+    // After export, legacy hospital lines reset to unchecked for the next export.
+    const afterExportChoices = section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice");
+    expect(afterExportChoices.every((n) => n.props.selected === false)).toBe(true);
+  });
+
+  it("applies the same exclusions, unchecked hospital opt-in, partial notice, and exact preview in offline questions-and-notes mode", async () => {
+    serveAll();
+    mock.error = "You're offline.";
+    mock.stats = undefined;
+    mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline.")));
+    mock.baby.api.records = vi.fn(() => Promise.reject(Error("You're offline.")));
+    await mount();
+
+    expect(section("Your journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).toEqual(["Park walk"]);
+    expect(section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice").every((n) => n.props.selected === false)).toBe(true);
+
+    // Open offline questions-and-notes preview without hitting API or sharing yet.
+    mock.baby.api.records.mockClear();
+    await act(async () => { button("Share questions and notes")!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(mock.baby.api.records).not.toHaveBeenCalled();
+    const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
+    expect(previewCardText).toContain("Built from this phone only while offline");
+    expect(previewCardText).not.toContain("Last check:");
+    expect(previewCardText).not.toContain("Return at 5-1-1");
+
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toHaveLength(1);
+    expect(mock.shared[0]).toContain("Built from this phone only while offline");
+    expect(mock.shared[0]).not.toContain("Hospital visits &amp; checks");
+    expect(mock.shared[0]).not.toContain("189");
+  });
+
+  it("excludes videos from screen details, preview, and exported PDF", async () => {
+    const videoConcern: BabyRecord = { ...row("c-vid", "journal", "Short cough", "Cough"), space_id: "fam", occurred_at: recent(1), data: { concern: true } };
+    const videoFile = { id: "v1", uri: "file:///cough.mov", name: "cough.mov", mime_type: "video/quicktime" };
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    mock.baby.state.records = [videoConcern];
+    mock.baby.state.outbox = [{ id: "mv", generation: 1, type: "save", record: videoConcern, files: [videoFile] }];
+    mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => ({
+      items: filters.kinds.includes("journal") ? [videoConcern] : [], total: 1, has_more: false,
+    }));
+    await mount();
+
+    const concernChoice = choices().find((n) => n.props.label === "Cough")!;
+    expect(concernChoice.props.detail).not.toContain("photo");
+    expect(concernChoice.props.detail).not.toContain("paper");
+
+    await sharePicked();
+    expect(mock.shared[0]).toContain("Short cough");
+    expect(mock.shared[0]).not.toContain("Attachments in the app");
+    expect(mock.shared[0]).not.toContain("Photos in the app");
+    expect(mock.shared[0]).not.toMatch(/video|cough\.mov/i);
+  });
+
+  it("blocks sharing and closes the preview if family access changes while preview is open", async () => {
+    serveAll();
+    await mount();
+
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+
+    // Demote to caregiver while preview is open.
+    mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, ...familySpaces("caregiver") } };
+    await act(async () => { await confirmButton()!.props.onPress(); });
+
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+    expect(notices().join()).toContain("Access changed");
+  });
+
+  it("never shows hospital lines to a caregiver", async () => {
+    serveAll();
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("caregiver") };
+    await mount();
+    expect(section("Hospital visits & checks")).toBeUndefined();
   });
 });

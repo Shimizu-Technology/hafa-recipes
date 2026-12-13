@@ -5,7 +5,7 @@ import type { BabyApi } from "./api";
 import { basedOn, type CareStats, type StatsDay } from "./care-stats";
 import { colorWords, diaperTexture, duration, textureOptions, weightText } from "./care-format";
 import { secondsWords } from "./contractions";
-import { kindWord, type BabyRecord, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
+import { kindWord, type BabyRecord, type Bootstrap, type Child, type DeviceState, type HospitalDetails, type Kind, type LocalFile } from "./models";
 import { hospitalLines, birthInstant } from "./birth";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { addDays, clockIn, dayRange, keyDate, recordDay } from "./tracker";
@@ -13,9 +13,10 @@ import { moreKinds, trackerFor } from "./trackers";
 import { noTitle } from "./journal-title";
 import { onceEachShot } from "./well-visits";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
-import { holdsPhotos, inAppWords, isConcern, photoCount, waitingFiles } from "./concerns";
+import { holdsPhotos, inAppWords, isConcern, knownVideo, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
 import { birthSteps, hospitalSummaryLines } from "./hospital-visit";
+import { isCaregiver, visibilityWord } from "./spaces";
 
 /** A page holds a month of daily rows and still has room for the rest. */
 export const summaryMaxDays = 31;
@@ -36,36 +37,69 @@ export function visitSummaryRange(at: string | undefined, today: string, timezon
 const otherTextureNote = (row: BabyRecord) =>
   row.kind === "diaper" && row.data.texture === "other" && diaperTexture(row.data).startsWith("Other: ");
 
+/** Any labor / birth-day journal entry: never listed in Your journal or Health concerns (#1112). */
+export const isBirthEntry = (row: Pick<BabyRecord, "kind" | "data">) =>
+  row.kind === "journal" && (!!row.data.birth_step || !!row.data.water || !!row.data.check || !!row.data.sent_home);
+
+/** A birth entry kept private (Just me, or personal space inside a family) is never offered on a child summary (#1112). */
+export function isPrivateBirthEntry(
+  row: Pick<BabyRecord, "kind" | "space_id" | "data">,
+  bootstrap?: Pick<Bootstrap, "spaces"> | null,
+) {
+  if (!isBirthEntry(row)) return false;
+  return !!row.data.just_me || visibilityWord(row, bootstrap) === "Just me";
+}
+
+/** Videos stay out of summary and report exports (#1112). */
+export const isVideoFile = (file: Pick<LocalFile, "mime_type">) => file.mime_type.toLowerCase().startsWith("video/");
+
+/** Strip known video attachments and waiting video files before counting or describing attachments in a summary. */
+export function withoutVideos(row: BabyRecord, waiting?: readonly Pick<LocalFile, "mime_type">[]) {
+  const ids = row.data.attachment_ids;
+  const filteredIds = ids ? ids.filter((id) => !knownVideo(id)) : undefined;
+  const cleanRow = filteredIds && filteredIds.length !== ids!.length
+    ? { ...row, data: { ...row.data, attachment_ids: filteredIds } }
+    : row;
+  const cleanWaiting = waiting?.filter((file) => !isVideoFile(file));
+  return { row: cleanRow, waiting: cleanWaiting };
+}
+
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null,
-  queue?: Pick<DeviceState, "outbox" | "fileUploads">) {
+  queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: Pick<Bootstrap, "spaces"> | null) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone),
     inRange = (row: BabyRecord) => time(row.occurred_at) >= time(from) && time(row.occurred_at) < time(to),
     forBaby = (row: BabyRecord) => !childId ? !row.child_id : row.child_id === childId || !row.child_id,
-    isNote = (row: BabyRecord) => trackerFor(row)?.id === "note";
+    isNote = (row: BabyRecord) => trackerFor(row)?.id === "note",
+    hasNonVideoPhotos = (row: BabyRecord) => {
+      const clean = withoutVideos(row, waitingFiles(queue, row));
+      return photoCount(clean.row, clean.waiting) > 0;
+    };
   return {
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, timezone) === visitDay)).sort(newest),
-    // A log with no baby isn't this baby's, unlike a general note. A diaper with photos is worth a line too.
-    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && photoCount(row, waitingFiles(queue, row)) > 0))).sort(newest),
+    // A log with no baby isn't this baby's, unlike a general note. A diaper with non-video photos is worth a line too.
+    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && hasNonVideoPhotos(row)))).sort(newest),
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
-    concerns: all.filter((row) => isConcern(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
-    // A good moment is the family's keepsake, never something for the doctor (#988).
-    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    // A good moment is the family's keepsake (#988); birth/labor entries stay out of Your journal in every summary mode (#1112).
+    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
     birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
-    // Birth-day checks and hospital visits in these dates: parents only (caregivers never receive journal steps).
-    hospitalSteps: childId ? birthSteps(all, childId).filter((row) => inRange(row) || (!!visitDay && recordDay(row.occurred_at, timezone) === visitDay)) : [],
+    // Legacy shared birth-day checks and hospital visits in these dates: parents only, never private entries (#1112).
+    hospitalSteps: childId && !isCaregiver(bootstrap)
+      ? birthSteps(all, childId).filter((row) => !isPrivateBirthEntry(row, bootstrap) && (inRange(row) || (!!visitDay && recordDay(row.occurred_at, timezone) === visitDay)))
+      : [],
   };
 }
 
 /** The same, from only what this phone holds and has queued. It needs no network, and may not be everything. */
 export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) =>
-  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state);
+  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap);
 
 /** More than a summary can read. Better no full page than one quietly missing a note she'd want the doctor to see. */
 export class SummaryTooLong extends Error {}
@@ -100,7 +134,7 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
   }
   const changed = new Set(state.outbox.map(mutationRecordId)),
     queued = pendingRecords(state).filter((row) => changed.has(row.id));
-  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state);
+  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap);
 }
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]!);
@@ -174,6 +208,24 @@ function totals(stats: CareStats) {
   return lines.map((line) => `<p>${line}</p>`).join("");
 }
 
+export interface HospitalSummaryLine {
+  id: string;
+  text: string;
+  kind: "latest_check" | "visit";
+}
+
+export interface SummaryPreviewSection {
+  title: string;
+  lines: string[];
+}
+
+export interface SummaryPreview {
+  heading: string;
+  meta: string[];
+  sections: SummaryPreviewSection[];
+  footer: string;
+}
+
 export interface SummaryPage {
   /** None means a page of only her questions and notes, which needs no network. */
   stats: CareStats | null;
@@ -197,8 +249,12 @@ export interface SummaryPage {
   waiting?: Readonly<Record<string, readonly Pick<LocalFile, "mime_type">[]>>;
   /** What she keeps about herself, as she typed it. After the birth the page is the baby's, so only if she's chosen to add it. */
   her?: BabyRecord[];
-  /** Birth-day checks and hospital visit steps for the doctor summary (neutral facts only). */
+  /** Explicitly selected legacy shared hospital lines. When provided, only these appear (never unselected ones). */
+  hospitalLines?: readonly HospitalSummaryLine[];
+  /** Legacy caller support: non-private birth-day checks and hospital visit steps, used only when `hospitalLines` is omitted. */
   hospitalSteps?: BabyRecord[];
+  /** True when built from local phone cache only (offline or failed fetch). */
+  partial?: boolean;
 }
 
 /** How much a page gives up, in turn, to stay one page: long notes first, then how many it lists. */
@@ -236,8 +292,10 @@ function noteLine(row: BabyRecord, timezone: string, letters: number, prepared: 
  * without a full stop gets one first. Other entries say nothing about their files, as on the screen.
  */
 function photosLine(row: BabyRecord, before: string, waiting?: readonly Pick<LocalFile, "mime_type">[]) {
-  if (!holdsPhotos(row) || !photoCount(row, waiting)) return "";
-  return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${inAppWords(row, waiting)}`;
+  if (!holdsPhotos(row)) return "";
+  const clean = withoutVideos(row, waiting);
+  if (!photoCount(clean.row, clean.waiting)) return "";
+  return `${before && !/[.!?…]$/.test(before.trim()) ? "." : ""} ${inAppWords(clean.row, clean.waiting)}`;
 }
 /** A concern on the doctor's page. The app says it in her words (`concernLabel`); a doctor reads a health concern. */
 const concernWord = "Health concern";
@@ -305,16 +363,40 @@ function birthSection(hospital: HospitalDetails | null | undefined, logs: BabyRe
   const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
   return listSection("Birth", hospitalLines(hospital, unit), 12, (line) => `<li>${escape(clipped(line, letters))}</li>`);
 }
-/** Latest check and hospital visit history for the doctor summary. Shows dilation and outcomes only (no maternal weight). */
-function hospitalSection(steps: BabyRecord[], child: SummaryPage["child"], timezone: string, letters: number) {
-  if (!steps.length) return "";
+/** Legacy shared hospital lines eligible for opt-in on a child summary (dilation and outcomes only; no private entries or maternal weight). */
+export function selectableHospitalLines(
+  steps: readonly BabyRecord[],
+  child: SummaryPage["child"],
+  timezone: string,
+  bootstrap?: Pick<Bootstrap, "spaces"> | null,
+): HospitalSummaryLine[] {
+  if (isCaregiver(bootstrap)) return [];
+  const shared = steps.filter((row) => !isPrivateBirthEntry(row, bootstrap));
+  if (!shared.length) return [];
   const born = child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null;
-  const { latestCheck, visits } = hospitalSummaryLines(steps, timezone, undefined, { mode: "doctor_summary", born });
-  const lines = [
-    latestCheck && `<li><b>${escape(clipped(latestCheck, letters))}</b></li>`,
-    ...visits.map((line) => `<li>${escape(clipped(line, letters))}</li>`),
-  ].filter(Boolean) as string[];
-  return lines.length ? `<h2>Hospital visits &amp; checks</h2><ul>${lines.join("")}</ul>` : "";
+  const { latestCheck, visits } = hospitalSummaryLines(shared, timezone, undefined, { mode: "doctor_summary", born });
+  return [
+    ...(latestCheck ? [{ id: "latest", text: latestCheck, kind: "latest_check" as const }] : []),
+    ...visits.map((text, index) => ({ id: `visit-${index}`, text, kind: "visit" as const })),
+  ];
+}
+
+/** Latest check and hospital visit history for the doctor summary. Shows dilation and outcomes only (no maternal weight). */
+function hospitalSection(
+  selectedLines: readonly HospitalSummaryLine[] | undefined,
+  steps: BabyRecord[],
+  child: SummaryPage["child"],
+  timezone: string,
+  letters: number,
+) {
+  const chosen = selectedLines ?? selectableHospitalLines(steps, child, timezone);
+  if (!chosen.length) return "";
+  const lines = chosen.map((line) =>
+    line.kind === "latest_check"
+      ? `<li><b>${escape(clipped(line.text, letters))}</b></li>`
+      : `<li>${escape(clipped(line.text, letters))}</li>`,
+  );
+  return `<h2>Hospital visits &amp; checks</h2><ul>${lines.join("")}</ul>`;
 }
 /** Whether a full page will open its Growth section with the birth measurement, for the same line. */
 export const atBirthWords = (child: Pick<Child, "birth_date" | "details"> | null | undefined, logs: BabyRecord[], timezone?: string | null, birth: readonly BabyRecord[] = []) =>
@@ -349,8 +431,13 @@ export function newbornReferenceShown(child: Pick<Child, "birth_date"> | null | 
 }
 const newbornReference = () => `<p class="small">${escape(newbornReferenceLine)} Source: ${escape(newbornReferenceSource)}, ${escape(newbornReferenceUrl.replace(/^https:\/\//, ""))}.</p>`;
 
+const partialCoverageLine = "Built from this phone only while offline. Earlier synced entries may be missing.";
+const summaryFooterLine = "Kept by the family in Håfa Baby. Personal records selected by the account owner. This is not a medical assessment.";
+
 /** One page, in black on white so it survives a photocopier. No colour, no images, no links out, and every word escaped. */
-export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalSteps = [] }: SummaryPage, level = 0) {
+export function summaryHtml({ stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalLines: selectedHospitalLines, hospitalSteps = [], partial = false }: SummaryPage, level = 0) {
+  const safeNotes = notes.filter((row) => !isBirthEntry(row));
+  const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
     tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
@@ -370,15 +457,108 @@ td{text-align:right;border-bottom:.5pt solid #777;padding:${tight ? ".5pt" : "1p
 <p>${visitTitle ? `For ${escape(visitTitle)}. ` : ""}${first ? `${escape(longDay(first))} to ${escape(longDay(last!))}. ` : ""}Prepared ${escape(prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" }))}. Times are ${escape(timezone)}.</p></div>
 ${stats ? `<h2>Totals</h2>${totals(stats) || "<p>Nothing logged in these days.</p>"}${newbornReferenceShown(child, stats) ? newbornReference() : ""}
 <h2>Day by day</h2>${dayTable(stats.days)}` : `<p class="small">Care totals aren’t on this page.</p>`}
+${partial ? `<p class="small">${escape(partialCoverageLine)}</p>` : ""}
 ${atBirth && child?.birth_date ? birthSection(child.details?.hospital, logs, limit.letters) : ""}
-${hospitalSection(hospitalSteps, child, timezone, limit.letters)}
+${hospitalSection(selectedHospitalLines, hospitalSteps, child, timezone, limit.letters)}
 ${logSections(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [])}
 ${listSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters))}
 ${listSection("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`)}
-${listSection("Health concerns", concerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id]))}
-${listSection("Notes", notes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id]))}
-<p class="foot">Kept by the family in Håfa Baby. Personal records selected by the account owner. This is not a medical assessment.</p>
+${listSection("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id]))}
+${listSection("Notes", safeNotes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id]))}
+<p class="foot">${summaryFooterLine}</p>
 </body></html>`;
+}
+
+const stripHtml = (fragment: string) =>
+  fragment
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+
+function plainListSection<T>(title: string, rows: T[], limit: number, line: (row: T) => string): SummaryPreviewSection | null {
+  if (!rows.length) return null;
+  const left = rows.length - limit;
+  const lines = rows.slice(0, limit).map((row) => stripHtml(line(row)));
+  if (left > 0) lines.push(`${plural(left, "more entry", "more entries")} not on this page.`);
+  return { title, lines };
+}
+
+/** Exact plain-text preview matching `summaryHtml(page, level)` and `withDoctor(..., doctor)`, shown before system share (#1112). */
+export function summaryPreview(page: SummaryPage, doctor: CareContact | null = null, level = 0): SummaryPreview {
+  const { stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalLines: selectedHospitalLines, hospitalSteps = [], partial = false } = page;
+  const safeNotes = notes.filter((row) => !isBirthEntry(row));
+  const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
+  const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
+    what = stats ? "care summary" : "questions and notes",
+    named = new Set([...questions.map((row) => row.child_id), child?.id ?? children?.find((one) => one.name === child?.name)?.id].filter(Boolean)),
+    labelChildren = named.size > 1 ? children : undefined;
+
+  const heading = child?.name ? `${child.name}: ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`;
+  const meta: string[] = [];
+  if (doctor) meta.push(`For ${contactWords(doctor)}`);
+  const bornOrDue = [child?.birth_date && `Born ${longDay(child.birth_date)}`, !child?.birth_date && child?.due_date && `Due ${longDay(child.due_date)}`].filter(Boolean).join("");
+  if (bornOrDue) meta.push(bornOrDue);
+  meta.push(`${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}.`);
+  if (!stats) meta.push("Care totals aren’t on this page.");
+  if (partial) meta.push(partialCoverageLine);
+
+  const sections: SummaryPreviewSection[] = [];
+  if (stats) {
+    const totalLines = totals(stats).match(/<p>[\s\S]*?<\/p>/g)?.map(stripHtml) ?? ["Nothing logged in these days."];
+    if (newbornReferenceShown(child, stats)) totalLines.push(stripHtml(newbornReference()));
+    sections.push({ title: "Totals", lines: totalLines });
+
+    const loggedDays = stats.days.filter(logged), shown = columns.filter((column) => loggedDays.some((day) => column.cell(day)));
+    const dayLines = loggedDays.length
+      ? [
+          ...loggedDays.map((day) => {
+            const cells = shown.map((column) => {
+              const cell = column.cell(day);
+              return cell ? `${column.title}: ${cell}` : "";
+            }).filter(Boolean).join(" · ");
+            return `${shortDay(day.date)}${day.partial ? " (so far)" : ""}${cells ? ` — ${cells}` : ""}`;
+          }),
+          ...(loggedDays.length < stats.days.length ? [`Days with nothing logged are left out: ${plural(stats.days.length - loggedDays.length, "day")} of ${stats.days.length}.`] : []),
+        ]
+      : ["Nothing logged in these days."];
+    sections.push({ title: "Day by day", lines: dayLines });
+  }
+
+  if (atBirth && child?.birth_date) {
+    const unit = logs.some((row) => row.kind === "growth" && (row.data as LogData).weight_unit === "kg") ? "kg" : "lb";
+    const birthSec = plainListSection("Birth", hospitalLines(child.details?.hospital, unit), 12, (line) => clipped(line, limit.letters));
+    if (birthSec) sections.push(birthSec);
+  }
+
+  const chosenHospital = selectedHospitalLines ?? selectableHospitalLines(hospitalSteps, child, timezone);
+  if (chosenHospital.length) {
+    sections.push({ title: "Hospital visits & checks", lines: chosenHospital.map((line) => clipped(line.text, limit.letters)) });
+  }
+
+  const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
+    custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
+    shots = onceEachShot(recorded, timezone),
+    atBirthMeasurements = atBirth && child ? birthWords(child, logs, timezone, birth) : [];
+  for (const sec of [
+    plainListSection("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
+    plainListSection("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),
+    plainListSection("Growth", [...(atBirthMeasurements.length ? [atBirthMeasurements] : []), ...of("growth")], limit.notes + (atBirthMeasurements.length ? 1 : 0), (row) => "kind" in row
+      ? logLine(row, timezone, limit.letters, measures(row.data as LogData)) : `At birth. ${row.join(", ")}`),
+    plainListSection("Pumping", pumpingDays(of("pumping"), timezone), limit.notes, (day) => `${shortDay(day.key)}. ${[plural(day.sessions, "session"), day.oz && `${Math.round(day.oz * 10) / 10} oz`, day.ml && `${Math.round(day.ml)} mL`].filter(Boolean).join(", ")}`),
+    plainListSection("Shots", shots, limit.notes, (row) => `${row.title} ${longDay(recordDay(row.occurred_at, timezone))}`),
+    plainListSection("Other logs", others, limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.label, row.title !== d.label && row.title, typeof d.value === "number" && `${d.value}${d.unit ? ` ${d.unit}` : ""}`].filter((part) => part !== false && part !== undefined && part !== "").join(": ")); }),
+    plainListSection(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters)),
+    plainListSection("Questions for the doctor", questions, limit.questions, (row) => questionLine(row, limit.letters, labelChildren)),
+    plainListSection("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id])),
+    plainListSection("Notes", safeNotes, limit.notes, (row) => noteLine(row, timezone, limit.letters, prepared, waiting[row.id])),
+  ]) {
+    if (sec) sections.push(sec);
+  }
+
+  return { heading, meta, sections, footer: summaryFooterLine };
 }
 
 /** A file name with the dates and no name of a person, since it can end up anywhere. */

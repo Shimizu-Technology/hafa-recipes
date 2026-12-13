@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, newbornReferenceShown, lastSummaryLevel, localEntries, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryWords, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, isBirthEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, type SummaryPage } from "./doctor-summary";
+import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
   ({ ...optimisticRecord({ id, kind, title: kind === "journal" ? `Entry ${id}` : "", body, child_id: "baby", occurred_at, data: {} }), revision: 1, ...changes });
@@ -525,5 +526,177 @@ describe("health concerns and photos (#977)", () => {
     const html = summaryHtml(page({ concerns: [onlyPdf] }));
     expect(html).toContain("Lab letter. Attachments in the app.</li>");
     expect(html).not.toContain("Photos in the app");
+  });
+});
+
+describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
+  const familyBootstrap = (role: "parent" | "caregiver" = "parent") => ({
+    generation: 1,
+    active: true,
+    ai_available: false,
+    personal_space_id: "me",
+    spaces: [
+      { id: "me", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+      { id: "fam", kind: "family" as const, role, generation: 1, access_version: 1 },
+    ],
+    children: [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10", space_id: "fam" }],
+    profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false },
+  });
+
+  const sharedCheckIn = row("b-in", "journal", "2026-11-03T13:00:00Z", "Arrived at triage", {
+    title: "Checked in", space_id: "fam", data: { birth_step: "checked_in" },
+  });
+  const sharedCheck = row("b-chk", "journal", "2026-11-03T13:05:00Z", "Exam note", {
+    title: "Check", space_id: "fam",
+    data: { birth_step: "check", check: { dilation_cm: 3, dilation_to_cm: 4, weight: 185, weight_unit: "lb" } },
+  });
+  const sharedSentHome = row("b-home", "journal", "2026-11-03T14:10:00Z", "", {
+    title: "Sent home", space_id: "fam",
+    data: { birth_step: "sent_home", sent_home: { reasons: ["not_dilated_enough"], instructions: "Return at 5-1-1" } },
+  });
+  const privateWater = row("b-water", "journal", "2026-11-03T13:30:00Z", "Private water detail", {
+    title: "Water broke", space_id: "me", data: { birth_step: "other", water: { amount: "trickle" } },
+  });
+  const privateCheck = row("b-priv", "journal", "2026-11-03T13:45:00Z", "Private exam", {
+    title: "Check", space_id: "me", data: { birth_step: "check", check: { dilation_cm: 5, weight: 186, weight_unit: "lb" } },
+  });
+  const justMeStep = row("b-justme", "journal", "2026-11-03T13:50:00Z", "Just me exam", {
+    title: "Check", space_id: "fam", data: { birth_step: "check", just_me: true, check: { dilation_cm: 6 } },
+  });
+  const ordinaryNote = row("ord-1", "journal", "2026-11-03T15:00:00Z", "Baby slept well after walk", {
+    title: "Afternoon note", space_id: "fam",
+  });
+
+  it("excludes all birth entries from Your journal and Health concerns, online and offline, while preserving ordinary notes", async () => {
+    const birthConcern = row("b-conc", "journal", "2026-11-03T13:15:00Z", "Birth concern", {
+      title: "Birth step concern", space_id: "fam", data: { birth_step: "labor", concern: true },
+    });
+    const all = [sharedCheckIn, sharedCheck, sharedSentHome, privateWater, privateCheck, justMeStep, birthConcern, ordinaryNote];
+    const state = { ...emptyState(), bootstrap: familyBootstrap("parent"), records: all };
+
+    const offline = localEntries(state, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    expect(offline.journal.map((item) => item.id)).toEqual(["ord-1"]);
+    expect(offline.concerns).toEqual([]);
+    expect(offline.hospitalSteps.map((item) => item.id)).toEqual(["b-in", "b-chk", "b-conc", "b-home"]);
+
+    const api = { records: vi.fn(async (filters: { kinds: string[] }) => {
+      const items = all.filter((item) => filters.kinds.includes(item.kind));
+      return { items, total: items.length, has_more: false };
+    }) };
+    const online = await summaryEntries(api as never, state, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam");
+    expect(online.journal.map((item) => item.id)).toEqual(["ord-1"]);
+    expect(online.concerns).toEqual([]);
+    expect(online.hospitalSteps.map((item) => item.id)).toEqual(["b-in", "b-chk", "b-conc", "b-home"]);
+
+    expect(isBirthEntry(sharedCheck)).toBe(true);
+    expect(isBirthEntry(privateWater)).toBe(true);
+    expect(isBirthEntry(ordinaryNote)).toBe(false);
+  });
+
+  it("excludes private birth entries, maternal weight, and caregiver access from selectable hospital lines and HTML", () => {
+    const all = [sharedCheckIn, sharedCheck, sharedSentHome, privateWater, privateCheck, justMeStep];
+    const parentLines = selectableHospitalLines(all, { name: "Mia", due_date: "2026-12-10" }, "Pacific/Guam", familyBootstrap("parent"));
+    expect(parentLines.map((line) => line.text)).toEqual([
+      "Last check: 3–4 cm at 11:05 PM",
+      "Hospital visit 1: checked in 11:00 PM, 3–4 cm, sent home Wed 12:10 AM (not dilated enough). What they said to do: Return at 5-1-1",
+    ]);
+    for (const line of parentLines) {
+      expect(line.text).not.toContain("185");
+      expect(line.text).not.toContain("186");
+      expect(line.text).not.toContain("5 cm");
+      expect(line.text).not.toContain("6 cm");
+      expect(line.text).not.toContain("Water");
+    }
+
+    // Caregivers never receive hospital lines.
+    expect(selectableHospitalLines(all, { name: "Mia", due_date: "2026-12-10" }, "Pacific/Guam", familyBootstrap("caregiver"))).toEqual([]);
+    const caregiverState = { ...emptyState(), bootstrap: familyBootstrap("caregiver"), records: all };
+    expect(localEntries(caregiverState, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").hospitalSteps).toEqual([]);
+
+    // Explicit empty hospitalLines omits the section completely even if hospitalSteps is supplied.
+    const withoutOptIn = summaryHtml(page({ hospitalLines: [], hospitalSteps: all, notes: [sharedCheck, ordinaryNote] }));
+    expect(withoutOptIn).not.toContain("Hospital visits &amp; checks");
+    expect(withoutOptIn).not.toContain("3–4 cm");
+    expect(withoutOptIn).not.toContain("Exam note");
+    expect(withoutOptIn).not.toContain("185");
+    expect(withoutOptIn).toContain("Baby slept well after walk");
+
+    // Selecting only one hospital line renders only that line and never maternal weight.
+    const oneLine = summaryHtml(page({ hospitalLines: [parentLines[0]], hospitalSteps: all }));
+    expect(oneLine).toContain("<h2>Hospital visits &amp; checks</h2>");
+    expect(oneLine).toContain("Last check: 3–4 cm at 11:05 PM");
+    expect(oneLine).not.toContain("Return at 5-1-1");
+    expect(oneLine).not.toContain("185");
+  });
+
+  it("excludes videos from summary entries, HTML, and preview while keeping non-video photos", () => {
+    try {
+      const videoId = "22222222-3333-4444-5555-666666666666";
+      const photoId = "33333333-4444-5555-6666-777777777777";
+      rememberAttachmentType(videoId, "video/mp4");
+      rememberAttachmentType(photoId, "image/jpeg");
+
+      const videoDiaper = row("d-vid", "diaper", "2026-11-03T08:00:00.000Z", "", { data: { type: "dirty", attachment_ids: [videoId] } });
+      const queuedVideoDiaper = row("d-qvid", "diaper", "2026-11-03T09:00:00.000Z", "", { data: { type: "dirty" } });
+      const videoFile = { id: "vf", uri: "file:///clip.mov", name: "clip.mov", mime_type: "video/quicktime" };
+      const state = {
+        ...emptyState(),
+        records: [videoDiaper, queuedVideoDiaper],
+        outbox: [{ id: "m1", generation: 1, type: "save" as const, record: queuedVideoDiaper, files: [videoFile] }],
+      };
+      expect(localEntries(state, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").logNotes).toEqual([]);
+
+      const videoOnlyConcern = row("c-vid", "journal", "2026-11-03T10:00:00.000Z", "Cough clip", {
+        title: "Cough", data: { concern: true, attachment_ids: [videoId] },
+      });
+      const mixedConcern = row("c-mix", "journal", "2026-11-03T10:30:00.000Z", "Rash check", {
+        title: "Rash", data: { concern: true, attachment_ids: [videoId, photoId] },
+      });
+      const html = summaryHtml(page({
+        concerns: [videoOnlyConcern, mixedConcern],
+        waiting: { "c-vid": [videoFile], "c-mix": [videoFile] },
+      }));
+      expect(html).toContain("Health concern.</b> Cough clip</li>");
+      expect(html).not.toContain("Cough clip. Attachments in the app.");
+      expect(html).not.toContain("Cough clip. Photos in the app.");
+      expect(html).toContain("Health concern.</b> Rash check. Photos in the app.</li>");
+      expect(html).not.toMatch(/<video|video\/|clip\.mov/i);
+
+      const preview = summaryPreview(page({
+        concerns: [videoOnlyConcern, mixedConcern],
+        waiting: { "c-vid": [videoFile], "c-mix": [videoFile] },
+      }));
+      const concernSection = preview.sections.find((sec) => sec.title === "Health concerns")!;
+      expect(concernSection.lines[0]).toContain("Cough clip");
+      expect(concernSection.lines[0]).not.toContain("in the app");
+      expect(concernSection.lines[1]).toContain("Rash check. Photos in the app.");
+    } finally {
+      forgetAttachmentTypes();
+    }
+  });
+
+  it("builds an exact preview matching HTML output, including doctor, selected hospital lines, and offline partial notice", () => {
+    const selectedLine = { id: "latest", text: "Last check: 3–4 cm at 11:05 PM", kind: "latest_check" as const };
+    const summary = page({
+      stats: null,
+      questions: [row("q1", "question", "2026-11-03T00:00:00Z", "Check jaundice?", { title: "Jaundice" })],
+      notes: [ordinaryNote, sharedCheck],
+      hospitalLines: [selectedLine],
+      partial: true,
+    });
+    const preview = summaryPreview(summary, { name: "Dr. Kim", phone: "555-0100" });
+    expect(preview.heading).toBe("Mia: questions and notes");
+    expect(preview.meta).toContain("For Dr. Kim · 555-0100");
+    expect(preview.meta).toContain("Care totals aren’t on this page.");
+    expect(preview.meta).toContain("Built from this phone only while offline. Earlier synced entries may be missing.");
+    expect(preview.sections.map((sec) => sec.title)).toEqual(["Hospital visits & checks", "Questions for the doctor", "Notes"]);
+    expect(preview.sections[0].lines).toEqual(["Last check: 3–4 cm at 11:05 PM"]);
+    expect(preview.sections[2].lines.join("\n")).toContain("Baby slept well after walk");
+    expect(preview.sections[2].lines.join("\n")).not.toContain("Exam note");
+
+    const html = summaryHtml(summary);
+    expect(html).toContain("Built from this phone only while offline. Earlier synced entries may be missing.");
+    expect(html).toContain("Last check: 3–4 cm at 11:05 PM");
+    expect(html).not.toContain("Exam note");
   });
 });

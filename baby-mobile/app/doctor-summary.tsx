@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryWords, visitSummaryRange, withDoctor } from "@/lib/doctor-summary";
+import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type SummaryPage } from "@/lib/doctor-summary";
 import { accessFence } from "@/lib/family-access";
 import { exportOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
@@ -15,12 +15,10 @@ import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, S
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
-import { babyLabel, visibilityWord } from "../lib/spaces";
+import { accessKey, babyLabel, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
-import { hospitalSummaryLines } from "../lib/hospital-visit";
-import { birthInstant } from "../lib/birth";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries>;
@@ -54,6 +52,10 @@ export default function DoctorSummary() {
     [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; tooLong?: string } | null>(null),
     // Questions and log notes start ticked. A journal entry is private, so it's only on the page if she ticks it.
     [picks, setPicks] = useState<Record<string, boolean>>({}),
+    // Legacy shared hospital lines start unchecked for every export (#1112).
+    [hospitalPicks, setHospitalPicks] = useState<Record<string, boolean>>({}),
+    // Exact preview before system share (#1112).
+    [preview, setPreview] = useState<{ mode: "full" | "picked"; stats: CareStats | null; prepared: Date; check: () => void; snapshotKey: string; snapshotQueue: string } | null>(null),
     // After the birth the page is the baby's, so hers stay off it until she asks, for this baby only: it may go to the pediatrician.
     [mineFor, setMineFor] = useState<string | null>(null),
     // The same for naming the doctor: only if she ticks it, and only on this baby's page.
@@ -61,6 +63,7 @@ export default function DoctorSummary() {
     [busy, setBusy] = useState<"full" | "picked" | null>(null),
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
+    accessStamp = accessKey(b.state.bootstrap),
     key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, otherQuestions, visitDay, child?.birth_date]),
     queue = b.state.outbox.map((change) => change.id).join(),
     // What the screen is on now, for a read that comes back after she's moved on.
@@ -82,13 +85,32 @@ export default function DoctorSummary() {
     if (params.visit) setRange(linkedDates);
   }, [params.visit, params.at]);
   // A tick is for this baby's page. An entry with no baby shows on each, and shouldn't arrive already ticked.
-  useEffect(() => { setPicks({}); }, [b.owner, generation, childId, params.visit]);
+  useEffect(() => { setPicks({}); }, [b.owner, generation, accessStamp, childId, params.visit]);
+  // Legacy hospital opt-ins start unchecked whenever the target baby, visit, dates, or access changes (#1112).
+  useEffect(() => { setHospitalPicks({}); }, [b.owner, generation, accessStamp, childId, params.visit, from, to]);
+  // If access or summary context changes while the preview is open, invalidate it so nothing stale can be shared.
+  useEffect(() => {
+    setPreview((open) => {
+      if (!open) return open;
+      if (open.snapshotKey !== key) return null;
+      try {
+        open.check();
+        return open;
+      } catch (e) {
+        setError(messageFor(e));
+        return null;
+      }
+    });
+  }, [key, accessStamp, b.state.bootstrap?.active, b.state.bootstrap?.spaces]);
   const held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
     // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
     // starts unticked, like any private entry; with no family there's nobody it's private from.
     privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Just me",
     on = (row: BabyRecord) => picks[row.id] ?? ((row.kind !== "journal" || (isConcern(row) && !privateRow(row))) && !row.data.just_me && (!params.visit || row.kind !== "question" || row.data.event_id === params.visit) && (row.kind !== "question" || !row.child_id || row.child_id === childId)),
     flip = (row: BabyRecord) => setPicks((prior) => ({ ...prior, [row.id]: !on(row) })),
+    availableHospitalLines = useMemo(() => (rows ? selectableHospitalLines(rows.hospitalSteps, child, timezone, b.state.bootstrap) : []), [rows, child, timezone, b.state.bootstrap]),
+    selectedHospitalLines = availableHospitalLines.filter((line) => !!hospitalPicks[line.id]),
+    flipHospital = (id: string) => setHospitalPicks((prior) => ({ ...prior, [id]: !prior[id] })),
     mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),
     pageDoctor = summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
     doctorKey = JSON.stringify([childId, pageDoctor?.name, pageDoctor?.phone]),
@@ -107,23 +129,36 @@ export default function DoctorSummary() {
         <Row title="Read full entry" detail={title(row) || "Untitled"} icon="reader-outline" onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, ...(params.visit ? { fromVisit: params.visit, visitAt: params.visitAt ?? params.at } : {}) } })} />
       </View>)}
     </Grouped>,
+    nonVideoPhotoWords = (row: BabyRecord) => {
+      const clean = withoutVideos(row, waitingFiles(b.state, row));
+      return photoWords(clean.row, clean.waiting);
+    },
     when = (row: BabyRecord) => friendlyTime(row.occurred_at, nowDate, timezone),
     herList = (items: BabyRecord[]) => list(items, (row) => `${when(row)}. ${[typeof row.data.value === "number" ? `${row.data.value} ${row.data.unit ?? ""}`.trim() : row.title, row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind));
   useEffect(() => { setDoctorFor(null); }, [doctorKey]);
 
-  async function send(numbers: CareStats | null, check: () => void) {
-    const page = { stats: numbers, children, visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined, child, timezone, prepared: new Date(),
-        questions: picked!.questions, concerns: picked!.concerns,
-        // A photo taken offline is named too, though only words go on the page.
-        waiting: Object.fromEntries([...picked!.concerns, ...picked!.notes].map((row) => [row.id, waitingFiles(b.state, row)])),
-        // What she ticked herself goes first, so a full page never drops it for a log note.
-        notes: picked!.notes,
-        // The full page only: the API has them all, and this phone may not.
-        logs: numbers ? rows!.logs : [], her: numbers && mineOnPage ? rows!.her.filter(on) : [], atBirth: !!numbers, birth: rows!.birth,
-        hospitalSteps: rows!.hospitalSteps },
-      result = await exportOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null), lastSummaryLevel, b.owner, summaryFileName(from, to, numbers ? undefined : "questions-and-notes"), check);
-    if (!result.fits) setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
-    else if (result.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
+  function buildPage(numbers: CareStats | null, prepared: Date): SummaryPage {
+    return {
+      stats: numbers,
+      children,
+      visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
+      child,
+      timezone,
+      prepared,
+      questions: picked!.questions,
+      concerns: picked!.concerns,
+      // A photo taken offline is named too, though only words go on the page; videos stay out (#1112).
+      waiting: Object.fromEntries([...picked!.concerns, ...picked!.notes].map((row) => [row.id, withoutVideos(row, waitingFiles(b.state, row)).waiting ?? []])),
+      // What she ticked herself goes first, so a full page never drops it for a log note.
+      notes: picked!.notes,
+      // The full page only: the API has them all, and this phone may not.
+      logs: numbers ? rows!.logs : [],
+      her: numbers && mineOnPage ? rows!.her.filter(on) : [],
+      atBirth: !!numbers,
+      birth: rows!.birth,
+      hospitalLines: selectedHospitalLines,
+      partial: !held?.server,
+    };
   }
   async function share() {
     setBusy("full"); setError(""); setOutcome("");
@@ -132,19 +167,48 @@ export default function DoctorSummary() {
     try {
       const latest = await answer.refresh();
       if (current.current.key !== key) return;
+      check();
       if (!latest || !latest.complete || current.current.queue !== queue || waitingEntries(current.current.state, childId, latest, timezone)) {
         setOutcome("Nothing was shared, because the totals couldn’t be confirmed just now.");
         return;
       }
-      await send(latest, check);
+      setPreview({ mode: "full", stats: latest, prepared: new Date(), check, snapshotKey: key, snapshotQueue: queue });
     } catch (e) { setError(messageFor(e)); }
     finally { setBusy(null); }
   }
-  async function sharePicked() {
-    setBusy("picked"); setError(""); setOutcome("");
-    try { await send(null, accessFence(b.latest, b.state)); }
-    catch (e) { setError(messageFor(e)); }
-    finally { setBusy(null); }
+  function sharePicked() {
+    setError(""); setOutcome("");
+    const check = accessFence(b.latest, b.state);
+    setPreview({ mode: "picked", stats: null, prepared: new Date(), check, snapshotKey: key, snapshotQueue: queue });
+  }
+  async function confirmShare() {
+    if (!preview || !rows || !picked) return;
+    setBusy(preview.mode); setError(""); setOutcome("");
+    try {
+      preview.check();
+      if (current.current.key !== preview.snapshotKey) {
+        setPreview(null);
+        setOutcome("Nothing was shared, because your summary choices changed.");
+        return;
+      }
+      const page = buildPage(preview.stats, preview.prepared);
+      const result = await exportOnePagePdf(
+        (level) => withDoctor(summaryHtml(page, level), doctorOnPage ? pageDoctor : null),
+        lastSummaryLevel,
+        b.owner,
+        summaryFileName(from, to, preview.stats ? undefined : "questions-and-notes"),
+        preview.check,
+      );
+      setHospitalPicks({});
+      setPreview(null);
+      if (!result.fits) setOutcome("This one runs past a page, so it wasn’t shared. Choose fewer days or untick some notes, then share again.");
+      else if (result.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
+    } catch (e) {
+      setError(messageFor(e));
+      setPreview(null);
+    } finally {
+      setBusy(null);
+    }
   }
   async function retry() {
     setRetrying(true); setError("");
@@ -155,12 +219,50 @@ export default function DoctorSummary() {
       setAttempt((count) => count + 1);
     } finally { setRetrying(false); }
   }
-  const { fontScale } = useWindowDimensions(), buttons = <View style={{ gap: 8 }}>
+  const { fontScale } = useWindowDimensions(),
+    hasPickedContent = !!picked && (picked.questions.length > 0 || picked.concerns.length > 0 || picked.notes.length > 0 || selectedHospitalLines.length > 0),
+    hospitalChoices = availableHospitalLines.length > 0 ? <Section title="Hospital visits & checks">
+      <Copy kind="small" tone="muted">Starts unchecked for every export. Only lines you tick appear in the preview and PDF.</Copy>
+      <Grouped separatorInset={16}>
+        {availableHospitalLines.map((line) => <View key={line.id} style={{ paddingHorizontal: 16 }}>
+          <Choice label={line.text} selected={!!hospitalPicks[line.id]} disabled={!!busy} onPress={() => { if (!busy) flipHospital(line.id); }} />
+        </View>)}
+      </Grouped>
+    </Section> : null;
+
+  if (preview && rows && picked) {
+    const rendered = summaryPreview(buildPage(preview.stats, preview.prepared), doctorOnPage ? pageDoctor : null),
+      previewButtons = <View style={{ gap: 8 }}>
+        {!!outcome && <Notice>{outcome}</Notice>}
+        {!!error && <Notice error>{error}</Notice>}
+        <Button title="Confirm & share PDF" busy={!!busy} disabled={!!busy || (!preview.stats && !hasPickedContent)} onPress={() => void confirmShare()} />
+        <Button secondary title="Back to edit" disabled={!!busy} onPress={() => { setError(""); setPreview(null); }} />
+      </View>;
+    return <Screen title="Preview summary" back footer={fontScale < 1.5 ? previewButtons : undefined}>
+      <Stack.Screen options={headerActions(<CareActions />)} />
+      <Copy kind="small" tone="muted">Check the exact text before sharing. Nothing is sent until you tap Confirm &amp; share PDF.</Copy>
+      {hospitalChoices}
+      <Section title="Exact preview">
+        <Card>
+          <Copy kind="label">{rendered.heading}</Copy>
+          {rendered.meta.map((line, index) => <Copy key={`meta-${index}`} kind="small" tone="muted">{line}</Copy>)}
+          {rendered.sections.map((section) => <View key={section.title} style={{ gap: 4, marginTop: 8 }}>
+            <Copy kind="label">{section.title}</Copy>
+            {section.lines.map((line, index) => <Copy key={`${section.title}-${index}`} kind="small">{line}</Copy>)}
+          </View>)}
+          <Copy kind="small" tone="muted">{rendered.footer}</Copy>
+        </Card>
+      </Section>
+      {fontScale >= 1.5 && previewButtons}
+    </Screen>;
+  }
+
+  const buttons = <View style={{ gap: 8 }}>
     {/* Beside the button, since she may have scrolled a long way down to reach it. */}
     {!!outcome && <Notice>{outcome}</Notice>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />
-    <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!picked || !picked.questions.length && !picked.concerns.length && !picked.notes.length || !!busy} onPress={() => void sharePicked()} />
+    <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!hasPickedContent || !!busy} onPress={() => sharePicked()} />
   </View>;
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
   return <Screen title="Doctor summary" back footer={fontScale < 1.5 ? buttons : undefined}>
@@ -212,13 +314,14 @@ export default function DoctorSummary() {
       </Section>
       {rows.concerns.length > 0 && <Section title="Health concerns">
         <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>
-        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Just me" : "", photoWords(row, waitingFiles(b.state, row)), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
+        {list(rows.concerns, (row) => [when(row), privateRow(row) ? "Just me" : "", nonVideoPhotoWords(row), summaryWords(row).detail].filter(Boolean).join(". "), concernTitle)}
       </Section>}
       {rows.logNotes.length > 0 && <Section title="Notes on your logs">
-        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), photoWords(row, waitingFiles(b.state, row)), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
+        {list(rows.logNotes, (row) => `${when(row)}. ${[row.kind === "diaper" && diaperTexture(row.data), nonVideoPhotoWords(row), row.body.trim().slice(0, 160)].filter(Boolean).join(" · ")}`, (row) => row.data.label ?? kindWord(row.kind))}
       </Section>}
-      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth) || (({ latestCheck, visits }) => !!latestCheck || visits.length > 0)(hospitalSummaryLines(rows.hospitalSteps, timezone, undefined, { mode: "doctor_summary", born: child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null }))) && <Section title="Also on the page">
-        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), (({ latestCheck, visits }) => (latestCheck || visits.length ? "hospital visits & checks" : ""))(hospitalSummaryLines(rows.hospitalSteps, timezone, undefined, { mode: "doctor_summary", born: child?.birth_date && child.details?.birth_time ? birthInstant(child.birth_date, child.details.birth_time, timezone) : null })), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
+      {hospitalChoices}
+      {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
+        <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
       </Section>}
       {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
         <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>
