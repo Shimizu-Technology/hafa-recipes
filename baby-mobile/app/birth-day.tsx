@@ -156,14 +156,22 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
-/** Contractions opens the same reconciled row as a timeline tap, once. */
-function EditShortcut({ row, open }: { row?: BabyRecord; open: (row: BabyRecord) => void }) {
+/** Keep the Undo toast available and avoid opening an editor behind a queued change. */
+function BlockedEdit({ deleting, close }: { deleting: boolean; close: () => void }) {
   const handled = useRef(false);
   useEffect(() => {
-    if (!row || handled.current) return;
+    if (handled.current) return;
     handled.current = true;
-    open(row);
-  }, [row, open]);
+    close();
+    if (deleting) {
+      Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
+    } else {
+      Alert.alert("Check pending changes", "This phone has a different edit waiting to sync. Review it before changing this step.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Review changes", onPress: () => router.push("/sync") },
+      ]);
+    }
+  }, [deleting, close]);
   return null;
 }
 
@@ -178,7 +186,7 @@ export default function BirthDay() {
   const actionCell = actionPair.flexDirection === "row" ? { flex: 1 } : undefined;
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
-    [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(null),
+    [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -192,7 +200,13 @@ export default function BirthDay() {
     steps = laborSteps(labor.timeline),
     visit = activeVisit(steps, born),
     editable = birthSteps(b.records, child.id),
-    open = editing ? editable.find((row) => row.id === editing.id) : undefined,
+    open = editing ? steps.find(row => row.id === editing.id) : undefined,
+    draft = editing ? editable.find(row => row.id === editing.id) : undefined,
+    // Recheck on every render, including Contractions shortcuts and sync during editing.
+    blocked = editing && (open || draft) && (!open || !draft ||
+      draft.revision !== open.revision || draft.occurred_at !== open.occurred_at ||
+      draft.title !== open.title || draft.body !== open.body || !same(draft.data, open.data) ||
+      b.state.outbox.some(change => change.type === "save" && change.record.id === editing.id && change.conflict)),
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
@@ -209,23 +223,6 @@ export default function BirthDay() {
   const currentAdmitted = visit?.steps.find((row) => row.data.birth_step === "admitted");
 
   const openEditor = (row: BabyRecord, focusNote = false) => {
-    // A corrected arrival may be visible while its old delete still waits
-    // in the outbox. Preserve the Undo toast and avoid editing behind it.
-    const draft = editable.find(step => step.id === row.id);
-    if (!draft) {
-      Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
-      return;
-    }
-    // Never put another edit behind a conflicting or superseded draft.
-    if (draft.revision !== row.revision || draft.occurred_at !== row.occurred_at ||
-        draft.title !== row.title || draft.body !== row.body || !same(draft.data, row.data) ||
-        b.state.outbox.some(change => change.type === "save" && change.record.id === row.id && change.conflict)) {
-      Alert.alert("Check pending changes", "This phone has a different edit waiting to sync. Review it before changing this step.", [
-        { text: "Cancel", style: "cancel" },
-        { text: "Review changes", onPress: () => router.push("/sync") },
-      ]);
-      return;
-    }
     setJustLogged(null);
     setEditing({ id: row.id, focusNote });
   };
@@ -266,7 +263,6 @@ export default function BirthDay() {
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
 
   return <Screen title="Birth day" back lowToasts>
-    {!!edit && <EditShortcut key={edit} row={steps.find(row => row.id === edit)} open={openEditor} />}
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
 
     {/* Six big one-handed quick actions, always above the timeline so logging never moves them (UI-07). */}
@@ -438,7 +434,7 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {!!open && (
+    {blocked ? <BlockedEdit deleting={!draft} close={() => setEditing(null)} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
