@@ -12,6 +12,7 @@ Pre-migration safety:
 - Running code before 075 never queries this table and checks
   ``build85_mapping_storage_available()`` via ``to_regclass`` before enabling reads/writes.
 - Requires migration 074 and a named ``MIGRATION_075_RESTORE_POINT`` in production.
+- Baby-only erasure clears the personal space reference but retains the family retry fence.
 - ``personal_record_id`` uses ``ON DELETE SET NULL`` plus a BEFORE UPDATE guard trigger so
   physical removal of the personal ``baby_records`` row preserves the tombstone against
   stale Build 85 create replays, while ``app_user_id`` cascades on account erase.
@@ -42,7 +43,7 @@ DDL = (
         family_generation INTEGER NOT NULL,
         record_id UUID NOT NULL,
         personal_record_id UUID REFERENCES baby_records(id) ON DELETE SET NULL,
-        personal_space_id UUID NOT NULL REFERENCES baby_spaces(id) ON DELETE CASCADE,
+        personal_space_id UUID REFERENCES baby_spaces(id) ON DELETE SET NULL,
         personal_generation INTEGER NOT NULL,
         lifecycle_id UUID NOT NULL,
         wire_revision INTEGER NOT NULL DEFAULT 1,
@@ -56,10 +57,10 @@ DDL = (
         CONSTRAINT ck_baby_b85_map_personal_gen CHECK (personal_generation > 0),
         CONSTRAINT ck_baby_b85_map_distinct_spaces CHECK (personal_space_id <> family_space_id),
         CONSTRAINT ck_baby_b85_map_same_record_id CHECK (personal_record_id IS NULL OR personal_record_id = record_id),
-        CONSTRAINT ck_baby_b85_map_tombstone_on_missing_record CHECK (personal_record_id IS NOT NULL OR deleted_at IS NOT NULL),
+        CONSTRAINT ck_baby_b85_map_tombstone_on_missing_record CHECK ((personal_record_id IS NOT NULL AND personal_space_id IS NOT NULL) OR deleted_at IS NOT NULL),
         CONSTRAINT ck_baby_b85_map_wire_rev CHECK (wire_revision > 0),
         CONSTRAINT ck_baby_b85_map_personal_rev CHECK (personal_revision > 0),
-        CONSTRAINT ck_baby_b85_map_hmac_len CHECK (length(create_request_hmac) = 64))""",
+        CONSTRAINT ck_baby_b85_map_hmac_len CHECK (create_request_hmac ~ '^[0-9a-f]{64}$'))""",
     "CREATE INDEX IF NOT EXISTS ix_baby_b85_map_personal ON baby_labor_build85_mappings(app_user_id, personal_space_id, personal_generation, record_id)",
     "CREATE INDEX IF NOT EXISTS ix_baby_b85_map_personal_record ON baby_labor_build85_mappings(personal_record_id) WHERE personal_record_id IS NOT NULL",
 )
@@ -75,7 +76,7 @@ BEGIN
            OR NEW.family_space_id <> OLD.family_space_id
            OR NEW.family_generation <> OLD.family_generation
            OR NEW.record_id <> OLD.record_id
-           OR NEW.personal_space_id <> OLD.personal_space_id
+           OR (NEW.personal_space_id IS NOT NULL AND NEW.personal_space_id IS DISTINCT FROM OLD.personal_space_id)
            OR NEW.personal_generation <> OLD.personal_generation
            OR NEW.lifecycle_id <> OLD.lifecycle_id
            OR NEW.wire_revision <> OLD.wire_revision
@@ -87,7 +88,7 @@ BEGIN
         END IF;
         RETURN NEW;
     END IF;
-    IF OLD.personal_record_id IS NOT NULL AND NEW.personal_record_id IS NULL AND NEW.deleted_at IS NULL THEN
+    IF (NEW.personal_record_id IS NULL OR NEW.personal_space_id IS NULL) AND NEW.deleted_at IS NULL THEN
         NEW.deleted_at := now();
         NEW.updated_at := now();
     END IF;
@@ -168,6 +169,22 @@ async def run_migration(*, configured=None, migration_engine=None):
                   AND tgtype=19 AND tgattr=''::int2vector AND tgqual IS NULL)
             AND EXISTS(SELECT 1 FROM pg_constraint
                 WHERE conrelid='public.baby_labor_build85_mappings'::regclass
+                  AND confrelid='public.baby_spaces'::regclass AND contype='f'
+                  AND convalidated AND confdeltype='c'
+                  AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=conrelid AND attname='family_space_id' AND NOT attisdropped)]
+                  AND confkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=confrelid AND attname='id' AND NOT attisdropped)])
+            AND EXISTS(SELECT 1 FROM pg_constraint
+                WHERE conrelid='public.baby_labor_build85_mappings'::regclass
+                  AND confrelid='public.baby_spaces'::regclass AND contype='f'
+                  AND convalidated AND confdeltype='n'
+                  AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=conrelid AND attname='personal_space_id' AND NOT attisdropped AND NOT attnotnull)]
+                  AND confkey=ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=confrelid AND attname='id' AND NOT attisdropped)])
+            AND EXISTS(SELECT 1 FROM pg_constraint
+                WHERE conrelid='public.baby_labor_build85_mappings'::regclass
                   AND confrelid='public.baby_records'::regclass AND contype='f'
                   AND convalidated AND confdeltype='n'
                   AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
@@ -197,6 +214,7 @@ async def run_migration(*, configured=None, migration_engine=None):
 async def revert_migration(*, migration_engine=None):
     async with (migration_engine or engine).begin() as db:
         await db.execute(text("SET LOCAL lock_timeout = '5s'"))
+        await db.execute(text("SELECT pg_advisory_xact_lock(7340051)"))
         await db.execute(text("DROP TABLE IF EXISTS baby_labor_build85_mappings"))
         await db.execute(text("DROP FUNCTION IF EXISTS public.baby_labor_b85_mapping_guard()"))
         await db.execute(text("DELETE FROM schema_migrations WHERE version = :version"), {"version": VERSION})

@@ -388,9 +388,9 @@ reconciliation procedure.
 
 1. Connect GitHub repo to Render
 2. Set environment variables in dashboard
-3. Set the pre-deploy command to `python -m migrations.run`
+3. Set the pre-deploy command to `python -m app.grocery_membership_repair`
 4. Set the health-check path to `/up`
-5. Auto-deploys on push to `main`
+5. Deploy API changes from `main` after checks pass
 
 **Build Command:** `pip install -r requirements.txt`  
 **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
@@ -400,10 +400,12 @@ versions CI tests. After changing dependencies, run `uv lock`, then
 `uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt --output-file requirements.txt`.
 CI fails when the two drift (`scripts/check_requirements_lock.py`).
 
-The checked-in Blueprint uses `api/` as its root directory. A legacy service
-whose Render root is still the repository root must use
-`cd api && python -m migrations.run`; do not copy the numbered migration list
-into the provider dashboard.
+The checked-in Blueprint uses `api/` as its root directory. The live Render
+service runs from the repository root and uses
+`cd api && python -m app.grocery_membership_repair` before deployment.
+Apply production schema migrations separately after approval, backup and
+verification of a restore point. Keep the full migration runner out of the
+pre-deploy command.
 
 ## License
 

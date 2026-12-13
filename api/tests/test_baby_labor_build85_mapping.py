@@ -1,4 +1,4 @@
-"""Focused non-DB tests for #1114 Build 85 private check mapping storage (migration 075)."""
+"""Focused tests for #1114 Build 85 private check mapping storage (migration 075)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from app.domains.baby.labor_build85_mapping import (
 from app.domains.baby.models import BABY_TABLES, BabyChild, BabyRecord, BabySpace
 from app.domains.baby.schema import ALLOWED_FORMS
 from migrations import run as migration_runner
+from tests import test_baby_integration as shared
 
 
 def _migration():
@@ -182,7 +183,7 @@ def test_orm_model_matches_migration_075_schema_fks_and_is_content_free():
         "app_user_id": ("app_users.id", "CASCADE"),
         "family_space_id": ("baby_spaces.id", "CASCADE"),
         "personal_record_id": ("baby_records.id", "SET NULL"),
-        "personal_space_id": ("baby_spaces.id", "CASCADE"),
+        "personal_space_id": ("baby_spaces.id", "SET NULL"),
     }
 
 
@@ -322,12 +323,16 @@ def test_create_request_hmac_and_retry_classification_preserve_tombstone():
     )
     assert classify_build85_create_retry(None, create_request_hmac=hmac_a, **scope).outcome == "new"
 
+    with pytest.raises(ValueError, match="hex digest"):
+        classify_build85_create_retry(None, create_request_hmac="z" * 64, **scope)
+
     active = SimpleNamespace(
         app_user_id="synthetic-author",
         family_space_id=family_space,
         family_generation=1,
         record_id=record_id,
         personal_record_id=record_id,
+        personal_space_id=uuid4(),
         create_request_hmac=hmac_a,
         deleted_at=None,
     )
@@ -357,6 +362,12 @@ async def test_locked_create_advance_tombstone_and_account_erase():
             self.flushed = 0
 
         async def get(self, model, pk, *, with_for_update=False, populate_existing=False):
+            if model is mapping_mod.BabySpace:
+                assert with_for_update and populate_existing and pk == personal_space
+                return SimpleNamespace(kind="personal", created_by="synthetic-author", status="active", generation=2)
+            if model is mapping_mod.BabyRecord:
+                assert with_for_update and populate_existing and pk == record_id
+                return self.original
             assert model is BabyLaborBuild85Mapping
             self.locks.append((with_for_update, populate_existing))
             return self.rows.get(pk)
@@ -385,6 +396,20 @@ async def test_locked_create_advance_tombstone_and_account_erase():
         record_id=record_id,
     )
 
+    valid = dict(app_user_id="synthetic-author", space_id=personal_space, generation=2, revision=1,
+                 deleted_at=None, child_id=None, kind="journal", data={"birth_step": "check", "just_me": True})
+    for change in ({"app_user_id": "other"}, {"space_id": family_space}, {"generation": 3},
+                   {"revision": 2}, {"deleted_at": datetime.now(UTC)}, {"child_id": uuid4()},
+                   {"data": {"birth_step": "check"}}):
+        db.original = SimpleNamespace(**(valid | change))
+        with pytest.raises(ValueError, match="private original mismatch"):
+            await mapping_mod.create_build85_mapping(
+                db, app_user_id="synthetic-author", family_space_id=family_space, family_generation=1,
+                record_id=record_id, personal_space_id=personal_space, personal_generation=2,
+                create_request_hmac=req_hmac,
+            )
+        assert not db.rows
+    db.original = SimpleNamespace(**valid)
     created = await mapping_mod.create_build85_mapping(
         db,
         app_user_id="synthetic-author",
@@ -530,3 +555,50 @@ def test_queries_compile_for_postgresql():
     ):
         sql = str(stmt.compile(dialect=dialect))
         assert BUILD85_MAPPING_TABLE_NAME in sql
+
+
+baby_api = shared.baby_api
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_baby_only_erase_blocks_family_create_retry_after_reenrollment(baby_api):
+    from app.domains.baby.access import access_for, touch
+    from app.domains.baby.models import BabyRecord, BabySpace, BabySpaceMember
+
+    baby_api.settings.baby_family_enabled = True
+    family_id, record_id = uuid4(), uuid4()
+    scope = dict(app_user_id="owner", family_space_id=family_id, family_generation=1, record_id=record_id)
+    async with baby_api.sessions() as db:
+        personal = (await access_for(db, "owner", client="2", write=True)).target
+        db.add(BabySpace(id=family_id, kind="family", created_by="other", generation=1))
+        await db.flush()
+        db.add(BabySpaceMember(space_id=family_id, app_user_id="owner", role="parent"))
+        original = BabyRecord(
+            id=record_id, app_user_id="owner", space_id=personal.id, generation=personal.generation,
+            kind="journal", title="Synthetic", occurred_at=datetime.now(UTC), creation_hash="test",
+            data={"birth_step": "check", "just_me": True},
+        )
+        db.add(original)
+        await touch(original, personal)
+        await db.flush()
+        await mapping_mod.create_build85_mapping(
+            db, **scope, personal_space_id=personal.id, personal_generation=personal.generation,
+            create_request_hmac="a" * 64,
+        )
+        await db.commit()
+
+    erased = await baby_api.client.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
+    assert erased.status_code == 200
+    assert (await baby_api.client.post("/api/v1/baby/bootstrap")).status_code == 200
+    async with baby_api.sessions() as db:
+        assert await db.get(BabySpaceMember, (family_id, "owner"))
+        assert await db.get(BabyRecord, record_id) is None
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row and row.deleted_at and row.personal_space_id is None and row.personal_record_id is None
+        decision = classify_build85_create_retry(
+            row, create_request_hmac="a" * 64, expected_app_user_id="owner",
+            expected_family_space_id=family_id, expected_family_generation=1, expected_record_id=record_id,
+        )
+        assert decision.outcome == "tombstoned"

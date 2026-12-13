@@ -43,8 +43,9 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from sqlalchemy.sql import func
 
+from app.domains.baby.access import is_labor_record
 from app.domains.baby.labor_storage import canonical_digest
-from app.domains.baby.models import Base
+from app.domains.baby.models import BabyRecord, BabySpace, Base
 
 BUILD85_MAPPING_TABLE_NAME = "baby_labor_build85_mappings"
 
@@ -77,8 +78,8 @@ class BabyLaborBuild85Mapping(Base):
     )
     personal_space_id = Column(
         PostgresUUID(as_uuid=True),
-        ForeignKey("baby_spaces.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("baby_spaces.id", ondelete="SET NULL"),
+        nullable=True,
     )
     personal_generation = Column(Integer, nullable=False)
     lifecycle_id = Column(PostgresUUID(as_uuid=True), nullable=False)
@@ -98,12 +99,12 @@ class BabyLaborBuild85Mapping(Base):
             name="ck_baby_b85_map_same_record_id",
         ),
         CheckConstraint(
-            "personal_record_id IS NOT NULL OR deleted_at IS NOT NULL",
+            "(personal_record_id IS NOT NULL AND personal_space_id IS NOT NULL) OR deleted_at IS NOT NULL",
             name="ck_baby_b85_map_tombstone_on_missing_record",
         ),
         CheckConstraint("wire_revision > 0", name="ck_baby_b85_map_wire_rev"),
         CheckConstraint("personal_revision > 0", name="ck_baby_b85_map_personal_rev"),
-        CheckConstraint("length(create_request_hmac) = 64", name="ck_baby_b85_map_hmac_len"),
+        CheckConstraint("create_request_hmac ~ '^[0-9a-f]{64}$'", name="ck_baby_b85_map_hmac_len"),
         Index(
             "ix_baby_b85_map_personal",
             "app_user_id",
@@ -148,7 +149,7 @@ def _validate_actor_and_generations(
 
 
 def _validate_hmac(value: str) -> str:
-    if len(value) != 64:
+    if len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
         raise ValueError("create_request_hmac must be a 64-character hex digest")
     return value
 
@@ -173,7 +174,7 @@ def build85_create_request_hmac(
 
 def is_mapping_tombstoned(row: BabyLaborBuild85Mapping) -> bool:
     """Return True when the mapping is tombstoned or its personal record was physically removed."""
-    return row.deleted_at is not None or row.personal_record_id is None
+    return row.deleted_at is not None or row.personal_record_id is None or row.personal_space_id is None
 
 
 def classify_build85_create_retry(
@@ -271,6 +272,18 @@ async def create_build85_mapping(
         raise ValueError("personal_space_id must differ from family_space_id")
     if wire_revision <= 0 or personal_revision <= 0:
         raise ValueError("wire_revision and personal_revision must be positive integers")
+
+    # The caller holds the ordered grant locks. Verify the actual target before binding a retry.
+    space = await db.get(BabySpace, personal_space_id, with_for_update=True, populate_existing=True)
+    if (space is None or space.kind != "personal" or space.created_by != actor
+            or space.status != "active" or space.generation != personal_generation):
+        raise ValueError("Build 85 personal space mismatch")
+    original = await db.get(BabyRecord, record_id, with_for_update=True, populate_existing=True)
+    if (original is None or original.app_user_id != actor or original.space_id != personal_space_id
+            or original.generation != personal_generation or original.revision != personal_revision
+            or original.deleted_at is not None or original.child_id is not None
+            or not is_labor_record(original) or original.data.get("just_me") is not True):
+        raise ValueError("Build 85 private original mismatch")
 
     existing = await get_build85_mapping(
         db,
@@ -487,7 +500,7 @@ async def tombstone_build85_mapping(
 
 
 async def purge_user_build85_mappings(db, *, app_user_id: str) -> int:
-    """Explicitly purge all Build 85 mappings owned by an erased application user."""
+    """Only for full account erasure. Baby-only erasure must retain family retry markers."""
     actor = app_user_id.strip()
     if not actor or actor != app_user_id or len(actor) > 64:
         raise ValueError("app_user_id must be a normalized 1..64 character stable ID")
