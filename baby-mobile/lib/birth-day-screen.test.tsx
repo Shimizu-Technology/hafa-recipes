@@ -870,6 +870,15 @@ describe("her private checks on Birth day (#1114)", () => {
   };
   const privateRows = () => all("View").filter((node) => String(node.props.accessibilityLabel ?? "").includes("only you see this")).map((node) => node.props.accessibilityLabel);
 
+  it("labels the newest private reading as last without an edit action", async () => {
+    linked([arrival, at("2026-12-09T09:10:00Z", { id: "old", title: "Check", data: { birth_step: "check", check: { dilation_cm: 2 } } }),
+      check("mine", "2026-12-09T09:30:00Z", "arr")]);
+    await mount();
+    expect(copyTexts().join(" ")).toContain("Last check: 4 cm");
+    expect(copyTexts().join(" ")).not.toContain("Last check: 2 cm");
+    expect(stepTarget("Last check:")(renderer!.root)).toBeUndefined();
+  });
+
   it("shows hers under the visit she saved it in, read only, and never the other parent's", async () => {
     linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr"), check("theirs", "2026-12-09T09:40:00Z", "arr", { created_by: "partner", body: "Partner note" })]);
     await mount();

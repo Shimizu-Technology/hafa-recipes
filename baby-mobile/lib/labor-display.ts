@@ -1,4 +1,4 @@
-import { byInstant, groupBirthTimeline, type VisitGroup } from "./hospital-visit";
+import { byInstant, groupBirthTimeline, latestCheck, type VisitGroup } from "./hospital-visit";
 import {
   isLaborArrivalStep,
   selectAuthorizedLaborAssociations,
@@ -93,3 +93,13 @@ export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...inp
 /** The shared steps on screen, in order: what the timeline grouped, with nothing private added. */
 export const laborSteps = (timeline: readonly LaborDisplayItem[]) =>
   timeline.flatMap((item) => item.kind === "visit" ? item.steps : [item.row]);
+
+// Only use this for the on-screen summary. Shared visits and exports keep
+// their own rows, even when a private check is the most recent reading.
+export function latestPrivateCheck(labor: LaborDisplay, steps: readonly BabyRecord[]) {
+  const own = [...labor.ungrouped, ...labor.timeline.flatMap(item => item.kind === "visit" ? item.privateChecks : [])]
+    .map(item => item.record);
+  if (!own.length) return undefined;
+  const last = latestCheck([...steps, ...own].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id)));
+  return last && own.includes(last) ? last : undefined;
+}

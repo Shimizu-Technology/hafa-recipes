@@ -24,7 +24,7 @@ import {
   type VisitOutcome,
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
-import { laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { latestPrivateCheck, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -181,6 +181,7 @@ export default function BirthDay() {
     visit = activeVisit(steps, born),
     open = editing ? birthSteps(b.records, child.id).find((row) => row.id === editing.id) : undefined,
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
+    privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
     lastCheckText = latestCheckLine(steps, timeZone, now),
     lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check) : "",
@@ -314,7 +315,10 @@ export default function BirthDay() {
 
     {/* Everything logged goes under the buttons, so logging never shifts any control she's reaching for (UI-07). */}
     <Section title="Timeline">
-      {!!lastCheck && <PressTarget
+      {privateLatest ? <Card tone="hero">
+        <Copy kind="label" numeric>{latestCheckLine([privateLatest], timeZone, now)}</Copy>
+        <Copy kind="small" tone="muted">Only you</Copy>
+      </Card> : !!lastCheck && <PressTarget
         accessibilityRole="button"
         accessibilityLabel={[lastCheckText, lastCheckExtra].filter(Boolean).join(". ")}
         accessibilityHint="Opens the latest check to edit"

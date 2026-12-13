@@ -19,7 +19,7 @@ import {
 } from "./hospital-visit";
 import { canChangeBaby, familySpaces, generationOf, spacesLive } from "./spaces";
 import { waterWords } from "./water";
-import { laborSteps, type LaborDisplay } from "./labor-display";
+import { latestPrivateCheck, laborSteps, type LaborDisplay } from "./labor-display";
 
 export interface CallSheetWater {
   id: string;
@@ -336,7 +336,9 @@ export function buildCallSheetModel(
   labor?: LaborDisplay,
 ): CallSheetModel {
   const steps = labor ? laborSteps(labor.timeline) : authorizedCallSheetSteps(records, child, bootstrap, owner);
+  const privateLatest = labor && latestPrivateCheck(labor, steps);
   const own = labor ? privateCheckLines(labor, timeZone, now) : [];
+  if (privateLatest) own.unshift(`${formatCheckLineWithoutWeight(privateLatest, timeZone, now)} · Only you`);
   const privateParts = {
     ...(own.length ? { privateLines: own } : {}),
     ...(labor?.pendingRecheck ? { privateHidden: true } : {}),
@@ -368,10 +370,10 @@ export function buildCallSheetModel(
   }
 
   const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
-  const hospitalLines = [onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
+  const hospitalLines = [privateLatest ? "" : onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
 
   const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
-  if (latest) {
+  if (latest && !privateLatest) {
     const line = formatCheckLineWithoutWeight(latest, timeZone, now);
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
     const key = `check:${latest.id}`;

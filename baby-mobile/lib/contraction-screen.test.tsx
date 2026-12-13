@@ -3273,6 +3273,20 @@ describe("her private checks on the call sheet (#1114)", () => {
     labor_association: { access_version: 3, revision: 1, child_id: "baby", child_space_id: "fam-1", child_generation: 2, visit_id: visit, phase: "pre_delivery", time_precision: "exact" }, ...extra,
   });
 
+  it("keeps the latest private reading on screen only, without weight", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      row("arr", 4, "Checked in", { birth_step: "checked_in" }),
+      row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } }),
+      check("mine", 2, "arr"),
+    ] };
+    await mount();
+    expect(words()).toContain("Last check: 7 cm at 10:00 AM · Only you");
+    expect(words()).not.toMatch(/Last check: 2 cm|190 lb/);
+    await openCopyPreview();
+    expect(previewChoices().map(c => c.props.label)).not.toContain("Latest check");
+  });
+
   it("shows hers on screen under its visit, never the other parent's, and leaves both out of Copy and Share", async () => {
     const b = linkedSetup();
     b.state = { ...b.state, records: [

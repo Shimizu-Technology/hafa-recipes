@@ -38,6 +38,13 @@ const show = (s: DeviceState, screen: "birth_day" | "call_sheet" = "birth_day", 
 const visits = (timeline: ReturnType<typeof show>["timeline"]) => timeline.filter((item): item is LaborDisplayVisit => item.kind === "visit");
 
 describe("laborPending: the outbox as the labor selector reads it (#1114)", () => {
+  it("queues a new arrival under the access version already received from sync", () => {
+    const s = addMutation({ ...state([]), changes: { cursor: {}, access: { [FAMILY]: 3 } } }, save({ ...arrival, revision: 0 }));
+    expect(laborPending(s, ME, CHILD)[0].access_version).toBe(3);
+    expect(visits(show(s).timeline)).toHaveLength(1);
+    expect(visits(show(s, "call_sheet").timeline)).toHaveLength(1);
+  });
+
   it("keeps the grant from enqueue when the family version advances", () => {
     const edit = { ...arrival, title: "Queued change" };
     const queued = addMutation(state([arrival]), save(edit));
