@@ -65,6 +65,12 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
   return items;
 }
 
+/** Only an entry in the requested child's gallery can be withheld by that read. */
+export function galleryReadRevisions(rows: readonly BabyRecord[], childId: string, unassigned: boolean) {
+  return new Map(rows.filter((row) => galleryKinds.includes(row.kind)
+    && (row.child_id === childId || (unassigned && !row.child_id))).map((row) => [row.id, row.revision]));
+}
+
 export interface MergeOptions {
   /** Settled revisions when a completed gallery request began. Later arrivals are outside its coverage. */
   readRevisions?: ReadonlyMap<string, number>;

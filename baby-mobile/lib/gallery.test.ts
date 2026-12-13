@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterItems, galleryItems, mergeRows, sourceOf } from "./gallery";
+import { filterItems, galleryItems, galleryReadRevisions, mergeRows, sourceOf } from "./gallery";
 import { rememberAttachmentType } from "./concerns";
 import type { BabyRecord, Bootstrap, RecordData } from "./models";
 
@@ -39,6 +39,19 @@ describe("Photos & papers", () => {
   });
   it("keeps a caregiver's own entries in their personal space as theirs", () => {
     expect(ids([row("mine", "journal", {}, { space_id: "mine" })], "caregiver")).toEqual(["mine-file"]);
+  });
+  it("keeps photos on a pending move from a different baby outside the completed read", () => {
+    const source = row("move", "journal", { moment: true }, { child_id: "leo" });
+    const general = row("general", "journal", {}, { child_id: null });
+    const cached = [source, general, row("here", "journal", {})];
+    const readRevisions = galleryReadRevisions(cached, "mia", false);
+    expect([...readRevisions.keys()]).toEqual(["here"]);
+    expect(galleryReadRevisions(cached, "mia", true).has("general")).toBe(true);
+    const moved = { ...source, child_id: "mia" };
+    const merged = mergeRows([], [moved, ...cached.slice(1)], new Set(), {
+      cached, readRevisions, pending: new Set([source.id]),
+    });
+    expect(ids(merged, "parent")).toEqual(["move-file"]);
   });
   it("puts this phone's copy over an older read, and leaves out an entry deleted here", () => {
     const read = [row("a", "diaper", {}), row("b", "diaper", {})];

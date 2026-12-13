@@ -3,7 +3,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord, DeviceState } from "./models";
 import { ownUploads } from "./family-access";
 import { readAccessKey, removedFrom } from "./changes";
-import { galleryItems, galleryKinds, mergeRows, takesUnassigned } from "./gallery";
+import { galleryItems, galleryKinds, galleryReadRevisions, mergeRows, takesUnassigned } from "./gallery";
 import { spaceOf } from "./spaces";
 import { allPages } from "./use-events";
 import { useDeleted } from "./use-care-summary";
@@ -58,7 +58,7 @@ export function useGallery(childId?: string) {
     if (!childId) return;
     let active = true;
     const lease = b.api.lease(), seen = removedAt(b.latest ? b.latest() : b.state);
-    const revisions = new Map(settledRecords(b.state).map((row) => [row.id, row.revision]));
+    const revisions = galleryReadRevisions(settledRecords(b.state), childId, unassigned);
     setFailed(false);
     void allPages((page) => b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}), kinds: galleryKinds, ...page })).then((rows) => {
       b.api.assertLease(lease);
