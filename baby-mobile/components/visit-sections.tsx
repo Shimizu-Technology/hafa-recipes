@@ -295,7 +295,7 @@ export function RecordVisit({ record }: { record: BabyRecord }) {
   if (eventId) return <Grouped>
     {resolution.retry && !event ? <>
       <Copy kind="small" tone="muted">Couldn’t open the linked appointment.</Copy>
-      <Button secondary title="Try again" onPress={resolution.retry} />
+      <Button secondary title="Try again" disabled={resolution.retrying} busy={resolution.retrying} onPress={resolution.retry} />
     </> : unavailable && !event ? <Copy kind="small" tone="muted">{record.kind === "growth" ? "Appointment unavailable. These measurements stay in Growth." : record.kind === "custom" ? herLog(record) ? "Appointment unavailable. Your numbers stay in Tracker." : "Appointment unavailable. This shot stays in Well visits & shots." : "Appointment unavailable. Your note stays in Journal."}</Copy> : <Row title={event ? `For ${event.title}${series ? " · Repeats" : ""}` : "Linked appointment"} detail={series ? "Belongs to every date of this repeating visit" : event?.data.category === "appointment" ? "Open appointment" : "Open event"} icon="calendar-outline" onPress={() => router.push({ pathname: "/event/[id]", params: visitReturn(eventId, params.fromVisit, params.visitAt) })} />}
     {(record.kind === "question" || record.kind === "growth") && <Row title={series ? "Take off this repeating visit" : "Take off this visit"} detail={record.kind === "growth" ? "It stays in Growth" : "It stays in Journal"} icon="remove-circle-outline" onPress={() => change(null, series ? "Taken off this repeating visit." : "Taken off this visit.")} />}
   </Grouped>;

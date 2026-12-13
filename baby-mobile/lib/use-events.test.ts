@@ -128,9 +128,9 @@ it.each([true, false])("keeps a calendar read across an unrelated deletion, diap
   expect(state.records).toEqual([birth]);
 });
 
-it.each(["created", "deleted", "detail"])("ignores an older calendar page after a newer Birth record read (%s)", async (scenario) => {
+it.each(["created", "deleted", "detail", "late server read"])("ignores an older calendar page after a newer Birth record read (%s)", async (scenario) => {
   const birth = { ...row(1), data: { birth_record: true } };
-  const older = scenario === "deleted" ? [birth] : [], newer = older.length ? [] : [birth];
+  const older = scenario === "deleted" || scenario === "late server read" ? [birth] : [], newer = older.length ? [] : [birth];
   let state: DeviceState = { ...emptyState(), records: older };
   let release!: (page: RecordPage) => void;
   const held = new Promise<RecordPage>(resolve => { release = resolve; });
@@ -144,9 +144,10 @@ it.each(["created", "deleted", "detail"])("ignores an older calendar page after 
   if (scenario === "detail") await readRecord(account, birth.id);
   else expect(await keepEvents(account)).toBe(true);
   expect(state.records).toEqual(newer);
+  if (scenario === "late server read") records.mockResolvedValue({ items: [birth], total: 1, has_more: false });
   release({ items: older, total: older.length, has_more: false });
   await delayed;
-  expect(state.records).toEqual(newer);
+  expect(state.records).toEqual(scenario === "late server read" ? [birth] : newer);
 });
 
 it("rechecks a delayed Birth record detail after a later complete calendar omitted it", async () => {

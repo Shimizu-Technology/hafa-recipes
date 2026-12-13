@@ -48,15 +48,13 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       await b.commit((state) => {
         b.api.assertLease(lease);
         if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
-        // Even an empty snapshot can erase a Birth record restored while paging.
-        if (calendar.newerDetail() || calendarReadOutdated(start, state) ||
+        // Request order need not match server read order. Recheck an overlap
+        // instead of assuming either snapshot proves that an event is absent.
+        if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state) ||
             !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
           retry = true;
           return state;
         }
-        // A later complete calendar already replaced this read. Never sweep
-        // its events or put back an event it omitted.
-        if (calendar.newerList()) { complete = true; return state; }
         // Removals have no kind on the wire. Match an uncached deletion by ID
         // instead of rejecting the entire calendar for an unrelated deletion.
         const kept = currentListRows(state, rows, state.laborArrivalVersion);

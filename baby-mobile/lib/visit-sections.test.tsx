@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import { applyChanges } from "./changes";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type EventOccurrence, type Mutation } from "./models";
 
@@ -195,7 +196,7 @@ it("on a question: one tap onto the next visit, and once on one, the way back", 
   expect((again.state.outbox[0] as any).record.data.event_id).toBeNull();
 });
 
-it("retries an interrupted linked appointment without reopening the note", async () => {
+it.each(["changed", "503"])("retries a linked appointment without reopening the note after %s", async failure => {
   const note = record("note", "journal", { event_id: "visit" }), b = setup([note]);
   const visit = record("visit", "event", { category: "appointment" });
   b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }];
@@ -204,7 +205,10 @@ it("retries an interrupted linked appointment without reopening the note", async
     b.state = { ...b.state, changes: { cursor: {}, access: { fam: ++version } } };
     return visit;
   };
-  b.api.record.mockImplementationOnce(interrupt).mockImplementationOnce(interrupt).mockResolvedValue(visit);
+  let finish!: (value: BabyRecord) => void;
+  b.api.record.mockImplementationOnce(interrupt)
+    .mockImplementationOnce(failure === "503" ? async () => { throw new ApiError("temporary", 503); } : interrupt)
+    .mockReturnValueOnce(new Promise<BabyRecord>(resolve => { finish = resolve; }));
   await mount(<RecordVisit record={note} />);
   expect(b.api.record).toHaveBeenCalledTimes(2);
   expect(b.records).toEqual([note]);
@@ -212,6 +216,9 @@ it("retries an interrupted linked appointment without reopening the note", async
   expect(retry).toBeDefined();
   await act(async () => { retry!.props.onPress(); });
   expect(b.api.record).toHaveBeenCalledTimes(3);
+  expect(row("Linked appointment")).toBeUndefined();
+  expect(all("Button").find(button => button.props.title === "Try again")?.props.disabled).toBe(true);
+  await act(async () => { finish(visit); });
   expect(row("For visit")).toBeDefined();
   expect(all("Button").some(button => button.props.title === "Try again")).toBe(false);
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { ApiError } from "./api";
 import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import type { BabyRecord, Kind } from "./models";
@@ -49,20 +50,28 @@ export function useVisitRecords(id: string | undefined, loose = false) {
 /** Occurrence lists omit the event's space; resolve it before offering a write. */
 export function useVisitEvent(id: string | undefined) {
   const b = useBaby(), event = id ? b.records.find((row) => row.id === id && row.kind === "event") : undefined,
-    [failure, setFailure] = useState<"missing" | "interrupted">(), [attempt, setAttempt] = useState(0), [, redraw] = useState(0), latest = useRef(b);
+    [failure, setFailure] = useState<"missing" | "interrupted" | "retrying">(), [attempt, setAttempt] = useState(0), [, redraw] = useState(0), latest = useRef(b);
   latest.current = b;
   useEffect(() => {
     if (!id || event && !event.cache_partial) return;
-    let active = true; setFailure(undefined);
+    let active = true; setFailure(prior => prior === "retrying" ? prior : undefined);
     const account = latest.current, current = () => active && account.current();
     void readRecord(account, id, current).then((shown) => {
       if (!current()) return;
-      if (shown) redraw((value) => value + 1);
+      if (shown) { setFailure(undefined); redraw((value) => value + 1); }
       else setFailure("missing");
     }).catch(error => {
-      if (current()) setFailure(error instanceof RecordReadInterrupted ? "interrupted" : "missing");
+      const transient = error instanceof RecordReadInterrupted ||
+        (error instanceof ApiError && (error.status === 0 || error.status === 429 || error.status >= 500));
+      if (current()) setFailure(transient ? "interrupted" : "missing");
     });
     return () => { active = false; };
   }, [id, attempt, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
-  return { event, unavailable: !!failure, retry: failure === "interrupted" ? () => setAttempt(n => n + 1) : undefined };
+  const retrying = failure === "retrying";
+  const retry = () => {
+    if (retrying) return;
+    setFailure("retrying");
+    setAttempt(n => n + 1);
+  };
+  return { event, unavailable: !!failure, retrying, retry: retrying || failure === "interrupted" ? retry : undefined };
 }
