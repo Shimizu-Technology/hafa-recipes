@@ -82,11 +82,19 @@ async def test_flag_off_preserves_legacy_saves_but_misconfiguration_fails_closed
     off = creates.step_wire(uuid4(), child_id=child_id)
     saved = await c.post("/api/v1/baby/records", json=off, headers=headers(family_id))
     assert saved.status_code == 200 and saved.json()["space_id"] == str(family_id)
+    # A reply lost before rollout can still be recovered after a rollback.
+    feeds = await _feeds(baby_api)
+    replay = await c.post("/api/v1/baby/records", json=off, headers=capable(family_id))
+    assert replay.status_code == 200 and replay.json() == saved.json()
+    conflict = await c.post("/api/v1/baby/records", json={**off, "body": "changed"}, headers=capable(family_id))
+    assert conflict.status_code == 409 and await _feeds(baby_api) == feeds
     # A phone asking for a private save never gets a shared one while writes are off.
     asked = creates.step_wire(uuid4(), child_id=child_id)
     feeds = await _feeds(baby_api)
     refused = await c.post("/api/v1/baby/records", json=asked, headers=capable(family_id))
     assert refused.status_code == 503 and await _feeds(baby_api) == feeds
+    ambiguous = [*capable(family_id).items(), ("X-Baby-Labor", "0")]
+    assert (await c.post("/api/v1/baby/records", json=asked, headers=ambiguous)).status_code == 503
     assert (await _rows(baby_api, asked["id"]))[:3] == (None, [], None)
     bare = creates.step_wire(uuid4(), child_id=child_id, step="checked_in", title="Checked in")
     saved = await c.post("/api/v1/baby/records", json=bare, headers=capable(family_id))

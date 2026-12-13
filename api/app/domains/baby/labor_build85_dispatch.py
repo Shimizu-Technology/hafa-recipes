@@ -112,7 +112,7 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
     if not writes:
         if mapping is not None:
             raise HTTPException(*REFUSED["storage_unavailable"])
-        if not capable:
+        if "X-Baby-Labor" not in request.headers:
             return None
     if build85_private_step(body.kind, body.title, body.data, body=body.body) is None:
         if mapping is not None:
@@ -120,14 +120,14 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
         return None
     if access.target.role != "parent":
         raise HTTPException(403, "Only a parent can log this birth-day step")
-    if not writes or not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
-        # Asking for a private save never turns into a shared one.
-        raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
     if mapping is None and await db.get(BabyRecord, body.id) is not None:
         # An older shared save may replay, but never insert if the ID disappears between reads.
         from app.domains.baby.router import save_record
 
         return await save_record(db, body, access.actor, generation, access.client, access, replay_only=True)
+    if not writes or not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
+        # Asking for a private save never turns into a shared one.
+        raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
     if mapping is None and not capable:
         # Build 85 keeps a failed save for manual retry. A childless success would close its editor.
         await db.rollback()
