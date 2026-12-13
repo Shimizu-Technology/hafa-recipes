@@ -634,9 +634,11 @@ export default function BirthDay() {
     {jobs.map(job => <BlockedEdit key={job.source?.recoveryId ?? editing?.id} {...job}
       retain={() => setRecoveries(items => items.includes(job) ? items : [...items, job])}
       close={() => {
-        if (job.source) setRecoveries(items => items.filter(item => item !== job));
-        if (pendingText.current !== job.source) return;
-        pendingText.current = undefined;
+        if (job.source) {
+          setRecoveries(items => items.filter(item => item !== job));
+          if (pendingText.current !== job.source) return;
+          pendingText.current = undefined;
+        }
         if (job.source !== pending) return;
         // The child can arrive a page before its Check. Keep the selection across that gap.
         if (!open && !draft && !elsewhere && pending?.childSpace &&

@@ -1266,9 +1266,12 @@ describe("her private checks on Birth day (#1114)", () => {
     await act(async () => {
       await m.baby.commit((state: DeviceState) => withoutHeldDraft(state, state.heldDrafts![0].id));
       m.baby.state.records = [arrival, shared];
+      m.baby.state.outbox = [];
       delete m.baby.state.changes.resync;
       m.drawn();
     });
+    // Resolving the conflict must not reopen the dismissed second editor.
+    expect(all("DateField")).toHaveLength(0);
     await press(stepTarget("Check."));
     expect(m.baby.state.heldDrafts).toHaveLength(0);
   });
