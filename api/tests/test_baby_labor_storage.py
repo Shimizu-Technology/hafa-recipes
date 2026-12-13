@@ -83,6 +83,10 @@ class _FakeMigrationConnection:
                 return self.has_073
             if version == 74:
                 return self.has_074
+        if "pg_get_constraintdef" in sql:
+            return getattr(self, "receipt_key", "UNIQUE (app_user_id, generation, operation_id)")
+        if "FROM pg_trigger" in sql:
+            return True
         if "FROM pg_index" in sql:
             return self.schema_valid
         return None
@@ -287,6 +291,13 @@ async def test_migration_074_is_idempotent_and_reverts_cleanly():
     )
     assert not any("CREATE TABLE" in sql for sql, _ in recorded_conn.executed)
 
+    recorded_conn.receipt_key = "UNIQUE (app_user_id, space_id, generation, operation_id)"
+    with pytest.raises(RuntimeError, match="receipt operation key"):
+        await mod.run_migration(
+            configured=SimpleNamespace(baby_api_enabled=True, environment="test"),
+            migration_engine=_FakeEngine(recorded_conn),
+        )
+
     revert_conn = _FakeMigrationConnection()
     await mod.revert_migration(migration_engine=_FakeEngine(revert_conn))
     drop_sqls = [sql for sql, _ in revert_conn.executed]
@@ -324,42 +335,36 @@ def test_request_fingerprint_and_replay_classification_reject_altered_and_retire
         result_revision=1,
     )
 
-    assert classify_receipt_replay(None, request_fingerprint=fp_a).outcome == "new"
+    def decide(existing, kind="create", deleted=False, lifecycle=lifecycle_1, fingerprint=fp_a):
+        return classify_receipt_replay(
+            existing, operation_kind=kind, request_fingerprint=fingerprint,
+            active_lifecycle_id=lifecycle, record_deleted=deleted,
+        )
 
-    replayed = classify_receipt_replay(
-        receipt, request_fingerprint=fp_a, active_lifecycle_id=lifecycle_1
-    )
-    assert replayed.outcome == "replay"
-    assert replayed.receipt is receipt
-
-    # Altered retry under same operation_id must be rejected as conflict.
-    altered = classify_receipt_replay(
-        receipt, request_fingerprint=fp_altered, active_lifecycle_id=lifecycle_1
-    )
-    assert altered.outcome == "conflict"
-    assert altered.reason == "operation_id_fingerprint_mismatch"
-
-    # Deleted record must never be revived on retry.
-    deleted = classify_receipt_replay(
-        receipt, request_fingerprint=fp_a, active_lifecycle_id=lifecycle_1, record_deleted=True
-    )
-    assert deleted.outcome == "retired"
-
-    # Restore into a new lifecycle must reject retries from the prior lifecycle.
-    superseded = classify_receipt_replay(
-        receipt, request_fingerprint=fp_a, active_lifecycle_id=lifecycle_2
-    )
-    assert superseded.outcome == "retired"
-    assert superseded.reason == "lifecycle_superseded"
+    assert decide(None).outcome == "new"
+    assert decide(receipt).outcome == "replay"
+    assert decide(receipt).receipt is receipt
+    assert decide(receipt, fingerprint=fp_altered).outcome == "conflict"
+    assert decide(receipt, kind="update").outcome == "conflict"
+    assert decide(receipt, deleted=True).outcome == "retired"
+    assert decide(receipt, lifecycle=lifecycle_2).outcome == "retired"
+    with pytest.raises(ValueError, match="lifecycle"):
+        decide(receipt, lifecycle=None)
 
     deletion = SimpleNamespace(**{**receipt.__dict__, "operation_kind": "delete"})
-    assert classify_receipt_replay(deletion, request_fingerprint=fp_a, record_deleted=True).outcome == "replay"
-    assert classify_receipt_replay(deletion, request_fingerprint=fp_altered, record_deleted=True).outcome == "conflict"
-    assert classify_receipt_replay(None, request_fingerprint=fp_a, record_deleted=True).outcome == "retired"
-    # Retired operations stay retired regardless of payload.
-    retired_receipt = SimpleNamespace(**{**receipt.__dict__, "retired_at": datetime.now(UTC)})
-    assert classify_receipt_replay(retired_receipt, request_fingerprint=fp_a).outcome == "retired"
-    assert classify_receipt_replay(retired_receipt, request_fingerprint=fp_altered).outcome == "retired"
+    assert decide(deletion, "delete", True).outcome == "replay"
+    assert decide(deletion, "delete", True, fingerprint=fp_altered).outcome == "conflict"
+    assert decide(deletion, "delete", False).outcome == "retired"
+    assert decide(deletion, "delete", True, lifecycle_2).outcome == "retired"
+    assert decide(None, "create", True).outcome == "retired"
+    assert decide(None, "restore", True).outcome == "new"
+    assert decide(None, "restore", False).outcome == "retired"
+    restored = SimpleNamespace(**{**receipt.__dict__, "operation_kind": "restore", "lifecycle_id": lifecycle_2})
+    assert decide(restored, "restore", False, lifecycle_2).outcome == "replay"
+    assert decide(restored, "restore", True, lifecycle_2).outcome == "retired"
+    retired = SimpleNamespace(**{**receipt.__dict__, "retired_at": datetime.now(UTC)})
+    assert decide(retired).outcome == "retired"
+    assert decide(retired, fingerprint=fp_altered).outcome == "retired"
 
 
 def test_association_projection_and_field_validation():

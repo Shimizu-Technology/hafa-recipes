@@ -116,6 +116,21 @@ DDL = (
     "CREATE INDEX IF NOT EXISTS ix_baby_labor_receipts_owner ON baby_labor_receipts(app_user_id, space_id, generation, created_at)",
 )
 
+# The FK can clear an anchor on physical deletion without going through the
+# application's soft-delete path. Both paths must invalidate the old revision.
+UNLINK_FUNCTION = """
+CREATE FUNCTION public.baby_labor_unlink_visit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.revision := GREATEST(OLD.revision + 1, NEW.revision);
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$"""
+UNLINK_TRIGGER = """
+CREATE TRIGGER baby_labor_unlink BEFORE UPDATE OF visit_id ON public.baby_labor_associations
+FOR EACH ROW WHEN (OLD.visit_id IS NOT NULL AND NEW.visit_id IS NULL)
+EXECUTE FUNCTION public.baby_labor_unlink_visit()"""
+
 COLUMNS = {
     "baby_labor_associations": {
         "record_id": "uuid",
@@ -223,7 +238,23 @@ async def run_migration(*, configured=None, migration_engine=None):
         if not recorded:
             for ddl in DDL:
                 await db.execute(text(ddl))
+            await db.execute(text(UNLINK_FUNCTION))
+            await db.execute(text(UNLINK_TRIGGER))
         await verify(db, COLUMNS, CONSTRAINTS, INDEXES)
+        key = await db.scalar(text("""
+            SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid='public.baby_labor_receipts'::regclass
+              AND conname='uq_baby_labor_receipts_op'
+        """))
+        if key != "UNIQUE (app_user_id, generation, operation_id)":
+            raise RuntimeError("Baby schema drift: labor receipt operation key")
+        if not await db.scalar(text("""
+            SELECT EXISTS(SELECT 1 FROM pg_trigger
+                WHERE tgrelid='public.baby_labor_associations'::regclass
+                  AND tgname='baby_labor_unlink' AND tgenabled IN ('O','A')
+                  AND tgfoid='public.baby_labor_unlink_visit()'::regprocedure)
+        """)):
+            raise RuntimeError("Baby schema drift: labor unlink trigger")
         await finish(db, VERSION, "Baby labor storage")
 
 
@@ -233,6 +264,7 @@ async def revert_migration(*, migration_engine=None):
         await db.execute(text("DROP TABLE IF EXISTS baby_labor_receipts"))
         await db.execute(text("DROP TABLE IF EXISTS baby_labor_revisions"))
         await db.execute(text("DROP TABLE IF EXISTS baby_labor_associations"))
+        await db.execute(text("DROP FUNCTION IF EXISTS public.baby_labor_unlink_visit()"))
         await db.execute(text("DELETE FROM schema_migrations WHERE version = :version"), {"version": VERSION})
 
 

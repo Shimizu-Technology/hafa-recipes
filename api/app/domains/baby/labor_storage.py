@@ -376,8 +376,9 @@ def classify_receipt_replay(
     existing: BabyLaborReceipt | None,
     *,
     request_fingerprint: str,
-    active_lifecycle_id: UUID | None = None,
-    record_deleted: bool = False,
+    operation_kind: str,
+    active_lifecycle_id: UUID,
+    record_deleted: bool,
 ) -> ReplayDecision:
     """Evaluate a retry against an existing operation receipt.
 
@@ -385,17 +386,21 @@ def classify_receipt_replay(
     Retire earlier receipts before recording a successful delete. Only that delete
     can replay while the record is deleted, subject to the same lifecycle check.
     """
+    if operation_kind not in LABOR_OPERATION_KINDS or not isinstance(active_lifecycle_id, UUID):
+        raise ValueError("A known operation and current lifecycle are required")
     if existing is None:
-        return ReplayDecision(outcome="retired" if record_deleted else "new")
+        if record_deleted != (operation_kind == "restore"):
+            return ReplayDecision(outcome="retired")
+        return ReplayDecision(outcome="new")
     if existing.retired_at is not None or (record_deleted and existing.operation_kind != "delete"):
         return ReplayDecision(outcome="retired", receipt=existing, reason="receipt_retired")
-    if active_lifecycle_id is not None and existing.lifecycle_id != active_lifecycle_id:
+    if existing.lifecycle_id != active_lifecycle_id or (existing.operation_kind == "delete" and not record_deleted):
         return ReplayDecision(
             outcome="retired",
             receipt=existing,
             reason="lifecycle_superseded",
         )
-    if not hmac.compare_digest(existing.request_fingerprint, request_fingerprint):
+    if existing.operation_kind != operation_kind or not hmac.compare_digest(existing.request_fingerprint, request_fingerprint):
         return ReplayDecision(outcome="conflict", receipt=existing, reason="operation_id_fingerprint_mismatch")
     return ReplayDecision(outcome="replay", receipt=existing)
 
@@ -570,6 +575,8 @@ async def upsert_labor_association(
         )
         db.add(existing)
     else:
+        if existing.app_user_id != app_user_id or revision <= existing.revision:
+            raise ValueError("Invalid association owner or stale revision")
         existing.personal_space_id = personal_space_id
         existing.personal_generation = personal_generation
         existing.child_id = child_id
@@ -590,7 +597,7 @@ async def clear_visit_anchor(db, *, visit_id: UUID) -> int:
     result = await db.execute(
         update(BabyLaborAssociation)
         .where(BabyLaborAssociation.visit_id == visit_id)
-        .values(visit_id=None, updated_at=datetime.now(UTC))
+        .values(visit_id=None, revision=BabyLaborAssociation.revision + 1, updated_at=datetime.now(UTC))
     )
     return int(result.rowcount or 0)
 
