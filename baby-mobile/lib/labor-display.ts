@@ -1,0 +1,75 @@
+import { byInstant, groupBirthTimeline, type VisitGroup } from "./hospital-visit";
+import {
+  selectAuthorizedLaborAssociations,
+  type AuthorizedLaborProjection,
+  type SelectLaborAssociationsInput,
+} from "./labor-association";
+import type { BabyRecord } from "./models";
+
+export interface LaborDisplayInput extends SelectLaborAssociationsInput {
+  /**
+   * The visible birth steps the screen already shows (Birth day's or the call sheet's own list), oldest first. Their
+   * grouping into visits stays exactly what `groupBirthTimeline` gives them.
+   */
+  legacySteps: readonly BabyRecord[];
+  born?: Date | null;
+}
+
+/** A legacy visit, unchanged, with the author's private checks that name one of its arrivals. */
+export interface LaborDisplayVisit extends VisitGroup {
+  privateChecks: AuthorizedLaborProjection[];
+}
+export type LaborDisplayItem = { kind: "step"; row: BabyRecord } | LaborDisplayVisit;
+
+export interface LaborDisplay {
+  timeline: LaborDisplayItem[];
+  /** Private checks with no visit on screen: never linked, anchor gone, not loaded yet, or its arrival isn't shown. */
+  ungrouped: AuthorizedLaborProjection[];
+  /** Show a pending sync notice; hidden content from an older grant is never shown meanwhile. */
+  pendingRecheck: boolean;
+}
+
+/**
+ * One read model for Birth day and the call sheet (#1114). Shared steps group by time as they always have; the
+ * author's private checks join a visit only through the immutable arrival record ID they were saved under, never by
+ * time, and nothing here creates a visit. Rows merge by record ID: an authorized projection replaces a legacy copy of
+ * the same record, a known deleted record drops out, and a newer queued arrival edit or a queued new arrival replaces
+ * or joins the legacy steps.
+ */
+export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput): LaborDisplay {
+  const selection = selectAuthorizedLaborAssociations(input);
+  const projected = new Set(selection.items.map((item) => item.id));
+  const savedIds = new Set(input.records.map((row) => row.id));
+  const deleted = new Set<string>(input.deletedRecordIds ?? []);
+
+  const byId = new Map<string, BabyRecord>();
+  for (const row of legacySteps) {
+    if (projected.has(row.id) || deleted.has(row.id)) continue;
+    const existing = byId.get(row.id);
+    if (!existing || existing.revision < row.revision) byId.set(row.id, row);
+  }
+  for (const [id, arrival] of Object.entries(selection.arrivalsById)) {
+    const existing = byId.get(id);
+    // A saved arrival the screen left out stays out; only a queued one it hasn't seen yet joins.
+    if (existing ? existing.revision < arrival.revision : !savedIds.has(id)) byId.set(id, arrival);
+  }
+  const steps = [...byId.values()].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
+
+  const visitByArrival = new Map<string, LaborDisplayVisit>();
+  const timeline = groupBirthTimeline(steps, born).map((item): LaborDisplayItem => {
+    if (item.kind !== "visit") return item;
+    const visit: LaborDisplayVisit = { ...item, privateChecks: [] };
+    for (const row of item.steps) {
+      if (Object.hasOwn(selection.arrivalsById, row.id)) visitByArrival.set(row.id, visit);
+    }
+    return visit;
+  });
+
+  const ungrouped: AuthorizedLaborProjection[] = [];
+  for (const item of selection.items) {
+    const visit = item.visitId === null ? undefined : visitByArrival.get(item.visitId);
+    if (visit) visit.privateChecks.push(item);
+    else ungrouped.push(item);
+  }
+  return { timeline, ungrouped, pendingRecheck: selection.pendingRecheck };
+}

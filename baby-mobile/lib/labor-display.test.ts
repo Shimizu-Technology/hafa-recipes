@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import { birthSteps, groupBirthTimeline } from "./hospital-visit";
+import type { LaborAssociation, LaborAssociationBootstrap, PendingLaborProjection } from "./labor-association";
+import { laborDisplay, type LaborDisplayInput, type LaborDisplayVisit } from "./labor-display";
+import type { BabyRecord } from "./models";
+
+const AUTHOR_A = "user-synth-parent-a";
+const PARTNER_B = "user-synth-parent-b";
+const PERSONAL_SPACE = "space-synth-personal-a";
+const FAMILY_SPACE = "space-synth-family-1";
+const FAMILY_CHILD = "child-synth-fam-1";
+const PERSONAL_CHILD = "child-synth-pers-1";
+
+function bootstrap(overrides?: { familyRole?: "parent" | "caregiver"; accessVersion?: number }): LaborAssociationBootstrap {
+  return {
+    active: true,
+    generation: 3,
+    personal_space_id: PERSONAL_SPACE,
+    spaces: [
+      { id: PERSONAL_SPACE, kind: "personal", role: "parent", generation: 3, access_version: 1 },
+      {
+        id: FAMILY_SPACE, kind: "family", role: overrides?.familyRole ?? "parent", generation: 7,
+        access_version: overrides?.accessVersion ?? 2, parents: [AUTHOR_A, PARTNER_B],
+      },
+    ],
+    children: [
+      { id: FAMILY_CHILD, name: "Synthetic Baby A", due_date: "2026-12-20", revision: 1, space_id: FAMILY_SPACE, generation: 7 },
+      { id: PERSONAL_CHILD, name: "Synthetic Personal", due_date: "2026-12-25", revision: 1, space_id: PERSONAL_SPACE, generation: 3 },
+    ],
+  };
+}
+
+const link = (visit_id: string | null, overrides?: Partial<LaborAssociation>): LaborAssociation => ({
+  access_version: 2, revision: 1, child_id: FAMILY_CHILD, child_space_id: FAMILY_SPACE, child_generation: 7,
+  visit_id, phase: "pre_delivery", time_precision: "exact", ...overrides,
+});
+
+function shared(id: string, step: string, at: string, overrides?: Partial<BabyRecord>): BabyRecord {
+  return {
+    id, kind: "journal", title: step, body: "", child_id: FAMILY_CHILD, occurred_at: at,
+    data: { birth_step: step as never, ...(step === "sent_home" ? { sent_home: {} } : {}) },
+    revision: 1, created_at: at, updated_at: at, space_id: FAMILY_SPACE, generation: 7, created_by: PARTNER_B,
+    ...overrides,
+  };
+}
+
+function privateCheck(id: string, at: string, visit: string | null, overrides?: Partial<BabyRecord>): BabyRecord {
+  return {
+    id, kind: "journal", title: "Check", body: "Synthetic check note", child_id: null, occurred_at: at,
+    data: { birth_step: "check", check: { dilation_cm: 3 } },
+    revision: 1, created_at: at, updated_at: at, space_id: PERSONAL_SPACE, generation: 3, created_by: AUTHOR_A,
+    labor_association: link(visit), ...overrides,
+  };
+}
+
+// Visit 1: left 20:00, checked in 21:00, sent home 23:00. Visit 2: left 04:00 next day, admitted 05:00.
+const left1 = shared("arr-left-1", "left_home", "2026-12-12T20:00:00Z");
+const in1 = shared("arr-in-1", "checked_in", "2026-12-12T21:00:00Z", { created_by: AUTHOR_A });
+const home1 = shared("step-home-1", "sent_home", "2026-12-12T23:00:00Z");
+const left2 = shared("arr-left-2", "left_home", "2026-12-13T04:00:00Z");
+const admit2 = shared("arr-admit-2", "admitted", "2026-12-13T05:00:00Z");
+const sharedRows = [left1, in1, home1, left2, admit2];
+
+function display(overrides: Partial<LaborDisplayInput> & { records: BabyRecord[] }) {
+  return laborDisplay({
+    bootstrap: bootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+    legacySteps: birthSteps(overrides.records, FAMILY_CHILD), ...overrides,
+  });
+}
+
+const visits = (timeline: ReturnType<typeof laborDisplay>["timeline"]) =>
+  timeline.filter((item): item is LaborDisplayVisit => item.kind === "visit");
+const checkIds = (visit: LaborDisplayVisit) => visit.privateChecks.map((item) => item.id);
+
+const pending = (record: BabyRecord, overrides?: Partial<PendingLaborProjection>): PendingLaborProjection => ({
+  record, author_id: AUTHOR_A, child_id: FAMILY_CHILD, child_space_id: FAMILY_SPACE, child_generation: 7,
+  access_version: 2, generation: record.space_id === PERSONAL_SPACE ? 3 : 7, ...overrides,
+});
+
+describe("laborDisplay: one read model for Birth day and the call sheet (#1114)", () => {
+  it("leaves legacy visits exactly as groupBirthTimeline gives them when nothing is projected", () => {
+    const born = new Date("2026-12-13T09:00:00Z");
+    const result = display({ records: sharedRows, born });
+    expect(result.timeline.map(({ privateChecks: _p, ...rest }: any) => rest))
+      .toEqual(groupBirthTimeline(birthSteps(sharedRows, FAMILY_CHILD), born));
+    expect(visits(result.timeline).map((visit) => [visit.number, visit.outcome])).toEqual([[1, "sent_home"], [2, "admitted"]]);
+    expect(visits(result.timeline)[0].steps[0]).toBe(left1);
+    expect(result.ungrouped).toEqual([]);
+  });
+
+  it("shows the author's check under the visit of its arrival and to nobody else", () => {
+    const check = privateCheck("chk-1", "2026-12-12T21:30:00Z", "arr-in-1");
+    const records = [...sharedRows, check];
+    const own = display({ records });
+    expect(visits(own.timeline).map(checkIds)).toEqual([["chk-1"], []]);
+    expect(visits(own.timeline)[0].steps.map((row) => row.id)).toEqual(["arr-left-1", "arr-in-1", "step-home-1"]);
+
+    for (const viewer of [
+      display({ records, currentUserId: PARTNER_B }),
+      display({ records, bootstrap: bootstrap({ familyRole: "caregiver" }) }),
+      display({ records, currentUserId: null }),
+    ]) {
+      expect(visits(viewer.timeline).flatMap(checkIds)).toEqual([]);
+      expect(viewer.ungrouped).toEqual([]);
+    }
+  });
+
+  it("hides the check after access changes and restores it only with a freshly authorized link", () => {
+    const check = privateCheck("chk-1", "2026-12-12T21:30:00Z", "arr-in-1");
+    const revoked = display({ records: [...sharedRows, check], bootstrap: bootstrap({ accessVersion: 3 }) });
+    expect(visits(revoked.timeline).flatMap(checkIds)).toEqual([]);
+    expect(revoked.ungrouped).toEqual([]);
+
+    const fresh = { ...check, revision: 2, labor_association: link("arr-in-1", { access_version: 3, revision: 2 }) };
+    const rejoined = display({ records: [...sharedRows, fresh], bootstrap: bootstrap({ accessVersion: 3 }) });
+    expect(visits(rejoined.timeline).map(checkIds)).toEqual([["chk-1"], []]);
+  });
+
+  it("places a check by its arrival ID, not its time, through backdating and reordered pages", () => {
+    // Saved during visit 1 but backdated to before anyone left, and another timed during visit 2.
+    const backdated = privateCheck("chk-early", "2026-12-12T18:00:00Z", "arr-left-1");
+    const late = privateCheck("chk-late", "2026-12-13T04:30:00Z", "arr-in-1");
+    const records = [admit2, late, home1, backdated, left2, in1, left1];
+    const result = display({ records });
+    expect(visits(result.timeline).map(checkIds)).toEqual([["chk-early", "chk-late"], []]);
+    expect(display({ records: [...records].reverse() })).toEqual(result);
+    // An earlier arrival inserted later opens its own legacy visit; the check stays with its own anchor.
+    const inserted = shared("arr-left-0", "left_home", "2026-12-12T10:00:00Z");
+    const withInsert = display({ records: [inserted, ...records] });
+    const anchorVisit = visits(withInsert.timeline).find((visit) => visit.steps.some((row) => row.id === "arr-left-1"))!;
+    expect(checkIds(anchorVisit)).toEqual(["chk-early", "chk-late"]);
+  });
+
+  it("keeps a check private and ungrouped when its anchor is deleted, unloaded or not shown, and invents no visit", () => {
+    const deleted = privateCheck("chk-deleted", "2026-12-12T21:30:00Z", "arr-in-1");
+    const unloaded = privateCheck("chk-unloaded", "2026-12-13T04:30:00Z", "arr-not-loaded");
+    const plain = privateCheck("chk-plain", "2026-12-13T05:30:00Z", null);
+    const hidden = privateCheck("chk-hidden", "2026-12-13T05:40:00Z", "arr-admit-2");
+    const records = [...sharedRows, deleted, unloaded, plain, hidden];
+    const result = display({
+      records, deletedRecordIds: ["arr-in-1"],
+      // The screen chose not to show visit 2's admission (say, a filtered step); the check must not move elsewhere.
+      legacySteps: birthSteps(records, FAMILY_CHILD).filter((row) => row.id !== "arr-admit-2"),
+    });
+    expect(visits(result.timeline).flatMap(checkIds)).toEqual([]);
+    expect(visits(result.timeline).map((visit) => visit.steps.map((row) => row.id)))
+      .toEqual([["arr-left-1", "step-home-1"], ["arr-left-2"]]);
+    expect(result.ungrouped.map((item) => [item.id, item.visitStatus])).toEqual([
+      ["chk-deleted", "anchor_missing"],
+      ["chk-unloaded", "anchor_unresolved"],
+      ["chk-plain", "ungrouped"],
+      ["chk-hidden", "anchored"],
+    ]);
+  });
+
+  it("merges pending checks, deletes and new arrivals by record ID", () => {
+    const saved = privateCheck("chk-1", "2026-12-12T21:30:00Z", "arr-in-1");
+    const goneSoon = privateCheck("chk-2", "2026-12-12T21:40:00Z", "arr-in-1");
+    const queuedArrival = shared("arr-in-3", "checked_in", "2026-12-13T08:00:00Z", { created_by: AUTHOR_A });
+    const queuedCheck = privateCheck("chk-3", "2026-12-13T08:20:00Z", "arr-in-3");
+    const edit = { ...saved, revision: 2, body: "Edited", labor_association: link("arr-in-1", { revision: 2 }) };
+    const home2 = shared("step-home-2", "sent_home", "2026-12-13T06:00:00Z");
+    const records = [...sharedRows, home2, saved, goneSoon];
+    const result = display({
+      records,
+      pending: [pending(edit), pending(goneSoon, { deleted: true }), pending(queuedArrival), pending(queuedCheck)],
+    });
+    const [first, second, third] = visits(result.timeline);
+    expect(first.privateChecks.map((item) => [item.id, item.pending, item.record.body])).toEqual([["chk-1", true, "Edited"]]);
+    expect(checkIds(second)).toEqual([]);
+    expect(third.steps.map((row) => row.id)).toEqual(["arr-in-3"]);
+    expect(third.privateChecks.map((item) => [item.id, item.pending])).toEqual([["chk-3", true]]);
+    expect(result.timeline.flatMap((item) => item.kind === "visit" ? item.privateChecks : []).map((item) => item.id))
+      .toEqual(["chk-1", "chk-3"]);
+  });
+
+  it("moves a visit with a queued backdated arrival edit and keeps its check with it", () => {
+    const check = privateCheck("chk-1", "2026-12-13T05:10:00Z", "arr-left-2");
+    const backdated = { ...left2, revision: 2, occurred_at: "2026-12-13T03:00:00Z", created_by: AUTHOR_A };
+    const result = display({ records: [...sharedRows, check], pending: [pending(backdated)] });
+    const second = visits(result.timeline)[1];
+    expect(second.steps[0]).toBe(backdated);
+    expect(checkIds(second)).toEqual(["chk-1"]);
+  });
+
+  it("never shows a queued check from an older grant, and asks for a recheck", () => {
+    const queued = privateCheck("chk-1", "2026-12-12T21:30:00Z", "arr-in-1", { labor_association: link("arr-in-1", { access_version: 1 }) });
+    const result = display({ records: sharedRows, pending: [pending(queued, { access_version: 1 })] });
+    expect(visits(result.timeline).flatMap(checkIds)).toEqual([]);
+    expect(result.ungrouped).toEqual([]);
+    expect(result.pendingRecheck).toBe(true);
+  });
+
+  it("shows a personal child's projected check once, under its arrival rather than by time", () => {
+    const own = (row: BabyRecord): BabyRecord => ({ ...row, child_id: PERSONAL_CHILD, space_id: PERSONAL_SPACE, generation: 3, created_by: AUTHOR_A });
+    const personalLink = link("arr-left-1", { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3, access_version: 1 });
+    const arrivals = [own(left1), own(home1), own(left2)];
+    // Backdated into the gap after visit 1 closed: by time alone it would open a visit of its own.
+    const check = privateCheck("chk-1", "2026-12-13T01:00:00Z", "arr-left-1", { child_id: PERSONAL_CHILD, labor_association: personalLink });
+    const records = [...arrivals, check];
+    const result = laborDisplay({
+      bootstrap: bootstrap(), currentUserId: AUTHOR_A, childId: PERSONAL_CHILD, records,
+      legacySteps: birthSteps(records, PERSONAL_CHILD),
+    });
+    expect(visits(result.timeline)).toHaveLength(2);
+    expect(visits(result.timeline).flatMap((visit) => visit.steps.map((row) => row.id))).not.toContain("chk-1");
+    expect(visits(result.timeline).map(checkIds)).toEqual([["chk-1"], []]);
+  });
+
+  it("keeps each original untouched, including a family check's null child", () => {
+    const check = privateCheck("chk-1", "2026-12-12T21:30:00Z", "arr-in-1");
+    const records = [...sharedRows, check].map((row) => Object.freeze({ ...row, data: Object.freeze({ ...row.data }) }));
+    const before = JSON.stringify(records);
+    const result = display({ records });
+    const [item] = visits(result.timeline)[0].privateChecks;
+    expect(item.record).toBe(records.at(-1));
+    expect(item.record.child_id).toBeNull();
+    expect("labor_association" in item.record.data).toBe(false);
+    expect(JSON.stringify(records)).toBe(before);
+  });
+});
