@@ -1,6 +1,6 @@
 import { authorizedCallSheetSteps } from "./call-sheet";
 import { birthSteps, isBirthStep } from "./hospital-visit";
-import { isLaborArrivalStep, resolveAuthorizedLaborChildScope, type PendingLaborProjection } from "./labor-association";
+import { isLaborArrivalStep, isVisibleLaborArrival, resolveAuthorizedLaborChildScope, type PendingLaborProjection } from "./labor-association";
 import { laborDisplay, type LaborDisplay } from "./labor-display";
 import { effectiveLaborBootstrap } from "./labor-link-refresh";
 import type { BabyRecord, Child, DeviceState } from "./models";
@@ -33,6 +33,12 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
     const space_id = change.space_id ?? record.space_id ?? prior?.space_id;
     const own = record.child_id === childId || (record.child_id == null && space_id === scope.personalSpaceId);
     if (!own || !isBirthStep(record)) continue;
+    // A grant refresh cannot erase this parent's unsynced new arrival.
+    // Keep it in the screen's legacy steps, outside private link selection.
+    if (change.type === "save" && !revoked && !prior && record.revision === 0 && !record.labor_association &&
+        change.arrivalAccessVersion !== undefined && change.arrivalAccessVersion < scope.childAccessVersion &&
+        change.generation === scope.childGeneration && (record.created_by === undefined || record.created_by === owner) &&
+        isVisibleLaborArrival({ ...record, space_id }, scope)) continue;
     // Creating a family moves the child but leaves personal Journal
     // steps with their author. Keep edits on the legacy timeline only.
     if (change.type === "save" && !revoked && record.child_id === childId &&

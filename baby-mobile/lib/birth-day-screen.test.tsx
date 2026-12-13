@@ -919,7 +919,7 @@ describe("her private checks on Birth day (#1114)", () => {
     });
     await press(button(title));
     expect(saves()).toHaveLength(1);
-    expect(m.alert).toHaveBeenCalledWith("Waiting to sync", expect.any(String));
+    expect(all("DateField")).toHaveLength(1);
   });
 
   it.each([false, true])("keeps a superseded time out of the editor while the save waits (conflict %s)", async conflict => {

@@ -152,3 +152,13 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a retained personal arrival
   expect(laborSteps(display.timeline)).toMatchObject([{ id: original.id, occurred_at: edit.occurred_at }]);
   expect(display.ungrouped.map(item => item.id)).toEqual(["private"]);
 });
+
+it.each(["birth_day", "call_sheet"] as const)("keeps a local check-in visible on %s after a grant refresh without authorizing a private link", screen => {
+  const local = { ...arrival, revision: 0, created_by: undefined };
+  const s = state([check("private", "2026-12-12T21:30:00Z", local.id)], [save(local, { arrivalAccessVersion: 1 })]);
+  const display = show(s, screen);
+  expect(laborSteps(display.timeline).map(row => row.id)).toEqual([local.id]);
+  expect(display.ungrouped.map(item => item.id)).toEqual(["private"]);
+  expect(show({ ...s, bootstrap: bootstrap("caregiver") }, screen).timeline).toEqual([]);
+  expect(show({ ...s, outbox: [save(local, { arrivalAccessVersion: 1, generation: 6 })] }, screen).timeline).toEqual([]);
+});
