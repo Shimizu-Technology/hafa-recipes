@@ -29,9 +29,10 @@ VISIT = UUID("99999999-9999-4999-8999-999999999999")
 KEY = b"k" * 32
 
 
-def request(record=None, association=None, operation_id=str(OPERATION)):
+def request(record=None, association=None, operation_id=str(OPERATION), event_timezone="Pacific/Guam"):
     return {
         "operation_id": operation_id,
+        "event_timezone": event_timezone,
         "record": {
             "id": str(RECORD),
             "kind": "journal",
@@ -284,3 +285,29 @@ def test_rejects_nul_before_storing_journal_text(field):
         parse(request(record={field: "synthetic\x00continued"}))
     assert error.value.reason == "malformed"
     assert "synthetic" not in str(error.value)
+
+
+@pytest.mark.parametrize("precision", ["exact", "approximate"])
+def test_event_timezone_preserves_midnight_and_binds_same_offset_retries(precision):
+    submitted = request(association={"time_precision": precision})
+    parsed = parse(submitted)
+    assert parsed.event_timezone == "Pacific/Guam"
+    assert parsed.record.occurred_at.isoformat() == "2026-12-14T00:30:00+10:00"
+    assert parsed.association.time_precision == precision
+    assert "event_timezone" not in parsed.record.data
+    other = parse({**submitted, "event_timezone": "Australia/Brisbane"})
+    assert other.record.occurred_at == parsed.record.occurred_at
+    assert other.request_fingerprint != parsed.request_fingerprint
+
+
+def test_event_timezone_is_never_defaulted():
+    submitted = request()
+    del submitted["event_timezone"]
+    with pytest.raises(LaborCheckInputRejected):
+        parse(submitted)
+
+
+@pytest.mark.parametrize("zone", [None, "", "+10:00", "Not/AZone", "localtime", "posix/UTC", "Pacific/Guam" + "x" * 80])
+def test_invalid_event_timezone_is_refused(zone):
+    with pytest.raises(ValidationError):
+        parse(request(event_timezone=zone))
