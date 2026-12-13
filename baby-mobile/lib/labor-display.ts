@@ -119,10 +119,10 @@ export function privateCheckTime(item: AuthorizedLaborProjection, formatted: str
 
 // Only use this for the on-screen summary. Shared visits and exports keep
 // their own rows, even when a private check is the most recent reading.
-export function latestPrivateCheck(labor: LaborDisplay, steps: readonly BabyRecord[], visible: (row: BabyRecord) => boolean = () => true) {
+export function latestPrivateCheck(labor: LaborDisplay, steps: readonly BabyRecord[], visiblePrivate: (row: BabyRecord) => boolean = () => true) {
   const own = [...labor.ungrouped, ...labor.timeline.flatMap(item => item.kind === "visit" ? item.privateChecks : [])]
-    .filter(item => item.association.time_precision === "exact").map(item => item.record);
+    .filter(item => item.association.time_precision === "exact" && visiblePrivate(item.record)).map(item => item.record);
   if (!own.length) return undefined;
-  const last = latestCheck([...steps, ...own].filter(visible).sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id)));
+  const last = latestCheck([...steps, ...own].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id)));
   return last && own.includes(last) ? last : undefined;
 }

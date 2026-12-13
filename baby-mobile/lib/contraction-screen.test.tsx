@@ -3294,6 +3294,18 @@ describe("her private checks on the call sheet (#1114)", () => {
     expect(words()).not.toMatch(/Last check: 10:00 AM|190 lb/);
   });
 
+  it("keeps a newer visible shared weight ahead of older private dilation", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      check("older", 3, null),
+      row("weight", 2, "Check", { birth_step: "check", check: { weight: 175, weight_unit: "lb" } }),
+    ] };
+    await mount();
+    expect(words()).not.toContain("Last check: 7 cm");
+    expect(words()).toMatch(/Last check: [^\n]*175 lb/);
+    expect(words()).toContain("7 cm at 9:00 AM · Only you");
+  });
+
   it("keeps a selected shared reading when a private reading arrives", async () => {
     const b = linkedSetup();
     b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } })] };
