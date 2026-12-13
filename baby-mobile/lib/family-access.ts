@@ -184,6 +184,23 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
+  // A rejoin can replace a parent grant without changing the family generation.
+  // Drop unresolved text on the first confirmed change, even if the create never replies.
+  const grants = effectiveLaborBootstrap(bootstrap, state.changes, state.laborGrantFloor)?.spaces;
+  let revokedText = false;
+  const heldDrafts = state.heldDrafts?.filter(row => {
+    if (row.birthRecovery) {
+      const grant = grants?.find(space => space.id === row.draft.space_id);
+      if (grant?.kind !== "family" || grant.role !== "parent" || grant.generation !== row.draft.generation ||
+          grant.access_version !== row.birthRecovery.accessVersion) {
+        revokedText = true;
+        return false;
+      }
+    }
+    return keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation);
+  });
+  const notice = "Access changed. Unsent Birth day text was removed from this phone.";
+
   const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
@@ -192,7 +209,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     outbox,
     imports,
     ...(nextOrganizeRun ? { organizeRun: nextOrganizeRun } : {}),
-    ...(state.heldDrafts ? { heldDrafts: state.heldDrafts.filter((row) => keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation)) } : {}),
+    ...(heldDrafts ? { heldDrafts } : {}),
+    ...(revokedText && !state.feedNotices?.includes(notice) ? { feedNotices: [...(state.feedNotices ?? []), notice] } : {}),
     ...(state.childDrafts ? { childDrafts: Object.fromEntries(Object.entries(state.childDrafts).filter(([id, draft]) => id === "new" || keepsChild(id, draft.space_generation))) } : {}),
     ...(state.visitDefaults ? { visitDefaults: Object.fromEntries(Object.entries(state.visitDefaults).filter(([key]) => {
       const separator = key.lastIndexOf(":"), space = key.slice(0, separator);

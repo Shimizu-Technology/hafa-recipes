@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sanitizeFamilyAccess } from "./family-access";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
 import { acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
@@ -1346,8 +1347,14 @@ describe("her private checks on Birth day (#1114)", () => {
       const result = at(sent.record.occurred_at, { ...sent.record, space_id: "me", generation: 4, child_id: null });
       expect(acknowledgedBirthDrafts(state, { ...sent, id: "another" }, result)).toEqual({});
       expect(acknowledgedBirthDrafts(state, sent, { ...result, space_id: "fam" })).toEqual({});
-      expect(acknowledgedBirthDrafts({ ...state, changes: { cursor: {}, access: { fam: 3 } } }, sent, result).heldDrafts)
-        .toEqual(state.heldDrafts);
+      // A rejoin can replace the grant before the reply, without changing generation.
+      expect(sanitizeFamilyAccess(state).heldDrafts).toEqual(state.heldDrafts);
+      const replaced = sanitizeFamilyAccess({ ...state, changes: { cursor: {}, access: { fam: 3 } } });
+      expect(replaced.heldDrafts).toEqual([]);
+      expect(replaced.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
+      const late = sanitizeFamilyAccess({ ...replaced, ...acknowledgedBirthDrafts(replaced, sent, result) });
+      expect(late.heldDrafts).toEqual([]);
+      expect(late.feedNotices).toEqual(replaced.feedNotices);
       expect(acknowledgedBirthDrafts(withoutHeldDraft(state, state.heldDrafts![0].id), sent, result)).toEqual({});
       await press(button("Done"));
     });
