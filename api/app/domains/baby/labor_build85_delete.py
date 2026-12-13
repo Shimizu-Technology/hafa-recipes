@@ -13,7 +13,7 @@ In one caller-owned transaction it:
   as a personal Journal delete does: wiped, kept in its author's Recently Deleted, and resent only on
   the author's personal feed. The family feed and the association stay as they were.
 
-A retry after a lost reply meets the tombstone and returns ``already_deleted`` with no writes. Once the
+An exact retry with a matching soft-deleted original returns ``already_deleted`` with no writes. Once the
 author restores the entry, or the mapping was retired some other way, the old delete is refused instead,
 so it can neither take a restored entry away again nor bring the mapping back.
 """
@@ -49,14 +49,21 @@ class Build85PrivateDeleted:
     mapping: BabyLaborBuild85Mapping
 
 
-async def _already_deleted(db, access, *, family_space_id, family_generation, record_id) -> Build85PrivateDeleted:
+async def _already_deleted(db, access, *, family_space_id, family_generation, record_id, revision) -> Build85PrivateDeleted:
     # The guard locked both rows before it found the tombstone.
     original = await db.get(BabyRecord, record_id)
-    if original is not None and (original.app_user_id != access.actor or original.deleted_at is None):
-        raise Build85WriteRejected("tombstoned", "This Build 85 check was retired")
     mapping = await get_build85_mapping(
         db, app_user_id=access.actor, family_space_id=family_space_id, family_generation=family_generation,
         record_id=record_id)
+    # Only a mapped delete advances both revisions with the same deletion stamp.
+    # Journal deletion, membership exit and purged markers cannot prove that retry.
+    if (original is None or mapping is None or original.deleted_at is None
+            or original.app_user_id != access.actor or mapping.personal_record_id != record_id
+            or original.space_id != access.personal_space_id or mapping.personal_space_id != original.space_id
+            or original.generation != access.member.generation or mapping.personal_generation != original.generation
+            or mapping.wire_revision != revision + 1 or mapping.personal_revision != original.revision
+            or mapping.deleted_at != original.deleted_at):
+        raise Build85WriteRejected("tombstoned", "This Build 85 check was retired")
     return Build85PrivateDeleted("already_deleted", record_id, mapping)
 
 
@@ -89,7 +96,8 @@ async def delete_build85_private_record(
         if rejected.reason != "tombstoned":
             raise
         return await _already_deleted(db, access, family_space_id=family_space_id,
-                                      family_generation=family_generation, record_id=record_id)
+                                      family_generation=family_generation, record_id=record_id,
+                                      revision=expected_wire_revision)
     row, personal = locked.original, locked.personal
     if row.data.get("attachment_ids") or labor_media_ids(row):
         raise Build85NormalizeRejected("asset_translation", "Build 85 private deletes with files are not supported yet")

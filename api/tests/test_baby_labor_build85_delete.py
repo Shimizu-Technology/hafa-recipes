@@ -144,6 +144,9 @@ async def test_delete_follows_the_mapping_after_an_edit_advances_it(baby_api):
     assert after["original"][1] == 3 and after["original"][2] is not None
     assert [row[:2] for row in after["mappings"]] == [(3, 3)]
     assert after["link"] is None
+    await _refused(baby_api, family_id, record_id, 1, "tombstoned")
+    assert (await _deleted(baby_api, family_id, record_id, 2)).outcome == "already_deleted"
+    assert await _state(baby_api, family_id, record_id) == after
 
 
 @pytest.mark.parametrize("baby_api", [75], indirect=True)
@@ -268,3 +271,19 @@ async def test_partner_stale_unauthorized_and_file_deletes_are_refused(baby_api)
 async def test_missing_mapping_storage_fails_closed(baby_api):
     family_id, _ = await creates._family(baby_api)
     await _refused(baby_api, family_id, uuid4(), 1, "storage_unavailable")
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_personal_journal_delete_is_not_a_mapped_delete_reply(baby_api):
+    family_id, child_id = await creates._family(baby_api)
+    record_id = uuid4()
+    await creates._committed(baby_api, family_id, creates.step_wire(record_id, child_id=child_id))
+    headers = _personal_headers((await _state(baby_api, family_id, record_id))["personal"])
+    path = f"/api/v1/baby/records/{record_id}"
+    edited = await baby_api.client.patch(path, json={"revision": 1, "body": "Newer note"}, headers=headers)
+    assert edited.status_code == 200, edited.text
+    deleted = await baby_api.client.delete(path, params={"revision": 2}, headers=headers)
+    assert deleted.status_code == 204, deleted.text
+    after = await _state(baby_api, family_id, record_id)
+    await _refused(baby_api, family_id, record_id, 1, "tombstoned")
+    assert await _state(baby_api, family_id, record_id) == after
