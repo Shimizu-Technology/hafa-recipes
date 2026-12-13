@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { addMutation, keepHeldDraft, pendingRecords } from "./outbox";
+import { addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
@@ -32,6 +32,7 @@ const ui = vi.hoisted(() => () => ({
 }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
+import { SpaceBoundary } from "../components/space-boundary";
 import BirthDay from "../app/birth-day";
 import { BirthTimeline, WaterRow } from "../components/birth-day";
 
@@ -1233,6 +1234,49 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(note()?.props.value).toBe("Second text");
     await act(async () => { await vi.advanceTimersByTimeAsync(650); });
     expect(saves()).toMatchObject([{ record: { id: "shared", body: "Second text" } }]);
+  });
+
+  it("does not recreate a discarded draft after switching to a conflicting step", async () => {
+    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } });
+    linked([shared]);
+    await mount();
+    await press(stepTarget("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Discard me"); });
+    const resume = pauseWrites();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.records = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+      m.drawn();
+    });
+    await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
+      m.baby.state.records = [arrival];
+      m.baby.state.outbox = [{ type: "save", id: "conflict", generation: 1, space_id: "fam", record: arrival, files: [], conflict: true }];
+      m.drawn();
+    });
+    await press(stepTarget("Checked in"));
+    await resume();
+    expect(m.baby.state.heldDrafts).toHaveLength(1);
+    await act(async () => {
+      await m.baby.commit((state: DeviceState) => withoutHeldDraft(state, state.heldDrafts![0].id));
+      m.baby.state.records = [arrival, shared];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    await press(stepTarget("Check."));
+    expect(m.baby.state.heldDrafts).toHaveLength(0);
+  });
+
+  it("reports unsent text once when demotion remounts the navigation boundary", async () => {
+    linked([arrival]);
+    m.alert.mockClear();
+    await act(async () => { renderer = create(<Live>{() => <SpaceBoundary><BirthDay /></SpaceBoundary>}</Live>); });
+    await press(button("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Private draft"); });
+    await act(async () => { m.baby.state.bootstrap.spaces[1].role = "caregiver"; m.drawn(); });
+    expectAccessNotice();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
   });
 
   it("keeps a second editor and its text open when the first recovery completes", async () => {

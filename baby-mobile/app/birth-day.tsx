@@ -323,6 +323,16 @@ export default function BirthDay() {
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
 
+  // A role change can remount SpaceBoundary before this screen renders the new grant.
+  useLayoutEffect(() => () => {
+    const pending = pendingText.current;
+    if (!pending) return;
+    const state = b.latest();
+    if (state.bootstrap && !stillHasChild(state, pending) && !awaitingChild(state, pending)) {
+      removeUnsentText(pending);
+    }
+  }, []);
+
   useEffect(() => {
     for (const job of recoveries) {
       if (!job.source || stillHasChild(b.state, job.source) || awaitingChild(b.state, job.source)) continue;
@@ -612,8 +622,9 @@ export default function BirthDay() {
       retain={() => setRecoveries(items => items.includes(job) ? items : [...items, job])}
       close={() => {
         if (job.source) setRecoveries(items => items.filter(item => item !== job));
-        if (pendingText.current !== job.source || job.source !== pending) return;
+        if (pendingText.current !== job.source) return;
         pendingText.current = undefined;
+        if (job.source !== pending) return;
         if (!open || blocked) setEditing(current => current === editing ? null : current);
       }} />)}
     {!blocked && !!open && (
