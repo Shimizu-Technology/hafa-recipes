@@ -147,3 +147,14 @@ describe("a delayed single-entry read (#1114)", () => {
     expect(b.commit).not.toHaveBeenCalled();
   });
 });
+
+it.each([true, false])("keeps an arrival read across an unrelated diaper removal (cached: %s)", async cached => {
+  const { b, answers, settle } = phone(start(cached ? [diaper()] : []));
+  const read = readRecord(b, "arrival");
+  b.state = applyChanges(b.state, answer(page([{ id: "diaper", seq: 9, removed: true }])), () => "id").state;
+  const received = arrival(); answers[0].resolve(received);
+  await settle();
+  expect(b.api.record).toHaveBeenCalledTimes(1);
+  await expect(read).resolves.toBe(true);
+  expect(b.state.records).toEqual([received]);
+});

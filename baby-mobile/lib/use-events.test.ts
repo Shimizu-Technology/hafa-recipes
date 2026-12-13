@@ -192,3 +192,24 @@ it("blocks offline paper creation while a previous lookup still has a page outst
   expect(await original).toBe(false);
   expect(reopened).toBe(false);
 });
+
+it("an older background calendar cannot clear an interrupted paper lookup", async () => {
+  let release!: (answer: RecordPage) => void, fail!: (error: Error) => void;
+  const prior = new Promise<RecordPage>(resolve => { release = resolve; });
+  const last = new Promise<RecordPage>((_, reject) => { fail = reject; });
+  const records = vi.fn().mockReturnValueOnce(prior)
+    .mockResolvedValueOnce({ items: [{ ...row(1), data: { birth_record: true } }], total: 2, has_more: true })
+    .mockReturnValueOnce(last).mockRejectedValue(new ApiError("offline", 0));
+  let state = emptyState();
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const background = keepEvents(account), papers = keepEvents(account, "birth");
+  await vi.waitFor(() => expect(records).toHaveBeenCalledTimes(3));
+  release({ items: [], total: 0, has_more: false });
+  await background;
+  fail(new ApiError("offline", 0));
+  expect(await papers).toBe(false);
+  expect(await keepEvents(account, "birth")).toBe(false);
+});

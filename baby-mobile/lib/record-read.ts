@@ -1,4 +1,4 @@
-import { currentListRows, readAccessKey, readStillFits } from "./changes";
+import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } from "./changes";
 import type { BabyRecord, DeviceState } from "./models";
 import { replaceRecord } from "./outbox";
 
@@ -46,7 +46,11 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       if (s.bootstrap?.generation !== generation || !readStillFits(s, start.bootstrap ?? {}, access, start.changes?.access)) return s;
       const birth = row.kind === "event" && row.data.birth_record === true;
       if (birth && calendar.newerList()) return s;
-      const [kept] = currentListRows(s, [row], arrivalVersion);
+      // An unrelated removal advances the shared counter. Keep this read
+      // only if the target itself is unchanged and its removal history is intact.
+      const unrelated = start.removed !== s.removed && !calendarReadOutdated(start, s) &&
+        start.records.find(item => item.id === id) === s.records.find(item => item.id === id);
+      const [kept] = currentListRows(s, [row], unrelated ? s.laborArrivalVersion : arrivalVersion);
       if (!kept) {
         // Only a later feed answer says whether a removed arrival is back.
         if (arrivalVersion === s.laborArrivalVersion) outcome = "hidden";
