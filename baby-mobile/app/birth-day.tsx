@@ -207,6 +207,18 @@ export default function BirthDay() {
     setEditing({ id: row.id, focusNote });
   };
 
+  const logArrival = (current: BabyRecord | undefined, step: BirthStep, title: string) => {
+    if (current) return openEditor(current);
+    // A grant change can hide a queued arrival without cancelling its save.
+    // Check only the open visit so a return after Sent home is still new.
+    if (activeVisit(editable, born)?.steps.some(row => row.data.birth_step === step &&
+        b.state.outbox.some(change => change.type === "save" && change.record.id === row.id))) {
+      Alert.alert("Waiting to sync", "This step is already saved on this phone. Let it sync before logging it again.");
+      return;
+    }
+    void log(step, title);
+  };
+
   const logAndOpen = async (step: BirthStep, title: string) => {
     const created = await log(step, title);
     if (created) {
@@ -241,7 +253,7 @@ export default function BirthDay() {
             secondary
             icon={currentLeft ? "checkmark-circle" : "car-outline"}
             title="Left for hospital"
-            onPress={() => currentLeft ? openEditor(currentLeft) : void log("left_home", "Left for the hospital")}
+            onPress={() => logArrival(currentLeft, "left_home", "Left for the hospital")}
           />
         </View>
         <View style={actionCell}>
@@ -249,7 +261,7 @@ export default function BirthDay() {
             secondary
             icon={currentCheckedIn ? "checkmark-circle" : "business-outline"}
             title="Checked in"
-            onPress={() => currentCheckedIn ? openEditor(currentCheckedIn) : void log("checked_in", "Checked in")}
+            onPress={() => logArrival(currentCheckedIn, "checked_in", "Checked in")}
           />
         </View>
       </View>
@@ -266,7 +278,7 @@ export default function BirthDay() {
             secondary
             icon={currentAdmitted ? "checkmark-circle" : "checkmark-circle-outline"}
             title="Staying"
-            onPress={() => currentAdmitted ? openEditor(currentAdmitted) : void log("admitted", "Staying (admitted)")}
+            onPress={() => logArrival(currentAdmitted, "admitted", "Staying (admitted)")}
           />
         </View>
       </View>

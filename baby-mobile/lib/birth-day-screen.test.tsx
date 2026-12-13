@@ -908,6 +908,20 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(all("Notice").map((node) => node.props.children)).toContain("Some of your private checks are hidden until this phone syncs with your family’s latest sharing.");
   });
 
+  it.each(["Checked in", "Left for hospital", "Staying"])("does not duplicate a queued %s after access changes", async title => {
+    linked([]);
+    await mount();
+    await press(button(title));
+    expect(saves()).toHaveLength(1);
+    await act(async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+      m.drawn();
+    });
+    await press(button(title));
+    expect(saves()).toHaveLength(1);
+    expect(m.alert).toHaveBeenCalledWith("Waiting to sync", expect.any(String));
+  });
+
   it("explains a pending delete when the saved arrival returns under a new grant", async () => {
     linked([arrival], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
     await mount();
