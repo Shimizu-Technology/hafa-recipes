@@ -15,6 +15,10 @@ Contract invariants:
 - A Journal soft delete retires every active mapping for its record in the same transaction
   (``retire_build85_mappings_for_record()``), whatever personal revision a newer phone left,
   and restore never revives it.
+- Once the personal entry or space is gone (Baby-only erasure, or a purge from Recently Deleted),
+  migration 076 keeps only the retry fence: the key and ``deleted_at``. It clears the request
+  HMAC, lifecycle, revisions and personal pointers, and sets both timestamps to ``deleted_at``.
+  Nothing here reads those on a tombstone, so it works before and after 076.
 - Account erase removes rows via ``app_user_id`` ``ON DELETE CASCADE`` and
   ``purge_user_build85_mappings()``.
 - Updates and deletes verify actor, scope, active state, expected lifecycle, and both
@@ -85,11 +89,12 @@ class BabyLaborBuild85Mapping(Base):
         ForeignKey("baby_spaces.id", ondelete="SET NULL"),
         nullable=True,
     )
-    personal_generation = Column(Integer, nullable=False)
-    lifecycle_id = Column(PostgresUUID(as_uuid=True), nullable=False)
-    wire_revision = Column(Integer, nullable=False, default=1)
-    personal_revision = Column(Integer, nullable=False, default=1)
-    create_request_hmac = Column(String(64), nullable=False)
+    # Required while the row points at an entry (``ck_baby_b85_map_live_metadata``); cleared on an erased marker.
+    personal_generation = Column(Integer, nullable=True)
+    lifecycle_id = Column(PostgresUUID(as_uuid=True), nullable=True)
+    wire_revision = Column(Integer, nullable=True, default=1)
+    personal_revision = Column(Integer, nullable=True, default=1)
+    create_request_hmac = Column(String(64), nullable=True)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -109,6 +114,12 @@ class BabyLaborBuild85Mapping(Base):
         CheckConstraint("wire_revision > 0", name="ck_baby_b85_map_wire_rev"),
         CheckConstraint("personal_revision > 0", name="ck_baby_b85_map_personal_rev"),
         CheckConstraint("create_request_hmac ~ '^[0-9a-f]{64}$'", name="ck_baby_b85_map_hmac_len"),
+        CheckConstraint(
+            "(personal_record_id IS NULL AND personal_space_id IS NULL) OR (personal_generation IS NOT NULL"
+            " AND lifecycle_id IS NOT NULL AND wire_revision IS NOT NULL AND personal_revision IS NOT NULL"
+            " AND create_request_hmac IS NOT NULL)",
+            name="ck_baby_b85_map_live_metadata",
+        ),
         Index(
             "ix_baby_b85_map_personal",
             "app_user_id",
