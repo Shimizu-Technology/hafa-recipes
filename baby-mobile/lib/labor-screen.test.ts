@@ -145,6 +145,9 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a retained personal arrival
   const original = { ...arrival, space_id: PERSONAL, generation: 3, created_by: ME };
   const edit = { ...original, occurred_at: "2026-12-12T21:25:00Z" };
   const s = state([original, check("private", "2026-12-12T21:30:00Z", original.id)], [save(edit)]);
+  const relaunched = state(s.records.filter(row => row.id !== original.id), [save({ ...edit, created_by: undefined })]);
+  expect(laborSteps(show(relaunched, screen).timeline)).toMatchObject([{ id: original.id, occurred_at: edit.occurred_at }]);
+  expect(show(relaunched, screen).ungrouped.map(item => item.id)).toEqual(["private"]);
   const display = show(s, screen);
   expect(laborSteps(display.timeline)).toMatchObject([{ id: original.id, occurred_at: edit.occurred_at }]);
   expect(display.ungrouped.map(item => item.id)).toEqual(["private"]);

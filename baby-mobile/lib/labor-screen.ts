@@ -37,11 +37,16 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
     // steps with their author. Keep edits on the legacy timeline only.
     if (change.type === "save" && !revoked && record.child_id === childId &&
         scope.childSpaceId !== scope.personalSpaceId && space_id === scope.personalSpaceId &&
-        prior?.space_id === space_id && prior.child_id === childId && prior.created_by === owner &&
-        isLaborArrivalStep(prior.data.birth_step) && isLaborArrivalStep(record.data.birth_step) &&
-        (prior.generation === undefined || prior.generation === scope.personalGeneration) &&
+        change.generation === scope.personalGeneration && !record.labor_association &&
         (record.generation === undefined || record.generation === scope.personalGeneration) &&
-        change.generation === scope.personalGeneration && !prior.labor_association && !record.labor_association) continue;
+        isLaborArrivalStep(record.data.birth_step)) {
+      // An older vault may retain only the queued edit. A positive base
+      // revision distinguishes it from a new arrival.
+      if (!prior && record.revision > 0 && (record.created_by === undefined || record.created_by === owner)) continue;
+      if (prior?.space_id === space_id && prior.child_id === childId && prior.created_by === owner &&
+          (prior.generation === undefined || prior.generation === scope.personalGeneration) &&
+          isLaborArrivalStep(prior.data.birth_step) && !prior.labor_association) continue;
+    }
     pending.push({
       record: { ...record, ...(space_id ? { space_id } : {}) },
       author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,
