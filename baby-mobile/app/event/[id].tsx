@@ -7,7 +7,8 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { dayName, eventKindName, eventWhen, occurrenceAt, reminderName, repeatName } from "@/lib/events";
 import { messageFor, type BabyRecord } from "@/lib/models";
-import { mutationRecordIds, replaceRecord } from "@/lib/outbox";
+import { mutationRecordIds } from "@/lib/outbox";
+import { readRecord } from "../../lib/record-read";
 import { dayKey, recordDay, zonedInstant } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Card, Copy, Grouped, Loading, Notice, Row, Screen, sectionHeadingLimit, useToast } from "@/components/ui";
@@ -32,7 +33,7 @@ export default function EventDetail() {
   useEffect(() => {
     if (row && !row.cache_partial) return;
     let active = true;
-    void b.api.record(id).then((found) => { if (active) void b.commit((s) => ({ ...s, records: replaceRecord(s.records, found) })); })
+    void readRecord(b, id, () => active).then((shown) => { if (!shown && active) { setError("This event isn’t here any more."); setMissing(true); } })
       .catch((e) => { if (active) { setError(messageFor(e)); setMissing(true); } });
     return () => { active = false; };
   }, [id]);

@@ -131,7 +131,7 @@ beforeEach(() => {
   mock.fontScale = 1; mock.ask = {}; mock.keyboard = {}; mock.removed = [];
   const records = [row("Journal observation", "journal"), row("Bottle observation", "feeding"), row("Doctor question", "question"), row("Saved source", "source")];
   mock.baby = {
-    owner: "owner", records, online: true, current: () => true,
+    owner: "owner", records, online: true, current: () => true, latest: () => mock.baby.state,
     state: { ...emptyState(), records, bootstrap: { generation: 1, children: [], profile: { timezone: "Pacific/Guam", ai_consent: true }, ai_available: true } },
     api: { lease: () => 1, assertLease() {}, records: async ({ kinds }: any) => ({ items: records.filter(r => kinds.includes(r.kind)), total: records.length, has_more: false }) },
     commit: async () => {},
@@ -329,7 +329,7 @@ describe("Birth day step details and Ask", () => {
       bootstrap: {
         ...mock.baby.state.bootstrap,
         profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
-        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+        spaces: [{ id: "own", kind: "personal", role: "owner", access_version: 1 }, { id: "fam", kind: "family", role: "parent", access_version: 1 }],
       },
     };
     addStep(id, title, data, body);
@@ -345,7 +345,7 @@ describe("Birth day step details and Ask", () => {
       bootstrap: {
         ...mock.baby.state.bootstrap,
         profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
-        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+        spaces: [{ id: "own", kind: "personal", role: "owner", access_version: 1 }, { id: "fam", kind: "family", role: "parent", access_version: 1 }],
       },
     };
     mock.params = { id: "Journal observation" };
@@ -365,7 +365,7 @@ describe("Birth day step details and Ask", () => {
       bootstrap: {
         ...mock.baby.state.bootstrap,
         profile: { ...mock.baby.state.bootstrap.profile, ai_consent: true },
-        spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
+        spaces: [{ id: "own", kind: "personal", role: "owner", access_version: 1 }, { id: "fam", kind: "family", role: "parent", access_version: 1 }],
       },
     };
     function LiveDetail() {
