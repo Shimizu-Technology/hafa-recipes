@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.domains.baby.labor_build85_mapping import (
     BabyLaborBuild85Mapping,
@@ -35,9 +35,16 @@ from app.domains.baby.labor_build85_mapping import (
     build85_mapping_storage_available,
     get_build85_mapping,
     is_mapping_tombstoned,
+    unlinked_lifecycle,
 )
 from app.domains.baby.labor_storage import BabyLaborAssociation
-from app.domains.baby.models import BabyMembership, BabyRecord, BabySpace, BabySpaceMember
+from app.domains.baby.models import (
+    BabyChild,
+    BabyMembership,
+    BabyRecord,
+    BabySpace,
+    BabySpaceMember,
+)
 
 RejectReason = Literal["storage_unavailable", "access_changed", "not_found", "tombstoned", "conflict", "stale"]
 
@@ -114,7 +121,7 @@ async def _lock_record_state(db, *, actor: str, family_space_id: UUID, family_ge
     return original, mapping, association
 
 
-def _check_live_mapping(mapping, original, association, *, actor, family, personal):
+async def _check_live_mapping(db, mapping, original, association, *, actor, family, personal):
     """The mapped original and its association are still the ones this mapping acknowledged."""
     if mapping.personal_space_id != personal.id or mapping.personal_generation != personal.generation:
         raise Build85WriteRejected("stale", "Build 85 mapping belongs to an earlier personal space")
@@ -123,6 +130,8 @@ def _check_live_mapping(mapping, original, association, *, actor, family, person
     except ValueError:
         raise Build85WriteRejected("stale", "Build 85 personal original changed") from None
     if association is None:
+        if mapping.lifecycle_id != unlinked_lifecycle(mapping.record_id, family.id, personal.id):
+            raise Build85WriteRejected("stale", "Build 85 association was detached")
         return
     # A newer phone's attach allocates a fresh lifecycle, so the mapping's must still match it.
     if (association.app_user_id != actor or association.personal_space_id != personal.id
@@ -130,6 +139,12 @@ def _check_live_mapping(mapping, original, association, *, actor, family, person
             or association.lifecycle_id != mapping.lifecycle_id
             or association.child_space_id != family.id or association.child_generation != family.generation):
         raise Build85WriteRejected("stale", "Build 85 association changed")
+    child = await db.scalar(select(BabyChild.id).where(
+        BabyChild.id == association.child_id, BabyChild.space_id == family.id,
+        BabyChild.generation == family.generation, BabyChild.deleted_at.is_(None),
+    ).with_for_update())
+    if child is None:
+        raise Build85WriteRejected("stale", "Build 85 child is no longer available")
 
 
 async def lock_build85_create(
@@ -145,6 +160,10 @@ async def lock_build85_create(
     _validate_hmac(create_request_hmac)
     actor, family, personal = await _lock_live_grants(
         db, access, family_space_id=family_space_id, family_generation=family_generation)
+    # An absent primary key cannot be row-locked. Serialize matching IDs even across
+    # disjoint families, then read again in a separate statement after any wait.
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                     {"key": f"baby:build85:create:{record_id}"})
     original, mapping, association = await _lock_record_state(
         db, actor=actor, family_space_id=family_space_id, family_generation=family_generation, record_id=record_id)
     if mapping is None:
@@ -155,7 +174,7 @@ async def lock_build85_create(
         raise Build85WriteRejected("tombstoned", "This Build 85 check was deleted")
     if not hmac.compare_digest(mapping.create_request_hmac, create_request_hmac):
         raise Build85WriteRejected("conflict", "A different create already used this record ID")
-    _check_live_mapping(mapping, original, association, actor=actor, family=family, personal=personal)
+    await _check_live_mapping(db, mapping, original, association, actor=actor, family=family, personal=personal)
     return Build85LockedSave("replay", family, personal, mapping, original, association)
 
 
@@ -181,7 +200,7 @@ async def lock_build85_mapped_write(
         raise Build85WriteRejected("tombstoned", "This Build 85 check was deleted")
     if mapping.wire_revision != expected_wire_revision:
         raise Build85WriteRejected("stale", "This Build 85 check changed since it was read")
-    _check_live_mapping(mapping, original, association, actor=actor, family=family, personal=personal)
+    await _check_live_mapping(db, mapping, original, association, actor=actor, family=family, personal=personal)
     return Build85LockedSave("write", family, personal, mapping, original, association)
 
 

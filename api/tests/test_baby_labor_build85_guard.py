@@ -346,3 +346,57 @@ async def test_wrong_child_space_rejects_even_a_matching_lifecycle(baby_api):
         await db.commit()
     await _rejected(baby_api, "stale", lambda db: _write(db, family_id, record_id))
     await _rejected(baby_api, "stale", lambda db: _create(db, family_id, record_id, FIRST))
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.parametrize("loss", ["delete", "detach"])
+@pytest.mark.asyncio
+async def test_missing_child_or_detached_link_blocks_replay_and_write(baby_api, loss):
+    family_id, record_id = await _created(baby_api, with_child=True)
+    async with baby_api.sessions() as db:
+        link = await db.get(BabyLaborAssociation, record_id)
+        child_id = link.child_id
+        if loss == "detach":
+            await db.delete(link)
+            await db.commit()
+    if loss == "delete":
+        result = await baby_api.client.delete(
+            f"/api/v1/baby/children/{child_id}", params={"revision": 1},
+            headers={"X-Baby-Client": "3", "X-Baby-Space": str(family_id), "X-Baby-Generation": "1"})
+        assert result.status_code == 204, result.text
+    await _rejected(baby_api, "stale", lambda db: _create(db, family_id, record_id, FIRST))
+    await _rejected(baby_api, "stale", lambda db: _write(db, family_id, record_id))
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_unrelated_families_cannot_both_claim_one_record_id(baby_api):
+    family_id, _ = await _family(baby_api)
+    other_id, record_id = uuid4(), uuid4()
+    async with baby_api.sessions() as db:
+        await access_for(db, "other", client="2", write=True)
+        db.add(BabySpace(id=other_id, kind="family", created_by="other", generation=1))
+        await db.flush()
+        db.add(BabySpaceMember(space_id=other_id, app_user_id="other", role="parent", access_version=1))
+        await db.commit()
+
+    ready = asyncio.Event()
+
+    async def competing_create():
+        async with baby_api.sessions() as db:
+            access = await access_for(db, "other", client="3", space_id=other_id, generation=1, write=True)
+            ready.set()
+            try:
+                return (await guard.lock_build85_create(
+                    db, access, family_space_id=other_id, family_generation=1,
+                    record_id=record_id, create_request_hmac=FIRST)).outcome
+            except guard.Build85WriteRejected as rejected:
+                return rejected.reason
+
+    async with baby_api.sessions() as first:
+        assert (await _create(first, family_id, record_id, FIRST)).outcome == "new"
+        pending = asyncio.create_task(competing_create())
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        await asyncio.wait({pending}, timeout=0.2)
+        await first.commit()
+        assert await asyncio.wait_for(pending, timeout=5) == "conflict"

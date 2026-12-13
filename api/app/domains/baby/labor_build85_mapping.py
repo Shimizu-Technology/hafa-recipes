@@ -34,7 +34,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid5
 
 from sqlalchemy import (
     CheckConstraint,
@@ -267,6 +267,15 @@ def _check_original(original, actor, personal_space_id, personal_generation, per
         raise ValueError("Build 85 private original mismatch")
 
 
+def unlinked_lifecycle(record_id: UUID, family_space_id: UUID, personal_space_id: UUID) -> UUID:
+    """Recognize a mapping created without a child even if an association later disappears.
+
+    Association lifecycles use random UUIDv4. This scoped UUIDv5 is only for never-linked
+    creates. A mapping key cannot be reused after retirement.
+    """
+    return uuid5(record_id, f"baby:build85:unlinked:{family_space_id}:{personal_space_id}")
+
+
 async def create_build85_mapping(
     db,
     *,
@@ -324,7 +333,7 @@ async def create_build85_mapping(
         personal_record_id=record_id,
         personal_space_id=personal_space_id,
         personal_generation=personal_generation,
-        lifecycle_id=lifecycle_id or uuid4(),
+        lifecycle_id=lifecycle_id or unlinked_lifecycle(record_id, family_space_id, personal_space_id),
         wire_revision=wire_revision,
         personal_revision=personal_revision,
         create_request_hmac=create_request_hmac,
