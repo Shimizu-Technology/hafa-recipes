@@ -125,11 +125,19 @@ async def lock_labor_write_target(
         raise LaborWriteTargetRejected()
 
     if visit_id is not None:
-        arrival = await db.get(BabyRecord, visit_id, with_for_update=True, populate_existing=True)
+        # Each writer may already hold a personal original. Never wait on a row
+        # outside the target space locks just because its ID was supplied as a visit.
+        query = select(BabyRecord).where(
+            BabyRecord.id == visit_id, BabyRecord.space_id == child_space_id,
+            BabyRecord.generation == child_generation, BabyRecord.child_id == child_id,
+            BabyRecord.deleted_at.is_(None), BabyRecord.kind == "journal",
+        )
+        if not is_family:
+            query = query.where(BabyRecord.app_user_id == actor)
+        arrival = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
         if not is_valid_labor_arrival(
                 arrival, child_id=child_id, child_space_id=child_space_id, child_generation=child_generation,
-                is_family_space=is_family, exclude_record_id=record_id) or (
-                not is_family and arrival.app_user_id != actor):
+                is_family_space=is_family, exclude_record_id=record_id):
             raise LaborWriteTargetRejected()
     child = await db.scalar(select(BabyChild.id).where(
         BabyChild.id == child_id, BabyChild.space_id == child_space_id,

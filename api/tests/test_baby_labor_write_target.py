@@ -39,8 +39,8 @@ async def _family(baby_api):
     return family_id, child_id, twin_id, arrival_id
 
 
-async def _child(space):
-    child = BabyChild(id=uuid4(), app_user_id="owner", space_id=space.id, generation=space.generation,
+async def _child(space, *, actor="owner"):
+    child = BabyChild(id=uuid4(), app_user_id=actor, space_id=space.id, generation=space.generation,
                       name="Synthetic Baby", creation_hash=f"target-child-{uuid4()}")
     await touch(child, space)
     return child.id
@@ -332,3 +332,38 @@ async def test_partner_delete_waits_for_a_locked_target_and_rejection_rolls_back
         assert (await _lock(db, family_id, child_id)).visit_id is None
         assert await db.scalar(text("SELECT count(*) FROM baby_records")) == before
         await db.rollback()
+
+
+@pytest.mark.parametrize("baby_api", [74], indirect=True)
+@pytest.mark.asyncio
+async def test_foreign_visit_never_waits_for_another_writers_check(baby_api):
+    baby_api.settings.baby_family_enabled = True
+
+    async def seed(actor):
+        async with baby_api.sessions() as db:
+            space = (await access_for(db, actor, client="2", write=True)).target
+            child = await _child(space, actor=actor)
+            check = await _arrival(space, None, app_user_id=actor, step="check", just_me=True)
+            ids = space.id, space.generation, child, check
+            await db.commit()
+            return ids
+
+    first, second = await seed("owner"), await seed("other")
+    async with baby_api.sessions() as left, baby_api.sessions() as right:
+        # Both writers already hold their own original before validating a supplied visit.
+        writers = []
+        for db, actor, own, foreign in ((left, "owner", first, second), (right, "other", second, first)):
+            space, generation, child, check = own
+            await db.execute(text("SET LOCAL lock_timeout = '2s'"))
+            access = await _access(db, space, actor=actor, generation=generation)
+            assert await db.get(BabyRecord, check, with_for_update=True) is not None
+            writers.append((db, access, actor, own, foreign[3]))
+
+        # Keep both transactions open through both rejections. Neither lookup may need the other lock.
+        for db, access, actor, (space, generation, child, check), visit in writers:
+            with pytest.raises(LaborWriteTargetRejected) as error:
+                await lock_labor_write_target(
+                    db, access, actor=actor, child_space_id=space, child_generation=generation,
+                    child_id=child, visit_id=visit, record_id=check)
+            assert error.value.reason == "unavailable"
+            assert await db.scalar(text("SELECT 1")) == 1
