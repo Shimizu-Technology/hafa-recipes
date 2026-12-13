@@ -129,7 +129,7 @@ describe("Recently Deleted", () => {
     api.restoreTrash.mockImplementationOnce(async () => {
       const other = { ...event, id: "other", child_id: "sibling" };
       mock.baby.state.records = [other];
-      startCalendarRead(api).keepDetail(other);
+      startCalendarRead(api).keepDetail();
       return { record: event };
     });
     api.record.mockRejectedValueOnce(new ApiError("Offline", 0));

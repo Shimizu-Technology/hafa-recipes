@@ -4,8 +4,6 @@ import { replaceRecord } from "./outbox";
 
 // The feed need not move during overlapping reads. A commit during a request
 // invalidates its snapshot regardless of which request started first.
-const listCommits = new WeakMap<BabyRecord, number>();
-const detailCommits = new WeakMap<BabyRecord, number>();
 const calendars = new WeakMap<object, { list: number; detail: number; through: number; untimed: number }>();
 export function startCalendarRead(api: object) {
   const clock = calendars.get(api) ?? { list: 0, detail: 0, through: 0, untimed: 0 };
@@ -17,14 +15,12 @@ export function startCalendarRead(api: object) {
     // Both timestamps come from the API clock. A later creation cannot
     // have been deleted in a snapshot that predates it.
     predatesCreation: (created: string) => clock.untimed === untimed && clock.through > 0 && Date.parse(created) > clock.through,
-    keepList: (through?: number, seen: readonly BabyRecord[] = []) => {
+    keepList: (through?: number) => {
       clock.list++;
-      for (const row of seen) listCommits.set(row, clock.list);
       if (through && Number.isFinite(through)) clock.through = Math.max(clock.through, through);
       else clock.untimed++;
     },
-    readDuring: (row: BabyRecord) => (detailCommits.get(row) ?? 0) > detail || (listCommits.get(row) ?? 0) > list,
-    keepDetail: (row: BabyRecord) => { detailCommits.set(row, ++clock.detail); },
+    keepDetail: () => { clock.detail++; },
   };
 }
 
@@ -89,7 +85,7 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       outcome = "shown";
       return { ...s, records: replaceRecord(s.records, kept) };
     }, lease);
-    if (savedBirth) calendar.keepDetail(savedBirth);
+    if (savedBirth) calendar.keepDetail();
     if (outcome !== "retry") return outcome === "shown";
   }
   throw new RecordReadInterrupted("This entry changed while opening. Try again.");

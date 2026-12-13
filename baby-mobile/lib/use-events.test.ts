@@ -431,3 +431,29 @@ it.each([false, true])("withholds a Birth event omitted by an overlapping list a
   expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
   expect(await keepEvents(reopened, "birth", "other")).toBe("offline");
 });
+
+it("withholds an omitted Birth event when an unrelated appointment sync interrupts the calendar", async () => {
+  const birth = { ...row(1), child_id: "baby", space_id: "family", generation: 1, data: { birth_record: true } };
+  const appt = { ...row(2), space_id: "family", generation: 1, revision: 2 };
+  let state: DeviceState = { ...emptyState(), records: [birth], bootstrap: {
+    generation: 1, ai_available: false, children: [], profile: { display_name: "", timezone: "UTC", ai_consent: false },
+    spaces: [{ id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 }],
+  } };
+  const records = vi.fn().mockResolvedValueOnce({ items: [appt], total: 1, has_more: false })
+    .mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const background = keepEvents(account);
+  state = applyChanges(state, {
+    spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 3, reset: false, has_more: false,
+      items: [{ ...appt, entity: "record", seq: 3 }] }],
+    cursor: { family: 3 }, has_more: false, removed_space_ids: [],
+  }, () => "id").state;
+  expect(await background).toBe(false);
+  state = JSON.parse(JSON.stringify(state));
+  expect(state.records.map(row => row.id)).toEqual([appt.id]);
+  const reopened = { ...account, api: { ...account.api, records, lease: () => 1, assertLease() {} } } as typeof account;
+  expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
+});
