@@ -9,6 +9,8 @@ const LABOR_TIME_PRECISIONS: ReadonlySet<LaborTimePrecision> = new Set(["exact",
 /** Shared arrival steps that can serve as an immutable `visit_id` anchor (#1114). */
 const LABOR_ARRIVAL_STEPS: ReadonlySet<string> = new Set(["left_home", "checked_in", "admitted"]);
 
+export const isLaborArrivalStep = (step: unknown) => typeof step === "string" && LABOR_ARRIVAL_STEPS.has(step);
+
 export type LaborAssociationBootstrap = Pick<
   Bootstrap,
   "active" | "children" | "generation" | "personal_space_id" | "spaces"
@@ -181,8 +183,7 @@ export function isVisibleLaborArrival(
   scope: LaborChildScope,
 ): boolean {
   if (record.kind !== "journal" || (scope.isFamilyChild && record.data.just_me === true)) return false;
-  const step = record.data?.birth_step;
-  if (typeof step !== "string" || !LABOR_ARRIVAL_STEPS.has(step)) return false;
+  if (!isLaborArrivalStep(record.data?.birth_step)) return false;
   if (record.child_id !== scope.childId) return false;
   const recordSpaceId = record.space_id ?? scope.personalSpaceId;
   if (recordSpaceId !== scope.childSpaceId) return false;

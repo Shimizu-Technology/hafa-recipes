@@ -453,11 +453,18 @@ export function BabyProvider({ children }: PropsWithChildren) {
       const recent = page.items.filter((r) => r.kind !== "routine");
       await commit(
         // A read from before she lost access can't put rows back, nor one from before what she may see changed (#988).
-        (s) => (!readStillFits(s, fresh, access) ? s : {
-          ...s,
-          records: [...recent, ...s.records.filter((r) => !recent.some((f) => f.id === r.id))],
-          changes: seededAccess(s.changes, fresh),
-        }),
+        (s) => {
+          if (!readStillFits(s, fresh, access)) return s;
+          // The ordered feed may have advanced while the list was in flight.
+          const cached = new Map(s.records.map((row) => [row.id, row]));
+          const merged = recent.map((row) => {
+            const prior = cached.get(row.id);
+            cached.delete(row.id);
+            return prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+              prior.revision > row.revision ? prior : row;
+          });
+          return { ...s, records: [...merged, ...cached.values()], changes: seededAccess(s.changes, fresh) };
+        },
         lease
       );
       await restoreRoutines();

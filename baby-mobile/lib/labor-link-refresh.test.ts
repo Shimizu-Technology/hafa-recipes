@@ -769,6 +769,20 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const relinked = applyLaborLinkRefreshReply(returned, retryAfterRestore, reply(2, ARRIVAL_ID), OWNER);
     expect(relinked.appliedIds).toEqual(request.recordIds);
     expect(relinked.remainingIds).toEqual([]);
+
+    // A family reset can deliver its child after the restored arrival.
+    const paging = { ...unlinked.state, bootstrap: { ...unlinked.state.bootstrap!, children: [] },
+      changes: { ...unlinked.state.changes!, resync: [FAMILY_SPACE] } };
+    const page = applyChanges(paging, {
+      spaces: [{
+        id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 13, reset: false, has_more: false,
+        items: [{ ...makeArrival({ revision: 3 }), entity: "record", seq: 12 },
+          { ...familyChild(), entity: "child", seq: 13 }],
+      }],
+      cursor: { [FAMILY_SPACE]: 13 }, has_more: false, removed_space_ids: [],
+    }, () => "synth-uuid");
+    const finished = sanitizeFamilyAccess(page.state, { previous: paging, currentUserId: OWNER });
+    expect(nextLaborLinkRefreshBatch(finished, OWNER)?.recordIds).toEqual(request.recordIds);
   });
 
   it("guards refresh replies against late grant changes, wrong author/space, newer revisions, pending deletes, unsolicited rows, and stale replies while preserving private originals", () => {

@@ -437,6 +437,11 @@ export function createBabyApi(
         typeof created_by !== "string" || !created_by ||
         typeof space_id !== "string" || !space_id ||
         !Number.isSafeInteger(generation) ||
+        typeof record.title !== "string" || typeof record.body !== "string" ||
+        (record.child_id !== null && typeof record.child_id !== "string") ||
+        ![record.occurred_at, record.created_at, record.updated_at].every(
+          (time) => typeof time === "string" && Number.isFinite(Date.parse(time))
+        ) ||
         !data || typeof data !== "object" || Array.isArray(data) ||
         !Number.isSafeInteger(revision) || revision < 1
       ) throw invalid();

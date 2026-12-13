@@ -1,4 +1,4 @@
-import { isVisibleLaborArrival, resolveAuthorizedLaborChildScope } from "./labor-association";
+import { isLaborArrivalStep } from "./labor-association";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
@@ -105,7 +105,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     moreSpaces.delete(space);
   }
   const restored = new Set<string>();
-  const arrivalChildren = new Set<string>();
+  const arrivalChildren = new Map<string, number>();
   let arrivalChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
@@ -154,8 +154,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
             row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
-          const scope = row.child_id && resolveAuthorizedLaborChildScope(next.bootstrap, row.child_id);
-          if (scope && isVisibleLaborArrival(row, scope)) arrivalChildren.add(scope.childId);
+          // A child can arrive later in this snapshot. This only invalidates
+          // a cached result. Applying a new link still requires the live child.
+          if (row.child_id && isLaborArrivalStep(row.data.birth_step)) {
+            arrivalChildren.set(removalKey(page.id, row.child_id), page.generation);
+          }
         }
         if (prior && prior.revision > row.revision) continue;
         rows.set(row.id, row);
@@ -176,7 +179,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     const cached = new Set(state.records);
     for (const [id, row] of rows) {
       const link = row.labor_association;
-      if (link?.visit_id !== null || !arrivalChildren.has(link.child_id) || !cached.has(row)) continue;
+      if (link?.visit_id !== null || !cached.has(row) ||
+          arrivalChildren.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) continue;
       const { labor_association: _, ...original } = row;
       rows.set(id, original);
       changed = true;

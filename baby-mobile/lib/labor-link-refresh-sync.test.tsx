@@ -246,6 +246,29 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     };
   }
 
+  it("keeps a newer synced revision when a late recent list returns an older check", async () => {
+    const id = "chk-synth-late";
+    const boot = makeBootstrap(2);
+    const cursor = { [PERSONAL_SPACE]: 10, [FAMILY_SPACE]: 5 };
+    mock.saved = {
+      ...emptyState(), bootstrap: boot,
+      records: [makeArrival(), makePrivateCheck(id, { revision: 2, body: "Newer" })],
+      changes: { cursor, access: { [PERSONAL_SPACE]: 1, [FAMILY_SPACE]: 2 } },
+      laborLinkRefresh: { owner: OWNER, generation: 1, record_ids: [id] },
+    };
+    mock.api = baseApi(() => boot, {
+      records: vi.fn().mockResolvedValueOnce({ ...emptyPage, total: 1, items: [makePrivateCheck(id)] }).mockResolvedValue(emptyPage),
+      refreshLaborLinks: vi.fn(async () => ({
+        records: [makePrivateCheck(id, { revision: 2, labor_association: makeAssociation() })], goneIds: [],
+      })),
+    });
+    await mount();
+    expect(baby.state.records.find((r) => r.id === id)).toMatchObject({
+      revision: 2, body: "Newer", labor_association: makeAssociation(),
+    });
+    expect(baby.state.laborLinkRefresh).toBeUndefined();
+  });
+
   it("refetches a cached link omitted by the cold-launch records list with unchanged grants and cursors", async () => {
     const id = "chk-synth-cold";
     const boot = makeBootstrap(2);

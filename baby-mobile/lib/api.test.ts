@@ -938,6 +938,10 @@ describe("Baby labor read capability negotiation and POST /labor/links/refresh (
       ["array body", []],
       ["missing gone_ids", { records: [recA, recB] }],
       ["missing records", { gone_ids: ["rec-synth-a", "rec-synth-b"] }],
+      ["missing content and timestamps", { records: [{
+        id: recA.id, kind: "journal", revision: 2, child_id: null, data: recA.data,
+        space_id: recA.space_id, generation: 3, created_by: recA.created_by,
+      }], gone_ids: [recB.id] }],
       ["incomplete journal", { records: [{ id: recA.id, kind: "journal", revision: 2 }], gone_ids: [recB.id] }],
       ["malformed record entry", { records: [{ id: "rec-synth-a" }], gone_ids: ["rec-synth-b"] }],
       ["missing requested ID", { records: [recA], gone_ids: [] }],
