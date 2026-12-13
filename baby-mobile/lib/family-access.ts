@@ -593,6 +593,7 @@ export function backupState(state: DeviceState) {
     profile: bootstrap.profile, children: bootstrap.children, generation: bootstrap.generation,
     personal_space_id: bootstrap.personal_space_id, contacts: bootstrap.contacts, care_contacts: bootstrap.care_contacts,
   };
-  return { bootstrap: account, records, drafts, heldDrafts: heldDrafts?.filter(held => !birthDraftHidden(state, held)), childDrafts, imports, outbox, visitDefaults,
+  return { bootstrap: account, records, drafts, childDrafts,
+    heldDrafts: heldDrafts?.filter(held => !birthDraftHidden(state, held)).map(({ birthRecovery: _, ...held }) => held), imports, outbox, visitDefaults,
     medicineChecks, pendingNews, feedTimer, contactDraft, peopleDraft, dueReminders, upcomingReminders, selectedChild };
 }

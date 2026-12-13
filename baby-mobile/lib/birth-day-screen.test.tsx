@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyChanges } from "./changes";
+import { applyChanges, keepBirthRemovals } from "./changes";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
 import { acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
@@ -1096,6 +1096,27 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
+  it("waits for membership without repeated vault writes when the child is still present", async () => {
+    await typeThenAck("Check", "Note (optional)", "Waiting words", async () => {
+      m.baby.state.laborGrantFloor = { fam: { generation: 1, version: 3 } };
+      const commit = m.baby.commit;
+      // Bound the regression even if each deferred write schedules another render.
+      m.baby.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => {
+        if (m.baby.commit.mock.calls.length > 2) throw Error("repeated write");
+        await commit(change);
+      });
+    }, () => { m.baby.state.bootstrap.spaces[1].membership_key = "continuous"; });
+    await act(async () => { m.drawn(); });
+    expect(m.baby.commit).not.toHaveBeenCalled();
+    expect(all("Notice").some(node => String(node.props.children).includes("Checking access"))).toBe(true);
+    await act(async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 }, memberships: { fam: "continuous" } };
+      m.drawn();
+    });
+    expect(m.baby.commit).toHaveBeenCalledTimes(1);
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { space_id: "me", body: "Waiting words" } }]);
+  });
+
   it("reports a missing child once when the replacement snapshot ends without it", async () => {
     let resume!: ReturnType<typeof pauseWrites>;
     await typeThenAck("Check", "Note (optional)", "Temporary", async () => { resume = pauseWrites(); });
@@ -1373,6 +1394,11 @@ describe("her private checks on Birth day (#1114)", () => {
       removal.spaces[0].cursor = 6;
       removal.spaces[0].has_more = removal.has_more = true;
       expect(sanitizeFamilyAccess(applyChanges(restored, removal, () => "delete").state).heldDrafts).toEqual([]);
+      const concurrent = { ...restored, laborArrivalVersion: 42, changes: { ...restored.changes!, resync: ["fam"] } };
+      const delayed = sanitizeFamilyAccess(keepBirthRemovals(restored, concurrent, removal));
+      expect(delayed.heldDrafts).toEqual([]);
+      expect(delayed.feedNotices).toEqual(deleted.feedNotices);
+      expect(delayed.changes?.cursor).toEqual(concurrent.changes.cursor);
       expect(deleted.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
       const replaced = sanitizeFamilyAccess(applyChanges(state, page("replacement", true, []), () => "rejoin").state);
       expect(replaced.heldDrafts).toEqual([]);

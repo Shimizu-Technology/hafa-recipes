@@ -301,12 +301,20 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
       ]);
     }
   };
+  const waiting = !!source && awaitingChild(b.state, source);
+  const retained = useRef(false);
   useEffect(() => {
-    if (handled.current) return;
+    if (source && !retained.current) {
+      retained.current = true;
+      source.recovering = true;
+      retain();
+    }
+    // A vault write itself redraws the screen. Wait for a sync change before trying it.
+    if (handled.current || waiting) return;
     handled.current = true;
-    if (source) retain();
     void recover();
   });
+  if (waiting) return <Notice>Checking access. Stay on this screen until sync finishes so you don’t lose your draft.</Notice>;
   if (failed) return <>
     <Notice error>Your text couldn’t be saved on this phone.</Notice>
     <Button secondary title="Try again" onPress={() => { setFailed(false); void recover(); }} />

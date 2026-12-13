@@ -116,10 +116,15 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
     }
   }
   if (state.bootstrap && children !== state.bootstrap.children) state = { ...state, bootstrap: { ...state.bootstrap, children } };
-  // Removals are untyped. Only a known Birth event is terminal
-  // before the final page. An unknown ID may have moved back.
+  // A Journal restore cannot undo a child removal. Keep the explicit removal
+  // for a recovered note even when the child was already absent during reset.
   const before = new Map(start.records.map(row => [row.id, row]));
   const terminal = new Set<string>();
+  for (const held of state.heldDrafts ?? []) {
+    if (!held.birthRecovery || !held.draft.space_id) continue;
+    const key = removalKey(held.draft.space_id, held.birthRecovery.childId);
+    if (removed.get(key)?.generation === held.draft.generation) terminal.add(key);
+  }
   const records = state.records.filter(row => {
     const space = spaceOf(row, state.bootstrap?.personal_space_id);
     if (!space) return true;

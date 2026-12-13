@@ -6,7 +6,7 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import type { BabyApi, Fence } from "./api";
-import { accessFence, backupState } from "./family-access";
+import { accessFence, backupState, birthDraftHidden } from "./family-access";
 import type { DeviceState, LocalFile } from "./models";
 import { storageKey } from "./vault";
 import { fileExtension, supportedFileMime } from "./file-type";
@@ -187,15 +187,27 @@ export async function exportFile(load: () => Promise<unknown>, readState: () => 
 }
 export function exportDeviceBackup(readState: () => DeviceState, owner: string) {
   const check = accessFence(readState);
+  let included: NonNullable<DeviceState["heldDrafts"]> = [];
   return writeExport(() => {
     const state = readState();
     check(state);
+    const data = backupState(state);
+    const ids = new Set(data.heldDrafts?.map(held => held.id));
+    included = state.heldDrafts?.filter(held => held.birthRecovery && ids.has(held.id)) ?? [];
     return {
       created_at: new Date().toISOString(),
       note: "Device text backup. Local file references are not embedded attachments.",
-      data: backupState(state),
+      data,
     };
-  }, owner, check);
+  }, owner, () => {
+    const current = readState();
+    check(current);
+    // Changes can revoke a recovered draft while the file is writing, before bootstrap catches up.
+    if (included.some(held => birthDraftHidden(current, held) ||
+        !current.heldDrafts?.some(now => now.id === held.id && now.birthRecovery))) {
+      throw Error("Access changed, so nothing was shared. Try again.");
+    }
+  });
 }
 async function writeExport(value: () => unknown, owner: string, check: () => void) {
   if (Platform.OS === "web") throw Error("Export your private data from the iPhone or Android app.");
