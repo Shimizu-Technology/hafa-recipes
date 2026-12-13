@@ -65,7 +65,7 @@ export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...inp
   }
   for (const [id, arrival] of Object.entries(selection.arrivalsById)) {
     const existing = byId.get(id);
-    // Respect screen omissions unless an outdated delete hid a newer shared arrival.
+    // Respect screen omissions unless an outdated delete hid a newer arrival.
     if (!existing && savedIds.has(id) && !selection.outdatedDeleteIds.has(id)) continue;
     if (!existing || existing.revision <= arrival.revision || queuedArrivals.has(id)) byId.set(id, arrival);
   }

@@ -3,7 +3,8 @@ import { authorizedCallSheetSteps, callSheetSymptomsScope } from "./call-sheet";
 import { birthSteps, groupBirthTimeline } from "./hospital-visit";
 import type { LaborAssociation, LaborAssociationBootstrap, PendingLaborProjection } from "./labor-association";
 import { laborDisplay, type LaborDisplayInput, type LaborDisplayVisit } from "./labor-display";
-import type { BabyRecord } from "./models";
+import { emptyState, type BabyRecord } from "./models";
+import { pendingRecords, withDeleteQuestion } from "./outbox";
 
 const AUTHOR_A = "user-synth-parent-a";
 const PARTNER_B = "user-synth-parent-b";
@@ -232,15 +233,24 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(result.pendingRecheck).toBe(false);
   });
 
-  it("keeps a solo parent’s corrected arrival while an older delete awaits confirmation", () => {
+  it.each([false, true])("keeps the corrected solo arrival and its check (delete confirmation shown: %s)", asked => {
     const own = { ...in1, child_id: PERSONAL_CHILD, space_id: PERSONAL_SPACE, generation: 3 };
     const corrected = { ...own, revision: 2, occurred_at: "2026-12-12T21:30:00Z" };
+    const scope = { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3, access_version: 1 };
+    const check = privateCheck("check", in1.occurred_at, own.id, {
+      child_id: PERSONAL_CHILD, labor_association: link(own.id, scope),
+    });
+    const change = { id: "delete", type: "delete" as const, generation: 3, space_id: PERSONAL_SPACE, record: own };
+    const state = { ...emptyState(), records: [corrected, check], outbox: [change] };
+    const optimistic = pendingRecords(asked ? withDeleteQuestion(state, change, corrected) : state);
+    expect(optimistic.some(row => row.id === own.id)).toBe(asked);
     const result = display({
-      childId: PERSONAL_CHILD, records: [corrected], legacySteps: [corrected],
-      pending: [pending(own, { deleted: true, child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE,
-        child_generation: 3, access_version: 1 })],
+      childId: PERSONAL_CHILD, records: state.records, legacySteps: birthSteps(optimistic, PERSONAL_CHILD),
+      pending: [pending(own, { deleted: true, ...scope })],
     });
     expect(visits(result.timeline)[0]?.steps).toEqual([corrected]);
+    expect(visits(result.timeline).map(checkIds)).toEqual([["check"]]);
+    expect(result.ungrouped).toEqual([]);
   });
 
   it("uses the queued arrival time at the same base revision", () => {

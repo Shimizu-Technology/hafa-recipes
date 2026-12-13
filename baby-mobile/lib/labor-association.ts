@@ -79,7 +79,7 @@ export interface AuthorizedLaborProjection {
 export interface LaborAssociationSelection {
   /** Local removals plus queued deletions and revocations validated for this viewer. */
   deletedIds: ReadonlySet<string>;
-  /** A stale shared delete can hide the newer saved arrival from the optimistic list. */
+  /** A stale delete can hide the newer saved arrival from the optimistic list. */
   outdatedDeleteIds: ReadonlySet<string>;
   /** Authorized projections for the target child, deduped by record ID and ordered chronologically. */
   items: AuthorizedLaborProjection[];
@@ -316,7 +316,10 @@ export function selectAuthorizedLaborAssociations({
     // A solo parent's ordinary arrival is in the personal space too. A
     // conflicting delete awaiting confirmation must keep the corrected step.
     if (personal && entry.deleted && !entry.revoked && staleRevision && saved &&
-        !saved.labor_association && isVisibleLaborArrival(saved, scope)) continue;
+        !saved.labor_association && isVisibleLaborArrival(saved, scope)) {
+      outdatedDeleteIds.add(row.id);
+      continue;
+    }
     // A refreshed grant or a lost edit reply cannot cancel the author's
     // deletion of their personal original. This never authorizes a write.
     const hideOriginal = personal && (entry.deleted || entry.revoked) &&
