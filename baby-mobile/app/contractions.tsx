@@ -654,47 +654,6 @@ function CallSheetCard({
     );
   };
 
-  const accessSig = callSheetAccessSignature(b.state, b.owner, childId, timeZone);
-  const contentSig = callSheetContentSignature(sheet, symptoms, model);
-  const accessChanged = !!preview && (accessSig !== preview.accessSig || preview.staleReason === "access");
-  const contentChanged = !!preview && !accessChanged && (contentSig !== preview.contentSig || preview.staleReason === "content");
-  const stale = loading || accessChanged || contentChanged;
-
-  const openPreview = (mode: "copy" | "share") => {
-    if (loading) return;
-    const empty = new Set<string>();
-    setPreview({
-      mode,
-      identity: JSON.stringify([b.owner, childId]),
-      accessSig,
-      contentSig,
-      selected: empty,
-      frozenText: callSheetExportText(sheet, symptoms, model, empty),
-      frozenOptions: model.options,
-      busy: false,
-      problem: "",
-    });
-  };
-
-  const closePreview = () => {
-    setPreview((current) => (current?.busy ? current : null));
-  };
-
-  const toggleOption = (key: string) => {
-    setPreview((current) => {
-      if (!current || current.busy || current.staleReason || accessSig !== current.accessSig || contentSig !== current.contentSig) return current;
-      const next = new Set(current.selected);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return {
-        ...current,
-        selected: next,
-        frozenText: callSheetExportText(sheet, symptoms, model, next),
-        problem: "",
-      };
-    });
-  };
-
   const readLatestSnapshot = () => {
     const latestState = b.latest?.() ?? b.state;
     const latestTimeZone = latestState.bootstrap?.profile.timezone ?? timeZone;
@@ -709,7 +668,7 @@ function CallSheetCard({
     const latestSymptoms = latestState.callSheetSymptoms !== b.state.callSheetSymptoms
       ? readCallSheetSymptoms(latestState, b.owner, latestChild)
       : symptoms;
-    const renderedContractions = onceEach(ownContractions(b.records, childId));
+    const renderedContractions = latestState === b.state ? [] : onceEach(ownContractions(b.records, childId));
     const latestContractions = latestState === b.state ? renderedContractions : onceEach(ownContractions(latestRecords, latestChildId));
     const contractionsChanged =
       renderedContractions.length !== latestContractions.length ||
@@ -718,6 +677,50 @@ function CallSheetCard({
     const latestSheet = sheetAt(at, latestChild, latestTimeZone);
     const latestContent = callSheetContentSignature(latestSheet, latestSymptoms, latestModel);
     return { identity: JSON.stringify([b.owner, latestChildId]), latestAccess, latestModel, latestSymptoms, latestSheet, latestContent, contractionsChanged: contractionsChanged || latestChildId !== childId };
+  };
+
+  // Compare and edit the preview on the same clock as confirmation. The background
+  // card may still show the previous minute or session until its next timer tick.
+  const live = preview ? readLatestSnapshot() : null;
+  const accessChanged = !!preview && (live?.latestAccess !== preview.accessSig || preview.staleReason === "access");
+  const contentChanged = !!preview && !accessChanged &&
+    (live?.contractionsChanged || live?.latestContent !== preview.contentSig || preview.staleReason === "content");
+  const stale = loading || accessChanged || contentChanged;
+
+  const openPreview = (mode: "copy" | "share") => {
+    if (loading) return;
+    const snapshot = readLatestSnapshot();
+    const empty = new Set<string>();
+    setPreview({
+      mode,
+      identity: snapshot.identity,
+      accessSig: snapshot.latestAccess,
+      contentSig: snapshot.latestContent,
+      selected: empty,
+      frozenText: callSheetExportText(snapshot.latestSheet, snapshot.latestSymptoms, snapshot.latestModel, empty),
+      frozenOptions: snapshot.latestModel.options,
+      busy: false,
+      problem: "",
+    });
+  };
+
+  const closePreview = () => {
+    setPreview((current) => (current?.busy ? current : null));
+  };
+
+  const toggleOption = (key: string) => {
+    setPreview((current) => {
+      if (!live || stale || !current || current.busy || current.staleReason || live.latestAccess !== current.accessSig || live.latestContent !== current.contentSig) return current;
+      const next = new Set(current.selected);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return {
+        ...current,
+        selected: next,
+        frozenText: callSheetExportText(live.latestSheet, live.latestSymptoms, live.latestModel, next),
+        problem: "",
+      };
+    });
   };
 
   const refreshPreview = () => {

@@ -3096,6 +3096,33 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(button("Retry saving symptoms")).toHaveLength(0);
   });
 
+  it.each([30, 120, "midnight"] as const)("refreshes and toggles immediately across %s without another clock tick", async (boundary) => {
+    const age = boundary === "midnight" ? 15 : boundary;
+    const offset = boundary === "midnight" ? 12 * 3600_000 - 500 : 0;
+    vi.setSystemTime(new Date(start.getTime() + offset));
+    const b = familySetup();
+    const check = stepRow("chk", 2, "Check", { birth_step: "check", check: { dilation_cm: 3 } });
+    const contraction = ended("c", age, 40);
+    if (offset) {
+      contraction.occurred_at = new Date(start.getTime() + offset - age * 60_000).toISOString();
+      contraction.data.end_at = new Date(Date.parse(contraction.occurred_at) + 40_000).toISOString();
+    }
+    b.state = { ...b.state, records: [contraction, check] };
+    await mount();
+    await openCopyPreview();
+    vi.setSystemTime(new Date(start.getTime() + offset + 1000));
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy).not.toHaveBeenCalled();
+    await act(async () => button("Update preview")[0].props.onPress());
+    expect(button("Copy text")[0].props.disabled).toBe(false);
+    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    const shown = previewSheet()!.findAll((n) => String(n.props.accessibilityLabel).startsWith("Outgoing text preview."))[0].props.accessibilityLabel;
+    expect(shown).toContain("3 cm");
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy).toHaveBeenCalledOnce();
+    expect(shown).toBe("Outgoing text preview. " + scope.copy.mock.lastCall![0]);
+  });
+
   it.each(["due date", "window", "pending history"])("blocks stale %s at confirmation before redraw", async (change) => {
     const b = familySetup();
     b.state = { ...b.state, records: [ended("c", 30, 40)] };
