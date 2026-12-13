@@ -123,7 +123,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     }
     for (const item of page.items) {
       if (item.removed) {
-        removed.push(removalKey(page.id, item.id));
+        const key = removalKey(page.id, item.id);
+        restored.delete(key);
+        removed.push(key);
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
           changed = true;
@@ -144,7 +146,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         // A paginated record read may predate the delete. Only the ordered
         // change feed can confirm that a previously removed arrival is back.
         if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
-            row.space_id === page.id && row.generation === page.generation && removedFrom(next, page.id, row.id)) {
+            row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
         }
         rows.set(row.id, row);
@@ -170,8 +172,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
       // The pull loop compares these field by field (`sameChanges`), so the order they're written in means nothing.
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
-      ...(removed.length || restored.size ? {
-        removed: [...(next.removed ?? []).filter(key => !restored.has(key)), ...removed].slice(-removedKept),
+      // A move out and back can share one page. The last event in that space wins.
+      ...(removed.length || (restored.size && next.removed?.length) ? {
+        removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
       } : {}),
       ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,

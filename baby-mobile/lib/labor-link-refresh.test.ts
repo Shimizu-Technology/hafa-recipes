@@ -618,6 +618,18 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(nextLaborLinkRefreshBatch(returned, OWNER)?.recordIds).toEqual(["returned"]);
   });
 
+  it("honors the final arrival event when a move out and back shares one sync page", () => {
+    const state = makeState();
+    const back = { ...makeArrival({ revision: 3 }), entity: "record" as const, seq: 12 };
+    const gone = { id: ARRIVAL_ID, removed: true as const, seq: 11 };
+    const pull = (items: ChangesPage["items"]) => applyChanges(state, {
+      spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 1, cursor: 13, reset: false, has_more: false, items }],
+      cursor: { [FAMILY_SPACE]: 13 }, has_more: false, removed_space_ids: [],
+    }, () => "synth-uuid").state;
+    expect(pull([gone, back]).removed).toEqual([]);
+    expect(pull([gone, back, { ...gone, seq: 13 }]).removed?.at(-1)).toBe(FAMILY_SPACE + ":" + ARRIVAL_ID);
+  });
+
   it("waits for a newer grant or a fresh unlink when an arrival disappears in flight", () => {
     const before = makeState();
     const atVersion = (access_version: number) => makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version })] });
