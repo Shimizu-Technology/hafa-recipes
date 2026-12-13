@@ -12,7 +12,6 @@ from app.domains.baby.access import (
     SpaceAccess,
     is_labor_record,
     labor_linked_ids,
-    labor_media_ids,
     touch,
 )
 from app.domains.baby.attachments import (
@@ -22,8 +21,17 @@ from app.domains.baby.attachments import (
     put_payload,
     read_bytes,
 )
+from app.domains.baby.labor_build85_mapping import (
+    BabyLaborBuild85Mapping,
+    build85_mapping_storage_available,
+)
 from app.domains.baby.labor_projection import is_valid_labor_arrival
-from app.domains.baby.labor_storage import labor_storage_available
+from app.domains.baby.labor_storage import (
+    BabyLaborAssociation,
+    BabyLaborReceipt,
+    BabyLaborRevision,
+    labor_storage_available,
+)
 from app.domains.baby.lifecycle import now, validate_relations
 from app.domains.baby.models import (
     BabyAttachment,
@@ -65,9 +73,35 @@ def stays_personal(data):
     return data.get("just_me") is True or "paste_origin" in data
 
 
-def family_candidates(rows):
+PRIVATE_LABOR = "Birth day entries stay private to you and can't be moved to a family"
+
+
+async def private_labor_originals(db, ids):
+    """Entries with labor storage state, which only a private original keeps (#1114).
+
+    Its child link can be gone, after a parent leaves or a child profile is deleted, while its revisions, receipts or
+    Build 85 mapping (even a retired one) stay. Before migration 074 none can exist, and nothing is read.
+    """
+    ids = sorted(set(ids))
+    if not ids:
+        return set()
+    found = set()
+    if await labor_storage_available(db):
+        for column in (BabyLaborAssociation.record_id, BabyLaborRevision.record_id, BabyLaborReceipt.record_id):
+            found |= set(await db.scalars(select(column).where(column.in_(ids)).distinct()))
+    if await build85_mapping_storage_available(db):
+        column = BabyLaborBuild85Mapping.personal_record_id
+        found |= set(await db.scalars(select(column).where(column.in_(ids)).distinct()))
+    return found
+
+
+def family_candidates(rows, held=frozenset()):
+    """`held` are private labor originals: they stay, as labor entries do, whatever their data now says."""
+    def private(row):
+        return is_labor_record(row) or bool(held) and row.id in held
+
     # Copying a shared file gives it a new ID and severs the privacy link to its labor entry.
-    protected = {key for row in rows for key in labor_media_ids(row)}
+    protected = {str(key) for row in rows if private(row) for key in row.data.get("attachment_ids") or []}
     moving = []
     for row in rows:
         if not protected.isdisjoint(row.data.get("attachment_ids") or []):
@@ -75,14 +109,24 @@ def family_candidates(rows):
                 # Unlike journals, these cannot keep a link to a child in another space.
                 raise HTTPException(422, "A child entry uses a Birth day file. Remove the file from the child entry before starting a family")
             continue
-        if (row.kind != "journal" or row.data.get("moment") is True) and not is_labor_record(row) and not stays_personal(row.data) and not her_log(row):
+        if (row.kind != "journal" or row.data.get("moment") is True) and not private(row) and not stays_personal(row.data) and not her_log(row):
             moving.append(row)
     return moving
 
 
+async def held_originals(db, rows):
+    return await private_labor_originals(db, [row.id for row in rows if row.kind == "journal"])
+
+
 async def guard_family_media(db, access, row, destination):
+    if destination.id == row.space_id:
+        return
+    # Checked before any file is staged, and again under the move's locks.
+    if (destination.space.kind == "family" and row.kind == "journal"
+            and await private_labor_originals(db, [row.id])):
+        raise HTTPException(422, PRIVATE_LABOR)
     ids = row.data.get("attachment_ids") or []
-    if not ids or destination.id == row.space_id:
+    if not ids:
         return
     if destination.space.kind == "family":
         if await labor_linked_ids(db, access, row.generation, ids):
@@ -115,7 +159,7 @@ async def prepare_move_files(db, actor, access, record_id=None):
                             BabyRecord.generation == access.target.generation)
     rows = list(await db.scalars(query))
     if record_id is None:
-        rows = family_candidates(rows)
+        rows = family_candidates(rows, await held_originals(db, rows))
     moving_ids = {row.id for row in rows}
     identifiers = {UUID(key) for row in rows for key in row.data.get("attachment_ids", [])}
     snapshots = [SimpleNamespace(id=asset.id, object_key=asset.object_key, byte_hash=asset.byte_hash,
@@ -362,7 +406,7 @@ async def create_family(db, access):
         BabyRecord.space_id == personal.id, BabyRecord.generation == personal.generation,
         BabyRecord.deleted_at.is_(None)).order_by(BabyRecord.id)))
     # A moment is shared by default, so one saved before there was a family goes to it, unless she kept it to herself (#988).
-    moving = family_candidates(rows)
+    moving = family_candidates(rows, await held_originals(db, rows))
     children = list(await db.scalars(select(BabyChild).where(
         BabyChild.space_id == personal.id, BabyChild.generation == personal.generation,
         BabyChild.deleted_at.is_(None)).order_by(BabyChild.id)))
