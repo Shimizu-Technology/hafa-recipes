@@ -751,7 +751,7 @@ function CallSheetCard({
     setPreview((current) => (current ? { ...current, busy: true, problem: "" } : null));
     try {
       if (mode === "copy") {
-        await Clipboard.setStringAsync(frozenText);
+        if (!await Clipboard.setStringAsync(frozenText)) throw new Error("Clipboard unavailable");
         setPreview(null);
         toast("Copied.");
       } else {

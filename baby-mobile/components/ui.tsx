@@ -160,7 +160,10 @@ export const PressTarget = forwardRef<View, PressableProps>(function PressTarget
         duration: down ? 120 : 180, easing: easeOut, useNativeDriver: Platform.OS !== "web" }),
     ]).start();
   }
-  return <AnimatedPressable {...props} ref={ref} disabled={disabled}
+  // React Native Web forwards aria-checked but ignores the native accessibilityState object.
+  const checked = Platform.OS === "web" && props.accessibilityRole === "checkbox"
+    ? props.accessibilityState?.checked : undefined;
+  return <AnimatedPressable aria-checked={checked} {...props} ref={ref} disabled={disabled}
     onPressIn={event => { if (!disabled) { setPressed(true); respond(true); } onPressIn?.(event); }}
     onPressOut={event => { setPressed(false); respond(false); onPressOut?.(event); }}
     onHoverIn={event => { setHovered(true); onHoverIn?.(event); }}

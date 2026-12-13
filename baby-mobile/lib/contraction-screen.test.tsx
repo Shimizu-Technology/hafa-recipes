@@ -3142,12 +3142,17 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(symptomsField().props.value).toBe("");
 
     // Copy failure keeps preview open with SheetProblem so the parent can retry or close
-    scope.copy.mockRejectedValueOnce(new Error("clipboard busy"));
+    scope.toast.mockClear();
+    scope.copy.mockRejectedValueOnce(new Error("clipboard busy")).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await openCopyPreview();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => { await button("Copy text")[0].props.onPress(); });
+      expect(previewSheet()).toBeDefined();
+      expect(previewSheet()!.findAll((n) => String(n.type) === "SheetProblem")[0].props.children).toBe("That couldn’t be copied. Try again.");
+      expect(scope.toast).not.toHaveBeenCalledWith("Copied.");
+    }
     await act(async () => { await button("Copy text")[0].props.onPress(); });
-    expect(previewSheet()).toBeDefined();
-    expect(previewSheet()!.findAll((n) => String(n.type) === "SheetProblem")[0].props.children).toBe("That couldn’t be copied. Try again.");
-    await act(async () => { button("Close")[0].props.onPress(); });
+    expect(scope.toast).toHaveBeenCalledWith("Copied.");
     expect(previewSheet()).toBeUndefined();
     scope.careError = "";
   });
