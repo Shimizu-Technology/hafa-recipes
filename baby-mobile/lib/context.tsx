@@ -514,8 +514,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
-        const arrivalVersion = ref.current.laborArrivalVersion;
-        const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
+        const start = ref.current, arrivalVersion = start.laborArrivalVersion;
+        const held = start.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
         // next timed pass tries again (no rerun: that would spin). /bootstrap and /changes read the same membership, so a family that stays unlisted is a server fault: after three
@@ -539,7 +539,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // A restore must never suppress revocation. Apply access losses
             // now, leaving ordinary pages at their previous cursors.
             const resets = answer.spaces.filter(page => page.reset);
-            const safe = keepBirthRemovals(s, answer);
+            const safe = keepBirthRemovals(start, s, answer);
             if (!answer.removed_space_ids.length && !resets.length) {
               removedDuringRestore = safe !== s;
               return safe;

@@ -85,9 +85,9 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
   };
 }
 /** A delayed page may predate a local Journal restore or deletion. Do
- * not advance its cursor, but honor whole Birth event removals now:
- * those events cannot be restored from Recently Deleted. */
-export function keepBirthRemovals(state: DeviceState, answer: ChangesAnswer) {
+ * not advance its cursor, but honor removals for unchanged records.
+ * Whole Birth events cannot be restored, even when their papers can. */
+export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer) {
   const removed = new Map<string, ChangesPage>();
   for (const page of answer.spaces) {
     if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
@@ -99,12 +99,16 @@ export function keepBirthRemovals(state: DeviceState, answer: ChangesAnswer) {
   }
   // Removals are untyped. An uncached ID may be a Birth event with
   // a delayed detail or calendar reply. Keep its marker too.
+  const before = new Map(start.records.map(row => [row.id, row]));
   const records = state.records.filter(row => {
     const space = spaceOf(row, state.bootstrap?.personal_space_id);
     if (!space) return true;
     const key = removalKey(space, row.id), page = removed.get(key);
     if (!page) return true;
-    if (row.kind === "event" && row.data.birth_record === true &&
+    const prior = before.get(row.id);
+    const unchanged = prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+      prior.revision === row.revision;
+    if ((unchanged || (row.kind === "event" && row.data.birth_record === true)) &&
         (row.generation === undefined || page.generation === row.generation)) return false;
     removed.delete(key);
     return true;
