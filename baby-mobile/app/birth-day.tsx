@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
@@ -171,8 +171,10 @@ type PendingText = {
   childSpace?: string;
   childGeneration?: number;
   childAccess?: number;
+  interrupted?: boolean;
   removed?: boolean;
-  recoveryId?: string;
+  recoveryId: string;
+  recovering?: boolean;
 };
 
 // The screen and a queued recovery can observe the same revocation. Report it once, without any draft content.
@@ -215,13 +217,21 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
 }) {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
+  // Recovery can outlast the sheet it started for. Only the current render knows
+  // whether the step has returned and there is a new editor alongside us.
+  const currentClose = useRef<(() => void) | null>(close);
+  useLayoutEffect(() => {
+    currentClose.current = close;
+    return () => { currentClose.current = null; };
+  }, [close]);
   const handled = useRef(false);
   const [, retryAfterReset] = useState(0);
   const recover = async () => {
     let kept = false, deferred = false, duplicate = false;
     if (note && source) {
       // Returning pages can remount this component before the first vault write runs.
-      const id = source.recoveryId ??= Crypto.randomUUID();
+      source.recovering = true;
+      const id = source.recoveryId;
       try {
         await b.commit(state => {
           const boot = state.bootstrap;
@@ -258,7 +268,7 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
       if (source && !awaitingChild(b.latest(), source)) retryAfterReset(n => n + 1);
       return;
     }
-    close();
+    currentClose.current?.();
     if (duplicate) return;
     if (note && !kept) {
       if (source) removeUnsentText(source);
@@ -266,7 +276,7 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
     }
     if (moved) {
       if (moved.personal) Alert.alert("Kept just for you", `${moved.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
-      else if (kept) Alert.alert("Step removed", "Your unsent text is in Unfinished drafts.");
+      else if (kept) Alert.alert(source?.interrupted ? "Draft kept" : "Step removed", "Your unsent text is in Unfinished drafts.");
     } else if (deleting) {
       Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
     } else {
@@ -309,7 +319,11 @@ export default function BirthDay() {
 
   useEffect(() => {
     const pending = pendingText.current;
-    if (!pending || (child && canChangeBaby(bootstrap, child)) || awaitingChild(b.state, pending)) return;
+    if (!pending || (child && canChangeBaby(bootstrap, child))) return;
+    if (awaitingChild(b.state, pending)) {
+      pending.interrupted = true;
+      return;
+    }
     pendingText.current = undefined;
     setEditing(current => current?.id === pending.draft.id ? null : current);
     removeUnsentText(pending);
@@ -571,15 +585,16 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {blocked || gone ? <BlockedEdit key={editing?.id} deleting={!draft}
+    {(blocked || gone || pending?.interrupted) && <BlockedEdit key={pending?.recoveryId ?? editing?.id} deleting={!draft}
       note={held} source={pending}
-      moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
+      moved={gone || pending?.interrupted ? { title: elsewhere?.title ?? "This step", personal } : undefined}
       close={() => {
         // A later sync page can reopen this same step while the previous draft is writing.
         if (pendingText.current !== pending) return;
         pendingText.current = undefined;
-        setEditing(current => current === editing ? null : current);
-      }} /> : !!open && (
+        if (!open || blocked) setEditing(current => current === editing ? null : current);
+      }} />}
+    {!blocked && !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
@@ -595,7 +610,8 @@ export default function BirthDay() {
           // never another check, arrival or link to the original visit.
           const previous = pendingText.current;
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
-          const original = previous?.draft.id === open.id && !previous.recoveryId ? previous : {
+          const original = previous?.draft.id === open.id && !previous.recovering ? previous : {
+            recoveryId: Crypto.randomUUID(),
             accessVersion: draftAccessVersion(b.state, spaceId),
             childId: child.id, childSpace: child.space_id,
             childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,

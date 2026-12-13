@@ -1157,9 +1157,10 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
-  it.each([false, true])("keeps drafts separate across Check remounts (second interruption %s)", async interrupted => {
+  it.each(["untouched", "same page", "typing", "interrupted"])("keeps drafts separate across Check remounts (%s)", async scenario => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date(NOW));
+    m.alert.mockClear();
     const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } });
     linked([shared]);
     await mount();
@@ -1173,14 +1174,24 @@ describe("her private checks on Birth day (#1114)", () => {
       m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
       m.drawn();
     });
-    await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    if (scenario !== "same page") await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
     await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
       m.baby.state.records = [shared];
       delete m.baby.state.changes.resync;
       m.drawn();
     });
+    if (scenario === "untouched" || scenario === "same page") {
+      await resume();
+      expect(note()).toBeDefined();
+      expect(m.alert).not.toHaveBeenCalledWith("Step removed", expect.anything());
+      await press(button("Done"));
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
     await act(async () => { note().props.onChange("Second text"); });
-    if (interrupted) {
+    if (scenario === "interrupted") {
       await act(async () => { m.baby.state.records = []; m.drawn(); });
       await resume();
       expect(m.baby.state.heldDrafts.map(({ draft }: { draft: { body: string } }) => draft.body))
