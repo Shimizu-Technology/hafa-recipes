@@ -53,7 +53,11 @@ describe("laborPending: the outbox as the labor selector reads it (#1114)", () =
     expect(laborPending(fresh, ME, CHILD)[0].access_version).toBe(2);
     expect(visits(show(fresh).timeline)[0].steps).toEqual([arrival]);
     const removed = addMutation(state([arrival]), { type: "delete", id: "del", generation: 7, record: arrival });
-    expect(visits(show({ ...fresh, outbox: removed.outbox }).timeline)[0].steps).toEqual([arrival]);
+    for (const screen of ["birth_day", "call_sheet"] as const) {
+      expect(show({ ...fresh, outbox: removed.outbox }, screen).timeline).toEqual([]);
+      const corrected = { ...arrival, revision: 2 };
+      expect(visits(show({ ...fresh, records: [corrected], outbox: removed.outbox }, screen).timeline)[0].steps).toEqual([corrected]);
+    }
   });
 
   it("marks only a save the API may already have as awaiting its reply, never a queued one, and clears it on conflict", () => {

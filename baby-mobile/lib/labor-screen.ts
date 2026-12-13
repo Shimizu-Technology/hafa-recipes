@@ -76,11 +76,18 @@ export function laborScreenDisplay(
 ): LaborDisplay {
   const visibleSteps = (rows: readonly BabyRecord[]) => !child ? [] : screen === "call_sheet"
     ? authorizedCallSheetSteps(rows, child, state.bootstrap, owner) : birthSteps(rows, child.id);
+  const pending = child ? laborPending(state, owner, child.id) : [];
+  // A permission refresh alone does not undo a queued deletion. Keep
+  // the same revision hidden locally, but let a newer correction surface.
+  const deletedRecordIds = pending.filter(({ deleted, record, generation }) =>
+    deleted && isLaborArrivalStep(record.data.birth_step) && state.records.some(saved =>
+      saved.id === record.id && saved.space_id === record.space_id && saved.revision === record.revision &&
+      (saved.generation === undefined || saved.generation === generation))).map(entry => entry.record.id);
   return laborDisplay({
     eligible: !!child && canChangeBaby(state.bootstrap, child) && (screen === "birth_day" || !child.birth_date),
     bootstrap: effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor),
     currentUserId: owner, childId: child?.id, records: state.records,
-    pending: child ? laborPending(state, owner, child.id) : [],
+    pending, deletedRecordIds,
     legacySteps: visibleSteps(shown), visibleSteps, born,
   });
 }

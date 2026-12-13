@@ -1007,8 +1007,8 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
   });
 
-  it("explains a pending delete when the saved arrival returns under a new grant", async () => {
-    linked([arrival], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
+  it("explains a pending delete when a corrected arrival returns under a new grant", async () => {
+    linked([{ ...arrival, revision: arrival.revision + 1 }], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
     await mount();
     await press(stepTarget("Checked in"));
     expect(m.alert).toHaveBeenCalledWith("Deletion pending", expect.stringContaining("Undo"));
