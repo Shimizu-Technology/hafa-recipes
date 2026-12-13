@@ -1,4 +1,4 @@
-"""Focused tests for #1114 Build 85 private check mapping storage (migration 075)."""
+"""Focused tests for #1114 Build 85 private check mapping storage (migrations 075 and 076)."""
 
 from __future__ import annotations
 
@@ -31,6 +31,10 @@ def _migration():
     return importlib.import_module("migrations.075_add_baby_labor_build85_mappings")
 
 
+def _minimize_migration():
+    return importlib.import_module("migrations.076_minimize_baby_labor_build85_markers")
+
+
 class _FakeResult:
     def __init__(self, *, rows=None, scalar_value=None, rowcount=0):
         self._rows = list(rows or [])
@@ -48,9 +52,12 @@ class _FakeResult:
 
 
 class _FakeMigrationConnection:
-    def __init__(self, *, has_074=True, has_075=False, schema_valid=True):
+    def __init__(self, *, has_074=True, has_075=False, has_076=False, schema_valid=True):
         self.has_074 = has_074
         self.has_075 = has_075
+        self.has_076 = has_076
+        self.nullable_columns = len(_minimize_migration().MINIMIZED_COLUMNS)
+        self.minimize_body = _minimize_migration().MINIMIZE_BODY
         self.schema_valid = schema_valid
         self.pkey = "PRIMARY KEY (app_user_id, family_space_id, family_generation, record_id)"
         self.guard_ok = True
@@ -60,7 +67,7 @@ class _FakeMigrationConnection:
     async def execute(self, statement, params=None):
         sql = str(statement)
         self.executed.append((sql, params))
-        mod = _migration()
+        mod, minimize = _migration(), _minimize_migration()
         if "FROM information_schema.columns" in sql:
             table = (params or {}).get("table")
             if self.schema_valid and table in mod.COLUMNS:
@@ -69,7 +76,7 @@ class _FakeMigrationConnection:
         if "SELECT conname FROM pg_constraint" in sql:
             table = ((params or {}).get("table") or "").removeprefix("public.")
             if self.schema_valid and table in mod.CONSTRAINTS:
-                return _FakeResult(rows=list(mod.CONSTRAINTS[table]))
+                return _FakeResult(rows=[*mod.CONSTRAINTS[table], *minimize.CONSTRAINTS[table]])
             return _FakeResult(rows=[])
         return _FakeResult()
 
@@ -82,10 +89,14 @@ class _FakeMigrationConnection:
                 return self.has_074
             if version == 75:
                 return self.has_075
+            if version == 76:
+                return self.has_076
         if "pg_get_constraintdef" in sql:
             return self.pkey
+        if "SELECT count(*) FROM pg_attribute" in sql:
+            return self.nullable_columns
         if "SELECT prosrc" in sql:
-            return self.guard_body
+            return self.minimize_body if "minimize_marker" in sql else self.guard_body
         if "FROM pg_trigger" in sql:
             return self.guard_ok
         if "FROM pg_index" in sql:
@@ -172,7 +183,11 @@ def test_orm_model_matches_migration_075_schema_fks_and_is_content_free():
         c.name for c in table.constraints if isinstance(c, CheckConstraint) and c.name
     }
     expected_constraints.add(f"{BUILD85_MAPPING_TABLE_NAME}_pkey")
-    assert set(mod.CONSTRAINTS[BUILD85_MAPPING_TABLE_NAME]) == expected_constraints
+    assert set(mod.CONSTRAINTS[BUILD85_MAPPING_TABLE_NAME]) | set(
+        _minimize_migration().CONSTRAINTS[BUILD85_MAPPING_TABLE_NAME]) == expected_constraints
+    # Only the fence's key and deleted_at, plus the timestamps, outlive an erased marker's metadata.
+    assert {col.name for col in table.columns if col.nullable and not col.primary_key} == {
+        "personal_record_id", "personal_space_id", "deleted_at", *_minimize_migration().MINIMIZED_COLUMNS}
     assert {idx.name for idx in table.indexes} == set(mod.INDEXES)
 
     fks = {
@@ -264,6 +279,126 @@ async def test_migration_075_guards_predecessor_restore_point_drift_and_revert(m
     assert "DROP TABLE IF EXISTS baby_labor_build85_mappings" in drop_sqls
     assert "DROP FUNCTION IF EXISTS public.baby_labor_b85_mapping_guard()" in drop_sqls
     assert any("DELETE FROM schema_migrations WHERE version = :version" in sql for sql in drop_sqls)
+
+
+def test_migration_076_registered_after_075_only_relaxes_and_has_no_backfill():
+    mod = _minimize_migration()
+    idx_075 = migration_runner.BABY_MIGRATIONS.index("migrations.075_add_baby_labor_build85_mappings")
+    idx_076 = migration_runner.BABY_MIGRATIONS.index("migrations.076_minimize_baby_labor_build85_markers")
+    assert idx_076 == idx_075 + 1
+    assert (mod.VERSION, mod.PREDECESSOR) == (76, 75)
+    # The fence (key and deleted_at) and both personal pointers keep their 075 definitions.
+    assert set(mod.MINIMIZED_COLUMNS) == {
+        "personal_generation", "lifecycle_id", "wire_revision", "personal_revision", "create_request_hmac"}
+    assert set(mod.COLUMNS[BUILD85_MAPPING_TABLE_NAME].items()) <= set(
+        _migration().COLUMNS[BUILD85_MAPPING_TABLE_NAME].items())
+    for ddl in (*mod.DDL, mod.MINIMIZE_FUNCTION, mod.MINIMIZE_TRIGGER):
+        upper = ddl.upper()
+        assert "UPDATE BABY" not in upper and "INSERT INTO" not in upper and "DELETE FROM" not in upper
+        assert "DROP COLUMN" not in upper and "DROP TABLE" not in upper and "SET NOT NULL" not in upper
+    assert mod.DDL[0].upper().startswith("ALTER TABLE BABY_LABOR_BUILD85_MAPPINGS ALTER COLUMN")
+    # 075's guard and its re-verification on every deploy stay untouched.
+    assert "baby_labor_b85_mapping_guard" not in "".join(mod.DDL) + mod.MINIMIZE_FUNCTION + mod.MINIMIZE_TRIGGER
+    # Same-timing row triggers fire by name, so the guard tombstones before this clears.
+    assert "baby_labor_b85_guard" < "baby_labor_b85_minimize"
+    for name in ("deleted_at", "app_user_id", "family_space_id", "family_generation", "record_id"):
+        assert f"NEW.{name} :=" not in mod.MINIMIZE_BODY
+
+
+@pytest.mark.asyncio
+async def test_migration_076_guards_predecessor_restore_point_drift_and_revert(monkeypatch):
+    mod = _minimize_migration()
+    test_env = SimpleNamespace(baby_api_enabled=True, environment="test")
+
+    disabled = _FakeMigrationConnection(has_075=True)
+    await mod.run_migration(
+        configured=SimpleNamespace(baby_api_enabled=False, environment="test"),
+        migration_engine=_FakeEngine(disabled))
+    assert disabled.executed == []
+
+    with pytest.raises(RuntimeError, match="Baby075 must precede Baby076"):
+        await mod.run_migration(configured=test_env, migration_engine=_FakeEngine(_FakeMigrationConnection()))
+
+    monkeypatch.delenv("MIGRATION_076_RESTORE_POINT", raising=False)
+    with pytest.raises(RuntimeError, match="MIGRATION_076_RESTORE_POINT"):
+        await mod.run_migration(
+            configured=SimpleNamespace(baby_api_enabled=True, environment="production"),
+            migration_engine=_FakeEngine(_FakeMigrationConnection(has_075=True)))
+
+    monkeypatch.setenv("MIGRATION_076_RESTORE_POINT", "neon-restore-before-076")
+    applied = _FakeMigrationConnection(has_075=True)
+    await mod.run_migration(
+        configured=SimpleNamespace(baby_api_enabled=True, environment="production"),
+        migration_engine=_FakeEngine(applied))
+    sqls = [sql for sql, _ in applied.executed]
+    assert any("DROP NOT NULL" in sql for sql in sqls)
+    assert any("ADD CONSTRAINT ck_baby_b85_map_live_metadata" in sql for sql in sqls)
+    assert any("CREATE TRIGGER baby_labor_b85_minimize" in sql for sql in sqls)
+    assert any("INSERT INTO schema_migrations" in sql for sql in sqls)
+    trigger = next(sql for sql in sqls if "FROM pg_trigger" in sql)
+    # BEFORE INSERT OR UPDATE FOR EACH ROW, with no column list or WHEN predicate to skip an erasure.
+    assert "tgtype=23" in trigger and "tgattr=''::int2vector" in trigger and "tgqual IS NULL" in trigger
+
+    recorded = _FakeMigrationConnection(has_075=True, has_076=True)
+    await mod.run_migration(configured=test_env, migration_engine=_FakeEngine(recorded))
+    assert not any("ALTER TABLE" in sql or "CREATE " in sql for sql, _ in recorded.executed)
+
+    recorded.nullable_columns = 4
+    with pytest.raises(RuntimeError, match="marker columns"):
+        await mod.run_migration(configured=test_env, migration_engine=_FakeEngine(recorded))
+    recorded.nullable_columns = len(mod.MINIMIZED_COLUMNS)
+    recorded.guard_ok = False
+    with pytest.raises(RuntimeError, match="marker trigger"):
+        await mod.run_migration(configured=test_env, migration_engine=_FakeEngine(recorded))
+    recorded.guard_ok = True
+    recorded.minimize_body = "BEGIN RETURN NEW; END;"
+    with pytest.raises(RuntimeError, match="marker function"):
+        await mod.run_migration(configured=test_env, migration_engine=_FakeEngine(recorded))
+
+    # 075's own verification still passes once 076 has run.
+    await _migration().run_migration(
+        configured=test_env, migration_engine=_FakeEngine(_FakeMigrationConnection(has_075=True, has_076=True)))
+
+    reverted = _FakeMigrationConnection()
+    await mod.revert_migration(migration_engine=_FakeEngine(reverted))
+    drops = [sql for sql, _ in reverted.executed]
+    assert "DROP TRIGGER IF EXISTS baby_labor_b85_minimize ON baby_labor_build85_mappings" in drops
+    assert "DROP FUNCTION IF EXISTS public.baby_labor_b85_minimize_marker()" in drops
+    assert any("DROP CONSTRAINT IF EXISTS ck_baby_b85_map_live_metadata" in sql for sql in drops)
+    assert not any("SET NOT NULL" in sql or "DROP TABLE" in sql for sql in drops)
+
+
+def _erased_marker(record_id, family_space_id):
+    """What 076 leaves after Baby-only erasure: the key and deleted_at, nothing else."""
+    erased_at = datetime.now(UTC)
+    return BabyLaborBuild85Mapping(
+        app_user_id="synthetic-author", family_space_id=family_space_id, family_generation=1, record_id=record_id,
+        personal_record_id=None, personal_space_id=None, personal_generation=None, lifecycle_id=None,
+        wire_revision=None, personal_revision=None, create_request_hmac=None,
+        deleted_at=erased_at, created_at=erased_at, updated_at=erased_at,
+    )
+
+
+def test_minimized_marker_still_fences_every_stale_build85_retry():
+    record_id, family_space_id = uuid4(), uuid4()
+    marker = _erased_marker(record_id, family_space_id)
+    assert mapping_mod.is_mapping_tombstoned(marker)
+    for request_hmac in ("a" * 64, "b" * 64):
+        decision = classify_build85_create_retry(
+            marker, create_request_hmac=request_hmac, expected_app_user_id="synthetic-author",
+            expected_family_space_id=family_space_id, expected_family_generation=1, expected_record_id=record_id)
+        assert (decision.outcome, decision.reason) == ("tombstoned", "mapping_tombstoned")
+    with pytest.raises(ValueError, match="scope mismatch"):
+        classify_build85_create_retry(
+            marker, create_request_hmac="a" * 64, expected_app_user_id="synthetic-author",
+            expected_family_space_id=family_space_id, expected_family_generation=2, expected_record_id=record_id)
+    for lifecycle_id, revision in ((uuid4(), 1), (uuid4(), 7)):
+        with pytest.raises(ValueError, match="tombstoned"):
+            mapping_mod._require_locked_active_match(
+                marker, app_user_id="synthetic-author", family_space_id=family_space_id, family_generation=1,
+                record_id=record_id, personal_space_id=uuid4(), personal_generation=1,
+                expected_lifecycle_id=lifecycle_id, expected_wire_revision=revision,
+                expected_personal_revision=revision)
 
 
 def test_create_request_hmac_and_retry_classification_preserve_tombstone():
@@ -815,7 +950,7 @@ async def _newer_phone_edit(baby_api, record_id):
 
 
 @pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
-@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.parametrize("baby_api", [75, 76], indirect=True)
 @pytest.mark.asyncio
 async def test_journal_delete_retires_mapping_after_newer_edit_and_restore_keeps_it_retired(baby_api):
     baby_api.settings.baby_family_enabled = True
@@ -981,8 +1116,16 @@ async def _second_parent_keeps_family(baby_api):
     return personal, record_id, scope
 
 
+_ERASED_METADATA = ("personal_generation", "lifecycle_id", "wire_revision", "personal_revision", "create_request_hmac")
+
+
+async def _has_076(baby_api):
+    async with baby_api.sessions() as db:
+        return await db.scalar(text("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 76)"))
+
+
 @pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
-@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.parametrize("baby_api", [75, 76], indirect=True)
 @pytest.mark.asyncio
 async def test_baby_only_erase_while_another_parent_keeps_the_family_leaves_only_a_blocking_marker(baby_api):
     from app.domains.baby.access import access_for, touch
@@ -1007,6 +1150,10 @@ async def test_baby_only_erase_while_another_parent_keeps_the_family_leaves_only
         assert row is not None and row.deleted_at is not None
         # Nothing ties the marker to the erased personal space or entry.
         assert row.personal_space_id is None and row.personal_record_id is None
+        if await _has_076(baby_api):
+            # Only the key and deleted_at remain: no request HMAC, lifecycle, revisions or creation time.
+            assert all(getattr(row, name) is None for name in _ERASED_METADATA)
+            assert row.created_at == row.updated_at == row.deleted_at
 
     # A stale family create retry is refused whatever request it carries, so the request HMAC isn't what stops it.
     for request_hmac in ("a" * 64, "b" * 64):
@@ -1045,10 +1192,12 @@ async def test_baby_only_erase_while_another_parent_keeps_the_family_leaves_only
     async with baby_api.sessions() as db:
         row = await mapping_mod.get_build85_mapping(db, **scope)
         assert row.deleted_at is not None and row.personal_record_id is None and row.personal_space_id is None
+        if await _has_076(baby_api):
+            assert all(getattr(row, name) is None for name in _ERASED_METADATA)
 
 
 @pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
-@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.parametrize("baby_api", [75, 76], indirect=True)
 @pytest.mark.asyncio
 async def test_full_account_delete_removes_the_marker_while_another_parent_keeps_the_family(privacy_api):
     from app.domains.baby.models import BabySpaceMember
@@ -1067,3 +1216,75 @@ async def test_full_account_delete_removes_the_marker_while_another_parent_keeps
         assert await mapping_mod.get_build85_mapping(db, **scope) is None
         assert await db.scalar(select(BabyLaborBuild85Mapping.record_id).where(
             BabyLaborBuild85Mapping.app_user_id == "owner")) is None
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_minimized_marker_cannot_take_back_metadata_and_live_rows_keep_it(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    _personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    async with baby_api.sessions() as db:
+        # A live mapping still needs every field the Build 85 write checks use.
+        with pytest.raises(Exception, match="ck_baby_b85_map_live_metadata"):
+            await db.execute(text(
+                "UPDATE baby_labor_build85_mappings SET create_request_hmac = NULL WHERE record_id = :id"),
+                {"id": record_id})
+        await db.rollback()
+
+    erased = await baby_api.client.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
+    assert erased.status_code == 200, erased.text
+    async with baby_api.sessions() as db:
+        await db.execute(text("""UPDATE baby_labor_build85_mappings
+            SET create_request_hmac = :hmac, lifecycle_id = :lifecycle, wire_revision = 3, personal_revision = 3,
+                personal_generation = 1, created_at = now() - interval '1 day'
+            WHERE record_id = :id"""), {"hmac": "c" * 64, "lifecycle": uuid4(), "id": record_id})
+        await db.commit()
+    async with baby_api.sessions() as db:
+        with pytest.raises(Exception, match="irreversible"):
+            await db.execute(text(
+                "UPDATE baby_labor_build85_mappings SET deleted_at = NULL WHERE record_id = :id"), {"id": record_id})
+        await db.rollback()
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at is not None and row.personal_record_id is None and row.personal_space_id is None
+        assert all(getattr(row, name) is None for name in _ERASED_METADATA)
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_migration_076_leaves_earlier_markers_alone_and_old_writers_keep_working(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    _personal, erased_id, erased_scope = await _private_check_with_mapping(baby_api)
+    erased = await baby_api.client.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
+    assert erased.status_code == 200, erased.text
+    enrolled = await baby_api.client.post(
+        "/api/v1/baby/enroll", headers={"X-Baby-Generation": str(erased.json()["generation"])})
+    assert enrolled.status_code == 200, enrolled.text
+
+    await _minimize_migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    await _minimize_migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    # 075's own verification, run again on every deploy, still passes.
+    await _migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    async with baby_api.sessions() as db:
+        # No backfill: a marker erased before 076 keeps its metadata until an approved cleanup.
+        row = await mapping_mod.get_build85_mapping(db, **erased_scope)
+        assert row.create_request_hmac == "a" * 64 and row.lifecycle_id is not None
+
+    # The current writer creates and advances a live mapping exactly as before 076.
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert all(getattr(row, name) is not None for name in _ERASED_METADATA)
+        lifecycle = row.lifecycle_id
+        advanced = await mapping_mod.advance_build85_mapping(
+            db, **scope, personal_space_id=personal.id, personal_generation=personal.generation,
+            expected_lifecycle_id=lifecycle, expected_wire_revision=1, expected_personal_revision=1)
+        assert (advanced.wire_revision, advanced.personal_revision) == (2, 2)
+        await db.rollback()
+
+    await _minimize_migration().revert_migration(migration_engine=baby_api.engine)
+    await _migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+    async with baby_api.sessions() as db:
+        assert await mapping_mod.get_build85_mapping(db, **scope) is not None

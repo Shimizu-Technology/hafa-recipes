@@ -72,6 +72,7 @@ BABY_MIGRATIONS = (
     "migrations.073_add_baby_today_photos",
     "migrations.074_add_baby_labor_storage",
     "migrations.075_add_baby_labor_build85_mappings",
+    "migrations.076_minimize_baby_labor_build85_markers",
 )
 
 
