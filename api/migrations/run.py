@@ -70,6 +70,7 @@ BABY_MIGRATIONS = (
     "migrations.069_add_baby_family_contacts",
     "migrations.072_add_baby_recently_deleted",
     "migrations.073_add_baby_today_photos",
+    "migrations.074_add_baby_labor_storage",
 )
 
 
