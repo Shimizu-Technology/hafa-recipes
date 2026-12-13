@@ -53,3 +53,19 @@ it.each(["removal", "restore", "access change"])("discards a calendar snapshot a
   expect(state.records).toEqual(change === "restore" ? [newer] : []);
   expect(records).toHaveBeenCalledTimes(2);
 });
+
+it("reports an incomplete lookup when both calendar snapshots are superseded", async () => {
+  let state = emptyState();
+  const records = vi.fn(async () => {
+    state = { ...state, laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1 };
+    return { items: [{ ...row(1), data: { birth_record: true } }], total: 1, has_more: false };
+  });
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  expect(await keepEvents(account)).toBe(false);
+  expect(records).toHaveBeenCalledTimes(2);
+  expect(state.records).toEqual([]);
+});

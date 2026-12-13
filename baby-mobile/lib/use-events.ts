@@ -26,9 +26,16 @@ export async function keepEvents(b: ReturnType<typeof useBaby>) {
   const lease = b.api.lease();
   for (let attempt = 0; attempt < 2; attempt++) {
     const start = b.latest(), access = readAccessKey(start.bootstrap);
-    const rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
-    if (!b.current()) return;
-    let retry = false;
+    let rows: BabyRecord[];
+    try {
+      rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
+    } catch (error) {
+      // Preserve the first offline lookup, but a failed retry cannot prove absence.
+      if (!attempt) throw error;
+      break;
+    }
+    if (!b.current()) return false;
+    let retry = false, complete = false;
     await b.commit((state) => {
       b.api.assertLease(lease);
       if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
@@ -39,11 +46,14 @@ export async function keepEvents(b: ReturnType<typeof useBaby>) {
         return state;
       }
       const kept = currentListRows(state, rows, start.laborArrivalVersion);
-      return withEventRows(state, kept, kept.length === rows.length);
+      complete = kept.length === rows.length;
+      return withEventRows(state, kept, complete);
     });
-    if (!retry || !b.current()) return;
+    if (complete) return true;
+    if (!retry || !b.current()) break;
   }
   lastKept.delete(b.api);
+  return false;
 }
 
 /**
