@@ -535,7 +535,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
-          if (s.laborArrivalVersion !== arrivalVersion) return keepBirthRemovals(s, answer);
+          if (s.laborArrivalVersion !== arrivalVersion) {
+            // A restore must never suppress revocation. Apply access losses
+            // now, leaving ordinary pages at their previous cursors.
+            const resets = answer.spaces.filter(page => page.reset);
+            const safe = keepBirthRemovals(s, answer);
+            if (!answer.removed_space_ids.length && !resets.length) return safe;
+            result = applyChanges(safe, { ...answer, spaces: resets, has_more: true }, Crypto.randomUUID);
+            if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
+            return result.state;
+          }
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();

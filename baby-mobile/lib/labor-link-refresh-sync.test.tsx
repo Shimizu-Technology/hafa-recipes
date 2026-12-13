@@ -394,6 +394,25 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.state.records.find((row) => row.id === ARRIVAL_ID)?.revision).toBe(3);
   });
 
+  it.each(["departure", "reset"])("honors a family %s during a Journal restore", async kind => {
+    const boot = makeBootstrap(2);
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [makeArrival()] };
+    mock.api = baseApi(() => boot);
+    await mount();
+    mock.api.changes.mockImplementationOnce(async () => {
+      const start = baby.latest();
+      await baby.commit(s => confirmedBirthRestore(start, s, { ...makeArrival(), id: "restored" }));
+      expect(baby.latest().records.some(row => row.id === "restored")).toBe(true);
+      return { spaces: kind === "reset" ? [{ id: FAMILY_SPACE, generation: 2, access_version: 3,
+        cursor: 0, has_more: true, reset: true, items: [] }] : [],
+        cursor: {}, has_more: false, removed_space_ids: kind === "departure" ? [FAMILY_SPACE] : [] };
+    }).mockRejectedValue(new Error("offline"));
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.latest().records.filter(row => row.space_id === FAMILY_SPACE)).toEqual([]);
+    if (kind === "departure") expect(baby.latest().bootstrap?.spaces?.some(space => space.id === FAMILY_SPACE)).toBe(false);
+    else expect(baby.latest().changes?.resync).toContain(FAMILY_SPACE);
+  });
+
   it.each(["paper", "journal", "uncached"])("applies a whole-event deletion during restore (%s)", async kind => {
     const boot = makeBootstrap(2);
     const event: BabyRecord = { ...makeArrival(), kind: "event", data: { birth_record: true } };
