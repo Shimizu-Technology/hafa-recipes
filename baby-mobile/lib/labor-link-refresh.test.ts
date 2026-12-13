@@ -24,7 +24,7 @@ import {
   type LaborAssociation,
   type Mutation,
 } from "./models";
-import { fencedState, withoutFamily } from "./outbox";
+import { fencedState, withoutChain, withoutFamily } from "./outbox";
 
 const OWNER = "app-user-synth-parent-a";
 const PARTNER = "app-user-synth-parent-b";
@@ -250,6 +250,30 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
       }),
     ).toBe(applied.state);
     expect(nextLaborLinkRefreshBatch(resanitized, OWNER)).toBeNull();
+  });
+
+  it("queues an original replaced without a link in the same pull as a family grant bump", () => {
+    const before = makeState();
+    const row = makePrivateCheck("chk-synth-1", { revision: 4, labor_association: undefined });
+    const personal: ChangesPage = {
+      id: PERSONAL_SPACE, generation: 1, access_version: 1, cursor: 43, reset: false, has_more: false,
+      items: [{ ...row, entity: "record", seq: 43 }],
+    };
+    const family: ChangesPage = {
+      id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 11, reset: false, has_more: false, items: [],
+    };
+    for (const spaces of [[personal, family], [family, personal]]) {
+      const changed = applyChanges(before, {
+        spaces, cursor: { [PERSONAL_SPACE]: 43, [FAMILY_SPACE]: 11 }, has_more: false, removed_space_ids: [],
+      }, () => "synth-uuid").state;
+      const clean = sanitizeFamilyAccess(changed, { previous: before, currentUserId: OWNER });
+      expect(clean.laborLinkRefresh?.record_ids).toEqual([row.id]);
+      expect(visibleLinks(clean)).toEqual([]);
+      expect(clean.changes?.cursor[PERSONAL_SPACE]).toBe(43);
+      expect(nextLaborLinkRefreshBatch(clean, OWNER)).toBeNull();
+      const fresh = simulateRelaunch({ ...clean, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }) });
+      expect(nextLaborLinkRefreshBatch(fresh, OWNER)?.baseRevisions[row.id]).toBe(4);
+    }
   });
 
   it("invalidates immediately when /changes reports a higher family access_version before bootstrap catches up, and waits for bootstrap before issuing a batch", () => {
@@ -831,7 +855,13 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(blockedDelete.appliedIds).toEqual([]);
     expect(blockedDelete.rejectedIds).toEqual(["chk-synth-1"]);
     expect("labor_association" in blockedDelete.state.records.find((r) => r.id === "chk-synth-1")!).toBe(false);
-    expect(blockedDelete.state.laborLinkRefresh).toBeUndefined();
+    const waiting = simulateRelaunch(blockedDelete.state);
+    expect(waiting.laborLinkRefresh?.record_ids).toEqual(batch.recordIds);
+    expect(nextLaborLinkRefreshBatch(waiting, OWNER)).toBeNull();
+    const discarded = simulateRelaunch(withoutChain(waiting, pendingDelete));
+    expect(nextLaborLinkRefreshBatch(discarded, OWNER)?.recordIds).toEqual(batch.recordIds);
+    const confirmed = simulateRelaunch(withoutChain(waiting, pendingDelete, null));
+    expect(confirmed.laborLinkRefresh).toBeUndefined();
 
     // 6. Unsolicited records in reply are ignored; valid reply preserves private original fields and updates ONLY labor_association.
     const unsolicited = makePrivateCheck("chk-unsolicited", { labor_association: freshAssoc });

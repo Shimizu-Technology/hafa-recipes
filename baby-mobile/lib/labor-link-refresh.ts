@@ -119,9 +119,6 @@ function isEligiblePersonalLaborOriginal(
 const hasAnyPendingDelete = (outbox: readonly Mutation[], recordId: string) =>
   outbox.some((m) => m.type === "delete" && !m.left_space && m.record.id === recordId);
 
-const hasUnheldPendingDelete = (outbox: readonly Mutation[], recordId: string) =>
-  outbox.some((m) => m.type === "delete" && !m.left_space && m.record.id === recordId && !m.hold_until && !m.conflict);
-
 const isPagingSpace = (state: Pick<DeviceState, "changes">, spaceId: string) => {
   const { resync, more, moreSpaces } = state.changes ?? {};
   return !!resync?.includes(spaceId) || (!!more && (!moreSpaces || moreSpaces.includes(spaceId)));
@@ -204,20 +201,24 @@ export function reconcileLaborLinkRefresh(
     beforeStrip.length === state.records.length &&
     beforeStrip.every((row, index) => row === state.records[index]);
 
-  const resetDuringGrantChange = isPagingSpace(state, personal.id) && !!prevParentById &&
+  const grantChanged = !!prevParentById &&
     activeParents.some(space => {
       const prior = prevParentById.get(space.id);
       return !prior || prior.generation !== space.generation || prior.access_version !== space.access_version;
     });
-  if (!resetDuringGrantChange && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  const resetDuringGrantChange = isPagingSpace(state, personal.id) && grantChanged;
+  if (!grantChanged && existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
   const recordsById = new Map(state.records.map((row) => [row.id, row]));
   const candidateIds: string[] = [...existingIds];
 
-  const sourceBefore = beforeStrip ?? options?.previous?.records;
-  if (sourceBefore && !noStripChange) {
+  // A single pull may both change the grant and replace a linked original
+  // before sanitization. Read the former link only to rediscover its ID.
+  const sources = [noStripChange ? undefined : beforeStrip, grantChanged ? options?.previous?.records : undefined];
+  for (const sourceBefore of sources) {
+    if (!sourceBefore) continue;
     for (const prevRow of sourceBefore) {
       const prevAssoc = prevRow.labor_association;
       if (!isValidLaborAssociationShape(prevAssoc) || !activeParentById.has(prevAssoc.child_space_id)) continue;
@@ -241,9 +242,9 @@ export function reconcileLaborLinkRefresh(
   const eligible = (id: string) => {
     const row = recordsById.get(id);
     if (!row) return paging && !removedFrom(state, personal.id, id);
+    // Pending deletes suspend requests, but discarding one keeps the original.
     return row.labor_association === undefined &&
-      isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) &&
-      !hasUnheldPendingDelete(state.outbox, id);
+      isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId);
   };
 
   // Prune before deciding whether the window has room. A personal reset can
@@ -418,7 +419,6 @@ export function applyLaborLinkRefreshReply(
     if (!queued.has(id) || failedSet.has(id)) continue;
     if (hasAnyPendingDelete(state.outbox, id)) {
       rejectedIds.push(id);
-      if (hasUnheldPendingDelete(state.outbox, id)) settledIds.add(id);
       continue;
     }
 
