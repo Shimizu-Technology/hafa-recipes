@@ -6,7 +6,8 @@ import base64
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.baby import labor_build85_dispatch as dispatch
 from app.domains.baby.access import access_for
@@ -272,3 +273,37 @@ async def test_erased_create_cannot_return_as_shared_after_reenrollment(writes_o
             assert refused.status_code == 410, refused.text
             assert (await _rows(api, record_id))[0] is None
             assert (await c.get(f"{path}/{record_id}", headers=headers(family_id, "other"))).status_code == 404
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_disappearing_foreign_id_cannot_turn_a_private_retry_into_a_shared_insert(writes_on, monkeypatch):
+    api = writes_on
+    family_id, child_id = await creates._family(api)
+    record_id = uuid4()
+    path = "/api/v1/baby/records"
+    seeded = await api.client.post(path, json=shared.payload(id=str(record_id)), headers={
+        "X-Test-Owner": "other", "X-Baby-Generation": "1"})
+    assert seeded.status_code == 200, seeded.text
+
+    # Model another account erasing its row just after the first ID lookup.
+    get = AsyncSession.get
+    removed = False
+
+    async def erase_after_read(db, model, ident, *args, **kwargs):
+        nonlocal removed
+        row = await get(db, model, ident, *args, **kwargs)
+        if model is BabyRecord and ident == record_id and not removed:
+            assert row.app_user_id == "other"
+            async with api.sessions() as eraser:
+                await eraser.execute(delete(BabyRecord).where(BabyRecord.id == record_id))
+                await eraser.commit()
+            removed = True
+        return row
+
+    monkeypatch.setattr(AsyncSession, "get", erase_after_read)
+    wire = creates.step_wire(record_id, child_id=child_id)
+    response = await api.client.post(path, json=wire, headers=headers(family_id))
+    assert removed
+    assert response.status_code in (404, 409), response.text
+    assert (await _rows(api, record_id)) == (None, [], None, 0)

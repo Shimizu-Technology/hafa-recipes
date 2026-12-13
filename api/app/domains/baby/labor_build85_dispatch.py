@@ -115,8 +115,10 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
     if not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
         raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
     if mapping is None and await db.get(BabyRecord, body.id) is not None:
-        # Saved before the switch, or by a newer phone: the generic save replays or refuses it, and never writes.
-        return None
+        # An older shared save may replay, but never insert if the ID disappears between reads.
+        from app.domains.baby.router import save_record
+
+        return await save_record(db, body, access.actor, generation, access.client, access, replay_only=True)
     if "id" not in body.model_fields_set:
         raise HTTPException(422, "A private birth-day step requires a stable record ID")
     key = _key()

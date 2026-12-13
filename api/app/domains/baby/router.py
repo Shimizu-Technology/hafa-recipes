@@ -1632,7 +1632,7 @@ async def create_record(
     return await save_record(db, body, user.id, generation, client, access)
 
 
-async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False):
+async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False, *, replay_only=False):
     """A new record, idempotent by its ID. The care token's log route saves through this too.
 
     A care token passes its child: a retry then returns the row only while it is still that child's and the token
@@ -1683,6 +1683,9 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         if prior.deleted_at:
             raise HTTPException(410, "This entry was removed; create a new entry")
         return await record_reply(db, prior, access)
+    if replay_only:
+        # An unrelated account may have erased the row since the private dispatcher's lookup.
+        raise HTTPException(409, "This save identity is no longer available")
     access.check_generation(generation)
     child_id = await personal_child_link(db, access, body.child_id, body.kind, body.data.get("attachment_ids", []))
     await validate_relations(db, access, generation, child_id, body.data, record_id=body.id, kind=body.kind)
