@@ -55,12 +55,36 @@ export function accessFence(readState: () => DeviceState, shown: DeviceState = r
     if (access(state) !== before) throw Error("Access changed, so nothing was shared. Try again.");
   };
 }
+/** Keep only well-formed, scoped call sheet symptom drafts that satisfy `keep`. */
+export function filterCallSheetSymptoms(
+  state: Pick<DeviceState, "callSheetSymptoms">,
+  keep: (draft: NonNullable<DeviceState["callSheetSymptoms"]>[string]) => boolean,
+): Pick<DeviceState, "callSheetSymptoms"> {
+  if (!state.callSheetSymptoms) return {};
+  const kept = Object.entries(state.callSheetSymptoms).filter(
+    ([, draft]) => !!draft && typeof draft === "object" && typeof draft.text === "string" && !!draft.owner && !!draft.child_id && keep(draft),
+  );
+  return kept.length ? { callSheetSymptoms: Object.fromEntries(kept) } : {};
+}
+
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
   if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
-  const { bootstrap, feedTimer, organizeRun, laborAlerts, birthSynced: _birth, ...rest } = state;
-  if (!options?.strict && !accessConfirmed(bootstrap)) return state;
+  const { bootstrap, feedTimer, organizeRun, laborAlerts, birthSynced: _birth, callSheetSymptoms, ...rest } = state;
+  if (!options?.strict && !accessConfirmed(bootstrap)) {
+    if (!callSheetSymptoms || !bootstrap) return retainCheckUnits(state);
+    const unbornById = new Map((bootstrap.children ?? []).filter((child) => !child.birth_date).map((child) => [child.id, child]));
+    const { callSheetSymptoms: _prev, ...withoutSymptoms } = state;
+    return retainCheckUnits({
+      ...withoutSymptoms,
+      ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) =>
+        draft.space_id && draft.space_id !== bootstrap.personal_space_id ? true :
+        unbornById.has(draft.child_id) &&
+        (draft.generation === undefined || draft.generation === bootstrap.generation) &&
+        (!draft.space_id || draft.space_id === bootstrap.personal_space_id)),
+    });
+  }
   const previous = options?.previous?.bootstrap;
   const previousRecords = options?.previous?.records ?? [];
   const personal = bootstrap?.personal_space_id, families = heldFamilies(bootstrap);
@@ -71,6 +95,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   };
   const keeps = (row: Scoped) => held(row.space_id, row.generation);
   const children = (bootstrap?.children ?? []).filter(keeps);
+  const childById = new Map(children.map((child) => [child.id, child]));
   const childIds = new Set(children.map((child) => child.id));
   const scopedById = new Map([...(previous?.children ?? []), ...previousRecords, ...state.records, ...(bootstrap?.children ?? [])].map((row) => [row.id, row]));
   const previouslyHeld = heldFamilies(previous);
@@ -148,7 +173,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
-  return purgeUnheldContacts(withoutParentOnly(previousRecords, {
+  const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
     records: state.records.filter(keeps),
@@ -176,6 +201,20 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
       (!alert.space_id || held(alert.space_id, alert.generation)) && (keepsChild(id) || midReset(id)))) } : {}),
     // What the Birth record made for a baby goes with the baby, as its alerts do.
     ...birthSyncedFor(state, (id) => keepsChild(id) || midReset(id)),
+    ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => {
+      const child = childById.get(draft.child_id);
+      if (child) {
+        if (child.birth_date || !keepsChild(draft.child_id, draft.generation)) return false;
+      } else if (!draft.space_id || !midReset(draft.child_id) || !(more || resyncing.has(draft.space_id))) return false;
+      if (spacesLive(bootstrap)) {
+        const expectedSpace = child ? child.space_id ?? personal : draft.space_id;
+        if (!draft.space_id || draft.space_id !== expectedSpace || !held(draft.space_id, draft.generation)) return false;
+        if (draft.space_id === personal) return draft.generation === undefined || draft.generation === bootstrap?.generation;
+        return families.get(draft.space_id)?.role === "parent";
+      }
+      return (draft.generation === undefined || draft.generation === bootstrap?.generation) &&
+        (!draft.space_id || draft.space_id === personal);
+    }),
     // Only for a family still held: a mark for one that isn't would pause reconciling for nothing.
     ...(state.changes?.resync || state.changes?.moreSpaces ? { changes: (({ resync: _, moreSpaces: __, ...others }) => ({ ...others,
       // The same for the families whose pages are still to come; an empty list stays a list (none), not the older mark that means every family. In the order `applyChanges` writes them.
@@ -183,6 +222,36 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     ...(state.dueReminders ? { dueReminders: state.dueReminders.filter(keepsReminder) } : {}),
     ...(state.upcomingReminders ? { upcomingReminders: state.upcomingReminders.filter(keepsReminder) } : {}),
   }));
+  return retainCheckUnits(cleaned);
+}
+
+/** During a reset, keep the scope alongside the unit so access loss still wins over pagination. */
+export function filterCheckUnits(state: DeviceState, keep: (id: string, scope: Scoped) => boolean) {
+  if (!state.checkDisplayUnits) return {};
+  const entries = Object.entries(state.checkDisplayUnits).filter(([id, scope]) => keep(id, scope));
+  return { checkDisplayUnits: entries.length ? Object.fromEntries(entries) : undefined };
+}
+
+function retainCheckUnits(state: DeviceState): DeviceState {
+  if (!state.checkDisplayUnits) return state;
+  const visible = new Set(state.records.filter(row => row.data.birth_step === "check").map(row => row.id));
+  const lost = new Set<string>();
+  for (const change of state.outbox) {
+    if (change.type !== "save" && change.type !== "delete") continue;
+    const id = change.record.id;
+    if (change.left_space || (change.type === "save" && change.gone)) lost.add(id);
+    else if (change.type === "delete" && !change.hold_until && !change.conflict) lost.add(id);
+    else if (change.record.data.birth_step === "check") visible.add(id);
+  }
+  const { bootstrap, changes } = state;
+  return { ...state, ...filterCheckUnits(state, (id, scope) => {
+    if (lost.has(id)) return false;
+    if (visible.has(id)) return true;
+    if (!scope.space_id || !spacesLive(bootstrap)) return false;
+    const held = bootstrap?.spaces?.some(space => space.id === scope.space_id && space.role === "parent" &&
+      (scope.generation === undefined || space.generation === scope.generation));
+    return !!held && (!!changes?.more || !!changes?.resync?.includes(scope.space_id));
+  }) };
 }
 
 function stripVisitData(data: RecordData): RecordData {
@@ -261,7 +330,7 @@ export function ownUploads(state: Pick<DeviceState, "fileUploads" | "outbox" | "
 function withoutParentOnly(previousRecords: DeviceState["records"], state: DeviceState): DeviceState {
   const caregiverSpaces = new Set(familySpaces(state.bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id));
   if (!caregiverSpaces.size) return state;
-  const { bootstrap, heldDrafts, visitDefaults, pendingNews, childDrafts, dueReminders, upcomingReminders } = state;
+  const { bootstrap, heldDrafts, visitDefaults, pendingNews, childDrafts, dueReminders, upcomingReminders, callSheetSymptoms, ...restState } = state;
   const childSpaces = new Map((bootstrap?.children ?? []).map((child) => [child.id, child.space_id]));
   // Earlier records too, so a commit that demotes her and clears records still finds each import's family.
   const recordSpaces = new Map([...previousRecords, ...state.records].map((row) => [row.id, row.space_id]));
@@ -309,7 +378,8 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   const caregiverHearsReminder = (item: { kind: string; space_id?: string }) => !inCaregiverSpace(item.space_id) || stillHers(bootstrap, item);
 
   return {
-    ...state,
+    ...restState,
+    bootstrap,
     // A moment a parent shows her is hers to read, though she can't write one, so only records keep it (#988).
     records: state.records
       .filter((row) => caregiverKeepsKind(row.kind, row.space_id) || (isMoment(row) && shownToCaregivers(row)))
@@ -336,6 +406,7 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
     ...(childDrafts ? { childDrafts: Object.fromEntries(Object.entries(childDrafts).filter(([id]) => !inCaregiverSpace(childSpaces.get(id)))) } : {}),
     ...(dueReminders ? { dueReminders: dueReminders.filter(caregiverHearsReminder) } : {}),
     ...(upcomingReminders ? { upcomingReminders: upcomingReminders.filter(caregiverHearsReminder) } : {}),
+    ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => !inCaregiverSpace(draft.space_id) && !inCaregiverSpace(childSpaces.get(draft.child_id))),
   };
 }
 

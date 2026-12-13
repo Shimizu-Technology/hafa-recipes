@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({
-  back: vi.fn(), replace: vi.fn(), canGoBack: false,
+  platform: "ios", back: vi.fn(), replace: vi.fn(), canGoBack: false,
   options: [] as any[],
   fontScale: 1, reduced: false, keyboard: false, scheme: "light", listener: null as null | ((value: boolean) => void),
   timings: [] as { toValue: number; duration: number; useNativeDriver: boolean }[],
@@ -14,7 +14,7 @@ const headerElement = (options: any) => options?.headerRight?.() ?? options?.uns
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput",
   ActivityIndicator: "ActivityIndicator", InputAccessoryView: "InputAccessoryView", KeyboardAvoidingView: "KeyboardAvoidingView",
-  Platform: { OS: "ios" }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
+  Platform: { get OS() { return mock.platform; } }, Keyboard: { dismiss: vi.fn(), isVisible: () => mock.keyboard },
   useColorScheme: () => mock.scheme, useWindowDimensions: () => ({ fontScale: mock.fontScale }),
   AccessibilityInfo: { isReduceMotionEnabled: async () => mock.reduced, isScreenReaderEnabled: async () => false,
     addEventListener: (_: string, callback: (value: boolean) => void) => { mock.listener = callback; return { remove() {} }; } },
@@ -668,6 +668,20 @@ it("keeps a source's longest word whole in a card on an iPhone SE at the largest
   // 0.62em a letter broke at 3.12 × 14pt; at twice the size it fits with room to spare.
   const room = 375 - 2 * 16 - 2 * 22 - 15 - 6, size = name.props.style.fontSize * Math.min(3.12, name.props.maxFontSizeMultiplier);
   expect("MedlinePlus,".length * 0.62 * size).toBeLessThanOrEqual(room);
+});
+
+it("exposes the checked and unchecked states of consent boxes on web", async () => {
+  mock.platform = "web";
+  try {
+    await mount(<Choice label="Include visit" selected={false} onPress={() => {}} />);
+    const control = () => renderer!.root.findByType("AnimatedPressable" as React.ElementType);
+    expect(control().props["aria-checked"]).toBe(false);
+    await act(async () => renderer!.update(<Choice label="Include visit" selected onPress={() => {}} />));
+    expect(control().props["aria-checked"]).toBe(true);
+    expect(control().props.accessibilityState.checked).toBe(true);
+  } finally {
+    mock.platform = "ios";
+  }
 });
 
 it("centres a checkbox on its label's first line at the largest text (QA build 73 P6)", async () => {

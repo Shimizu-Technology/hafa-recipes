@@ -847,6 +847,15 @@ export interface UpcomingReminder {
   time_sensitive: boolean;
   data: Record<string, unknown>;
 }
+/** Sensitive local draft for "Other symptoms" on the hospital call sheet, scoped for access/lifecycle purge and excluded from backup. */
+export interface CallSheetSymptomsDraft {
+  text: string;
+  owner: string;
+  child_id: string;
+  space_id?: string;
+  generation?: number;
+}
+
 /** A daily check for one medicine, kept on this phone. It never holds a dose: only the name she logged and, if she chose one, when to remind her. */
 export interface MedicineCheck {
   child_id: string;
@@ -855,6 +864,8 @@ export interface MedicineCheck {
   remind_at?: string | null;
 }
 export interface DeviceState {
+  /** Display only. A unit toggle must never change the recorded measurement. */
+  checkDisplayUnits?: Record<string, { unit: "lb" | "kg"; space_id?: string; generation?: number }>;
   visitDefaults?: Record<string, { doctor: string | null; location: string | null } | null>;
   /** Each family's active parents as last read, by `space:generation`, so a visit's "Who is it for?" names them from its first draw, offline too. Only while she's a parent there. */
   familyParents?: Record<string, { id: string; name: string }[]>;
@@ -875,6 +886,8 @@ export interface DeviceState {
   askNoticeSeen?: boolean;
   /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */
   contractionList?: "hours" | "one";
+  /** Other symptoms typed on the hospital call sheet, kept locally by owner/child/space/generation so back and reload preserve authorized drafts. Excluded from backup. */
+  callSheetSymptoms?: Record<string, CallSheetSymptomsDraft>;
   /** She's answered "so Kami can tell you the moment labor starts", either way: it's only asked once. */
   newsAskSeen?: boolean;
   /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */

@@ -150,13 +150,20 @@ async def test_erasing_and_rejoining_does_not_reset_spending(baby_api, stub):  #
 
 
 async def test_a_chats_history_is_bounded(baby_api, stub):  # noqa: F811
+    from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
+
     await enable(baby_api)
     async with baby_api.sessions() as db:
         personal = (await db.get(BabyMembership, "owner")).personal_space_id
         conversation = BabyConversation(app_user_id="owner", space_id=personal, generation=1, title="history", scope="all")
         db.add(conversation)
         await db.flush()
-        db.add_all(BabyMessage(app_user_id="owner", generation=1, conversation_id=conversation.id, role="assistant", content={"message": "h" * 5000}) for _ in range(20))
+        # Exercise truncation with replies eligible for model context. Older unmarked replies stay local.
+        db.add_all(
+            BabyMessage(app_user_id="owner", generation=1, conversation_id=conversation.id,
+                        role="assistant", content={"message": "h" * 5000, LABOR_SAFE_HISTORY_KEY: True})
+            for _ in range(20)
+        )
         await db.commit()
         identifier = str(conversation.id)
     assert (await ask(baby_api, conversation_id=identifier)).status_code == 200

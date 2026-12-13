@@ -792,7 +792,7 @@ describe("a photo added and taken off again offline (#977)", () => {
 
 describe("a labor alert goes with the family it was raised for (#991)", () => {
   const alert = (space?: string) => ({ at: "2026-12-08T01:00:00.000Z", anchorId: "c", rule: { apart_min: 5, long_min: 1, hours: 1 }, ...(space ? { space_id: space, generation: 1 } : {}) });
-  const space = (id: string, generation = 1) => ({ id, kind: id === "p" ? "personal" : "family", role: "parent", generation, access_version: 1 });
+  const space = (id: string, generation = 1) => ({ id, kind: (id === "p" ? "personal" : "family") as "personal" | "family", role: "parent" as const, generation, access_version: 1 });
   // Both babies' families are being sent again, so neither baby is in the snapshot.
   const state = () => ({ ...emptyState(), bootstrap: { generation: 1, personal_space_id: "p", spaces: [space("p"), space("f"), space("g")], children: [] },
     changes: { cursor: {}, access: {}, resync: ["g"] }, laborAlerts: { mia: alert("f"), ana: alert("g") } }) as unknown as DeviceState;
@@ -809,5 +809,45 @@ describe("a labor alert goes with the family it was raised for (#991)", () => {
     expect(Object.keys(left.laborAlerts ?? {})).toEqual(["ana"]);
     const older = { ...state(), laborAlerts: { mia: alert() } } as DeviceState;
     expect(Object.keys(withoutFamily(older, "f", () => "id").laborAlerts ?? {})).toEqual(["mia"]);
+  });
+});
+
+describe("call sheet symptoms drafts follow family leave and generation fences (#1113)", () => {
+  const space = (id: string, generation = 1) => ({ id, kind: (id === "p" ? "personal" : "family") as "personal" | "family", role: "parent" as const, generation, access_version: 1 });
+  const state = (): DeviceState => ({
+    ...emptyState(),
+    bootstrap: {
+      generation: 1,
+      active: true,
+      ai_available: false,
+      personal_space_id: "p",
+      spaces: [space("p"), space("f"), space("g")],
+      children: [
+        { id: "own", name: "Own", revision: 1, due_date: "2026-12-20", space_id: "p" },
+        { id: "mia", name: "Mia", revision: 1, due_date: "2026-12-20", space_id: "f" },
+        { id: "ana", name: "Ana", revision: 1, due_date: "2026-12-20", space_id: "g" },
+      ],
+      profile: { display_name: "P", timezone: "UTC", ai_consent: false },
+    },
+    callSheetSymptoms: {
+      "parent-a:own": { text: "Own draft", owner: "parent-a", child_id: "own", space_id: "p", generation: 1 },
+      "parent-a:mia": { text: "F draft", owner: "parent-a", child_id: "mia", space_id: "f", generation: 1 },
+      "parent-a:ana": { text: "G draft", owner: "parent-a", child_id: "ana", space_id: "g", generation: 1 },
+    },
+  });
+
+  it("keeps a resyncing family draft across a personal reset only at the same generation", () => {
+    const phone = state();
+    phone.bootstrap!.children = [];
+    phone.changes = { cursor: {}, access: {}, resync: ["f"] };
+    const reset = (generation: number) => fencedState(phone, { generation: 2, spaces: [space("p", 2), space("f", generation), space("g")] } as never);
+    expect(Object.keys(reset(1).callSheetSymptoms ?? {})).toEqual(["parent-a:mia"]);
+    expect(reset(2).callSheetSymptoms).toBeUndefined();
+  });
+
+  it("purges left family drafts on withoutFamily and retired/reset drafts on fencedState", () => {
+    expect(Object.keys(withoutFamily(state(), "f", () => "id").callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);
+    expect(Object.keys(fencedState(state(), { generation: 1, spaces: [space("p"), space("f", 2), space("g")] } as never).callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);
+    expect(Object.keys(fencedState(state(), { generation: 2, spaces: [space("p", 2), space("f", 2), space("g")] } as never).callSheetSymptoms ?? {})).toEqual(["parent-a:ana"]);
   });
 });

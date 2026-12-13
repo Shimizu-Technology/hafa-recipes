@@ -793,3 +793,468 @@ async def test_http_specific_care_keeps_unassigned_logs_out_with_a_care_word_nam
     assert result.status_code == 200, result.text
     found = {row["id"] for row in calls[0]["context"]}
     assert assigned in found and general not in found
+
+
+def test_is_labor_record_and_not_labor_condition_exclude_birth_steps_and_preserve_ordinary_journal():
+    from sqlalchemy.dialects import postgresql
+
+    from app.domains.baby.chat import NotOffered, reviewed_proposal
+    from app.domains.baby.queries import LABOR_DATA_KEYS, is_labor_record, not_labor_condition
+
+    for step in ("left_home", "checked_in", "labor", "check", "admitted", "sent_home", "other"):
+        assert is_labor_record(SimpleNamespace(kind="journal", data={"birth_step": step})) is True
+    assert is_labor_record(SimpleNamespace(kind="journal", data={"water": {}})) is True
+    assert is_labor_record(SimpleNamespace(kind="journal", data={"check": {"dilation_cm": 3}})) is True
+    assert is_labor_record(SimpleNamespace(kind="journal", data={"sent_home": {"instructions": "Rest"}})) is True
+
+    # Null and empty-string labor keys on journal rows are treated uniformly as ordinary journals.
+    for key in LABOR_DATA_KEYS:
+        assert is_labor_record(SimpleNamespace(kind="journal", data={key: None})) is False
+        assert is_labor_record(SimpleNamespace(kind="journal", data={key: ""})) is False
+    for data in ({}, {"moment": True}, {"concern": True}, {"just_me": True}, {"paste_origin": {"text": "ordinary note"}}):
+        assert is_labor_record(SimpleNamespace(kind="journal", data=data)) is False
+    # Non-journal kinds are never classified as labor records.
+    for kind in ("question", "source", "event", "custom", "feeding"):
+        assert is_labor_record(SimpleNamespace(kind=kind, data={})) is False
+        assert is_labor_record(SimpleNamespace(kind=kind, data={"birth_step": "check", "water": {}, "check": {}, "sent_home": {}})) is False
+
+    compiled = str(not_labor_condition().compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "baby_records.kind != 'journal'" in compiled
+    for key in LABOR_DATA_KEYS:
+        assert f"baby_records.data ->> '{key}') IS NULL" in compiled
+        assert f"baby_records.data ->> '{key}') = ''" in compiled
+
+    with pytest.raises(NotOffered):
+        reviewed_proposal({"kind": "journal", "title": "Checked in", "body": "", "data": {"birth_step": "checked_in"}})
+
+
+async def test_ask_v1_retrieve_excludes_birth_steps_and_rejects_direct_record_without_db(monkeypatch):
+    from app.domains.baby import lifecycle
+
+    ordinary = SimpleNamespace(
+        id=uuid4(), space_id=uuid4(), generation=1, revision=1, kind="journal", child_id=None,
+        title="Ordinary journal", body="ORDINARY_JOURNAL_TOKEN", occurred_at=NOW, data={},
+    )
+    birth_step = SimpleNamespace(
+        id=uuid4(), space_id=uuid4(), generation=1, revision=1, kind="journal", child_id=None,
+        title="Check", body="BIRTH_STEP_SECRET_TOKEN", occurred_at=NOW,
+        data={"birth_step": "check", "check": {"dilation_cm": 4}, "paste_origin": {"text": "PASTED_BIRTH_SECRET"}},
+    )
+
+    class FakeDB:
+        def __init__(self, rows):
+            self.rows = rows
+            self.queries = []
+
+        async def scalars(self, query):
+            self.queries.append(query)
+            return list(self.rows)
+
+    async def fake_owned(db, model, owner, generation, identifier):
+        if identifier == birth_step.id:
+            return birth_step
+        if identifier == ordinary.id:
+            return ordinary
+        raise HTTPException(404, "Item unavailable")
+
+    async def fake_readable_children(db, rows, owner):
+        return set()
+
+    async def fake_readable_events(db, rows, owner):
+        return set()
+
+    monkeypatch.setattr(chat, "owned", fake_owned)
+    monkeypatch.setattr(lifecycle, "readable_journal_children", fake_readable_children)
+    monkeypatch.setattr(lifecycle, "readable_visit_events", fake_readable_events)
+
+    # Direct record request for a birth step is rejected with 404.
+    req_birth = ChatRequest(request_id=uuid4(), message="What did this check say?", record_id=birth_step.id, ask_v2=False)
+    with pytest.raises(HTTPException) as failure:
+        await retrieve(FakeDB([]), "owner", 1, req_birth, GUAM)
+    assert failure.value.status_code == 404
+
+    # Direct record request for an ordinary journal still works.
+    req_ordinary = ChatRequest(request_id=uuid4(), message="Summarize this note", record_id=ordinary.id, ask_v2=False)
+    context, displays, _ = await retrieve(FakeDB([]), "owner", 1, req_ordinary, GUAM)
+    assert [row["id"] for row in context] == [str(ordinary.id)]
+    assert "ORDINARY_JOURNAL_TOKEN" in displays[str(ordinary.id)]
+
+    # Automatic journal context applies SQL exclusion and filters out birth steps even if returned.
+    for scope in ("all", "journal"):
+        db = FakeDB([birth_step, ordinary])
+        req_auto = ChatRequest(request_id=uuid4(), message="What did I write about BIRTH_STEP_SECRET_TOKEN?", scope=scope, ask_v2=False)
+        context, displays, _ = await retrieve(db, "owner", 1, req_auto, GUAM)
+        assert [row["id"] for row in context] == [str(ordinary.id)]
+        assert str(birth_step.id) not in displays
+        assert "BIRTH_STEP_SECRET_TOKEN" not in json.dumps(context)
+        assert "PASTED_BIRTH_SECRET" not in json.dumps(context)
+        from sqlalchemy.dialects import postgresql
+
+        compiled = [str(q.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for q in db.queries]
+        assert any("'birth_step'" in sql for sql in compiled)
+
+    # Unrelated scopes ("library", "care") skip needless labor JSONB predicates.
+    for unrelated_scope in ("library", "care"):
+        db = FakeDB([])
+        req_unrelated = ChatRequest(request_id=uuid4(), message="How are feeds?", scope=unrelated_scope, ask_v2=False)
+        await retrieve(db, "owner", 1, req_unrelated, GUAM)
+        from sqlalchemy.dialects import postgresql
+
+        compiled = [str(q.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for q in db.queries]
+        assert all("'birth_step'" not in sql for sql in compiled)
+
+
+def test_model_history_excludes_untrusted_old_assistant_replies_and_keeps_safe_followups():
+    old_uncited = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="assistant", created_at=NOW,
+        content={"message": "Your check showed 4 cm dilation: OLD_UNCITED_LABOR_SECRET", "citations": []},
+    )
+    old_cited = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="assistant", created_at=NOW,
+        content={"message": "OLD_CITED_LABOR_SECRET", "citations": [{"id": str(uuid4()), "title": "Check"}]},
+    )
+    forged_flag = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="assistant", created_at=NOW,
+        content={"message": "FORGED_FLAG_SECRET", chat.LABOR_SAFE_HISTORY_KEY: "yes"},
+    )
+    user_turn_1 = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="user", created_at=NOW,
+        content={"message": "How were feeds today?"},
+    )
+    safe_reply = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="assistant", created_at=NOW,
+        content={"message": "SAFE_FOLLOWUP_ANSWER", "citations": [], chat.LABOR_SAFE_HISTORY_KEY: True},
+    )
+    user_turn_2 = SimpleNamespace(
+        id=uuid4(), conversation_id=uuid4(), role="user", created_at=NOW,
+        content={"message": "Tell me more about that"},
+    )
+
+    # history_rows arrives newest-first from SQL; model_history reverses to chronological order.
+    newest_first = [user_turn_2, safe_reply, user_turn_1, forged_flag, old_cited, old_uncited]
+    filtered = chat.model_history(newest_first)
+    assert filtered == [
+        {"role": "user", "message": "How were feeds today?"},
+        {"role": "assistant", "message": "SAFE_FOLLOWUP_ANSWER"},
+        {"role": "user", "message": "Tell me more about that"},
+    ]
+    dumped = json.dumps(filtered)
+    assert "OLD_UNCITED_LABOR_SECRET" not in dumped
+    assert "OLD_CITED_LABOR_SECRET" not in dumped
+    assert "FORGED_FLAG_SECRET" not in dumped
+
+    # Local visible conversation history remains intact, and provenance stays server-only.
+    visible_old = chat.message_response(old_uncited)
+    assert "OLD_UNCITED_LABOR_SECRET" in visible_old["content"]
+    visible_safe = chat.message_response(safe_reply)
+    assert visible_safe["content"] == "SAFE_FOLLOWUP_ANSWER"
+    assert chat.LABOR_SAFE_HISTORY_KEY not in visible_safe
+    assert chat.LABOR_SAFE_HISTORY_KEY not in chat.public_answer_content(safe_reply.content)
+
+
+@pytest.mark.parametrize("use_v2", [False, True])
+async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_without_db(monkeypatch, use_v2):
+    from app.domains.baby import ask_gate, ask_v2
+    from app.domains.baby.models import BabyConversation, BabyMessage
+
+    convo_id = uuid4()
+    space_id = uuid4()
+    user_id = "owner"
+    member = SimpleNamespace(
+        personal_space_id=space_id,
+        consent_epoch=1,
+        profile={"ai_consent": True, "timezone": "Pacific/Guam"},
+    )
+    access = SimpleNamespace(
+        enabled=False,
+        actor=user_id,
+        member=member,
+        personal_space_id=space_id,
+        target=None,
+        spaces=(),
+        check_generation=lambda gen: None,
+    )
+    conversation = SimpleNamespace(
+        id=convo_id, app_user_id=user_id, space_id=space_id, generation=1,
+        title="Follow-up chat", scope="all", record_id=None, child_id=None,
+        context_space_ids=[], created_at=NOW, updated_at=NOW,
+    )
+    old_user = SimpleNamespace(
+        id=uuid4(), conversation_id=convo_id, role="user", created_at=NOW,
+        content={"message": "What happened at my appointment?"},
+    )
+    old_uncited_assistant = SimpleNamespace(
+        id=uuid4(), conversation_id=convo_id, role="assistant", created_at=NOW,
+        content={"message": "You were 4 cm dilated. OLD_UNCITED_LABOR_SECRET", "citations": []},
+    )
+    followup_user = SimpleNamespace(
+        id=uuid4(), conversation_id=convo_id, role="user", created_at=NOW,
+        content={"message": "How are feeds going?"},
+    )
+    safe_assistant = SimpleNamespace(
+        id=uuid4(), conversation_id=convo_id, role="assistant", created_at=NOW,
+        content={"message": "SAFE_RECENT_REPLY", "citations": [], chat.LABOR_SAFE_HISTORY_KEY: True},
+    )
+
+    added = []
+
+    class FakeDB:
+        def __init__(self):
+            self.by_id = {}
+
+        async def get(self, model, ident, **kwargs):
+            return self.by_id.get(ident)
+
+        async def scalar(self, query):
+            return 0
+
+        async def scalars(self, query):
+            # Newest-first as ordered by created_at.desc() in answer_chat.
+            return [safe_assistant, followup_user, old_uncited_assistant, old_user]
+
+        def add(self, obj):
+            added.append(obj)
+            if hasattr(obj, "id"):
+                self.by_id[obj.id] = obj
+
+        async def flush(self):
+            pass
+
+        async def commit(self):
+            pass
+
+        async def rollback(self):
+            pass
+
+    async def fake_owned(db, model, scope, generation, identifier):
+        if model is BabyConversation and identifier == convo_id:
+            return conversation
+        if model is BabyMessage:
+            return db.by_id[identifier]
+        raise HTTPException(404, "Item unavailable")
+
+    async def fake_touch(row, target):
+        pass
+
+    async def fake_access_for(db, uid, **kwargs):
+        return access
+
+    async def fake_context_pack(db, owner, generation, request, zone, **kwargs):
+        return {"children": [], "today": "2026-11-04"}
+
+    async def fake_retrieve(db, owner, generation, request, zone, **kwargs):
+        return [], {}, None
+
+    async def fake_verify_context(db, acc, tracked, **kwargs):
+        pass
+
+    async def fake_child_names(db, acc, uid):
+        return []
+
+    captured = {}
+
+    async def fake_v1_answer(self, **kwargs):
+        captured["v1_history"] = kwargs["history"]
+        return AnswerOutput(message="Fresh v1 reply")
+
+    async def fake_v2_answer(provider, *, tools, message, history, **kwargs):
+        captured["v2_history"] = history
+        captured["v2_tool_history"] = list(tools.history)
+        return AnswerOutput(message="Fresh v2 reply")
+
+    async def fake_none(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(ask_gate, "health_release_allowed", lambda uid: True)
+    monkeypatch.setattr(ask_gate, "ask_v2_allowed", lambda profile, uid: True)
+    monkeypatch.setattr(chat, "ask_v2_allowed", lambda profile, uid: True)
+    monkeypatch.setattr(chat, "owned", fake_owned)
+    monkeypatch.setattr(chat, "touch", fake_touch)
+    monkeypatch.setattr(chat, "access_for", fake_access_for)
+    monkeypatch.setattr(chat, "context_pack", fake_context_pack)
+    monkeypatch.setattr(chat, "retrieve", fake_retrieve)
+    monkeypatch.setattr(chat, "verify_context", fake_verify_context)
+    monkeypatch.setattr(chat, "child_names", fake_child_names)
+    monkeypatch.setattr(BabyProvider, "enabled", property(lambda self: True))
+    monkeypatch.setattr(BabyProvider, "answer", fake_v1_answer)
+    monkeypatch.setattr(ask_v2, "old_path_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "checked_old_answer_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "question_reply", fake_none)
+    monkeypatch.setattr(ask_v2, "answer_question", fake_v2_answer)
+    monkeypatch.setattr(ask_v2, "checked_answer_reply", fake_none)
+
+    db = FakeDB()
+    req_id = uuid4()
+    body = ChatRequest(request_id=req_id, conversation_id=convo_id, message="Any follow-up?", ask_v2=use_v2)
+    user = SimpleNamespace(id=user_id)
+    reply = await chat.answer_chat(body, user, db, 1, "2", access)
+
+    assert chat.LABOR_SAFE_HISTORY_KEY not in reply
+    saved_answers = [obj for obj in added if isinstance(obj, BabyMessage) and obj.role == "assistant"]
+    assert len(saved_answers) == 1
+    assert saved_answers[0].content[chat.LABOR_SAFE_HISTORY_KEY] is True
+
+    expected_history = [
+        {"role": "user", "message": "What happened at my appointment?"},
+        {"role": "user", "message": "How are feeds going?"},
+        {"role": "assistant", "message": "SAFE_RECENT_REPLY"},
+    ]
+    if use_v2:
+        assert captured["v2_history"] == expected_history
+        assert captured["v2_tool_history"] == [
+            "What happened at my appointment?",
+            "How are feeds going?",
+            "SAFE_RECENT_REPLY",
+        ]
+        assert "OLD_UNCITED_LABOR_SECRET" not in json.dumps(captured["v2_history"])
+        assert "OLD_UNCITED_LABOR_SECRET" not in json.dumps(captured["v2_tool_history"])
+    else:
+        assert captured["v1_history"] == expected_history
+        assert "OLD_UNCITED_LABOR_SECRET" not in json.dumps(captured["v1_history"])
+
+    # Idempotent retry on the saved answer also never leaks server-only provenance.
+    retry_reply = await chat.answer_chat(body, user, db, 1, "2", access)
+    assert chat.LABOR_SAFE_HISTORY_KEY not in retry_reply
+    assert retry_reply["message"] == reply["message"]
+
+
+async def test_ask_v2_tools_exclude_birth_steps_without_db(monkeypatch):
+    from app.domains.baby import ask_tools
+
+    ordinary = SimpleNamespace(
+        id=uuid4(), space_id=uuid4(), generation=1, revision=1, kind="journal", child_id=None,
+        title="Ordinary journal", body="ORDINARY_V2_UNIT_TOKEN", occurred_at=NOW, data={}, app_user_id="owner",
+    )
+    birth_step = SimpleNamespace(
+        id=uuid4(), space_id=uuid4(), generation=1, revision=1, kind="journal", child_id=None,
+        title="Sent home", body="BIRTH_V2_UNIT_SECRET", occurred_at=NOW, app_user_id="owner",
+        data={"birth_step": "sent_home", "sent_home": {"instructions": "REST_SECRET"}},
+    )
+
+    class FakeDB:
+        def __init__(self, rows):
+            self.rows = rows
+            self.queries = []
+
+        async def scalars(self, query):
+            self.queries.append(query)
+            return list(self.rows)
+
+    async def fake_owned(db, model, owner, generation, identifier):
+        if identifier == birth_step.id:
+            return birth_step
+        if identifier == ordinary.id:
+            return ordinary
+        raise HTTPException(404, "Item unavailable")
+
+    async def fake_readable_children(db, rows, owner):
+        return set()
+
+    async def fake_readable_events(db, rows, owner):
+        return set()
+
+    monkeypatch.setattr(ask_tools, "owned", fake_owned)
+    monkeypatch.setattr(ask_tools, "readable_journal_children", fake_readable_children)
+    monkeypatch.setattr(ask_tools, "readable_visit_events", fake_readable_events)
+
+    tools = ask_tools.AskTools(
+        user_id="owner", client="3", personal_space_id=None, family=False, generation=1,
+        zone=GUAM, tracked={"records": {}, "children": {}},
+        question="What did I write in my journal?", focus_id=birth_step.id,
+    )
+
+    # Direct open_entry on a birth step returns not_found even when focus_id matches and journal permission is granted.
+    opened_birth = await ask_tools.open_entry(tools, FakeDB([]), "owner", ask_tools.EntryArguments(record_id=birth_step.id))
+    assert opened_birth == {"error": "not_found"}
+    assert str(birth_step.id) not in tools.citable
+    assert birth_step.id not in tools.tracked["records"]
+
+    # Direct open_entry on an ordinary journal succeeds.
+    opened_ordinary = await ask_tools.open_entry(tools, FakeDB([]), "owner", ask_tools.EntryArguments(record_id=ordinary.id))
+    assert opened_ordinary["id"] == str(ordinary.id)
+    assert "ORDINARY_V2_UNIT_TOKEN" in opened_ordinary["excerpt"]
+
+    # journal_tool applies SQL exclusion and entries() drops any birth step while keeping ordinary journal.
+    db = FakeDB([birth_step, ordinary])
+    result = await ask_tools.journal_tool(tools, db, "owner", ask_tools.JournalArguments(query="BIRTH_V2_UNIT_SECRET"))
+    assert [item["id"] for item in result["entries"]] == [str(ordinary.id)]
+    assert "BIRTH_V2_UNIT_SECRET" not in json.dumps(result)
+    assert "REST_SECRET" not in json.dumps(result)
+    from sqlalchemy.dialects import postgresql
+
+    compiled = [str(q.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})) for q in db.queries]
+    assert any("'birth_step'" in sql for sql in compiled)
+
+
+@needs_database
+async def test_ask_v1_excludes_birth_steps_and_associated_content_even_with_standing_consent(baby_api, monkeypatch, frozen):
+    child = await new_child(baby_api)
+    ordinary = await log(baby_api, "journal", "Ordinary journal", guam(4, 17), body="ORDINARY_NOTE_BODY", child=child)
+    check_step = await log(
+        baby_api, "journal", "Check", guam(4, 18), body="BIRTH_CHECK_SECRET", child=child,
+        data={"birth_step": "check", "check": {"dilation_cm": 4, "effacement_pct": 80}},
+    )
+    water_step = await log(
+        baby_api, "journal", "Water broke", guam(4, 18, 30), body="BIRTH_WATER_SECRET", child=child,
+        data={"birth_step": "other", "water": {"amount": "gush", "color": "clear"}},
+    )
+    sent_home_step = await log(
+        baby_api, "journal", "Sent home", guam(4, 19), body="BIRTH_SENT_HOME_SECRET", child=child,
+        data={"birth_step": "sent_home", "sent_home": {"instructions": "BIRTH_INSTRUCTIONS_SECRET"}},
+    )
+
+    calls = []
+
+    async def answer(self, **kwargs):
+        await self.gate()
+        calls.append(kwargs)
+        return AnswerOutput(message="These are the entries provided for your question.")
+
+    monkeypatch.setattr(BabyProvider, "enabled", property(lambda _: True))
+    monkeypatch.setattr(BabyProvider, "answer", answer)
+    await baby_api.client.patch("/api/v1/baby/profile", headers=GEN, json={"ai_consent": True})
+
+    # Automatic journal context (both all and journal scopes) excludes birth steps and preserves ordinary journal.
+    for scope in ("all", "journal"):
+        calls.clear()
+        response = await baby_api.client.post(
+            "/api/v1/baby/chat",
+            headers={**GEN, "X-Baby-Client": "2"},
+            json={
+                "request_id": str(uuid4()),
+                "message": "What did I write about BIRTH_CHECK_SECRET and BIRTH_INSTRUCTIONS_SECRET?",
+                "scope": scope,
+                "child_id": child,
+                "ask_v2": False,
+            },
+        )
+        assert response.status_code == 200, response.text
+        dumped = json.dumps(calls[0]["context"])
+        found = {row["id"] for row in calls[0]["context"]}
+        assert ordinary in found
+        assert not ({check_step, water_step, sent_home_step} & found)
+        assert "BIRTH_CHECK_SECRET" not in dumped
+        assert "BIRTH_WATER_SECRET" not in dumped
+        assert "BIRTH_SENT_HOME_SECRET" not in dumped
+        assert "BIRTH_INSTRUCTIONS_SECRET" not in dumped
+
+    # Direct record requests for any birth step fail with 404 and never call the provider.
+    for step_id in (check_step, water_step, sent_home_step):
+        calls.clear()
+        response = await baby_api.client.post(
+            "/api/v1/baby/chat",
+            headers={**GEN, "X-Baby-Client": "2"},
+            json={"request_id": str(uuid4()), "message": "Summarize this entry", "record_id": step_id, "ask_v2": False},
+        )
+        assert response.status_code == 404, response.text
+        assert calls == []
+
+    # Direct record request for ordinary journal still works.
+    calls.clear()
+    response = await baby_api.client.post(
+        "/api/v1/baby/chat",
+        headers={**GEN, "X-Baby-Client": "2"},
+        json={"request_id": str(uuid4()), "message": "Summarize this entry", "record_id": ordinary, "ask_v2": False},
+    )
+    assert response.status_code == 200, response.text
+    assert [row["id"] for row in calls[0]["context"]] == [ordinary]

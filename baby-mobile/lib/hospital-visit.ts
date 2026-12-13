@@ -27,6 +27,14 @@ export const sentHomeReasons: readonly { value: SentHomeReason; label: string; w
   { value: "other", label: "Other", words: "other" },
 ];
 
+const LABOR_DATA_KEYS = ["birth_step", "water", "check", "sent_home"] as const;
+
+const hasLaborValue = (value: unknown) => value !== undefined && value !== null && value !== "";
+
+/** Any Birth day / labor step (kept out of Ask). */
+export const isBirthStep = (row: Pick<BabyRecord, "kind" | "data">) =>
+  row.kind === "journal" && LABOR_DATA_KEYS.some((key) => hasLaborValue(row.data?.[key]));
+
 export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
   row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
 
@@ -63,7 +71,7 @@ export const birthSteps = (records: readonly BabyRecord[], childId: string) => r
 const plainNum = (value: number) => String(Math.round(value * 10) / 10);
 
 /** Convert a typed weight between lb and kg (rounded to one decimal). Blank or invalid text stays unchanged. */
-export function convertWeightInput(text: string, from: "lb" | "kg", to: "lb" | "kg"): string {
+export function convertWeightInput(text: string, from: WeightUnit, to: WeightUnit): string {
   if (from === to) return text;
   const clean = text.trim().replace(",", ".");
   if (!clean || !/^(\d+\.?\d*|\.\d+)$/.test(clean)) return text;
@@ -71,6 +79,41 @@ export function convertWeightInput(text: string, from: "lb" | "kg", to: "lb" | "
   if (!Number.isFinite(value) || value <= 0) return text;
   const converted = from === "lb" ? value * KG_PER_LB : value / KG_PER_LB;
   return String(Math.round(converted * 10) / 10);
+}
+
+export type WeightUnit = "lb" | "kg";
+export interface WeightDraft {
+  input: string;
+  unit: WeightUnit;
+  origin: { input: string; unit: WeightUnit } | null;
+}
+
+/** Start a weight draft anchored to the initial saved/typed input so repeated unit toggles never drift. */
+export function initWeightDraft(input: string, unit: WeightUnit): WeightDraft {
+  return {
+    input,
+    unit,
+    origin: input.trim() ? { input, unit } : null,
+  };
+}
+
+/** Update the weight input; any non-empty edit establishes a new original in the current unit, and clearing drops it. */
+export function editWeightDraft(draft: WeightDraft, input: string): WeightDraft {
+  return initWeightDraft(input, draft.unit);
+}
+
+/** Toggle lb/kg while preserving the original typed weight: returning to the origin unit restores the exact typed value. */
+export function switchWeightDraftUnit(draft: WeightDraft, nextUnit: WeightUnit): WeightDraft {
+  if (nextUnit === draft.unit) return draft;
+  if (!draft.origin) return { input: draft.input, unit: nextUnit, origin: null };
+  if (nextUnit === draft.origin.unit) {
+    return { input: draft.origin.input, unit: nextUnit, origin: draft.origin };
+  }
+  return {
+    input: convertWeightInput(draft.origin.input, draft.origin.unit, nextUnit),
+    unit: nextUnit,
+    origin: draft.origin,
+  };
 }
 
 /** "2–3 cm", "2.5 cm", "0 cm", or empty when no dilation was entered. */

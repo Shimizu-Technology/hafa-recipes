@@ -4,18 +4,18 @@ import { Share, Text, View, useWindowDimensions } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { breaksLeftOut, callSheet, clockWords, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, callSheetText, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
+import { breaksLeftOut, callSheet, clockWords, stretchBreakMs, fewestForAverage, fullWords, lasted, lengthWords, minutesNumber, minutesWords, nowStats, notesWords, stickyPosition, strengthWords, strongWords, type Position, type Strength, callSheetLine, coverage, currentSession, doctorNote, isContractionTiming, onceEach, ownContractions, runningContractions, runningGap, secondsWords, sessionCutOff, sessionWords, sinceLastContraction, spreadWords, trendWords, type CallSheet, type NowStats, type Spread } from "@/lib/contractions";
 import { aboutApart, aboutApartSpoken, aboutLong, aboutLongSpoken, breakSpoken, breakWords, daysPerPage, earlierGroups, hourGroups, hourOpen, oneListItems, roughMinutes, roughSeconds, rowDuration, ruleBeside, shortSeconds, spacingPoints, spacingSummary, timingHint, type Break, type HourGroup, type HourItem, type ListItem, type Listed, type Part } from "../lib/contraction-stats";
 import { SpacingChart } from "../components/contraction-chart";
 import { ContractionNotes } from "../components/contraction-notes";
-import { messageFor, type BabyRecord } from "@/lib/models";
+import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { cdcWarningSignsLine, cdcWarningSignsSource, cdcWarningSignsUrl, contractionGuidanceList, contractionSourceUrl, pretermSourceUrl, medlinePretermSourceUrl, unsureLine } from "@/lib/medical-wording";
 import { amendCare, careWrite, logCare, queueSessionAction } from "@/lib/quick-care";
 import { friendlyTime } from "@/lib/care-format";
 import { clockIn } from "../lib/tracker";
 import { pregnancyProgress, profileToday, timingChild } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
-import { Button, Card, Copy, Field, Icon, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
+import { Button, Card, Choice, Copy, Field, Icon, Notice, PressTarget, QuietRow, Screen, Section, fonts, radii, tap, useColors, useToast } from "@/components/ui";
 import { useSecondClock } from "@/components/feed-timer";
 import { useMinuteClock } from "@/components/care-glance";
 import { LaborCard, useLaborFamily } from "../components/labor-card";
@@ -33,7 +33,10 @@ import { SyncStatus } from "@/components/sync-status";
 import { HelpButton } from "@/components/tab-stack";
 import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
-import { birthDayDue, bornAt, hospitalCallSheetLines, recentWater, waterWords } from "../lib/birth-day";
+import { birthDayDue, bornAt } from "../lib/birth-day";
+import { buildCallSheetModel, callSheetAccessSignature, callSheetContentSignature, callSheetExportText, callSheetSymptomsScope, pruneCallSheetSelection, readCallSheetSymptoms, type CallSheetModel, type CallSheetOption } from "../lib/call-sheet";
+import { pendingRecords } from "../lib/outbox";
+import { Sheet, SheetProblem } from "../components/sheet";
 
 /** Contractions read for this screen: a whole long labor, with room to spare. Older days come a page at a time. */
 const loadLimit = 500;
@@ -78,6 +81,7 @@ export default function Contractions() {
     // The minute this screen's lists and groups are worked out for. The second clock below moves only Start and Stop's
     // clock and the now numbers, so a tick never works out the hours, the earlier days or the first one today again.
     minuteKey = Math.floor(minute.getTime() / 60_000),
+    loadingCare = !care.read && !care.error && b.online !== false && !b.unreachable,
     careRows = useStableRows(care.all),
     // Each contraction once, even when both phones timed it, for everything this screen counts and lists.
     rows = useMemo(() => onceEach(ownContractions(careRows, childId)), [careRows, childId]),
@@ -128,15 +132,14 @@ export default function Contractions() {
     laborAlert = useLaborAlert(unborn ? childId : null, alertRows, now),
     // The first person she chose to call, kept on the first screen so it never moves down as contractions are timed.
     pinned = pinnedCall(calls),
-    // Her water breaking from the last two days, for the call sheet's text (`recentWater`); a false alarm only when
-    // there's no real one. Parents only, as the step is, and on the second clock that's caught up since the phone woke (`now`).
-    parentHere = unborn && canChangeBaby(b.state.bootstrap, child),
-    water = parentHere ? recentWater(b.records, childId, now) ?? recentWater(b.records, childId, now, true) : undefined,
     // When she was born, so a "Going home" after the birth is never read as being sent home (as Birth day and the doctor
-    // summary read it). The hospital lines change by the minute at most, so they're worked out once a minute.
+    // summary read it). The call sheet's authorized checks, visits and water change by the minute at most, so they're worked out once a minute.
     born = child ? bornAt(child, timeZone) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second; the records through the state
-    hospital = useMemo(() => parentHere ? hospitalCallSheetLines(b.records, childId, minute, timeZone, born) : [], [parentHere, childId, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox]);
+    callSheetModel = useMemo(
+      () => buildCallSheetModel(b.records, child, b.state.bootstrap, b.owner, minute, timeZone, born),
+      [child?.id, child?.birth_date, child?.space_id, b.state.bootstrap, b.owner, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox],
+    );
   // Reset during render, not after it, so the older days' read never runs once for the new baby with the old cursor.
   if (pagedFor !== childId) {
     setPagedFor(childId);
@@ -269,13 +272,16 @@ export default function Contractions() {
       <SessionCard title={!session.length ? "This session" : cutOff ? coverage(session.length) : `This session · since ${sheet.began}`}
         weeks={progress ? progressWords(progress) : ""} stats={sheet.stats} />
       {/* Being offline already has its one calm line, under this session's list. */}
-      {!!care.error && b.online !== false && !b.unreachable && <Notice>Showing what’s on this phone. {care.error}</Notice>}
+      {!!care.error && b.online !== false && !b.unreachable && <View style={{ gap: 8 }}>
+        <Notice>Showing what’s on this phone. {care.error}</Notice>
+        <Button secondary title="Try again" onPress={() => void care.refresh()} />
+      </View>}
       {/* Only once there's a pattern to draw, so it takes no room before. */}
       <SpacingChart points={points} summary={chartSummary} now={chartNow} timeZone={timeZone} />
       {/* Its room is fixed, and it sits under the cards: switching only changes the list below it (UI-07). */}
       {session.length > 0 && <ListMode mode={listMode} onChange={(mode) => void b.commit((state) => ({ ...state, contractionList: mode })).catch(() => undefined)} />}
       {session.length ? listMode === "one" ? <OneList items={oneList} render={listed} /> : <HourList hours={hours} opened={opened} onToggle={toggleHour} render={listed} />
-        : <Copy kind="small" tone="muted">Nothing timed in this session yet.</Copy>}
+        : <Copy kind="small" tone="muted">{loadingCare ? "Loading contractions…" : "Nothing timed in this session yet."}</Copy>}
       {/* The quiet line, under this session's numbers, with its room kept: a Start or Stop's "syncing" never moves them, or the timer. */}
       <SyncStatus only="line" reserve />
     </View>
@@ -299,7 +305,11 @@ export default function Contractions() {
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard sheet={sheet} calls={calls} water={water ? { at: friendlyTime(water.occurred_at, now, timeZone), words: waterWords(water.data.water, false), falseAlarm: water.data.false_alarm === true } : undefined} hospital={hospital} />
+    <CallSheetCard retry={() => void care.refresh()} loading={loadingCare} sheetAt={(at, baby, zone) => {
+      const active = currentSession(rows, at);
+      const progressAt = baby?.due_date ? pregnancyProgress(baby.due_date, profileToday(at, zone)) : null;
+      return callSheet(active, progressAt, at, zone, sessionCutOff(rows, active, care.incomplete), history, mayBeMore);
+    }} sheet={sheet} calls={calls} model={callSheetModel} hospital={callSheetModel.hospitalLines} child={child} minute={minute} timeZone={timeZone} />
     {/* Tell her partner, when to call, her doctor's number and the bag, in one place. */}
     <LaborCard child={child} today={today} running={!!running} week={week} family={family} />
     <View style={{ gap: 2 }}>
@@ -563,12 +573,226 @@ const SessionRow = memo(function SessionRow({ gap: { record, seconds, apart }, a
   </PressTarget>;
 });
 
-/** Beside the phone: what labor and delivery will ask, ready to read out, copy or send, and who she chose to call. Measurements only. */
-function CallSheetCard({ sheet, calls, water, hospital = [] }: { sheet: CallSheet; calls: CallLine[]; water?: { at: string; words: string; falseAlarm?: boolean }; hospital?: readonly string[] }) {
-  const toast = useToast(), [symptoms, setSymptoms] = useState(""), text = callSheetText(sheet, symptoms, water, hospital), { count } = sheet.stats, { hour, half, trend } = sheet.now;
+interface CallSheetPreviewState {
+  identity: string;
+  mode: "copy" | "share";
+  accessSig: string;
+  contentSig: string;
+  selected: ReadonlySet<string>;
+  frozenText: string;
+  frozenOptions: readonly CallSheetOption[];
+  staleReason?: "access" | "content";
+  busy: boolean;
+  problem: string;
+}
+
+/** Beside the phone: what labor and delivery will ask, ready to read out, copy or send after preview, and who she chose to call. */
+function CallSheetCard({
+  loading, retry, sheetAt,
+  sheet,
+  calls,
+  model,
+  hospital = [],
+  child,
+  minute,
+  timeZone,
+}: {
+  loading: boolean;
+  retry: () => void;
+  sheetAt: (at: Date, baby: Child | null, zone: string) => CallSheet;
+  sheet: CallSheet;
+  calls: CallLine[];
+  model: CallSheetModel;
+  hospital?: readonly string[];
+  child: Child | null;
+  minute: Date;
+  timeZone: string;
+}) {
+  const b = useBaby(), c = useColors(), toast = useToast(),
+    childId = child?.id ?? null,
+    draftScope = callSheetSymptomsScope(b.state.bootstrap, b.owner, child),
+    draftScopeKey = draftScope ? JSON.stringify([draftScope.owner, draftScope.child_id, draftScope.space_id ?? null, draftScope.generation ?? null]) : "",
+    storedSymptoms = readCallSheetSymptoms(b.state, b.owner, child),
+    sending = useRef(false),
+    writeId = useRef(0),
+    [saveFailed, setSaveFailed] = useState(false),
+    [symptomsFor, setSymptomsFor] = useState(draftScopeKey),
+    [symptoms, setSymptoms] = useState(storedSymptoms),
+    [preview, setPreview] = useState<CallSheetPreviewState | null>(null),
+    { count } = sheet.stats, { hour, half, trend } = sheet.now;
+
+  if (symptomsFor !== draftScopeKey) {
+    writeId.current++;
+    setSaveFailed(false);
+    setSymptomsFor(draftScopeKey);
+    setSymptoms(storedSymptoms);
+  }
+
+  const changeSymptoms = (value: string) => {
+    setSymptoms(value);
+    if (!draftScope) return;
+    const id = ++writeId.current;
+    void b.commit((state) => {
+      const next = { ...state.callSheetSymptoms };
+      if (!value) {
+        delete next[draftScope.key];
+      } else {
+        next[draftScope.key] = {
+          text: value,
+          owner: draftScope.owner,
+          child_id: draftScope.child_id,
+          ...(draftScope.space_id ? { space_id: draftScope.space_id } : {}),
+          ...(draftScope.generation !== undefined ? { generation: draftScope.generation } : {}),
+        };
+      }
+      if (!Object.keys(next).length) {
+        const { callSheetSymptoms: _, ...rest } = state;
+        return rest;
+      }
+      return { ...state, callSheetSymptoms: next };
+    }).then(
+      () => { if (writeId.current === id) setSaveFailed(false); },
+      () => { if (writeId.current === id) setSaveFailed(true); },
+    );
+  };
+
+  const readLatestSnapshot = () => {
+    const latestState = b.latest?.() ?? b.state;
+    const latestTimeZone = latestState.bootstrap?.profile.timezone ?? timeZone;
+    const at = new Date(Math.max(minute.getTime(), Date.now()));
+    const latestToday = profileToday(at, latestTimeZone);
+    const latestChild = timingChild(latestState, latestToday);
+    const latestChildId = latestChild?.id ?? null;
+    const latestAccess = callSheetAccessSignature(latestState, b.owner, latestChildId, latestTimeZone);
+    const latestRecords = latestState === b.state ? b.records : pendingRecords(latestState);
+    const latestBorn = latestChild ? bornAt(latestChild, latestTimeZone) : null;
+    const latestModel = buildCallSheetModel(latestRecords, latestChild, latestState.bootstrap, b.owner, at, latestTimeZone, latestBorn);
+    const latestSymptoms = latestState.callSheetSymptoms !== b.state.callSheetSymptoms
+      ? readCallSheetSymptoms(latestState, b.owner, latestChild)
+      : symptoms;
+    const renderedContractions = latestState === b.state ? [] : onceEach(ownContractions(b.records, childId));
+    const latestContractions = latestState === b.state ? renderedContractions : onceEach(ownContractions(latestRecords, latestChildId));
+    const contractionsChanged =
+      renderedContractions.length !== latestContractions.length ||
+      latestContractions.some((row, index) => !sameRow(row, renderedContractions[index]));
+    // Only the bounded care read knows which history pages and coverage notices apply.
+    const latestSheet = sheetAt(at, latestChild, latestTimeZone);
+    const latestContent = callSheetContentSignature(latestSheet, latestSymptoms, latestModel);
+    return { identity: JSON.stringify([b.owner, latestChildId]), latestAccess, latestModel, latestSymptoms, latestSheet, latestContent, contractionsChanged: contractionsChanged || latestChildId !== childId };
+  };
+
+  // Compare and edit the preview on the same clock as confirmation. The background
+  // card may still show the previous minute or session until its next timer tick.
+  const live = preview ? readLatestSnapshot() : null;
+  const accessChanged = !!preview && (live?.latestAccess !== preview.accessSig || preview.staleReason === "access");
+  const contentChanged = !!preview && !accessChanged &&
+    (live?.contractionsChanged || live?.latestContent !== preview.contentSig || preview.staleReason === "content");
+  const stale = loading || accessChanged || contentChanged;
+
+  const openPreview = (mode: "copy" | "share") => {
+    if (loading) return;
+    const snapshot = readLatestSnapshot();
+    const empty = new Set<string>();
+    setPreview({
+      mode,
+      identity: snapshot.identity,
+      accessSig: snapshot.latestAccess,
+      contentSig: snapshot.latestContent,
+      selected: empty,
+      frozenText: callSheetExportText(snapshot.latestSheet, snapshot.latestSymptoms, snapshot.latestModel, empty),
+      frozenOptions: snapshot.latestModel.options,
+      busy: false,
+      problem: "",
+    });
+  };
+
+  const closePreview = () => {
+    setPreview((current) => (current?.busy ? current : null));
+  };
+
+  const toggleOption = (key: string) => {
+    setPreview((current) => {
+      if (!live || stale || !current || current.busy || current.staleReason || live.latestAccess !== current.accessSig || live.latestContent !== current.contentSig) return current;
+      const next = new Set(current.selected);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return {
+        ...current,
+        selected: next,
+        frozenText: callSheetExportText(live.latestSheet, live.latestSymptoms, live.latestModel, next),
+        problem: "",
+      };
+    });
+  };
+
+  const refreshPreview = () => {
+    const { identity, latestAccess, latestModel, latestSymptoms, latestSheet, latestContent, contractionsChanged } = readLatestSnapshot();
+    if (loading || contractionsChanged) {
+      setPreview((current) => current && { ...current, staleReason: "content" });
+      return;
+    }
+    setPreview((current) => {
+      if (!current || current.busy) return current;
+      const nextSelected = identity !== current.identity
+        ? new Set<string>()
+        : pruneCallSheetSelection(current.selected, current.frozenOptions, latestModel.options);
+      return {
+        ...current,
+        identity,
+        accessSig: latestAccess,
+        contentSig: latestContent,
+        selected: nextSelected,
+        frozenText: callSheetExportText(latestSheet, latestSymptoms, latestModel, nextSelected),
+        frozenOptions: latestModel.options,
+        staleReason: undefined,
+        problem: "",
+      };
+    });
+  };
+
+  const confirmPreview = async () => {
+    if (!preview || preview.busy || sending.current || stale) return;
+    const { latestAccess, latestModel, latestSymptoms, latestSheet, latestContent, contractionsChanged } = readLatestSnapshot();
+    const latestText = callSheetExportText(latestSheet, latestSymptoms, latestModel, preview.selected);
+    const accessLost = latestAccess !== preview.accessSig;
+    const detailsChanged = contractionsChanged || latestContent !== preview.contentSig || latestText !== preview.frozenText;
+    if (accessLost || detailsChanged) {
+      setPreview((current) => current ? {
+        ...current,
+        staleReason: accessLost ? "access" : "content",
+        problem: accessLost
+          ? "Access changed, so nothing was sent. Update the preview to continue."
+          : "Details updated, so nothing was sent. Update the preview to continue.",
+      } : null);
+      return;
+    }
+    const { mode, frozenText } = preview;
+    sending.current = true;
+    setPreview((current) => (current ? { ...current, busy: true, problem: "" } : null));
+    try {
+      if (mode === "copy") {
+        if (!await Clipboard.setStringAsync(frozenText)) throw new Error("Clipboard unavailable");
+        setPreview(null);
+        toast("Copied.");
+      } else {
+        await Share.share({ message: frozenText });
+        setPreview(null);
+      }
+    } catch {
+      setPreview((current) => (current ? {
+        ...current,
+        busy: false,
+        problem: mode === "copy" ? "That couldn’t be copied. Try again." : "Could not open sharing. Try again.",
+      } : null));
+    } finally {
+      sending.current = false;
+    }
+  };
+
   return <Section title="Hospital call sheet">
     <Card>
       {!!sheet.progress && <Copy numeric kind="label" limit={1.5}>{progressWords(sheet.progress)}</Copy>}
+      {!!model.water && <Copy numeric kind="small" limit={1.5}>{model.water.line}</Copy>}
       {hospital.map((line) => <Copy key={line} numeric kind="small" limit={1.5}>{line}</Copy>)}
       {/* What's happening now first, as Copy and Share give it; the whole session after, smaller. */}
       {count > 0 && <View style={{ gap: 2 }}>
@@ -579,18 +803,69 @@ function CallSheetCard({ sheet, calls, water, hospital = [] }: { sheet: CallShee
         <Copy kind="small" tone="muted" limit={1.5}>Spacing is measured start to start.</Copy>
       </View>}
       {!!sheet.firstToday && <Copy numeric kind="small" limit={1.5}>{`First contraction today: ${sheet.firstToday}`}</Copy>}
-      <Copy numeric kind="small" tone={count ? "muted" : undefined} limit={1.5}>{sheet.partial ? coverage(count) : sheet.began ? `Timed since ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
+      <Copy numeric kind="small" tone={count ? "muted" : undefined} limit={1.5}>{loading && !count ? "Loading contractions…" : sheet.partial ? coverage(count) : sheet.began ? `Timed since ${sheet.began}` : "Nothing timed in this session yet"}</Copy>
       {count > 0 && <Copy numeric kind="small" tone="muted" limit={1.5}>{`Whole session: ${sessionWords(sheet.stats)}`}</Copy>}
       {sheet.recent.length > 0 && <View style={{ gap: 2 }}>
         <Copy kind="small" tone="muted" limit={1.5}>{`Last ${sheet.recent.length}, newest first`}</Copy>
         {sheet.recent.map((line) => <Copy key={line.id} numeric kind="small" limit={1.5}>{callSheetLine(line)}</Copy>)}
       </View>}
-      <Field label="Other symptoms" value={symptoms} onChange={setSymptoms} placeholder="Fluid, bleeding, baby’s movement, pain" />
+      <Field label="Other symptoms" value={symptoms} onChange={changeSymptoms} placeholder="Fluid, bleeding, baby’s movement, pain" />
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Button secondary icon="copy-outline" title="Copy" onPress={() => void Clipboard.setStringAsync(text).then(() => toast("Copied."), () => toast("That couldn’t be copied. Try again."))} />
-        <Button secondary icon="share-outline" title="Share" onPress={() => void Share.share({ message: text }).catch(() => toast("Could not open sharing. Try again."))} />
+        <Button secondary icon="copy-outline" title="Copy" disabled={loading} onPress={() => openPreview("copy")} />
+        <Button secondary icon="share-outline" title="Share" disabled={loading} onPress={() => openPreview("share")} />
       </View>
+      {loading && <Button secondary title="Retry loading contractions" onPress={retry} />}
+      {saveFailed && <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+        <Notice error>Symptoms couldn’t be saved on this phone. Try again before leaving.</Notice>
+        <Button secondary title="Retry saving symptoms" onPress={() => changeSymptoms(symptoms)} />
+      </View>}
       {calls.map((line) => <CallContact key={line.key} line={line} />)}
     </Card>
+    <Sheet visible={!!preview} title={preview?.mode === "share" ? "Preview before sharing" : "Preview before copying"} onClose={closePreview} busy={preview?.busy}>
+      {!!preview && <>
+        {loading ? <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+          <Notice>Loading contractions… You can retry if this takes too long.</Notice>
+          <Button secondary title="Retry loading contractions" onPress={retry} />
+        </View> : stale && <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+          <Notice error>
+            {accessChanged
+              ? "Access changed while this preview was open. Update the preview to review what can be included."
+              : "Details updated while this preview was open. Update the preview before continuing."}
+          </Notice>
+          <Button secondary title="Update preview" onPress={refreshPreview} />
+        </View>}
+        {!stale && (preview.frozenOptions.length > 0 ? <View style={{ gap: 4 }}>
+          <Copy kind="label" limit={1.5}>Optional details to include</Copy>
+          <Copy kind="small" tone="muted" limit={1.5}>Unchecked by default. Select only what you want in this message.</Copy>
+          {preview.frozenOptions.map((option) => (
+            <Choice
+              key={option.key}
+              label={option.label}
+              detail={option.detail}
+              selected={preview.selected.has(option.key)}
+              disabled={preview.busy}
+              onPress={() => toggleOption(option.key)}
+            />
+          ))}
+        </View> : <Copy kind="small" tone="muted" limit={1.5}>Only contraction timing and any symptoms you typed are included.</Copy>)}
+        {!stale && <View style={{ gap: 6 }}>
+          <Copy kind="label" limit={1.5}>{preview.mode === "share" ? "Exact text to share" : "Exact text to copy"}</Copy>
+          <View accessible accessibilityLabel={`Outgoing text preview. ${preview.frozenText}`}
+            style={{ borderRadius: radii.card, padding: 14, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}>
+            <Copy numeric kind="small" limit={1.5}>{preview.frozenText}</Copy>
+          </View>
+        </View>}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button
+            title={preview.mode === "share" ? "Share text" : "Copy text"}
+            icon={preview.mode === "share" ? "share-outline" : "copy-outline"}
+            disabled={stale || preview.busy}
+            onPress={() => void confirmPreview()}
+          />
+          <Button secondary title="Close" disabled={preview.busy} onPress={closePreview} />
+        </View>
+        <SheetProblem>{preview.problem}</SheetProblem>
+      </>}
+    </Sheet>
   </Section>;
 }

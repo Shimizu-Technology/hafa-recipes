@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { ScrollView, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyTime } from "../lib/care-format";
@@ -134,6 +134,9 @@ function timelineBlocks(items: readonly TimelineItem[]): (VisitGroup | { kind: "
  * being tapped ever moves (UI-07). Parents only, as the birth record is.
  */
 export default function BirthDay() {
+  const { fontScale, width } = useWindowDimensions();
+  const actionPair = { flexDirection: fontScale >= 1.3 || width < 360 ? "column" : "row", gap: space.sm } as const;
+  const actionCell = actionPair.flexDirection === "row" ? { flex: 1 } : undefined;
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
@@ -195,8 +198,8 @@ export default function BirthDay() {
 
     {/* Six big one-handed quick actions, always above the timeline so logging never moves them (UI-07). */}
     <View style={{ gap: space.sm }}>
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <View style={{ flex: 1 }}>
+      <View style={actionPair}>
+        <View style={actionCell}>
           <Button
             secondary
             icon={currentLeft ? "checkmark-circle" : "car-outline"}
@@ -204,7 +207,7 @@ export default function BirthDay() {
             onPress={() => currentLeft ? openEditor(currentLeft) : void log("left_home", "Left for the hospital")}
           />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={actionCell}>
           <Button
             secondary
             icon={currentCheckedIn ? "checkmark-circle" : "business-outline"}
@@ -213,15 +216,15 @@ export default function BirthDay() {
           />
         </View>
       </View>
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <View style={{ flex: 1 }}>
+      <View style={actionPair}>
+        <View style={actionCell}>
           <Button
             icon="clipboard-outline"
             title="Check"
             onPress={() => void logAndOpen("check", "Check")}
           />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={actionCell}>
           <Button
             secondary
             icon={currentAdmitted ? "checkmark-circle" : "checkmark-circle-outline"}
@@ -230,8 +233,8 @@ export default function BirthDay() {
           />
         </View>
       </View>
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <View style={{ flex: 1 }}>
+      <View style={actionPair}>
+        <View style={actionCell}>
           <Button
             secondary
             icon="home-outline"
@@ -239,7 +242,7 @@ export default function BirthDay() {
             onPress={() => void logAndOpen("sent_home", "Sent home")}
           />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={actionCell}>
           <Button
             secondary
             icon="create-outline"
