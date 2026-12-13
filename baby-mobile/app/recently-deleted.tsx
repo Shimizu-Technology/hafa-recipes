@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
-import { messageFor, type TrashItem } from "../lib/models";
+import { messageFor, type BabyRecord, type DeviceState, type TrashItem } from "../lib/models";
 import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry } from "../lib/changes";
 import { ApiError } from "../lib/api";
@@ -12,6 +12,14 @@ import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
 import { Button, Copy, Icon, Loading, Notice, PressTarget, Screen, fonts, typeScale, useColors, useToast } from "@/components/ui";
+
+// An overlapping calendar snapshot that still contains the event can be
+// reconciled by revision. An absent event may have been deleted again.
+function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state: DeviceState, row: BabyRecord) {
+  return row.kind === "event" && (calendar.newerList() || calendar.newerDetail()) &&
+    !state.records.some(item => item.id === row.id && item.kind === "event" &&
+      item.space_id === row.space_id && item.generation === row.generation);
+}
 
 /**
  * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
@@ -73,7 +81,7 @@ export default function RecentlyDeleted() {
         // Restoring a paper can return its calendar event. A later list
         // may already have observed that event being deleted again.
         interrupted = start.laborArrivalVersion !== state.laborArrivalVersion ||
-          (record.kind === "event" && (calendar.newerList() || calendar.newerDetail()));
+          calendarLostEvent(calendar, state, record);
         if (interrupted) return state;
         return confirmedBirthRestore(start, state, record);
       });
@@ -89,7 +97,7 @@ export default function RecentlyDeleted() {
             live.revision < record.revision || live.kind !== record.kind) return;
         return b.commit(state => {
           b.api.assertLease(lease);
-          if (live.kind === "event" && (confirmation.newerList() || confirmation.newerDetail())) return state;
+          if (calendarLostEvent(confirmation, state, live)) return state;
           return confirmedBirthRestore(before, state, live);
         });
       }).catch(() => undefined);

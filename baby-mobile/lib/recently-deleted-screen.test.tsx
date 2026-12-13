@@ -104,6 +104,21 @@ describe("Recently Deleted", () => {
     expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
     expect(state.removed).toContain("fam:other");
   });
+  it("keeps a restored paper offline across an unchanged calendar snapshot", async () => {
+    const api = setup();
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 2 };
+    const restored = { ...event, revision: 3, data: { ...event.data, attachment_ids: ["paper"] } };
+    mock.baby.state.records = [event];
+    api.restoreTrash.mockImplementationOnce(async () => {
+      startCalendarRead(api).keepList();
+      return { record: restored };
+    });
+    api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore");
+    expect(mock.baby.state.records).toEqual([restored]);
+  });
   it.each(["POST", "confirmation"])("ignores an old Birth paper restore after a calendar commit during %s", async when => {
     const api = setup();
     const birth = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
