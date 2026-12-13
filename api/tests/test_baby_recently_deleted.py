@@ -307,7 +307,7 @@ async def test_deleting_the_account_erases_her_personal_recently_deleted_at_once
     assert job is None or job.next_attempt_at <= now() or job.status != "queued"
 
 
-async def caregivers_milestone(fam):
+async def caregivers_milestone(fam, *, link_labor=False):
     """A milestone with the parents' photo, a caregiver's own photo added, then deleted by the caregiver."""
     child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
     parents = await recheck.upload(fam.api, fam.family, "owner")
@@ -317,6 +317,9 @@ async def caregivers_milestone(fam):
     added = await fam.c.patch(f"{API}/records/{milestone['id']}", headers=fam.hc,
                               json={"revision": 1, "data": {"milestone_id": "2m-social-1", "attachment_ids": [own]}})
     assert added.status_code == 200, added.text
+    if link_labor:
+        await save(fam, fam.h, child_id=child["id"],
+                   data={"birth_step": "check", "check": {}, "attachment_ids": [own]})
     await delete(fam, fam.hc, {"id": milestone["id"], "revision": 2})
     return milestone, parents, own
 
@@ -800,3 +803,15 @@ async def test_the_purge_runs_on_the_first_tick_and_waits_after_a_sweep(fam, mon
     monkeypatch.setattr(trash, "purge_due", real)
     await trash.purge_now_and_then(fam.api.sessions)
     assert await held(fam) == [] and trash._last_purge["at"] == 5.0
+
+
+async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam):
+    _, _, photo = await caregivers_milestone(fam, link_labor=True)
+    caregiver = reads(fam)["caregiver"]
+    items = await listed(fam, caregiver)
+    assert len(items) == 1
+    path = f"{API}/trash/{items[0]['id']}/files/{photo}"
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+    for suffix in ("", "?size=thumb"):
+        assert (await fam.c.get(path + suffix, headers=caregiver)).status_code == 404
+    assert items[0]["files"] == []

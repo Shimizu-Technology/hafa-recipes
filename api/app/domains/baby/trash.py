@@ -37,6 +37,7 @@ from app.domains.baby.access import (
     CAREGIVER_KINDS,
     access_for,
     family_enabled,
+    labor_linked_attachment,
     labor_media_ids,
     refresh_labor_media_access,
     touch,
@@ -238,13 +239,18 @@ def named(item):
     return [str(value) for value in (data or {}).get("attachment_ids") or []] + list(item.attachment_ids)
 
 
-async def attachments_of(db, items):
+async def attachments_of(db, access, items):
     """The files these items name, read once for all of them."""
     wanted = {UUID(value) for item in items for value in named(item)}
     if not wanted:
         return {}
-    return {str(row.id): row for row in await db.scalars(select(BabyAttachment).where(
-        BabyAttachment.id.in_(wanted)).execution_options(populate_existing=True))}
+    query = select(BabyAttachment).where(BabyAttachment.id.in_(wanted))
+    # A deleted milestone may still name a live file shared with a labor entry.
+    # Upload ownership alone must not restore caregiver access, even by saved URL.
+    helping = [grant.id for grant in access.spaces if grant.role == "caregiver"]
+    if helping:
+        query = query.where(or_(BabyAttachment.space_id.not_in(helping), ~labor_linked_attachment()))
+    return {str(row.id): row for row in await db.scalars(query.execution_options(populate_existing=True))}
 
 
 async def held_item(db, access, identifier, *, write=False, at=None):
@@ -256,7 +262,7 @@ async def held_item(db, access, identifier, *, write=False, at=None):
         query = query.with_for_update()
     item = await db.scalar(query.execution_options(populate_existing=True))
     grant = next((grant for grant in access.spaces if item is not None and grant.id == item.space_id), None)
-    files = await attachments_of(db, [item]) if grant is not None else {}
+    files = await attachments_of(db, access, [item]) if grant is not None else {}
     if item is None or grant is None or not may_see(access, grant, item, files) or item.purge_after <= (at or now()):
         raise HTTPException(404, "Item unavailable")
     if write and grant.id != access.target.id:
@@ -309,7 +315,7 @@ async def recently_deleted(user: User, db: Database, access: Access = None):
         or_(BabyTrash.deleted_by == access.actor, BabyTrash.space_id.in_(parent_of)),
     ).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id).limit(500)))
     # Every item's files and babies in two reads, not two per item.
-    files = await attachments_of(db, items)
+    files = await attachments_of(db, access, items)
     items = [item for item in items if may_see(access, grants[item.space_id], item, files)]
     children = await readable_children(db, access, [item.snapshot.get("child_id") for item in items])
     return {"items": [item_response(access, grants[item.space_id], item, files, children) for item in items],
