@@ -327,7 +327,11 @@ the role via Clerk:
 
 ## Database Migrations
 
-This repo uses simple numbered migration scripts in `migrations/` rather than Alembic.
+The numbered scripts in `migrations/` require the base schema. Migration 016
+reads existing tables such as `recipes` and `saved_recipes`. For a new local
+development database, `scripts/seed_development.py` creates the base tables
+before running the chain and seeding a sample recipe. Keep that seed command
+local to development.
 
 ```bash
 # Run the complete active, idempotent chain against the configured DATABASE_URL.
@@ -370,8 +374,8 @@ to run the worker against an incomplete queue schema. See
 ## Legacy Thumbnail Backfill
 
 Legacy public-recipe images are repaired by a separate bounded operator command.
-Migration 028 installs the empty append-only audit schema during pre-deploy;
-the image repair itself is dry-run by default and must not be added to Render
+Migration 028 installs the empty append-only audit schema.
+The image repair itself is dry-run by default and must not be added to Render
 pre-deploy:
 
 ```bash
@@ -388,9 +392,17 @@ reconciliation procedure.
 
 1. Connect GitHub repo to Render
 2. Set environment variables in dashboard
-3. Set the pre-deploy command to `python -m migrations.run`
-4. Set the health-check path to `/up`
-5. Auto-deploys on push to `main`
+3. Before the first start, confirm the server and database selected by
+   `DATABASE_URL`. If the database is empty, provision the base schema first.
+   Verify the base tables and configure the development or legacy Clerk issuer
+   required by migration 016. For a new production database, obtain approval,
+   take a backup and verify the restore points required by each enabled
+   migration, including 074 and 075 when Baby is enabled. Then run
+   `uv run python -m migrations.run` from `api/` as a one-time setup step.
+   For existing production databases, apply only separately approved updates.
+4. Set the pre-deploy command to `python -m app.grocery_membership_repair`
+5. Set the health-check path to `/up`
+6. Deploy API changes from `main` after checks pass
 
 **Build Command:** `pip install -r requirements.txt`  
 **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
@@ -400,10 +412,12 @@ versions CI tests. After changing dependencies, run `uv lock`, then
 `uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt --output-file requirements.txt`.
 CI fails when the two drift (`scripts/check_requirements_lock.py`).
 
-The checked-in Blueprint uses `api/` as its root directory. A legacy service
-whose Render root is still the repository root must use
-`cd api && python -m migrations.run`; do not copy the numbered migration list
-into the provider dashboard.
+The checked-in Blueprint uses `api/` as its root directory. The live Render
+service runs from the repository root and uses
+`cd api && python -m app.grocery_membership_repair` before deployment.
+Apply production schema migrations separately after approval, backup and
+verification of a restore point. Keep the full migration runner out of the
+pre-deploy command.
 
 ## License
 

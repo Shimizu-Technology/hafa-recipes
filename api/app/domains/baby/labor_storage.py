@@ -328,7 +328,10 @@ def labor_capability_requested(headers: Mapping[str, str] | None) -> bool:
 
 def canonical_digest(payload: Mapping[str, Any]) -> str:
     """Return a deterministic 64-character SHA-256 hex digest for canonical JSON payloads."""
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    def encode_extra(value):
+        return dict(value) if isinstance(value, Mapping) else str(value)
+
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=encode_extra).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
