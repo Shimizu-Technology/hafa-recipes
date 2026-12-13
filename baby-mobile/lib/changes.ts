@@ -106,7 +106,9 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
     const key = removalKey(space, row.id), page = removed.get(key);
     if (!page) return true;
     const prior = before.get(row.id);
-    const unchanged = prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+    // A move out and back can span pages. While the cursor is held,
+    // an unfinished space cannot establish that a movable row is gone.
+    const unchanged = !page.has_more && prior && prior.space_id === row.space_id && prior.generation === row.generation &&
       prior.revision === row.revision;
     if ((unchanged || (row.kind === "event" && row.data.birth_record === true)) &&
         (row.generation === undefined || page.generation === row.generation)) return false;

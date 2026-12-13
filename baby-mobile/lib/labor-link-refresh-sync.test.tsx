@@ -413,9 +413,9 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     else expect(baby.latest().changes?.resync).toContain(FAMILY_SPACE);
   });
 
-  it("applies another Journal deletion without losing the restored entry or advancing the cursor", async () => {
+  it.each([true, false])("distinguishes a possible move from a final removal during restore (more=%s)", async more => {
     const boot = makeBootstrap(2);
-    const check: BabyRecord = { ...makeArrival(), id: "deleted-check", data: { birth_step: "check" } };
+    const check: BabyRecord = { ...makeArrival(), id: "other-entry", data: more ? {} : { birth_step: "check" } };
     mock.saved = { ...emptyState(), bootstrap: boot, records: [check] };
     mock.api = baseApi(() => boot);
     await mount();
@@ -423,13 +423,14 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
       const start = baby.latest();
       await baby.commit(s => confirmedBirthRestore(start, s, makeArrival()));
       return { spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 7,
-        has_more: false, reset: false, items: [{ id: ARRIVAL_ID, removed: true, seq: 6 },
+        has_more: more, reset: false, items: [{ id: ARRIVAL_ID, removed: true, seq: 6 },
           { id: check.id, removed: true, seq: 7 }] }],
-        cursor: { [FAMILY_SPACE]: 7 }, has_more: false, removed_space_ids: [] };
+        cursor: { [FAMILY_SPACE]: 7 }, has_more: more, removed_space_ids: [] };
     }).mockRejectedValue(new Error("offline"));
     await act(async () => { await baby.sync(); await settle(); });
-    expect(baby.latest().records.map(row => row.id)).toEqual([ARRIVAL_ID]);
-    expect(baby.latest().removed).toContain(FAMILY_SPACE + ":" + check.id);
+    expect(baby.latest().records.some(row => row.id === ARRIVAL_ID)).toBe(true);
+    expect(baby.latest().records.some(row => row.id === check.id)).toBe(more);
+    expect((baby.latest().removed ?? []).includes(FAMILY_SPACE + ":" + check.id)).toBe(!more);
     expect(baby.latest().changes?.cursor[FAMILY_SPACE]).not.toBe(7);
   });
 
