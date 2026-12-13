@@ -15,6 +15,7 @@ from sqlalchemy import update
 from starlette.datastructures import Headers
 
 from app.domains.baby import changes as changes_mod
+from app.domains.baby import labor_projection as labor_projection_mod
 from app.domains.baby.access import BabyAccess, SpaceAccess, access_for, touch
 from app.domains.baby.dependencies import get_db
 from app.domains.baby.labor_projection import LABOR_ASSOCIATION_FIELD
@@ -1282,3 +1283,180 @@ async def test_db_changes_with_074_paging_across_personal_pages(baby_api):
                     sync_conn, tables=list(reversed(LABOR_TABLES))
                 )
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("family_role", ["parent", "caregiver"])
+@pytest.mark.parametrize("headers", [LABOR_HEADERS, LEGACY_HEADERS])
+async def test_unit_changes_mixed_page_checks_labor_links_against_current_parent_grants(
+    monkeypatch, family_role, headers
+):
+    personal = _space(kind="personal", created_by="parent_a", change_seq=4, generation=1)
+    family = _space(kind="family", created_by="parent_b", change_seq=0, generation=1)
+    access = _access(
+        actor="parent_a",
+        personal_space=personal,
+        grants=(_grant(personal), _grant(family, role=family_role, access_version=2)),
+    )
+    child_id, visit_id = uuid4(), uuid4()
+    linked = {"own_event_id": str(visit_id), "just_me": True}
+    labor_checks = [
+        _record(app_user_id="parent_a", space_id=personal.id, change_seq=seq, child_id=child_id,
+                data={"birth_step": "check", **linked})
+        for seq in (1, 3)
+    ]
+    ordinary = _record(app_user_id="parent_a", space_id=personal.id, change_seq=2, child_id=child_id, data=linked)
+    unlinked_check = _record(app_user_id="parent_a", space_id=personal.id, change_seq=4)
+    db = _FakeChangesDB(records=[*labor_checks, ordinary, unlinked_check], associations=[])
+
+    async def caregiver_journal_children(_db, rows, _access):
+        # #1027: ordinary Journal reads still allow caregiver family access.
+        return {row.child_id for row in rows if row.child_id}
+
+    async def caregiver_visit_links(_db, rows, _access):
+        return {row.id for row in rows if row.data.get("own_event_id")}
+
+    parent_calls = []
+
+    def parent_only(rows, link_access, value):
+        parent_calls.append(([row.id for row in rows], {grant.role for grant in link_access.spaces}))
+        return {value(row) for row in rows} if family.id in {grant.id for grant in link_access.spaces} else set()
+
+    async def parent_children(_db, rows, link_access):
+        return parent_only(rows, link_access, lambda row: row.child_id)
+
+    async def parent_visits(_db, rows, link_access):
+        return parent_only(rows, link_access, lambda row: row.id)
+
+    _patch_non_labor_helpers(monkeypatch)
+    monkeypatch.setattr(changes_mod, "readable_journal_children", caregiver_journal_children)
+    monkeypatch.setattr(changes_mod, "readable_visit_events", caregiver_visit_links)
+    monkeypatch.setattr(labor_projection_mod, "readable_journal_children", parent_children)
+    monkeypatch.setattr(labor_projection_mod, "readable_visit_events", parent_visits)
+
+    result = await changes_mod.changes(
+        db, access, cursor="{}", access_version="{}", limit=100, request=_request(headers)
+    )
+    items = _by_id(_space_page(result, personal.id))
+
+    capable = headers is LABOR_HEADERS
+    keeps_labor_links = family_role == "parent" or not capable
+    for check in labor_checks:
+        assert items[str(check.id)]["child_id"] == (child_id if keeps_labor_links else None)
+        assert ("own_event_id" in items[str(check.id)]["data"]) is keeps_labor_links
+        assert check.data["own_event_id"] == str(visit_id)
+    assert items[str(ordinary.id)]["child_id"] == child_id
+    assert items[str(ordinary.id)]["data"]["own_event_id"] == str(visit_id)
+    assert items[str(unlinked_check.id)]["child_id"] is None
+    # One batched check per read for every labor original on the page, never per row.
+    expected = [labor_checks[0].id, labor_checks[1].id, unlinked_check.id]
+    assert parent_calls == ([(expected, {"parent"})] * 2 if capable else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("with_074", [False, True])
+async def test_db_labor_links_follow_parent_grants_on_changes_and_record_reads(baby_api, with_074):
+    if with_074:
+        async with baby_api.engine.begin() as conn:
+            await conn.run_sync(
+                lambda sync_conn: BabyLaborAssociation.metadata.create_all(sync_conn, tables=list(LABOR_TABLES))
+            )
+    try:
+        seeded = await _seed_family_and_checks(baby_api, with_074=with_074)
+        async with baby_api.sessions() as db:
+            family_write = await access_for(db, "owner", client="3", space_id=seeded.family_id, write=True)
+            appointment = BabyRecord(
+                id=uuid4(), app_user_id="other", space_id=seeded.family_id, generation=2, kind="event",
+                child_id=seeded.child_id, title="Synthetic appointment", body="", occurred_at=NOW, data={},
+                creation_hash="h_links_event",
+            )
+            await touch(appointment, family_write.target)
+            personal_write = await access_for(
+                db, "owner", client="3", space_id=seeded.personal_space_id, write=True
+            )
+            links = {"own_event_id": str(appointment.id)}
+            legacy_check = BabyRecord(
+                id=uuid4(), app_user_id="owner", space_id=seeded.personal_space_id,
+                generation=personal_write.target.generation, kind="journal", title="Legacy check",
+                body="Keep this note", child_id=seeded.child_id, occurred_at=NOW,
+                data={"birth_step": "check", **links}, creation_hash="h_links_legacy_check",
+            )
+            ordinary = BabyRecord(
+                id=uuid4(), app_user_id="owner", space_id=seeded.personal_space_id,
+                generation=personal_write.target.generation, kind="journal", title="Visit note",
+                body="", child_id=seeded.child_id, occurred_at=NOW, data=dict(links),
+                creation_hash="h_links_ordinary",
+            )
+            await touch(legacy_check, personal_write.target)
+            await touch(ordinary, personal_write.target)
+            await db.commit()
+        child_id, event_id = str(seeded.child_id), str(appointment.id)
+        ids = (str(legacy_check.id), str(ordinary.id))
+
+        def links_of(item):
+            return item["child_id"], item["data"].get("own_event_id")
+
+        async def changes_links(*, labor, limit=100):
+            cursors, found = {}, {}
+            for _ in range(20):
+                page = await _fetch_changes(baby_api, labor=labor, cursors=cursors, limit=limit)
+                for item in _space_page(page, seeded.personal_space_id)["items"]:
+                    if item["id"] in ids:
+                        found[item["id"]] = links_of(item)
+                cursors = page["cursor"]
+                if not page["has_more"]:
+                    return found
+            raise AssertionError("changes did not finish paging")
+
+        async def record_links(*, labor):
+            found = {}
+            for record_id in ids:
+                response = await baby_api.client.get(
+                    f"/api/v1/baby/records/{record_id}",
+                    headers=LABOR_HEADERS if labor else LEGACY_HEADERS,
+                )
+                assert response.status_code == 200, response.text
+                found[record_id] = links_of(response.json())
+            return found
+
+        async def assert_links(*, labor, check, note):
+            expected = {ids[0]: check, ids[1]: note}
+            assert await changes_links(labor=labor) == expected
+            assert await changes_links(labor=labor, limit=1) == expected
+            assert await record_links(labor=labor) == expected
+
+        async def set_owner(**values):
+            async with baby_api.sessions() as db:
+                await db.execute(
+                    update(BabySpaceMember)
+                    .where(BabySpaceMember.space_id == seeded.family_id, BabySpaceMember.app_user_id == "owner")
+                    .values(**values)
+                )
+                await db.commit()
+
+        linked, unlinked = (child_id, event_id), (None, None)
+        for labor in (True, False):
+            await assert_links(labor=labor, check=linked, note=linked)
+
+        # A demoted author keeps her check, but its legacy links need a current parent grant.
+        # Ordinary Journal and older readers keep the caregiver links #1027 allows.
+        await set_owner(role="caregiver", access_version=2)
+        await assert_links(labor=True, check=unlinked, note=linked)
+        await assert_links(labor=False, check=linked, note=linked)
+
+        await set_owner(status="removed", access_version=3)
+        for labor in (True, False):
+            await assert_links(labor=labor, check=unlinked, note=unlinked)
+
+        await set_owner(status="active", role="parent", access_version=4)
+        for labor in (True, False):
+            await assert_links(labor=labor, check=linked, note=linked)
+    finally:
+        if with_074:
+            async with baby_api.engine.begin() as conn:
+                await conn.run_sync(
+                    lambda sync_conn: BabyLaborAssociation.metadata.drop_all(
+                        sync_conn, tables=list(reversed(LABOR_TABLES))
+                    )
+                )
