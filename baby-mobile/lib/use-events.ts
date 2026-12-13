@@ -80,12 +80,14 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           const eligible = currentListRows(state, rows, state.laborArrivalVersion);
           // As for detail reads, a new event created strictly after
           // every overlapping list could not have been deleted in one.
-          const listOnly = calendar.newerList() && !calendarReadOutdated(start, state);
+          // currentListRows checks individual removals. A reset or lost
+          // history makes that check inconclusive even with a timestamp.
+          const timedList = calendar.newerList() && start.removalHistoryVersion === state.removalHistoryVersion;
           const updates = eligible.filter(row => {
             const prior = byId.get(row.id);
             if (prior) return newerBirthRevision(row, prior);
             if (row.kind !== "event" || row.data.birth_record !== true || !row.child_id) return false;
-            if (listOnly && !row.cache_partial && calendar.predatesCreation(row.created_at)) return true;
+            if (timedList && !row.cache_partial && calendar.predatesCreation(row.created_at)) return true;
             disputed.add(row.child_id);
             return false;
           });

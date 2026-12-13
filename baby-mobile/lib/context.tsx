@@ -105,7 +105,7 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -535,7 +535,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
-          if (s.laborArrivalVersion !== arrivalVersion) return s;
+          if (s.laborArrivalVersion !== arrivalVersion) return keepBirthRemovals(s, answer);
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();

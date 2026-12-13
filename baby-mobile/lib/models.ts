@@ -984,6 +984,8 @@ export interface DeviceState {
   laborRestoreVersion?: number;
   /** Events, resets or removal history evictions that can make a complete calendar snapshot obsolete. */
   calendarVersion?: number;
+  /** Resets and evictions can lose proof that an uncached event was deleted. */
+  removalHistoryVersion?: number;
   /** Children whose Birth event was withheld after conflicting calendar and detail reads. */
   birthLookupPending?: string[];
   /** Which storage shape this was saved in. None means a build before spaces. */

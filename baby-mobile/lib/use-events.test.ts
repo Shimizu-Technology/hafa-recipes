@@ -458,11 +458,11 @@ it("withholds an omitted Birth event when an unrelated appointment sync interrup
   expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
 });
 
-it.each(["before", "equal", "missing"])("keeps a new event only when the overlapping list predates creation (%s)", async timing => {
+it.each(["before", "before with edit", "before with removal", "reset", "overflow", "equal", "missing"])("keeps a new event only when the overlapping list predates creation (%s)", async timing => {
   const birth = { ...row(1), child_id: "baby", created_at: "2026-12-12T10:00:01Z", data: { birth_record: true } };
-  let state = emptyState(), release!: (page: RecordPage) => void;
+  let state: DeviceState = { ...emptyState(), changes: { access: { family: 1 }, cursor: {} } }, release!: (page: RecordPage) => void;
   const records = vi.fn().mockResolvedValueOnce({ items: [], total: 0, has_more: false,
-    server_now: timing === "missing" ? undefined : timing === "before" ? "2026-12-12T10:00:00Z" : birth.created_at })
+    server_now: timing === "missing" ? undefined : timing === "equal" ? birth.created_at : "2026-12-12T10:00:00Z" })
     .mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; })).mockRejectedValue(new ApiError("offline", 0));
   const account = {
     latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
@@ -470,8 +470,18 @@ it.each(["before", "equal", "missing"])("keeps a new event only when the overlap
   } as unknown as Parameters<typeof keepEvents>[0];
   const background = keepEvents(account), papers = keepEvents(account, "birth", "baby");
   await background;
+  if (["before with edit", "before with removal", "reset", "overflow"].includes(timing)) {
+    state = applyChanges(state, {
+      spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 400, reset: timing === "reset", has_more: false,
+        items: [{ ...row(2), space_id: "family", generation: 1, entity: "record", seq: 3 },
+          ...Array.from({ length: timing === "overflow" ? 301 : timing === "before with removal" ? 1 : 0 },
+            (_, i) => ({ id: "removed-" + i, removed: true as const, seq: 4 + i }))] }],
+      cursor: { family: 3 }, has_more: false, removed_space_ids: [],
+    }, () => "id").state;
+    expect(state.calendarVersion).toBe(1);
+  }
   release({ items: [birth], total: 1, has_more: false });
   await papers;
-  expect(state.records).toEqual(timing === "before" ? [birth] : []);
-  expect(state.birthLookupPending ?? []).toEqual(timing === "before" ? [] : ["baby"]);
+  expect(state.records.filter(r => r.id === birth.id)).toEqual(timing.startsWith("before") ? [birth] : []);
+  expect(state.birthLookupPending ?? []).toEqual(timing.startsWith("before") ? [] : ["baby"]);
 });

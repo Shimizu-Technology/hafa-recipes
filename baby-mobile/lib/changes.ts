@@ -80,8 +80,34 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
   return {
     removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    ...((state.removed?.length ?? 0) >= removedKept ? { removalHistoryVersion: (state.removalHistoryVersion ?? 0) + 1 } : {}),
     ...(record.kind === "event" || (state.removed?.length ?? 0) >= removedKept ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };
+}
+/** A delayed page may predate a local Journal restore or deletion. Do
+ * not advance its cursor, but honor whole Birth event removals now:
+ * those events cannot be restored from Recently Deleted. */
+export function keepBirthRemovals(state: DeviceState, answer: ChangesAnswer) {
+  const removed = new Map<string, ChangesPage>();
+  for (const page of answer.spaces) {
+    if (page.reset) continue;
+    for (const item of page.items) {
+      const key = removalKey(page.id, item.id);
+      if (item.removed) removed.set(key, page);
+      else removed.delete(key);
+    }
+  }
+  let next = state;
+  const records = state.records.filter(row => {
+    if (row.kind !== "event" || row.data.birth_record !== true) return true;
+    const space = spaceOf(row, state.bootstrap?.personal_space_id);
+    if (!space) return true;
+    const page = removed.get(removalKey(space, row.id));
+    if (!page || (row.generation !== undefined && page.generation !== row.generation)) return true;
+    next = { ...next, ...confirmedLaborRemoval(next, row, space) };
+    return false;
+  });
+  return next === state ? state : { ...next, records };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
@@ -274,6 +300,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...(removed.length || (restored.size && next.removed?.length) ? {
         removed: retained.slice(-removedKept),
       } : {}),
+      ...(answer.spaces.some(page => page.reset) || retained.length > removedKept
+        ? { removalHistoryVersion: (next.removalHistoryVersion ?? 0) + 1 } : {}),
       ...(calendarChanged || retained.length > removedKept ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
       ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
