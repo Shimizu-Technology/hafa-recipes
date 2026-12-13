@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { authorizedCallSheetSteps } from "./call-sheet";
 import { birthSteps, groupBirthTimeline } from "./hospital-visit";
 import type { LaborAssociation, LaborAssociationBootstrap, PendingLaborProjection } from "./labor-association";
 import { laborDisplay, type LaborDisplayInput, type LaborDisplayVisit } from "./labor-display";
@@ -64,6 +65,7 @@ const sharedRows = [left1, in1, home1, left2, admit2];
 function display(overrides: Partial<LaborDisplayInput> & { records: BabyRecord[] }) {
   return laborDisplay({
     bootstrap: bootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+    visibleSteps: rows => birthSteps(rows, overrides.childId ?? FAMILY_CHILD),
     legacySteps: birthSteps(overrides.records, FAMILY_CHILD), ...overrides,
   });
 }
@@ -215,6 +217,17 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(result.ungrouped).toEqual([]);
   });
 
+  it.each(["revision", "grant", "new"])("respects the call sheet after birth even with a queued arrival (%s)", reason => {
+    const child = { id: FAMILY_CHILD, birth_date: "2026-12-13", space_id: FAMILY_SPACE };
+    const visibleSteps = (rows: readonly BabyRecord[]) => authorizedCallSheetSteps(rows, child, bootstrap(), AUTHOR_A);
+    const records = reason === "new" ? [] : [{ ...in1, revision: reason === "revision" ? 2 : 1 }];
+    const result = display({
+      records, legacySteps: visibleSteps(records), visibleSteps,
+      pending: [pending(in1, { deleted: reason !== "new", access_version: reason === "grant" ? 1 : 2 })],
+    });
+    expect(result.timeline).toEqual([]);
+  });
+
   it("uses the queued arrival time at the same base revision", () => {
     const edit = { ...in1, occurred_at: "2026-12-12T20:45:00Z" };
     const result = display({ records: [in1], pending: [pending(edit)] });
@@ -246,6 +259,7 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     const check = privateCheck("chk-1", "2026-12-13T01:00:00Z", "arr-left-1", { child_id: PERSONAL_CHILD, labor_association: personalLink });
     const records = [...arrivals, check];
     const result = laborDisplay({
+      visibleSteps: rows => birthSteps(rows, PERSONAL_CHILD),
       bootstrap: bootstrap(), currentUserId: AUTHOR_A, childId: PERSONAL_CHILD, records,
       legacySteps: birthSteps(records, PERSONAL_CHILD),
     });
@@ -260,6 +274,7 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
       labor_association: link(null, { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3, access_version: 1 }),
     });
     const result = laborDisplay({
+      visibleSteps: rows => birthSteps(rows, PERSONAL_CHILD),
       bootstrap: bootstrap(), currentUserId: null, childId: PERSONAL_CHILD, records: [check], legacySteps: [check],
     });
     expect(result.timeline).toEqual([]);

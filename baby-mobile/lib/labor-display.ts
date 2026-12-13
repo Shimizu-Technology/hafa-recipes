@@ -13,6 +13,8 @@ export interface LaborDisplayInput extends SelectLaborAssociationsInput {
    * grouping into visits stays exactly what `groupBirthTimeline` gives them.
    */
   legacySteps: readonly BabyRecord[];
+  /** Reapply the screen's filter after reconciling queued arrivals, including stale deletes. */
+  visibleSteps: (rows: readonly BabyRecord[]) => readonly BabyRecord[];
   born?: Date | null;
 }
 
@@ -37,7 +39,7 @@ export interface LaborDisplay {
  * the same record, a known deleted record drops out, and a newer queued arrival edit or a queued new arrival replaces
  * or joins the legacy steps.
  */
-export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput): LaborDisplay {
+export function laborDisplay({ legacySteps, visibleSteps, born, ...input }: LaborDisplayInput): LaborDisplay {
   const selection = selectAuthorizedLaborAssociations(input);
   const projected = new Set(selection.items.map((item) => item.id));
   // A denied association must not reappear through the legacy time-based path,
@@ -64,7 +66,7 @@ export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput)
     if (!existing && savedIds.has(id) && !selection.outdatedDeleteIds.has(id)) continue;
     if (!existing || existing.revision <= arrival.revision || queuedArrivals.has(id)) byId.set(id, arrival);
   }
-  const steps = [...byId.values()].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
+  const steps = [...visibleSteps([...byId.values()])].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
 
   const visitByArrival = new Map<string, LaborDisplayVisit>();
   const timeline = groupBirthTimeline(steps, born).map((item): LaborDisplayItem => {
