@@ -271,19 +271,45 @@ describe("labor-association pure read-side selector (#1114)", () => {
   it("ignores stale queue projections and tombstones before applying them to saved rows", () => {
     const check = makePrivateCheck();
     const arrival = makeSharedArrival();
-    for (const change of [{ author_id: PARTNER_B }, { access_version: 1 }, { child_generation: 6 },
+    for (const change of [{ author_id: PARTNER_B }, { generation: 2 }, { child_generation: 6 },
       { child_space_id: PERSONAL_SPACE }, { child_id: OTHER_FAMILY_CHILD }]) {
       const stale = { ...fence, ...change };
       const result = selectAuthorizedLaborAssociations({
         bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records: [arrival, check],
         pending: [
           { ...stale, record: check, deleted: true },
-          { ...stale, generation: 7, record: arrival, revoked: true },
+          { ...stale, generation: change.generation ?? 7, record: arrival, revoked: true },
           { ...stale, record: makePrivateCheck({ id: "stale", revision: 0 }) },
         ],
       });
       expect(result.items.map(item => [item.id, item.visitId])).toEqual([[check.id, arrival.id]]);
     }
+  });
+
+  it("keeps my personal delete hidden through a grant refresh or a lost edit reply", () => {
+    const check = makePrivateCheck();
+    for (const change of [{ access_version: 1 }, { record: { ...check, revision: 0 } }]) {
+      const result = selectAuthorizedLaborAssociations({
+        bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records: [check],
+        pending: [{ ...fence, record: check, deleted: true, ...change }],
+      });
+      expect(result.items).toEqual([]);
+      expect(result.pendingRecheck).toBe(true);
+    }
+  });
+
+  it("signals stale private work without displaying it or dropping a shared arrival", () => {
+    const arrival = makeSharedArrival();
+    const result = selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records: [arrival],
+      pending: [
+        { ...fence, access_version: 1, record: makePrivateCheck({ revision: 0 }) },
+        { ...fence, access_version: 1, generation: 7, record: arrival, deleted: true },
+      ],
+    });
+    expect(result.pendingRecheck).toBe(true);
+    expect(result.items).toEqual([]);
+    expect(result.arrivalsById[arrival.id]).toEqual(arrival);
   });
 
   it("strips saved links from an earlier grant without deleting the personal journal", () => {

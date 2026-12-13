@@ -83,6 +83,8 @@ export interface LaborAssociationSelection {
   byVisitId: Record<string, AuthorizedLaborProjection[]>;
   /** Authorized projections without a resolved visit, including those awaiting hydration. */
   ungrouped: AuthorizedLaborProjection[];
+  /** Show a pending sync notice without displaying content from an older grant. */
+  pendingRecheck: boolean;
 }
 
 const emptySelection = (): LaborAssociationSelection => ({
@@ -90,6 +92,7 @@ const emptySelection = (): LaborAssociationSelection => ({
   arrivalsById: {},
   byVisitId: {},
   ungrouped: [],
+  pendingRecheck: false,
 });
 
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -223,18 +226,7 @@ function validateCandidate({
   } else {
     if (savedRecord && savedRecord.created_by !== undefined && savedRecord.created_by !== currentUserId) return null;
     if (record.created_by !== undefined && record.created_by !== currentUserId) return null;
-    if (pendingAuthorId !== undefined && pendingAuthorId !== currentUserId) return null;
-    const effectiveAuthor =
-      record.created_by !== undefined
-        ? record.created_by
-        : pendingAuthorId !== undefined
-          ? pendingAuthorId
-          : savedRecord?.created_by !== undefined
-            ? savedRecord.created_by
-            : record.revision === 0
-              ? currentUserId
-              : null;
-    if (effectiveAuthor !== currentUserId) return null;
+    if (pendingAuthorId !== currentUserId) return null;
   }
 
   return association;
@@ -286,21 +278,34 @@ export function selectAuthorizedLaborAssociations({
 
   // Process pending entries oldest-first so the latest local intent per record ID wins,
   // while never reviving a record marked deleted or revoked.
+  let pendingRecheck = false;
   const latestPendingById = new Map<string, PendingLaborProjection>();
   for (const entry of pending ?? []) {
     const row = entry.record;
     if (entry.author_id !== currentUserId || entry.child_id !== scope.childId ||
       entry.child_space_id !== scope.childSpaceId || entry.child_generation !== scope.childGeneration ||
-      entry.access_version !== scope.childAccessVersion || !Number.isInteger(entry.access_version)) continue;
+      !Number.isSafeInteger(entry.access_version) || entry.access_version < 1) continue;
     const personal = row.space_id === scope.personalSpaceId;
     if (!personal && row.space_id !== scope.childSpaceId) continue;
     if (entry.generation !== (personal ? scope.personalGeneration : scope.childGeneration) ||
       (row.generation !== undefined && row.generation !== entry.generation)) continue;
     if (personal && row.created_by !== undefined && row.created_by !== currentUserId) continue;
     const saved = savedById.get(row.id);
-    if (saved && (saved.space_id !== row.space_id || saved.revision > row.revision)) continue;
+    if (saved && saved.space_id !== row.space_id) continue;
+    const staleGrant = entry.access_version !== scope.childAccessVersion;
+    const staleRevision = saved && saved.revision > row.revision;
+    // A refreshed grant or a lost edit reply cannot cancel the author's
+    // deletion of their personal original. This never authorizes a write.
+    const hideOriginal = personal && (entry.deleted || entry.revoked) &&
+      (!saved || saved.created_by === currentUserId);
+    if (hideOriginal) deletedIds.add(row.id);
+    if (staleGrant || staleRevision) {
+      if (personal && (staleGrant || hideOriginal)) pendingRecheck = true;
+      continue;
+    }
     if (entry.deleted || entry.revoked) {
-      deletedIds.add(entry.record.id);
+      deletedIds.add(row.id);
+      continue;
     }
     const prior = latestPendingById.get(entry.record.id);
     if (row.cache_partial && prior && !prior.record.cache_partial &&
@@ -406,7 +411,7 @@ export function selectAuthorizedLaborAssociations({
     }
   }
 
-  return { items, arrivalsById, byVisitId, ungrouped };
+  return { items, arrivalsById, byVisitId, ungrouped, pendingRecheck };
 }
 
 /**
