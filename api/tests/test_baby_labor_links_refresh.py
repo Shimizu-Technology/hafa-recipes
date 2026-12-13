@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from app.auth import ClerkUser
 from app.domains.baby import labor_router as labor_router_mod
@@ -324,7 +324,7 @@ async def test_refresh_pre_074_storage_unavailable_returns_retryable_503(monkeyp
 
     async def fake_access_for(_db, actor, **kwargs):
         assert actor == "owner"
-        assert kwargs == {"client": "3", "write": True, "bootstrap": True, "poll": True, "provision_personal": False}
+        assert kwargs == {"client": "3", "write": True, "bootstrap": True, "poll": True, "personal_refresh": True}
         return access
 
     async def fake_storage_available(_db):
@@ -461,7 +461,7 @@ async def test_refresh_access_changed_retries_once_and_propagates_409_when_persi
 
 
 @pytest.mark.asyncio
-async def test_refresh_max_50_batch_executes_bounded_o1_queries_and_uniform_gone(monkeypatch):
+async def test_refresh_delegates_one_batch_and_returns_uniform_gone(monkeypatch):
     _enable_settings(monkeypatch)
     personal_space_id = uuid4()
     family_space_id = uuid4()
@@ -715,6 +715,16 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
             occurred_at=NOW, data={"birth_step": "check", "own_event_id": str(appointment.id)},
             creation_hash="h_refresh_legacy",
         )
+        legacy_ids = [str(legacy.id)]
+        for i in range(49):
+            extra = BabyRecord(
+                id=uuid4(), app_user_id="owner", space_id=owner_personal_id,
+                generation=owner_write.target.generation, kind="journal", title="Batch check",
+                body=legacy.body, child_id=child.id, occurred_at=NOW,
+                data=dict(legacy.data), creation_hash=f"h_refresh_batch_{i}",
+            )
+            await touch(extra, owner_write.target)
+            legacy_ids.append(str(extra.id))
         await touch(legacy, owner_write.target)
         await touch(private_check, owner_write.target)
         await touch(ordinary_note, owner_write.target)
@@ -887,6 +897,30 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
             assert str(child.id) not in response.text
             assert str(appointment.id) not in response.text
 
+    async def refresh_statements(ids):
+        statements = []
+
+        def capture(_conn, _cursor, statement, *_args):
+            statements.append(statement.lower())
+
+        engine = baby_api.engine.sync_engine
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            response = await baby_api.client.post(
+                "/api/v1/baby/labor/links/refresh", headers=LABOR_HEADERS,
+                json={"record_ids": ids},
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert response.status_code == 200, response.text
+        assert len(response.json()["records"]) == len(ids)
+        locks = [sql for sql in statements if "for no key update" in sql or "for update" in sql]
+        assert len(locks) == 2
+        assert 'order by app_users.id collate "c"' in locks[0]
+        assert "order by baby_spaces.id" in locks[1]
+        return statements
+
+    assert len(await refresh_statements(legacy_ids[:1])) == len(await refresh_statements(legacy_ids))
     await check_legacy_links(allowed=True)
 
     # 4. Soft-deleting the arrival clears visit_id to None without guessing arrival_b.
@@ -926,6 +960,7 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
     assert demoted_body["records"][0]["id"] == str(private_check.id)
     assert "labor_association" not in demoted_body["records"][0]
     assert demoted_body["gone_ids"] == []
+    assert not any("from baby_attachments" in sql for sql in await refresh_statements(legacy_ids))
     await check_legacy_links(allowed=False)
 
     # 6. Full revocation from the family space also keeps the personal original without family metadata.
