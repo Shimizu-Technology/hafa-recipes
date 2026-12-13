@@ -254,13 +254,13 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     };
   }
 
-  it("marks a normal arrival edit dispatched before save and drops that signal on conflict", async () => {
+  it.each([409, 502, 422])("tracks whether the arrival edit could have committed after %s", async status => {
     const boot = makeBootstrap(), record = makeArrival();
     mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
     let during: boolean | undefined;
     const save = vi.fn(async () => {
       during = laborPending(baby.latest(), OWNER, CHILD_ID)[0]?.awaitingSaveReply;
-      throw new ApiError("Changed", 409);
+      throw new ApiError("Changed", status);
     });
     mock.api = baseApi(() => boot, { save });
     await mount();
@@ -271,8 +271,8 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     });
     expect(save).toHaveBeenCalledTimes(1);
     expect(during).toBe(true);
-    expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
-    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBeUndefined();
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: status === 409 });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(status === 502 ? true : undefined);
   });
 
   it.each(["removal", "reset", "same-version reset", "unrelated edit"])("handles a delayed Journal page across %s", async (change) => {

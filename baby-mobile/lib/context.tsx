@@ -1080,7 +1080,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409, ...(goneRecordId ? { gone: true } : {}) } : m
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
+                  ...(m.type === "save" && m.sent && m.record.kind === "journal" && isLaborArrivalStep(m.record.data.birth_step)
+                    ? { arrivalReplyUncertain: status >= 500 } : {}),
+                  ...(goneRecordId ? { gone: true } : {}) } : m
               ),
             };
           });

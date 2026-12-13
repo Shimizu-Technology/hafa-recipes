@@ -182,3 +182,15 @@ it.each(["birth_day", "call_sheet"] as const)("keeps Undo after the first save r
   expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
   expect(laborSteps(show(state([arrival], queue), screen).timeline)).toEqual([arrival]);
 });
+
+it.each(["birth_day", "call_sheet"] as const)("keeps a pending delete after a gateway error on an arrival edit on %s", screen => {
+  const edit = { ...arrival, occurred_at: "2026-12-12T21:25:00Z" };
+  const saved = { ...edit, revision: 2 };
+  const queue: Mutation[] = [
+    save(edit, { sent: true, error: "Bad gateway", arrivalReplyUncertain: true }),
+    { id: "delete", type: "delete", generation: 7, space_id: FAMILY, record: edit },
+  ];
+  expect(show(state([saved], queue), screen).timeline).toEqual([]);
+  const corrected = { ...saved, occurred_at: "2026-12-12T21:45:00Z" };
+  expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
+});

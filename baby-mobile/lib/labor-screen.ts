@@ -57,10 +57,10 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
       record: { ...record, ...(space_id ? { space_id } : {}) },
       author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,
       access_version: change.arrivalAccessVersion ?? scope.childAccessVersion, generation: change.generation,
-      // A gateway error can follow a committed create. Only the original
-      // client ID, creator and matching first revision can confirm it.
+      // A server error can follow a committed save. The selector still
+      // requires matching content and the exact next revision.
       ...(change.type === "save" && change.sent && !change.conflict && !change.gone &&
-        (!change.error || (record.revision === 0 && isLaborArrivalStep(record.data.birth_step)))
+        (!change.error || change.arrivalReplyUncertain || (record.revision === 0 && isLaborArrivalStep(record.data.birth_step)))
         ? { awaitingSaveReply: true } : {}),
       ...(change.type === "delete" ? { deleted: true } : {}),
       ...(revoked ? { revoked: true } : {}),
