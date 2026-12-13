@@ -1954,7 +1954,6 @@ async def release_arrival_anchors(db, access, row, anchors):
 @router.delete("/records/{identifier}", status_code=204)
 async def delete_record(
     identifier: UUID,
-    request: Request,
     user: User,
     db: Database,
     generation: Generation,
@@ -1975,8 +1974,9 @@ async def delete_record(
         if attempt:
             raise AccessChanged()
         # Another parent's private entries hang off this arrival: start over, locking their spaces in order too.
+        target_id = access.target.id
         await db.rollback()
-        access = await access_for(db, user.id, client=client, space_id=request.headers.get("X-Baby-Space"),
+        access = await access_for(db, access.actor, client=client, space_id=target_id,
                                   write=True, extra_space_ids=missing)
     # Cancel processing before deleting the source, so completion cannot recreate it.
     for job in await db.scalars(
