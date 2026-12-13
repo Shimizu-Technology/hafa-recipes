@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 
-from app.domains.baby.access import access_for, family_enabled
+from app.domains.baby.access import access_for, caregiver_labor_attachments, family_enabled
 from app.domains.baby.attachments import attachment_visibility, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
@@ -96,6 +96,7 @@ async def changes(db: Database, access: ChangesAccess,
         records = [row for _, entity, row in selected if entity == "record"]
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
+        hidden_attachments = await caregiver_labor_attachments(db, records, access)
         child_ids = {row.child_id for _, entity, row in selected if entity == "conversation" and row.child_id}
         readable_children = set(await db.scalars(select(BabyChild.id).where(BabyChild.id.in_(child_ids),
             access.condition(BabyChild), BabyChild.deleted_at.is_(None)))) if child_ids else set()
@@ -108,7 +109,7 @@ async def changes(db: Database, access: ChangesAccess,
             if removed:
                 payload = {"id": str(row.record_id if entity == "removed" else row.id), "removed": True}
             elif entity == "record":
-                payload = record_response(row, access, journal_children, visit_links)
+                payload = record_response(row, access, journal_children, visit_links, hidden_attachments)
             elif entity == "child":
                 payload = child_response(row, access, today)
             elif entity == "attachment":

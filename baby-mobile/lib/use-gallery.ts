@@ -66,8 +66,25 @@ export function useGallery(childId?: string) {
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [key, unassigned, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
-  // With no signal, what's on this phone shows.
-  const items = useMemo(() => galleryItems(mergeRows(rows ?? [], settledRecords(state), deleted), bootstrap, childId ?? "", ownUploads(b.state, rows), unassigned),
-    [rows, b.records, b.state, deleted, bootstrap, childId, unassigned]);
+  // With no signal, what's on this phone shows. When `rows` is present, it is an authoritative `files=true` result so
+  // equal-revision synced cached copies never overwrite stripped attachments while pending edits still show.
+  const items = useMemo(() => {
+    const pending = new Set<string>();
+    for (const change of b.state.outbox) {
+      if (change.left_space || (change.type === "save" && change.gone)) continue;
+      if (change.type === "save") pending.add(change.record.id);
+      else if (change.type === "event_split") { pending.add(change.series.id); pending.add(change.event.id); }
+    }
+    return galleryItems(
+      mergeRows(rows ?? [], settledRecords(state), deleted, {
+        pending,
+        cached: b.state.records,
+      }),
+      bootstrap,
+      childId ?? "",
+      ownUploads(b.state, rows),
+      unassigned,
+    );
+  }, [rows, b.records, b.state, deleted, bootstrap, childId, unassigned]);
   return { rows, failed, items, retry: () => setAttempt((n) => n + 1) };
 }

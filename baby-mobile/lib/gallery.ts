@@ -65,13 +65,56 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
   return items;
 }
 
+export interface MergeOptions {
+  /** Record IDs with a live queued save/edit in this phone's outbox. */
+  pending?: ReadonlySet<string>;
+  /** Pre-outbox cached copies (`state.records`), used to preserve server-stripped attachments on pending edits. */
+  cached?: readonly BabyRecord[];
+}
+
+function stripRemovedAttachments(row: BabyRecord, serverIds: ReadonlySet<string>, baseIds: readonly string[]): BabyRecord {
+  const stripped = new Set(baseIds.filter((id) => !serverIds.has(id)));
+  if (!stripped.size || !row.data.attachment_ids?.length) return row;
+  const kept = row.data.attachment_ids.filter((id) => !stripped.has(id));
+  return { ...row, data: { ...row.data, attachment_ids: kept } };
+}
+
 /**
  * Rows read for the gallery, with this phone's own copies over them: a change waiting to sync shows as it will be, and
- * an entry deleted here stays gone. A newer read wins over an older copy.
+ * an entry deleted here stays gone. A newer read wins over an older copy. At the same revision, the server's read wins
+ * over a synced cached copy so stripped `files=true` results aren't overwritten by unstripped cache entries; pending
+ * local edits at the same revision still show while preserving server-stripped attachment exclusions.
  */
-export function mergeRows(read: readonly BabyRecord[], local: readonly BabyRecord[], deleted: ReadonlySet<string>) {
+export function mergeRows(
+  read: readonly BabyRecord[],
+  local: readonly BabyRecord[],
+  deleted: ReadonlySet<string>,
+  options?: MergeOptions,
+) {
   const rows = new Map(read.map((row) => [row.id, row]));
-  for (const row of local) if ((rows.get(row.id)?.revision ?? -1) <= row.revision) rows.set(row.id, row);
+  const cachedById = new Map((options?.cached ?? []).map((row) => [row.id, row]));
+  for (const row of local) {
+    const existing = rows.get(row.id);
+    if (!existing) {
+      rows.set(row.id, row);
+    } else if (row.revision > existing.revision) {
+      rows.set(row.id, row);
+    } else if (row.revision === existing.revision) {
+      if (options?.pending) {
+        if (options.pending.has(row.id)) {
+          const base = cachedById.get(row.id);
+          const serverIds = new Set(existing.data.attachment_ids ?? []);
+          const baseIds = base && base.revision === existing.revision ? (base.data.attachment_ids ?? []) : [];
+          rows.set(row.id, stripRemovedAttachments(row, serverIds, baseIds));
+        }
+      } else {
+        const localIds = row.data.attachment_ids ?? [], readIds = existing.data.attachment_ids ?? [];
+        const localSet = new Set(localIds);
+        const readIsSubset = readIds.length < localIds.length && readIds.every((id) => localSet.has(id));
+        rows.set(row.id, readIsSubset ? { ...row, data: { ...row.data, attachment_ids: readIds } } : row);
+      }
+    }
+  }
   return [...rows.values()].filter((row) => !deleted.has(row.id));
 }
 

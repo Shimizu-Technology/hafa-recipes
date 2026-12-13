@@ -20,8 +20,10 @@ from app.domains.baby.access import (
     VISIT_PRIVATE_FIELDS,
     access_for,
     an_appointment,
+    caregiver_labor_attachments,
     family_enabled,
     family_open_to,
+    has_non_labor_attachment,
     labor_linked_ids,
     labor_record_condition,
     parents_visit,
@@ -322,7 +324,7 @@ PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at",
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
-def record_response(row, access=None, child_ids=None, visit_links=frozenset()):
+def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset()):
     result = {
         key: getattr(row, key)
         for key in (
@@ -351,12 +353,13 @@ def record_response(row, access=None, child_ids=None, visit_links=frozenset()):
         result["data"] = {key: value for key, value in result["data"].items() if key != "own_event_id"}
     from app.domains.baby.access import visit_response
 
-    return visit_response(row, result, access)
+    return visit_response(row, result, access, hidden_attachments)
 
 
 async def record_reply(db, row, access):
     readable = await readable_journal_children(db, [row], access)
-    return record_response(row, access, readable, await readable_visit_events(db, [row], access))
+    hidden = await caregiver_labor_attachments(db, [row], access)
+    return record_response(row, access, readable, await readable_visit_events(db, [row], access), hidden)
 
 
 # Clients that predate these fields omit them; only an explicit null clears one.
@@ -523,12 +526,13 @@ def occurred_between(occurred_from, occurred_to):
 def with_files(access):
     """Records holding a file this reader may open (#990): the same rule as opening one, so a caregiver's list never
     says a diaper, a visit or an unshown milestone has the parents' photos. Their own uploads count on a milestone, the
-    only place a caregiver adds any and the only one `visit_response` leaves them on. Labor entries stay out (#1111)."""
+    only place a caregiver adds any and the only one `visit_response` leaves them on. Labor entries and entries whose
+    only files are labor-linked stay out (#1111) so pagination and totals remain exact."""
     ids = BabyRecord.data["attachment_ids"]
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord)]
+    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
 
 
 def revision_matches(row, revision):
@@ -1152,8 +1156,9 @@ async def record_list(
     rows = rows[:limit]
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
+    hidden = await caregiver_labor_attachments(db, rows, owner)
     return {
-        "items": [record_response(row, owner, readable, links) for row in rows],
+        "items": [record_response(row, owner, readable, links, hidden) for row in rows],
         # Raised only by a page that has rows: an empty one past the end says nothing about how many there are.
         "total": max(total, offset + len(rows) + has_more) if rows else total,
         "has_more": has_more,
@@ -1911,6 +1916,7 @@ async def export(user: User, db: Database, client: Client = None):
     family = await contacts_for(db, member)
     readable = await readable_journal_children(db, records, access)
     links = await readable_visit_events(db, records, access)
+    hidden = await caregiver_labor_attachments(db, records, access)
     children = [row for row in await rows(BabyChild) if row.deleted_at is None]
     profile = Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
     if (today := await today_lists(db, access, children)) is not None:
@@ -1926,7 +1932,7 @@ async def export(user: User, db: Database, client: Client = None):
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": await child_responses(db, access, children, today),
-        "records": [record_response(row, access, readable, links) for row in records],
+        "records": [record_response(row, access, readable, links, hidden) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],

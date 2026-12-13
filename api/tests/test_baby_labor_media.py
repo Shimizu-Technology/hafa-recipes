@@ -8,7 +8,6 @@ from app.domains.baby import storage, today
 from app.domains.baby.models import BabySpaceMember
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_photo_thumbnails as thumbs
-from tests.test_baby_good_moments import show
 
 baby_api = recheck.baby_api
 shared_privacy_api = recheck.shared_privacy_api
@@ -46,6 +45,20 @@ async def _create_record(fam, kind, data, *, child_id=None, title="Synthetic", h
     return res.json()
 
 
+async def _show(fam, record, on=True):
+    """Toggle `caregivers` visibility using the family's generation-1 parent headers."""
+    current = await fam.c.get(f"{API}/records/{record['id']}", headers=fam.h)
+    assert current.status_code == 200, current.text
+    body = current.json()
+    edited = await fam.c.patch(
+        f"{API}/records/{record['id']}",
+        headers=fam.h,
+        json={"revision": body["revision"], "data": {**body["data"], "caregivers": on}},
+    )
+    assert edited.status_code == 200, edited.text
+    return edited.json()
+
+
 async def test_labor_media_hidden_from_photos_and_papers_and_linked_media(fam):
     """Labor photos/videos stay out of GET /records?files=true, including when linked on a non-labor record."""
     child = await _create_child(fam)
@@ -69,18 +82,26 @@ async def test_labor_media_hidden_from_photos_and_papers_and_linked_media(fam):
         {"birth_step": "sent_home", "sent_home": {"instructions": "Rest"}, "attachment_ids": [sent_home_photo]},
         child_id=child["id"], title="Sent home",
     )
-    # Linked media: a moment referencing BOTH a normal photo and a labor-linked photo.
+    # Linked media: a moment referencing BOTH a normal photo and a labor-linked photo, plus a moment with ONLY a labor-linked photo.
     moment = await _create_record(
         fam, "journal",
         {"moment": True, "attachment_ids": [normal_photo, check_photo]},
         child_id=child["id"], title="First smile",
     )
+    await _create_record(
+        fam, "journal",
+        {"moment": True, "attachment_ids": [water_photo]},
+        child_id=child["id"], title="Labor-only linked moment",
+    )
 
     for headers in (fam.h, fam.ho):
         page = await fam.c.get(f"{API}/records", headers=headers, params={"files": "true", "child_id": child["id"], "limit": 100})
         assert page.status_code == 200, page.text
-        listed = {row["id"]: row["data"].get("attachment_ids", []) for row in page.json()["items"]}
+        payload = page.json()
+        listed = {row["id"]: row["data"].get("attachment_ids", []) for row in payload["items"]}
         assert listed == {moment["id"]: [normal_photo]}
+        assert payload["total"] == 1
+        assert payload["has_more"] is False
 
 
 async def test_labor_media_blocked_and_stripped_from_today_photos(fam):
@@ -133,36 +154,80 @@ async def test_labor_media_blocked_and_stripped_from_today_photos(fam):
 
 
 async def test_authorized_parents_view_labor_original_and_thumb_while_caregivers_blocked(fam):
-    """Parents can open original + thumbnail in entry; caregivers cannot open either even via saved links or demotion."""
+    """Parents can open original + thumbnail in entry; caregivers cannot open either or see IDs via any serializer."""
     child = await _create_child(fam)
     parent_labor_photo = await _upload_photo(fam, actor="owner")
     demoted_labor_photo = await _upload_photo(fam, actor="other")
+    safe_photo = await _upload_photo(fam, actor="owner")
 
+    # Each uploader attaches their own unlinked upload on their own labor record (never loosening attachment authorization).
     await _create_record(
         fam, "journal",
-        {"birth_step": "check", "check": {"dilation_cm": 5}, "attachment_ids": [parent_labor_photo, demoted_labor_photo]},
-        child_id=child["id"], title="Labor check",
+        {"birth_step": "check", "check": {"dilation_cm": 5}, "attachment_ids": [parent_labor_photo]},
+        child_id=child["id"], title="Owner labor check", headers=fam.h,
     )
-    # Even if also linked on a caregiver-visible moment, caregivers must not open labor-linked media.
+    await _create_record(
+        fam, "journal",
+        {"birth_step": "other", "water": {"amount": "gush"}, "attachment_ids": [demoted_labor_photo]},
+        child_id=child["id"], title="Partner labor update", headers=fam.ho,
+    )
+    # Even if linked on a caregiver-visible moment alongside a safe photo, caregivers must never see or open labor-linked media.
     shared_moment = await _create_record(
         fam, "journal",
-        {"moment": True, "attachment_ids": [parent_labor_photo]},
-        child_id=child["id"], title="Shared moment",
+        {"moment": True, "attachment_ids": [safe_photo, parent_labor_photo]},
+        child_id=child["id"], title="Shared moment", headers=fam.h,
     )
-    await show(fam.c, fam.family, shared_moment, True)
+    await _show(fam, shared_moment, True)
 
-    # Both authorized parents see original, thumbnail, and metadata.
+    # Both authorized parents see original, thumbnail, and metadata, and keep full attachments on entry detail.
     for headers in (fam.h, fam.ho):
         for asset in (parent_labor_photo, demoted_labor_photo):
             assert (await fam.c.get(f"{API}/attachments/{asset}", headers=headers)).status_code == 200
             assert (await fam.c.get(f"{API}/attachments/{asset}?size=thumb", headers=headers)).status_code == 200
             assert (await fam.c.get(f"{API}/attachments/{asset}/metadata", headers=headers)).status_code == 200
+        detail = await fam.c.get(f"{API}/records/{shared_moment['id']}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["data"]["attachment_ids"] == [safe_photo, parent_labor_photo]
 
     # Caregiver (fam.hc) cannot open original, thumbnail, or metadata via saved link — even with shared_moment link.
     for asset in (parent_labor_photo, demoted_labor_photo):
         assert (await fam.c.get(f"{API}/attachments/{asset}", headers=fam.hc)).status_code == 404
         assert (await fam.c.get(f"{API}/attachments/{asset}?size=thumb", headers=fam.hc)).status_code == 404
         assert (await fam.c.get(f"{API}/attachments/{asset}/metadata", headers=fam.hc)).status_code == 404
+
+    # Caregiver serializers (detail, general list, files=true list, search, changes, export) never expose labor-linked IDs.
+    cg_detail = await fam.c.get(f"{API}/records/{shared_moment['id']}", headers=fam.hc)
+    assert cg_detail.status_code == 200, cg_detail.text
+    assert cg_detail.json()["data"]["attachment_ids"] == [safe_photo]
+
+    for params in ({"child_id": child["id"]}, {"files": "true", "child_id": child["id"]}):
+        cg_list = await fam.c.get(f"{API}/records", headers=fam.hc, params=params)
+        assert cg_list.status_code == 200, cg_list.text
+        listed = {row["id"]: row["data"].get("attachment_ids", []) for row in cg_list.json()["items"]}
+        assert listed.get(shared_moment["id"]) == [safe_photo]
+
+    cg_search = await fam.c.get(f"{API}/search", headers=fam.hc, params={"q": "Shared moment"})
+    assert cg_search.status_code == 200, cg_search.text
+    assert cg_search.json()["items"][0]["data"]["attachment_ids"] == [safe_photo]
+
+    cg_changes = await fam.c.get(f"{API}/changes", headers=fam.hc)
+    assert cg_changes.status_code == 200, cg_changes.text
+    change_records = [
+        item for space in cg_changes.json()["spaces"]
+        for item in space["items"]
+        if item.get("entity") == "record" and item.get("id") == shared_moment["id"]
+    ]
+    assert len(change_records) == 1
+    assert change_records[0]["data"]["attachment_ids"] == [safe_photo]
+
+    cg_export = await fam.c.get(f"{API}/export", headers=fam.hc)
+    assert cg_export.status_code == 200, cg_export.text
+    exported_moment = next(r for r in cg_export.json()["records"] if r["id"] == shared_moment["id"])
+    assert exported_moment["data"]["attachment_ids"] == [safe_photo]
+    exported_attachment_ids = {item["id"] for item in cg_export.json()["attachments"]}
+    assert parent_labor_photo not in exported_attachment_ids
+    assert demoted_labor_photo not in exported_attachment_ids
+    assert safe_photo in exported_attachment_ids
 
     # Demote "other" (who originally uploaded demoted_labor_photo) to caregiver: still blocked from original + thumb!
     async with fam.api.sessions() as db:

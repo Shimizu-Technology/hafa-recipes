@@ -3,10 +3,8 @@ import type { BabyRecord, DeviceState, Mutation, RecordWrite } from "./models";
 /** Existing labor keys on journal entries whose media stays out of Photos & papers, Today and caregiver views (#1111). */
 export const laborJournalKeys = ["birth_step", "check", "water", "sent_home"] as const;
 
-function hasLaborValue(value: unknown): boolean {
-  if (value == null || value === false) return false;
-  return typeof value === "string" ? value.trim().length > 0 : true;
-}
+/** Aligned with Ask #1128 (3059ca565): any non-null, non-empty-string value counts as labor (including false, 0, whitespace, {}). */
+const hasLaborValue = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
 
 /** Whether a record or draft is a labor/birth-day journal entry (non-null, non-empty-string labor key). */
 export function isLaborRecord(

@@ -92,22 +92,41 @@ def as_uuids(ids):
     return result
 
 
+def usable_query(wanted):
+    """Joined query for ready images on live non-labor entries never linked to a labor entry."""
+    return (
+        select(
+            BabyAttachment.id,
+            BabyAttachment.space_id,
+            BabyAttachment.generation,
+            BabyAttachment.created_at,
+            BabyRecord.child_id,
+        )
+        .join(
+            BabyRecord,
+            (BabyRecord.space_id == BabyAttachment.space_id)
+            & (BabyRecord.generation == BabyAttachment.generation)
+            & BabyRecord.deleted_at.is_(None)
+            & ~labor_record_condition(BabyRecord)
+            & BabyRecord.data["attachment_ids"].contains(
+                func.jsonb_build_array(cast(BabyAttachment.id, String))
+            ),
+        )
+        .where(
+            BabyAttachment.id.in_(wanted),
+            BabyAttachment.state == "ready",
+            BabyAttachment.mime_type.startswith("image/"),
+            ~labor_linked_attachment(BabyAttachment),
+        )
+    )
+
+
 async def usable(db, ids):
     """Of these ids, the ready images on a live non-labor entry in their own space (never linked to a labor entry):
     each with its space, when it was added, and the babies those entries are for (None for an entry on no baby)."""
     if not (wanted := as_uuids(ids)):
         return {}
-    rows = await db.execute(select(BabyAttachment.id, BabyAttachment.space_id, BabyAttachment.generation,
-                                   BabyAttachment.created_at, BabyRecord.child_id)
-                            .join(BabyRecord, (BabyRecord.space_id == BabyAttachment.space_id)
-                                  & (BabyRecord.generation == BabyAttachment.generation)
-                                  & BabyRecord.deleted_at.is_(None)
-                                  & ~labor_record_condition(BabyRecord)
-                                  & BabyRecord.data["attachment_ids"].contains(
-                                      func.jsonb_build_array(cast(BabyAttachment.id, String))))
-                            .where(BabyAttachment.id.in_(wanted), BabyAttachment.state == "ready",
-                                   BabyAttachment.mime_type.startswith("image/"),
-                                   ~labor_linked_attachment(BabyAttachment)))
+    rows = await db.execute(usable_query(wanted))
     found = {}
     for row in rows:
         found.setdefault(str(row.id), (row, set()))[1].add(row.child_id)

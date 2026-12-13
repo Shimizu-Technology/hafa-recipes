@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isLaborRecord, isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { filterItems, galleryItems, mergeRows, sourceOf } from "./gallery";
 import { isMoment, shownToCaregivers } from "./moments";
-import { canShow, pendingShares, pendingStatus, roomOnToday, stripItems } from "./today-photos";
+import { canShow, pendingShares, pendingStatus, roomOnToday, stripItems, waitingFor } from "./today-photos";
 import { queueNews, sendPending } from "./family-news";
 import { rememberAttachmentType } from "./concerns";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState, type LocalFile, type RecordData } from "./models";
@@ -117,18 +117,66 @@ const boot = (role: "parent" | "caregiver" = "parent", todayPhotos: string[] = [
 }) as unknown as Bootstrap;
 
 describe("labor media classification and filtering (#1111)", () => {
-  it("classifies journal records with non-null, non-empty-string labor keys and ignores empty/non-labor values", () => {
+  it("classifies journal records aligned with Ask #1128 (3059ca565): any non-null, non-empty-string value counts as labor", () => {
     expect(isLaborRecord(row("a", "journal", { birth_step: "check" }))).toBe(true);
     expect(isLaborRecord(row("b", "journal", { check: { dilation_cm: 4 } }))).toBe(true);
     expect(isLaborRecord(row("c", "journal", { water: {} }))).toBe(true);
     expect(isLaborRecord(row("d", "journal", { sent_home: { instructions: "Rest" } }))).toBe(true);
+    expect(isLaborRecord(row("d1", "journal", { birth_step: "   " as any }))).toBe(true);
+    expect(isLaborRecord(row("d2", "journal", { check: false as any }))).toBe(true);
+    expect(isLaborRecord(row("d3", "journal", { water: 0 as any }))).toBe(true);
+    expect(isLaborRecord(row("d4", "journal", { sent_home: {} }))).toBe(true);
 
     expect(isLaborRecord(row("e", "journal", {}))).toBe(false);
     expect(isLaborRecord(row("f", "journal", { moment: true }))).toBe(false);
     expect(isLaborRecord(row("g", "journal", { birth_step: null as any, check: null as any, water: null as any, sent_home: null as any }))).toBe(false);
-    expect(isLaborRecord(row("h", "journal", { birth_step: "" as any }))).toBe(false);
-    expect(isLaborRecord(row("i", "journal", { birth_step: "   " as any }))).toBe(false);
+    expect(isLaborRecord(row("h", "journal", { birth_step: "" as any, check: "" as any, water: "" as any, sent_home: "" as any }))).toBe(false);
     expect(isLaborRecord(row("j", "milestone", { birth_step: "check" } as any))).toBe(false);
+  });
+
+  it("prevents stale equal-revision cached copies from leaking labor-linked media when no labor row is cached", () => {
+    rememberAttachmentType("safe-photo", "image/jpeg");
+    rememberAttachmentType("labor-photo", "image/jpeg");
+    rememberAttachmentType("new-pending-photo", "image/jpeg");
+
+    // Caregiver has ONLY the shown moment in cache (cannot read labor rows); server files=true returned stripped attachment_ids at the same revision.
+    const serverStripped = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["safe-photo"] }, { revision: 2 });
+    const staleCached = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["safe-photo", "labor-photo"] }, { revision: 2 });
+
+    // Direct 3-arg mergeRows also preserves server stripping at the same revision.
+    const mergedDefault = mergeRows([serverStripped], [staleCached], new Set());
+    expect(galleryItems(mergedDefault, boot("caregiver"), "baby-1", new Set()).map((one) => one.id)).toEqual(["safe-photo"]);
+
+    // With pending options (as useGallery passes), equal-revision synced cached copy yields to stripped server result.
+    const mergedCaregiver = mergeRows([serverStripped], [staleCached], new Set(), {
+      pending: new Set(),
+      cached: [staleCached],
+    });
+    expect(galleryItems(mergedCaregiver, boot("caregiver"), "baby-1", new Set()).map((one) => one.id)).toEqual(["safe-photo"]);
+
+    // Parent with partial cache (labor row not in cache) gets stripped server result at same revision.
+    const mergedParent = mergeRows([serverStripped], [staleCached], new Set(), {
+      pending: new Set(),
+      cached: [staleCached],
+    });
+    expect(galleryItems(mergedParent, boot("parent"), "baby-1", new Set()).map((one) => one.id)).toEqual(["safe-photo"]);
+
+    // Parent with partial cache + pending edit at same revision (edited title and added a new photo):
+    // keeps pending title, safe photo, and new photo, while still excluding server-stripped labor-linked photo.
+    const pendingEdited = row(
+      "m1",
+      "journal",
+      { moment: true, caregivers: true, attachment_ids: ["safe-photo", "labor-photo", "new-pending-photo"] },
+      { revision: 2, title: "Updated title" },
+    );
+    const mergedPending = mergeRows([serverStripped], [pendingEdited], new Set(), {
+      pending: new Set(["m1"]),
+      cached: [staleCached],
+    });
+    const m1 = mergedPending.find((one) => one.id === "m1")!;
+    expect(m1.title).toBe("Updated title");
+    expect(m1.data.attachment_ids).toEqual(["safe-photo", "new-pending-photo"]);
+    expect(galleryItems(mergedPending, boot("parent"), "baby-1", new Set()).map((one) => one.id)).toEqual(["safe-photo", "new-pending-photo"]);
   });
 
   it("hides labor photos and videos from Photos & papers across mixed caches and linked media", () => {
@@ -189,6 +237,27 @@ describe("labor media classification and filtering (#1111)", () => {
 
     // Only moment-photo-1 counts toward the 12-photo Today limit; stale labor-photo-1 is ignored.
     expect(roomOnToday(state, "baby-1")).toBe(11);
+
+    // Waiting files on a non-labor moment that are also linked to a queued labor entry are excluded from waitingFor and roomOnToday.
+    const stateWithLinkedWaiting = {
+      ...state,
+      outbox: [
+        ...state.outbox,
+        {
+          id: "m2",
+          type: "save" as const,
+          generation: 1,
+          record: row("moment-queued", "journal", { moment: true, attachment_ids: [] }),
+          files: [
+            { id: "local-labor-img", uri: "file:///a.jpg", name: "a.jpg", mime_type: "image/jpeg" },
+            { id: "local-safe-img", uri: "file:///b.jpg", name: "b.jpg", mime_type: "image/jpeg" },
+          ],
+        },
+      ],
+      todayPending: [{ record: "moment-queued", child: "baby-1" }],
+    } as unknown as DeviceState;
+    expect(waitingFor(stateWithLinkedWaiting, "baby-1").map((f) => f.id)).toEqual(["local-safe-img"]);
+    expect(roomOnToday(stateWithLinkedWaiting, "baby-1")).toBe(10);
 
     const items = galleryItems([laborCheck, moment], state.bootstrap, "baby-1", new Set());
     expect(stripItems(items, ["labor-photo-1", "moment-photo-1"]).map((one) => one.id)).toEqual(["moment-photo-1"]);

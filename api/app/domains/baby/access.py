@@ -5,8 +5,9 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import String, Text, and_, cast, func, or_, select, update
+from sqlalchemy import String, Text, and_, case, cast, func, literal_column, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import aliased
 
 from app.domains.baby.lifecycle import membership_for
 from app.domains.baby.models import (
@@ -34,17 +35,12 @@ HIDDEN_PHOTO_KINDS = CAREGIVER_KINDS - CAREGIVER_PHOTO_KINDS
 
 
 # Existing labor keys on journal entries whose media stays out of Photos & papers, Today and caregiver views (#1111).
+# Aligned with Ask #1128 (3059ca565): any non-null, non-empty-string value counts as labor (including false, 0, whitespace, {}).
 LABOR_JOURNAL_KEYS = ("birth_step", "check", "water", "sent_home")
 
 
 def _has_labor_value(value) -> bool:
-    if value is None:
-        return False
-    if isinstance(value, str):
-        return bool(value.strip())
-    if isinstance(value, bool):
-        return value
-    return True
+    return value not in (None, "")
 
 
 def is_labor_record(row) -> bool:
@@ -56,13 +52,9 @@ def is_labor_record(row) -> bool:
 
 
 def _labor_key_condition(data_column, key: str):
-    value = data_column[key]
-    kind = func.jsonb_typeof(value)
     return and_(
-        value.is_not(None),
-        kind != "null",
-        or_(kind != "string", func.btrim(value.astext) != ""),
-        or_(kind != "boolean", value.astext != "false"),
+        data_column[key].astext.is_not(None),
+        data_column[key].astext != "",
     )
 
 
@@ -74,24 +66,77 @@ def labor_record_condition(model=BabyRecord):
     )
 
 
-def _same_attachment_scope(attachment_model):
+def _same_attachment_scope(attachment_model, record_model=BabyRecord):
     return and_(
-        BabyRecord.generation == attachment_model.generation,
+        record_model.generation == attachment_model.generation,
         or_(
-            and_(attachment_model.space_id.is_not(None), BabyRecord.space_id == attachment_model.space_id),
-            and_(attachment_model.space_id.is_(None), BabyRecord.app_user_id == attachment_model.app_user_id),
+            and_(attachment_model.space_id.is_not(None), record_model.space_id == attachment_model.space_id),
+            and_(attachment_model.space_id.is_(None), record_model.app_user_id == attachment_model.app_user_id),
         ),
     )
 
 
 def labor_linked_attachment(attachment_model=BabyAttachment):
-    """Whether an attachment is referenced by any live labor journal entry in its own space/generation."""
-    return select(BabyRecord.id).where(
-        _same_attachment_scope(attachment_model),
-        BabyRecord.deleted_at.is_(None),
-        labor_record_condition(BabyRecord),
-        BabyRecord.data["attachment_ids"].contains(func.jsonb_build_array(cast(attachment_model.id, String))),
-    ).exists()
+    """Whether an attachment is referenced by any live labor journal entry in its own space/generation.
+
+    Uses an aliased BabyRecord and correlates only `attachment_model` so outer queries that also join
+    BabyRecord (e.g. today.usable) keep an independent FROM clause inside EXISTS.
+    """
+    labor_record = aliased(BabyRecord)
+    return (
+        select(labor_record.id)
+        .where(
+            _same_attachment_scope(attachment_model, labor_record),
+            labor_record.deleted_at.is_(None),
+            labor_record_condition(labor_record),
+            labor_record.data["attachment_ids"].contains(func.jsonb_build_array(cast(attachment_model.id, String))),
+        )
+        .correlate(attachment_model)
+        .exists()
+    )
+
+
+def has_non_labor_attachment(record_model=BabyRecord):
+    """Whether `record_model` has at least one attachment ID not referenced by any live labor entry in its scope."""
+    ids = record_model.data["attachment_ids"]
+    safe_ids = case((func.jsonb_typeof(ids) == "array", ids), else_=literal_column("'[]'::jsonb"))
+    elem = func.jsonb_array_elements_text(safe_ids).table_valued("value").alias("non_labor_att")
+    labor_record = aliased(BabyRecord)
+    scope = and_(
+        labor_record.generation == record_model.generation,
+        or_(
+            and_(record_model.space_id.is_not(None), labor_record.space_id == record_model.space_id),
+            and_(record_model.space_id.is_(None), labor_record.app_user_id == record_model.app_user_id),
+        ),
+    )
+    linked = (
+        select(labor_record.id)
+        .where(
+            scope,
+            labor_record.deleted_at.is_(None),
+            labor_record_condition(labor_record),
+            labor_record.data["attachment_ids"].contains(func.jsonb_build_array(elem.c.value)),
+        )
+        .correlate(record_model, elem)
+        .exists()
+    )
+    return select(elem.c.value).where(~linked).correlate(record_model).exists()
+
+
+async def caregiver_labor_attachments(db, rows, access) -> frozenset[str]:
+    """Labor-linked attachment IDs present on rows being serialized for a caregiver."""
+    if not getattr(access, "enabled", False):
+        return frozenset()
+    candidate_ids = [
+        str(identifier)
+        for row in rows
+        if caregiving(row, access) and isinstance(getattr(row, "data", None), dict)
+        for identifier in row.data.get("attachment_ids") or []
+        if identifier
+    ]
+    if not candidate_ids:
+        return frozenset()
+    return frozenset(await labor_linked_ids(db, access, access.member.generation, candidate_ids))
 
 
 async def is_labor_linked_attachment(db, row) -> bool:
@@ -199,25 +244,29 @@ def caregiving(row, access):
     return getattr(access, "enabled", False) and access.grant(row, kinds=False).role == "caregiver"
 
 
-def visit_response(row, result, access):
+def visit_response(row, result, access, hidden_attachments=frozenset()):
     if caregiver_visit(row, access):
         result = {**result, "body": "", "data": {key: value for key, value in result["data"].items() if key not in VISIT_PRIVATE_FIELDS}}
     if (isinstance(result.get("data"), dict) and CAREGIVER_HIDDEN_LINKS & result["data"].keys()
             and getattr(row, "kind", None) and caregiving(row, access)):
         result = {**result, "data": {key: value for key, value in result["data"].items() if key not in CAREGIVER_HIDDEN_LINKS}}
+    if hidden_attachments and isinstance(result.get("data"), dict) and "attachment_ids" in result["data"] and caregiving(row, access):
+        kept = [value for value in result["data"].get("attachment_ids") or [] if str(value) not in hidden_attachments]
+        data = {key: value for key, value in result["data"].items() if key != "attachment_ids"}
+        result = {**result, "data": {**data, "attachment_ids": kept} if kept else data}
     if caregiver_hidden_photos(row, access) and isinstance(result.get("data"), dict):
         # A caregiver still sees the photos they added themselves; the parents' stay theirs until shown.
         data = {key: value for key, value in result["data"].items() if key != "attachment_ids"}
         # Only on a milestone does a caregiver add photos, so only there are any of them hers to see.
         own = [value for value in result["data"].get("attachment_ids") or []
-               if row.kind == "milestone" and str(value) in access.own_assets]
+               if row.kind == "milestone" and str(value) in access.own_assets and str(value) not in hidden_attachments]
         result = {**result, "data": {**data, "attachment_ids": own} if own else data}
     if (getattr(access, "enabled", False) and getattr(row, "kind", None) in HIDDEN_PHOTO_KINDS
             and isinstance(result.get("data"), dict) and access.grant(row).role == "caregiver"):
         # Which of these photos are the caregiver's own uploads, so a phone that didn't upload them (her second one)
         # knows to keep them rather than take them for parents' photos it was left holding (#988).
         result = {**result, "own_attachment_ids": [value for value in result["data"].get("attachment_ids") or []
-                                                   if str(value) in access.own_assets]}
+                                                   if str(value) in access.own_assets and str(value) not in hidden_attachments]}
     if getattr(row, "kind", None) == "event" and isinstance(result.get("data"), dict) and caregiving(row, access):
         # Whether it's a parent's own visit, worked out from who it's for, which a caregiver doesn't read: so her phone
         # shows no Edit on one, without being told whose it is (Dec 10).
@@ -344,7 +393,8 @@ class BabyAccess:
             if hasattr(row, "kind"):
                 # The same reader's view as any other answer: a caregiver's visit without its private fields or a
                 # number's visit link, and a caregiver's diaper or unshown milestone without its photos.
-                details["record"] = visit_response(row, details["record"], self)
+                hidden_attachments = await caregiver_labor_attachments(db, [row], self)
+                details["record"] = visit_response(row, details["record"], self, hidden_attachments)
                 from app.domains.baby.lifecycle import readable_visit_events
 
                 if isinstance(details["record"].get("data"), dict) and "own_event_id" in details["record"]["data"] and row.id not in await readable_visit_events(db, [row], self):
@@ -470,7 +520,8 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
     helping = [grant.id for grant in grants if grant.role == "caregiver"]
     own_assets = frozenset(str(value) for value in await db.scalars(select(BabyAttachment.id).where(
         BabyAttachment.app_user_id == actor, BabyAttachment.space_id.in_(helping),
-        BabyAttachment.state == "ready"))) if helping else frozenset()
+        BabyAttachment.state == "ready",
+        ~labor_linked_attachment(BabyAttachment)))) if helping else frozenset()
     return BabyAccess(actor, member, grants, target, True, client, member_spaces, tuple(locked), own_assets)
 
 

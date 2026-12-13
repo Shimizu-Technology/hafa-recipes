@@ -118,7 +118,14 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   if (queued.length) {
     // A later save waits behind a refused one, so any refused save means it isn't on its way.
     const saves = queued.filter((m) => m.type === "save"), stuck = !saves.length || saves.some((m) => ("error" in m && !!m.error) || ("conflict" in m && !!m.conflict));
-    return { waiting: stuck || queued.some((m) => m.type === "delete") ? [] : inheritedFiles(state, pending.record).filter((file) => file.mime_type.startsWith("image/")) };
+    const hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
+    return {
+      waiting: stuck || queued.some((m) => m.type === "delete")
+        ? []
+        : inheritedFiles(state, pending.record).filter(
+          (file) => file.mime_type.startsWith("image/") && !hidden.has(file.id) && !(file.uploaded_id && hidden.has(file.uploaded_id)),
+        ),
+    };
   }
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
   if (isLaborRecord(row)) return "drop";
@@ -153,7 +160,7 @@ const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">, childId?: stri
  */
 export function roomOnToday(state: Queue & Pick<DeviceState, "bootstrap">, childId: string) {
   const baby = sharedToday(state.bootstrap) ? childId : undefined,
-    hidden = laborAttachmentIds(state.records, state.outbox);
+    hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
   return Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).filter((one) => (!baby || one.child === baby) && !hidden.has(one.id)).length
     - waitingFor(state, baby).length - landedFor(state, baby).length);
 }
