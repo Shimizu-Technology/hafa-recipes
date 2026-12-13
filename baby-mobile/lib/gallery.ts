@@ -66,6 +66,8 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
 }
 
 export interface MergeOptions {
+  /** Settled revisions when a completed gallery request began. Later arrivals are outside its coverage. */
+  readRevisions?: ReadonlyMap<string, number>;
   /** Record IDs with a live queued save/edit in this phone's outbox. */
   pending?: ReadonlySet<string>;
   /** Pre-outbox cached copies (`state.records`), used to preserve server-stripped attachments on pending edits. */
@@ -96,7 +98,16 @@ export function mergeRows(
   for (const row of local) {
     const existing = rows.get(row.id);
     if (!existing) {
-      rows.set(row.id, row);
+      // A files-only read omits the whole row when its last photo is withheld.
+      // Keep labor rows as exclusion evidence and only new files on pending edits.
+      if (options?.readRevisions?.get(row.id) === row.revision && !isLaborRecord(row)) {
+        if (!options.pending?.has(row.id)) continue;
+        const base = cachedById.get(row.id);
+        if (!base && row.revision > 0) continue;
+        rows.set(row.id, stripRemovedAttachments(row, new Set(), base?.data.attachment_ids ?? []));
+      } else {
+        rows.set(row.id, row);
+      }
     } else if (row.revision > existing.revision) {
       rows.set(row.id, row);
     } else if (row.revision === existing.revision) {

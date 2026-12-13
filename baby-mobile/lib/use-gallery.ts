@@ -51,18 +51,19 @@ export function settledRecords(state: State) {
  */
 export function useGallery(childId?: string) {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, unassigned = takesUnassigned(bootstrap), key = readKey(b.state, childId),
-    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
+    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: Map<string, number> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
   useEffect(() => {
     if (!childId) return;
     let active = true;
     const lease = b.api.lease(), seen = removedAt(b.latest ? b.latest() : b.state);
+    const revisions = new Map(settledRecords(b.state).map((row) => [row.id, row.revision]));
     setFailed(false);
     void allPages((page) => b.api.records({ files: true, child_id: childId, ...(unassigned ? { include_general: true } : {}), kinds: galleryKinds, ...page })).then((rows) => {
       b.api.assertLease(lease);
       // A read that lands after what she may see moved is dropped, and the one started after the move is kept.
-      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen });
+      if (active && b.current() && readKey(b.latest ? b.latest() : b.state, childId) === key) setFound({ key, rows, seen, revisions });
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [key, unassigned, b.api, b.owner, bootstrap?.generation, b.changeTick, attempt]);
@@ -77,6 +78,7 @@ export function useGallery(childId?: string) {
     }
     return galleryItems(
       mergeRows(rows ?? [], settledRecords(state), deleted, {
+        readRevisions: rows ? found?.revisions : undefined,
         pending,
         cached: b.state.records,
       }),
@@ -85,6 +87,6 @@ export function useGallery(childId?: string) {
       ownUploads(b.state, rows),
       unassigned,
     );
-  }, [rows, b.records, b.state, deleted, bootstrap, childId, unassigned]);
+  }, [rows, found, b.records, b.state, deleted, bootstrap, childId, unassigned]);
   return { rows, failed, items, retry: () => setAttempt((n) => n + 1) };
 }

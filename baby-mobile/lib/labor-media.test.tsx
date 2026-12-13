@@ -134,6 +134,20 @@ describe("labor media classification and filtering (#1111)", () => {
     expect(isLaborRecord(row("j", "milestone", { birth_step: "check" } as any))).toBe(false);
   });
 
+  it("honors an empty gallery read when the only cached photo was withheld", () => {
+    const cached = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["hidden"] }, { revision: 2 });
+    const options = { pending: new Set<string>(), cached: [cached], readRevisions: new Map([[cached.id, cached.revision]]) };
+    expect(mergeRows([], [cached], new Set(), options)).toEqual([]);
+    expect(mergeRows([], [cached], new Set(), { ...options, readRevisions: undefined })).toEqual([cached]);
+
+    const arrived = { ...cached, id: "new-record" };
+    expect(mergeRows([], [cached, arrived], new Set(), options)).toEqual([arrived]);
+    options.pending.add(cached.id);
+    const edit = { ...cached, data: { ...cached.data, attachment_ids: ["hidden", "new"] } };
+    const merged = mergeRows([], [edit], new Set(), options);
+    expect(merged[0].data.attachment_ids).toEqual(["new"]);
+  });
+
   it("prevents stale equal-revision cached copies from leaking labor-linked media when no labor row is cached", () => {
     rememberAttachmentType("safe-photo", "image/jpeg");
     rememberAttachmentType("labor-photo", "image/jpeg");
