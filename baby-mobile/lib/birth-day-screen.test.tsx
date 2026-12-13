@@ -1065,6 +1065,45 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.alert.mock.calls).toEqual([["Unsent changes removed", "Access changed before this phone could save your edit."]]);
   };
 
+  it.each(["before", "after", "during"])("waits for a child in a same-grant reset (recovery %s redraw)", async order => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Still authorized", async () => {
+      resume = pauseWrites();
+    }, () => {
+      m.baby.state.bootstrap.spaces[1].access_version = 3;
+      m.baby.state.changes = { cursor: {}, access: { fam: 1 } };
+    });
+    m.baby.state.bootstrap.children = [];
+    m.baby.state.changes = { cursor: {}, access: { fam: 3 }, resync: ["fam"] };
+    if (order !== "before") await act(async () => { m.drawn(); });
+    if (order !== "during") await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(m.alert).not.toHaveBeenCalled();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    if (order === "during") await resume();
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: {
+      body: "What they said to do: Still authorized", space_id: "me", child_id: null,
+    } }]);
+    expect(m.alert).toHaveBeenCalledTimes(1);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("reports a missing child once when the replacement snapshot ends without it", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "Temporary", async () => { resume = pauseWrites(); });
+    m.baby.state.bootstrap.children = [];
+    m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+    await resume();
+    expect(m.alert).not.toHaveBeenCalled();
+    await act(async () => { delete m.baby.state.changes.resync; m.drawn(); });
+    expectAccessNotice();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+  });
+
   it.each([true, false])("drops text and reports child deletion once (render before recovery %s)", async redraw => {
     let resume!: ReturnType<typeof pauseWrites>;
     await typeThenAck("Sent home", "What they said to do", "Synthetic instructions", async () => { resume = pauseWrites(); });

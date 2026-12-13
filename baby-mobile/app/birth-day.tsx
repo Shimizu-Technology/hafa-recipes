@@ -172,6 +172,7 @@ type PendingText = {
   childGeneration?: number;
   childAccess?: number;
   removed?: boolean;
+  recoveryId?: string;
 };
 
 // The screen and a queued recovery can observe the same revocation. Report it once, without any draft content.
@@ -179,6 +180,17 @@ function removeUnsentText(source: PendingText) {
   if (source.removed) return;
   source.removed = true;
   Alert.alert("Unsent changes removed", "Access changed before this phone could save your edit.");
+}
+
+// A reset removes children before the replacement pages arrive. Keep text only in memory
+// until this child returns under the same grant or the snapshot confirms it is gone.
+function awaitingChild(state: DeviceState, source: PendingText) {
+  const boot = state.bootstrap, id = source.childSpace;
+  if (!boot || boot.active === false || !id || !state.changes?.resync?.includes(id) ||
+      boot.children.some(child => child.id === source.childId)) return false;
+  const grant = boot.spaces?.find(space => space.id === id);
+  return grant?.role === "parent" && grant.generation === source.childGeneration &&
+    draftAccessVersion(state, id) === source.childAccess;
 }
 
 function stillHasChild(state: DeviceState, source: PendingText) {
@@ -204,10 +216,12 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
   const handled = useRef(false);
+  const [, retryAfterReset] = useState(0);
   const recover = async () => {
-    let kept = false;
-    if (note) {
-      const id = Crypto.randomUUID();
+    let kept = false, deferred = false, duplicate = false;
+    if (note && source) {
+      // Returning pages can remount this component before the first vault write runs.
+      const id = source.recoveryId ??= Crypto.randomUUID();
       try {
         await b.commit(state => {
           const boot = state.bootstrap;
@@ -216,11 +230,20 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
             ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
             : !draft.space_id && draft.generation === boot.generation;
           // Recheck the source even when sync has not brought the step back yet.
-          if (!source || source.removed || !stillHasChild(state, source) || !allowed(source.draft) || !allowed(note)) return state;
+          if (state.heldDrafts?.some(item => item.id === id)) {
+            duplicate = true;
+            return state;
+          }
+          if (source.removed || !allowed(source.draft) || !allowed(note)) return state;
           if (spacesLive(boot)) {
             if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
             if (draftAccessVersion(state, source.draft.space_id) !== source.accessVersion) return state;
           }
+          if (awaitingChild(state, source)) {
+            deferred = true;
+            return state;
+          }
+          if (!stillHasChild(state, source)) return state;
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
         });
@@ -229,7 +252,14 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
         return;
       }
     }
+    if (deferred) {
+      handled.current = false;
+      // React may batch the reset and returning page without unmounting the sheet.
+      if (source && !awaitingChild(b.latest(), source)) retryAfterReset(n => n + 1);
+      return;
+    }
     close();
+    if (duplicate) return;
     if (note && !kept) {
       if (source) removeUnsentText(source);
       return;
@@ -279,13 +309,15 @@ export default function BirthDay() {
 
   useEffect(() => {
     const pending = pendingText.current;
-    if (!pending || (child && canChangeBaby(bootstrap, child))) return;
+    if (!pending || (child && canChangeBaby(bootstrap, child)) || awaitingChild(b.state, pending)) return;
     pendingText.current = undefined;
     setEditing(current => current?.id === pending.draft.id ? null : current);
     removeUnsentText(pending);
   });
 
-  if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
+  if (!child) return <Screen title="Birth day" back><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
+    ? "Syncing this baby. Stay here while we check access to your draft."
+    : "This baby isn’t on this phone."}</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
   // Shared steps as Birth day shows them, reconciled with the outbox, and her own private checks under their visits.
