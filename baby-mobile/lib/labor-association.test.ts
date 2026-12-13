@@ -231,6 +231,37 @@ describe("labor-association pure read-side selector (#1114)", () => {
     expect(deleted.items[0]).toMatchObject({ visitStatus: "anchor_missing", association: { visit_id: null } });
   });
 
+  it("keeps the shared arrival grouped when the other parent logged it and I edit its time", () => {
+    const arrival = makeSharedArrival({ created_by: PARTNER_B, revision: 2 });
+    const corrected = { ...arrival, occurred_at: "2026-12-12T22:40:00Z" };
+    const select = (author_id: string) => selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+      records: [arrival, makePrivateCheck()],
+      pending: [{ record: corrected, author_id, generation: 7 }],
+    });
+    expect(select(AUTHOR_A).arrivalsById[arrival.id]).toEqual(corrected);
+    expect(select(AUTHOR_A).items[0].visitId).toBe(arrival.id);
+    expect(select(PARTNER_B).items[0].visitId).toBeNull();
+  });
+
+  it("inherits an authorized check link on ordinary edits but honors explicit clears", () => {
+    const check = makePrivateCheck({ revision: 2 });
+    const arrival = makeSharedArrival();
+    const record = { ...check, body: "edited", labor_association: undefined };
+    const select = (...pending: PendingLaborProjection[]) => selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+      records: [arrival, check], pending,
+    });
+    expect(select({ record }).items[0]).toMatchObject({
+      pending: true, visitId: arrival.id, record: { body: "edited" },
+    });
+    expect(select({ record, labor_association: null }).items).toEqual([]);
+    expect(select({ record: { ...record, labor_association: null } }).items).toEqual([]);
+    expect(select({ record, labor_association: null }, { record }).items).toEqual([]);
+    expect(select({ record, author_id: PARTNER_B }).items).toEqual([]);
+    expect(select({ record, generation: 2 }).items).toEqual([]);
+  });
+
   it("rejects invalid visit anchors (deleted, wrong child, wrong space, stale generation, or non-arrival step) without guessing", () => {
     const bootstrap = makeBootstrap();
     const deletedArrival = makeSharedArrival({ id: "arr-deleted" });

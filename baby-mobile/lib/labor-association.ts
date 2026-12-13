@@ -269,7 +269,17 @@ export function selectAuthorizedLaborAssociations({
     if (entry.deleted || entry.revoked) {
       deletedIds.add(entry.record.id);
     }
-    latestPendingById.set(entry.record.id, entry);
+    const prior = latestPendingById.get(entry.record.id);
+    // Generic edits omit this read-only field. Keep an earlier explicit change
+    // (including null) only within the same queued revision and actor scope.
+    const inherit = entry.labor_association === undefined && entry.record.labor_association === undefined &&
+      prior && prior.record.revision === entry.record.revision && prior.author_id === entry.author_id &&
+      prior.generation === entry.generation && prior.record.space_id === entry.record.space_id &&
+      prior.record.generation === entry.record.generation && prior.record.created_by === entry.record.created_by;
+    latestPendingById.set(entry.record.id, inherit ? {
+      ...entry,
+      labor_association: prior.labor_association !== undefined ? prior.labor_association : prior.record.labor_association,
+    } : entry);
   }
 
   // A queued change can supersede a cached arrival. Never revive a deleted
@@ -287,7 +297,7 @@ export function selectAuthorizedLaborAssociations({
     if (useQueued && (
       (queued.generation !== undefined && queued.generation !== scope.childGeneration) ||
       (queued.author_id !== undefined && queued.author_id !== currentUserId) ||
-      (row.created_by !== undefined && row.created_by !== currentUserId)
+      (!scope.isFamilyChild && row.created_by !== undefined && row.created_by !== currentUserId)
     )) continue;
     if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
     else invalidAnchors.add(id);
@@ -300,53 +310,27 @@ export function selectAuthorizedLaborAssociations({
     const saved = savedById.get(id);
     const pendingEntry = latestPendingById.get(id);
 
-    let record: BabyRecord;
-    let rawAssociation: unknown;
-    let isPending: boolean;
-    let pendingAuthorId: string | null | undefined;
-    let pendingGeneration: number | undefined;
-
-    if (saved && pendingEntry) {
-      if (saved.created_by !== undefined && saved.created_by !== currentUserId) continue;
-      if (saved.revision > pendingEntry.record.revision) {
-        record = saved;
-        rawAssociation = saved.labor_association;
-        isPending = false;
-      } else {
-        record = pendingEntry.record;
-        rawAssociation =
-          pendingEntry.labor_association !== undefined
-            ? pendingEntry.labor_association
-            : pendingEntry.record.labor_association;
-        isPending = true;
-        pendingAuthorId = pendingEntry.author_id;
-        pendingGeneration = pendingEntry.generation;
-      }
-    } else if (pendingEntry) {
-      record = pendingEntry.record;
-      rawAssociation =
-        pendingEntry.labor_association !== undefined
-          ? pendingEntry.labor_association
-          : pendingEntry.record.labor_association;
-      isPending = true;
-      pendingAuthorId = pendingEntry.author_id;
-      pendingGeneration = pendingEntry.generation;
-    } else if (saved) {
-      record = saved;
-      rawAssociation = saved.labor_association;
-      isPending = false;
-    } else {
-      continue;
+    const edit = pendingEntry && (!saved || pendingEntry.record.revision >= saved.revision)
+      ? pendingEntry : undefined;
+    const record = edit?.record ?? saved;
+    if (!record) continue;
+    const isPending = !!edit;
+    // Only an omitted field inherits. A null from either pending source clears
+    // the link, and a saved link must belong to this author and generation.
+    let rawAssociation = edit?.labor_association !== undefined ? edit.labor_association : record.labor_association;
+    if (rawAssociation === undefined && edit && saved && saved.revision === record.revision) {
+      rawAssociation = validateCandidate({
+        record: saved, association: saved.labor_association, scope, currentUserId, pending: false,
+      });
     }
-
     const validAssociation = validateCandidate({
       record,
       association: rawAssociation,
       scope,
       currentUserId,
       pending: isPending,
-      pendingAuthorId,
-      pendingGeneration,
+      pendingAuthorId: edit?.author_id,
+      pendingGeneration: edit?.generation,
       savedRecord: saved,
     });
     if (!validAssociation) continue;
