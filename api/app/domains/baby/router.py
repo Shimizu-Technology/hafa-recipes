@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime
+from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -66,6 +67,7 @@ from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_r
 from app.domains.baby.labor_projection import (
     attach_labor_association,
     can_resolve_labor_associations,
+    is_valid_labor_arrival,
     narrow_labor_links,
     parent_labor_links,
     resolve_labor_associations,
@@ -1647,6 +1649,10 @@ async def patch_record(
     client: Client = None,
     access: Access = None,
 ):
+    return await edit_record(db, access, generation, client, identifier, body)
+
+
+async def edit_record(db, access, generation, client, identifier, body, relocked=False):
     access.check_generation(generation)
     row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
     # Before the revision, so a caregiver's queued edit from an older build is refused for good, not sent to refresh.
@@ -1770,6 +1776,17 @@ async def patch_record(
         await check_for_member(db, access, valid.data, row.data.get("for_member"))
     if row.kind == "event":
         await check_series_cap(db, access, generation, valid.data, record_id=row.id)
+    anchors = await edited_arrival_anchors(db, access, row, valid)
+    missing = {space_id for _, space_id in (anchors or ())} - {grant.id for grant in access.locked_spaces}
+    if missing:
+        if relocked:
+            raise AccessChanged()
+        # Another parent's private entries hang off this arrival: start over, locking their spaces in order too.
+        target_id = access.target.id
+        await db.rollback()
+        access = await access_for(db, access.actor, client=client, space_id=target_id,
+                                  write=True, extra_space_ids=missing)
+        return await edit_record(db, access, generation, client, identifier, body, relocked=True)
     removed_attachments = set(row.data.get("attachment_ids", [])) - set(
         valid.data.get("attachment_ids", [])
     )
@@ -1788,6 +1805,7 @@ async def patch_record(
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
         # What's about another baby no longer fits this visit.
@@ -1929,6 +1947,33 @@ async def arrival_anchors(db, access, row):
     if not access.enabled or row.kind != "journal" or not await labor_storage_available(db):
         return None
     return await visit_anchor_holders(db, row)
+
+
+def labor_arrival(row, child_id, data, access):
+    """Whether the entry, as it is or as edited, is a shared arrival a private check can hang off for `child_id`."""
+    return is_valid_labor_arrival(
+        SimpleNamespace(id=row.id, deleted_at=None, kind=row.kind, data=data, child_id=child_id,
+                        space_id=row.space_id, generation=row.generation),
+        child_id=child_id, child_space_id=row.space_id, child_generation=row.generation,
+        is_family_space=access.grant(row).space.kind == "family")
+
+
+async def edited_arrival_anchors(db, access, row, valid):
+    """Private entries an edit unhooks from this arrival, read under its row lock before it changes (#1114).
+
+    A time or wording edit, or one that keeps it the same baby's arrival, keeps every link. One that stops it being
+    an arrival, or moves it to another baby or the whole family, unlinks them as a delete does. An edit that would
+    make it an arrival again clears links left over from before without resending them: they never come back.
+    """
+    if not access.enabled or row.kind != "journal":
+        return None
+    if labor_arrival(row, row.child_id, row.data, access):
+        if labor_arrival(row, row.child_id, valid.data, access) and valid.child_id == row.child_id:
+            return None
+        return await arrival_anchors(db, access, row)
+    if not labor_arrival(row, valid.child_id, valid.data, access) or not await labor_storage_available(db):
+        return None
+    return []
 
 
 async def release_arrival_anchors(db, access, row, anchors):
