@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { expect, it, vi } from "vitest";
 import { applyChanges } from "./changes";
 import { emptyState, type DeviceState, optimisticRecord, type BabyRecord, type RecordPage } from "./models";
@@ -68,4 +69,60 @@ it("reports an incomplete lookup when both calendar snapshots are superseded", a
   expect(await keepEvents(account)).toBe(false);
   expect(records).toHaveBeenCalledTimes(2);
   expect(state.records).toEqual([]);
+});
+
+it.each(["request", "commit", "twice", "storage", "offline", "partial", "server"])("distinguishes a calendar interruption from a first offline read (%s)", async (failure) => {
+  let state = emptyState(), epoch = 1;
+  const birth = { ...row(1), data: { birth_record: true } };
+  const records = vi.fn(async ({ offset }: { offset?: number }) => {
+    if (failure === "partial" && !offset) return { items: [birth], total: 101, has_more: true };
+    if (failure === "partial") throw new ApiError("offline", 0);
+    if (failure === "offline") throw new ApiError("offline", 0);
+    if (failure === "server") throw new ApiError("unavailable", 503);
+    if (epoch === 1 || failure === "twice") {
+      epoch++;
+      if (failure === "request") throw new ApiError("changed", 410, true);
+    }
+    return { items: [birth], total: 1, has_more: false };
+  });
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records, lease: () => epoch, assertLease(lease: number) {
+      if (lease !== epoch) throw new ApiError("changed", 410, true);
+    } },
+    commit: async (change: (s: DeviceState) => DeviceState) => {
+      if (failure === "storage") throw Error("storage unavailable");
+      state = change(state);
+    },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const recovered = failure === "request" || failure === "commit";
+  expect(await keepEvents(account)).toBe(failure === "offline" ? "offline" : recovered);
+  expect(records).toHaveBeenCalledTimes(recovered || failure === "twice" || failure === "partial" ? 2 : 1);
+  if (failure === "partial") {
+    records.mockRejectedValueOnce(new ApiError("offline", 0));
+    expect(await keepEvents(account)).toBe(false);
+  }
+  expect(state.records).toEqual(recovered ? [birth] : []);
+});
+
+it("keeps the completed calendar read across an unrelated diaper deletion", async () => {
+  const diaper: BabyRecord = { ...row(2), kind: "diaper", space_id: "family" };
+  const birth = { ...row(1), space_id: "family", generation: 1, data: { birth_record: true } };
+  let state: DeviceState = { ...emptyState(), records: [diaper] };
+  const records = vi.fn().mockImplementationOnce(async () => {
+    state = applyChanges(state, {
+      spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 2, reset: false, has_more: false,
+        items: [{ id: diaper.id, seq: 2, removed: true }] }],
+      cursor: { family: 2 }, has_more: false, removed_space_ids: [],
+    }, () => "id").state;
+    return { items: [birth], total: 1, has_more: false };
+  }).mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  expect(await keepEvents(account)).toBe(true);
+  expect(records).toHaveBeenCalledTimes(1);
+  expect(state.records).toEqual([birth]);
 });

@@ -162,6 +162,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
           changed = true;
         }
         const row = rows.get(item.id);
+        // Unknown removals may still be uncached arrivals. Known unrelated
+        // kinds (for example, a diaper) cannot invalidate a birth lookup.
+        if (!row || row.kind === "event" || row.kind === "journal") arrivalChanged = true;
         if (row && spaceOf(row, personal) === page.id) { rows.delete(item.id); changed = true; }
         const child = children.find((known) => known.id === item.id);
         if (child && spaceOf(child, personal) === page.id) { children = children.filter((known) => known !== child); changed = true; }
@@ -224,7 +227,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       ...(removed.length || (restored.size && next.removed?.length) ? {
         removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
       } : {}),
-      ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
+      ...(arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };

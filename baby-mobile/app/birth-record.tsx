@@ -45,8 +45,10 @@ export default function BirthRecord() {
     if (lookup !== "loading" && lookup !== "retrying") return;
     let active = true;
     void keepEvents(b).then(
-      complete => { if (active) setLookup(complete === false ? "retry" : "ready"); },
-      () => { if (active) setLookup(lookup === "loading" ? "ready" : "retry"); }, // First offline lookup still permits a new paper.
+      result => {
+        if (active) setLookup(result === false || (result === "offline" && lookup === "retrying") ? "retry" : "ready");
+      },
+      () => { if (active) setLookup("retry"); },
     );
     return () => { active = false; };
   }, [lookup]);

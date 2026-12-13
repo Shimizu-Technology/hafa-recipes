@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { ApiError } from "./api";
 import { currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "./context";
 import { eventsByDay, visibleEvents, withEventRows } from "./events";
@@ -9,6 +10,8 @@ import { addDays } from "./tracker";
 import { useDeleted } from "./use-care-summary";
 
 const pageLimit = 100, keptFor = 30_000;
+// Reopening the screen offline must not turn an interrupted lookup into proof of absence.
+const interrupted = new WeakSet<object>();
 const lastKept = new WeakMap<object, number>();
 
 /** Every page of a listing. A row that a new one shifts onto the next page still counts once. */
@@ -23,35 +26,47 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
 export async function keepEvents(b: ReturnType<typeof useBaby>) {
-  const lease = b.api.lease();
   for (let attempt = 0; attempt < 2; attempt++) {
-    const start = b.latest(), access = readAccessKey(start.bootstrap);
-    let rows: BabyRecord[];
+    const start = b.latest(), access = readAccessKey(start.bootstrap), lease = b.api.lease();
+    let firstPage = true;
     try {
-      rows = await allPages((page) => b.api.records({ kinds: ["event"], ...page }));
+      const rows = await allPages(async (page) => {
+        const answer = await b.api.records({ kinds: ["event"], ...page });
+        firstPage = false;
+        return answer;
+      });
+      if (!b.current()) return false;
+      let retry = false, complete = false;
+      await b.commit((state) => {
+        b.api.assertLease(lease);
+        if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
+        // Even an empty snapshot can erase a Birth record restored while paging.
+        if (state.laborArrivalVersion !== start.laborArrivalVersion ||
+            !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
+          retry = true;
+          return state;
+        }
+        const kept = currentListRows(state, rows, start.laborArrivalVersion);
+        complete = kept.length === rows.length;
+        return withEventRows(state, kept, complete);
+      });
+      if (complete) {
+        interrupted.delete(b.api);
+        return true;
+      }
+      if (!retry || !b.current()) break;
     } catch (error) {
-      // Preserve the first offline lookup, but a failed retry cannot prove absence.
-      if (!attempt) throw error;
+      if (!b.current()) break;
+      if (error instanceof ApiError && error.local && error.status === 410) continue;
+      // Only a first network failure permits offline creation. A failed commit proves nothing about existing papers.
+      if (firstPage && !attempt && !interrupted.has(b.api) && error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
+        lastKept.delete(b.api);
+        return "offline";
+      }
       break;
     }
-    if (!b.current()) return false;
-    let retry = false, complete = false;
-    await b.commit((state) => {
-      b.api.assertLease(lease);
-      if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
-      // Even an empty snapshot can erase a Birth record restored while paging.
-      if (state.laborArrivalVersion !== start.laborArrivalVersion ||
-          !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
-        retry = true;
-        return state;
-      }
-      const kept = currentListRows(state, rows, start.laborArrivalVersion);
-      complete = kept.length === rows.length;
-      return withEventRows(state, kept, complete);
-    });
-    if (complete) return true;
-    if (!retry || !b.current()) break;
   }
+  interrupted.add(b.api);
   lastKept.delete(b.api);
   return false;
 }

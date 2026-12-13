@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type Child, type DeviceState } from "./models";
 import { withPendingBirths, withoutBirth } from "./outbox";
 
-const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void | boolean> => undefined),
+const m = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), back: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, keep: vi.fn(async (): Promise<void | boolean | "offline"> => undefined),
   alert: vi.fn(), remove: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({ View: "View", Alert: { alert: m.alert }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("../components/record-menu", () => ({ deleteWithUndo: m.remove }));
@@ -94,14 +94,14 @@ describe("the birth record (#986)", () => {
     expect(all("VisitPapers").map(node => node.props.event.id)).toEqual(["existing"]);
   });
   it("keeps paper creation closed when a manual retry goes offline", async () => {
-    m.keep.mockResolvedValueOnce(false).mockRejectedValueOnce(Error("offline"));
+    m.keep.mockResolvedValueOnce(false).mockResolvedValueOnce("offline");
     await mount();
     await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
     expect(all("VisitPapers")).toHaveLength(0);
     expect(all("Button").some(button => button.props.title === "Try again")).toBe(true);
   });
   it("with no signal, still lets her add the first paper", async () => {
-    m.keep.mockRejectedValue(Error("offline"));
+    m.keep.mockResolvedValue("offline");
     await mount();
     expect(all("VisitPapers")[0].props.event).toMatchObject({ revision: 0, data: { birth_record: true } });
   });
