@@ -165,7 +165,7 @@ async def run_migration(*, configured=None, migration_engine=None):
                 WHERE tgrelid='public.baby_labor_build85_mappings'::regclass
                   AND tgname='baby_labor_b85_guard' AND tgenabled IN ('O','A')
                   AND tgfoid=to_regprocedure('public.baby_labor_b85_mapping_guard()')
-                  AND tgtype=19)
+                  AND tgtype=19 AND tgattr=''::int2vector AND tgqual IS NULL)
             AND EXISTS(SELECT 1 FROM pg_constraint
                 WHERE conrelid='public.baby_labor_build85_mappings'::regclass
                   AND confrelid='public.baby_records'::regclass AND contype='f'

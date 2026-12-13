@@ -229,6 +229,10 @@ async def test_migration_075_guards_predecessor_restore_point_drift_and_revert(m
     )
     assert not any("CREATE TABLE" in sql for sql, _ in recorded.executed)
 
+    guard = next(sql for sql, _ in recorded.executed if "FROM pg_trigger" in sql)
+    # An UPDATE OF column list or WHEN predicate could skip a deletion.
+    assert "tgattr=''::int2vector" in guard and "tgqual IS NULL" in guard
+
     recorded.pkey = "PRIMARY KEY (app_user_id, record_id)"
     with pytest.raises(RuntimeError, match="primary key"):
         await mod.run_migration(
