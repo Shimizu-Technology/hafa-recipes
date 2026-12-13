@@ -240,8 +240,16 @@ async def get_build85_mapping(
         BabyLaborBuild85Mapping,
         (actor, family_space_id, family_generation, record_id),
         with_for_update=for_update,
-        populate_existing=for_update,
+        populate_existing=True,
     )
+
+
+def _check_original(original, actor, personal_space_id, personal_generation, personal_revision):
+    if (original is None or original.app_user_id != actor or original.space_id != personal_space_id
+            or original.generation != personal_generation or original.revision != personal_revision
+            or original.deleted_at is not None or original.child_id is not None
+            or not is_labor_record(original) or original.data.get("just_me") is not True):
+        raise ValueError("Build 85 private original mismatch")
 
 
 async def create_build85_mapping(
@@ -279,11 +287,7 @@ async def create_build85_mapping(
             or space.status != "active" or space.generation != personal_generation):
         raise ValueError("Build 85 personal space mismatch")
     original = await db.get(BabyRecord, record_id, with_for_update=True, populate_existing=True)
-    if (original is None or original.app_user_id != actor or original.space_id != personal_space_id
-            or original.generation != personal_generation or original.revision != personal_revision
-            or original.deleted_at is not None or original.child_id is not None
-            or not is_labor_record(original) or original.data.get("just_me") is not True):
-        raise ValueError("Build 85 private original mismatch")
+    _check_original(original, actor, personal_space_id, personal_generation, personal_revision)
 
     existing = await get_build85_mapping(
         db,
@@ -402,43 +406,13 @@ async def advance_build85_mapping(
     next_personal_revision: int | None = None,
 ) -> BabyLaborBuild85Mapping:
     """Atomically advance wire and personal revisions under row lock for a Build 85 PATCH."""
-    actor, target_wire, target_personal = _validate_transition_inputs(
-        app_user_id=app_user_id,
-        family_space_id=family_space_id,
-        family_generation=family_generation,
-        personal_space_id=personal_space_id,
-        personal_generation=personal_generation,
-        expected_lifecycle_id=expected_lifecycle_id,
-        expected_wire_revision=expected_wire_revision,
-        expected_personal_revision=expected_personal_revision,
-        next_wire_revision=next_wire_revision,
-        next_personal_revision=next_personal_revision,
+    return await _transition_mapping(
+        db, app_user_id=app_user_id, family_space_id=family_space_id, family_generation=family_generation,
+        record_id=record_id, personal_space_id=personal_space_id, personal_generation=personal_generation,
+        expected_lifecycle_id=expected_lifecycle_id, expected_wire_revision=expected_wire_revision,
+        expected_personal_revision=expected_personal_revision, next_wire_revision=next_wire_revision,
+        next_personal_revision=next_personal_revision, deleted_at=None,
     )
-    existing = await get_build85_mapping(
-        db,
-        app_user_id=actor,
-        family_space_id=family_space_id,
-        family_generation=family_generation,
-        record_id=record_id,
-        for_update=True,
-    )
-    row = _require_locked_active_match(
-        existing,
-        app_user_id=actor,
-        family_space_id=family_space_id,
-        family_generation=family_generation,
-        record_id=record_id,
-        personal_space_id=personal_space_id,
-        personal_generation=personal_generation,
-        expected_lifecycle_id=expected_lifecycle_id,
-        expected_wire_revision=expected_wire_revision,
-        expected_personal_revision=expected_personal_revision,
-    )
-    row.wire_revision = target_wire
-    row.personal_revision = target_personal
-    row.updated_at = datetime.now(UTC)
-    await db.flush()
-    return row
 
 
 async def tombstone_build85_mapping(
@@ -458,6 +432,32 @@ async def tombstone_build85_mapping(
     deleted_at: datetime | None = None,
 ) -> BabyLaborBuild85Mapping:
     """Irreversibly tombstone a Build 85 mapping under row lock so retries cannot recreate it."""
+    return await _transition_mapping(
+        db, app_user_id=app_user_id, family_space_id=family_space_id, family_generation=family_generation,
+        record_id=record_id, personal_space_id=personal_space_id, personal_generation=personal_generation,
+        expected_lifecycle_id=expected_lifecycle_id, expected_wire_revision=expected_wire_revision,
+        expected_personal_revision=expected_personal_revision, next_wire_revision=next_wire_revision,
+        next_personal_revision=next_personal_revision, deleted_at=deleted_at or datetime.now(UTC),
+    )
+
+
+async def _transition_mapping(
+    db,
+    *,
+    app_user_id: str,
+    family_space_id: UUID,
+    family_generation: int,
+    record_id: UUID,
+    personal_space_id: UUID,
+    personal_generation: int,
+    expected_lifecycle_id: UUID,
+    expected_wire_revision: int,
+    expected_personal_revision: int,
+    next_wire_revision: int | None = None,
+    next_personal_revision: int | None = None,
+    deleted_at: datetime | None = None,
+) -> BabyLaborBuild85Mapping:
+    """Call before changing the original, with both grant locks held in the same transaction."""
     actor, target_wire, target_personal = _validate_transition_inputs(
         app_user_id=app_user_id,
         family_space_id=family_space_id,
@@ -470,6 +470,8 @@ async def tombstone_build85_mapping(
         next_wire_revision=next_wire_revision,
         next_personal_revision=next_personal_revision,
     )
+    # Lock in create order before the caller mutates the original in this transaction.
+    original = await db.get(BabyRecord, record_id, with_for_update=True, populate_existing=True)
     existing = await get_build85_mapping(
         db,
         app_user_id=actor,
@@ -490,10 +492,13 @@ async def tombstone_build85_mapping(
         expected_wire_revision=expected_wire_revision,
         expected_personal_revision=expected_personal_revision,
     )
+    if original is None or original.revision != expected_personal_revision:
+        raise ValueError("Stale or missing Build 85 personal record")
+    _check_original(original, actor, personal_space_id, personal_generation, expected_personal_revision)
     now = datetime.now(UTC)
     row.wire_revision = target_wire
     row.personal_revision = target_personal
-    row.deleted_at = deleted_at or now
+    row.deleted_at = deleted_at
     row.updated_at = now
     await db.flush()
     return row

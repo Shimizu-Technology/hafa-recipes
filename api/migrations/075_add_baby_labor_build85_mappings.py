@@ -188,7 +188,7 @@ async def run_migration(*, configured=None, migration_engine=None):
                   AND confrelid='public.baby_records'::regclass AND contype='f'
                   AND convalidated AND confdeltype='n'
                   AND conkey=ARRAY[(SELECT attnum FROM pg_attribute
-                      WHERE attrelid=conrelid AND attname='personal_record_id' AND NOT attisdropped)]
+                      WHERE attrelid=conrelid AND attname='personal_record_id' AND NOT attisdropped AND NOT attnotnull)]
                   AND confkey=ARRAY[(SELECT attnum FROM pg_attribute
                       WHERE attrelid=confrelid AND attname='id' AND NOT attisdropped)])
             AND EXISTS(SELECT 1 FROM pg_constraint

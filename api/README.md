@@ -370,8 +370,8 @@ to run the worker against an incomplete queue schema. See
 ## Legacy Thumbnail Backfill
 
 Legacy public-recipe images are repaired by a separate bounded operator command.
-Migration 028 installs the empty append-only audit schema during pre-deploy;
-the image repair itself is dry-run by default and must not be added to Render
+Migration 028 installs the empty append-only audit schema.
+The image repair itself is dry-run by default and must not be added to Render
 pre-deploy:
 
 ```bash
@@ -388,9 +388,13 @@ reconciliation procedure.
 
 1. Connect GitHub repo to Render
 2. Set environment variables in dashboard
-3. Set the pre-deploy command to `python -m app.grocery_membership_repair`
-4. Set the health-check path to `/up`
-5. Deploy API changes from `main` after checks pass
+3. Before the first start of a new environment, confirm the server and database
+   selected by `DATABASE_URL`. From `api/`, run `uv run python -m migrations.run`
+   once against that new environment. For existing production databases use
+   the separately approved migration procedure below.
+4. Set the pre-deploy command to `python -m app.grocery_membership_repair`
+5. Set the health-check path to `/up`
+6. Deploy API changes from `main` after checks pass
 
 **Build Command:** `pip install -r requirements.txt`  
 **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`

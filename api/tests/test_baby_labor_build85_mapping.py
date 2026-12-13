@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import importlib
 from datetime import UTC, datetime
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import CheckConstraint, delete, select
+from sqlalchemy import CheckConstraint, delete, select, text
 from sqlalchemy.dialects import postgresql
 
 from app.domains.baby import labor_build85_mapping as mapping_mod
@@ -281,6 +281,11 @@ def test_create_request_hmac_and_retry_classification_preserve_tombstone():
         record_id=record_id,
     )
     assert len(hmac_a) == 64
+    assert build85_create_request_hmac(
+        MappingProxyType(reordered), key=b"synthetic-key", app_user_id="synthetic-author",
+        family_space_id=family_space, family_generation=1, record_id=record_id,
+    ) == hmac_a
+    assert mapping_mod.canonical_digest({"nested": [MappingProxyType(reordered)]}) == mapping_mod.canonical_digest({"nested": [payload]})
     assert hmac_a == build85_create_request_hmac(
         reordered,
         key=b"synthetic-key",
@@ -454,6 +459,19 @@ async def test_locked_create_advance_tombstone_and_account_erase():
     assert advanced.personal_revision == 2
     assert db.locks[-1] == (True, True)
 
+    db.original.revision = 2
+    for transition in (mapping_mod.advance_build85_mapping, mapping_mod.tombstone_build85_mapping):
+        for original in (None, SimpleNamespace(**(valid | {"revision": 3}))):
+            db.original = original
+            with pytest.raises(ValueError, match="Stale or missing"):
+                await transition(
+                    db, app_user_id="synthetic-author", family_space_id=family_space,
+                    family_generation=1, record_id=record_id, personal_space_id=personal_space,
+                    personal_generation=2, expected_lifecycle_id=created.lifecycle_id,
+                    expected_wire_revision=2, expected_personal_revision=2,
+                )
+            assert created.deleted_at is None and created.wire_revision == 2
+    db.original = SimpleNamespace(**(valid | {"revision": 2}))
     # Stale wire revision, stale personal revision, wrong lifecycle, wrong personal scope all fail.
     for bad_kwargs, match in (
         ({"expected_wire_revision": 1}, "Stale"),
@@ -494,6 +512,7 @@ async def test_locked_create_advance_tombstone_and_account_erase():
     assert tombstoned.wire_revision == 3
     assert tombstoned.personal_revision == 3
 
+    db.original.revision = 1
     # Irreversible tombstone rejects subsequent create, advance, and re-tombstone.
     with pytest.raises(ValueError, match="tombstoned"):
         await mapping_mod.create_build85_mapping(
@@ -591,7 +610,9 @@ async def test_baby_only_erase_blocks_family_create_retry_after_reenrollment(bab
 
     erased = await baby_api.client.delete("/api/v1/baby/data?generation=1", headers=shared.GEN)
     assert erased.status_code == 200
-    assert (await baby_api.client.post("/api/v1/baby/bootstrap")).status_code == 200
+    generation = erased.json()["generation"]
+    enrolled = await baby_api.client.post("/api/v1/baby/enroll", headers={"X-Baby-Generation": str(generation)})
+    assert enrolled.status_code == 200 and enrolled.json()["active"] is True
     async with baby_api.sessions() as db:
         assert await db.get(BabySpaceMember, (family_id, "owner"))
         assert await db.get(BabyRecord, record_id) is None
@@ -602,3 +623,40 @@ async def test_baby_only_erase_blocks_family_create_retry_after_reenrollment(bab
             expected_family_space_id=family_id, expected_family_generation=1, expected_record_id=record_id,
         )
         assert decision.outcome == "tombstoned"
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_mapping_purge_is_scoped_and_existing_session_refreshes(baby_api):
+    from app.domains.baby.models import BabySpace
+
+    family_id, record_id = uuid4(), uuid4()
+    async with baby_api.sessions() as db:
+        db.add(BabySpace(id=family_id, kind="family", created_by="other", generation=1))
+        await db.flush()
+        for actor in ("owner", "other"):
+            db.add(BabyLaborBuild85Mapping(
+                app_user_id=actor, family_space_id=family_id, family_generation=1,
+                record_id=record_id, personal_generation=1, lifecycle_id=uuid4(),
+                deleted_at=datetime.now(UTC), create_request_hmac="a" * 64,
+            ))
+        await db.commit()
+        scope = dict(family_space_id=family_id, family_generation=1, record_id=record_id)
+        cached = await mapping_mod.get_build85_mapping(db, app_user_id="owner", **scope)
+        assert cached is not None
+        async with baby_api.sessions() as other:
+            assert await mapping_mod.purge_user_build85_mappings(other, app_user_id="owner") == 1
+            await other.commit()
+        assert await mapping_mod.get_build85_mapping(db, app_user_id="owner", **scope) is None
+        assert await mapping_mod.get_build85_mapping(db, app_user_id="other", **scope) is not None
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_mapping_rerun_rejects_nonnullable_personal_record(baby_api):
+    async with baby_api.engine.begin() as db:
+        await db.execute(text("ALTER TABLE baby_labor_build85_mappings ALTER COLUMN personal_record_id SET NOT NULL"))
+    with pytest.raises(RuntimeError, match="Baby schema drift"):
+        await _migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
