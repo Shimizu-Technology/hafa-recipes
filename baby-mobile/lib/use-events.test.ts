@@ -248,3 +248,23 @@ it("keeps a restored sibling out of the calendar without blocking the newborn's 
   records.mockRejectedValue(new ApiError("offline", 0));
   expect(await keepEvents(account, "birth", "older")).toBe(false);
 });
+
+it("rechecks an empty paper lookup after a partial calendar cached the newborn's record", async () => {
+  const sibling = { ...row(1), space_id: "family", child_id: "older", data: { birth_record: true } };
+  const newborn = { ...row(2), space_id: "family", child_id: "newborn", data: { birth_record: true } };
+  let state: DeviceState = { ...emptyState(), removed: ["family:e1"] };
+  let release!: (answer: RecordPage) => void;
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockResolvedValue({ items: [sibling, newborn], total: 2, has_more: false });
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const papers = keepEvents(account, "birth", "newborn");
+  expect(await keepEvents(account)).toBe(false);
+  expect(state.records).toEqual([newborn]);
+  release({ items: [], total: 0, has_more: false });
+  expect(await papers).toBe(true);
+  expect(state.records).toEqual([newborn]);
+  expect(records).toHaveBeenCalledTimes(3);
+});

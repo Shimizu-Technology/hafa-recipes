@@ -48,7 +48,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         return answer;
       });
       if (!b.current()) return false;
-      let retry = false, complete = false, childComplete = false;
+      let retry = false, complete = false, childComplete = false, applied = false;
       await b.commit((state) => {
         b.api.assertLease(lease);
         if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
@@ -73,10 +73,13 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           const ids = new Set(kept.map(row => row.id));
           childComplete = rows.every(row => ids.has(row.id) || (row.child_id && row.child_id !== childId));
         }
+        applied = true;
         return withEventRows(state, kept, complete);
       });
+      // A partial snapshot can still add a Birth record. Older reads
+      // must recheck before treating its absence as authoritative.
+      if (applied) calendar.keepList();
       if (complete || childComplete) {
-        calendar.keepList();
         clearLookup(complete);
         return true;
       }
