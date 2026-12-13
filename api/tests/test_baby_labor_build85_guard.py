@@ -422,3 +422,37 @@ async def test_rolled_back_savepoint_requires_fresh_grants(baby_api):
                     record_id=record_id, expected_wire_revision=1)
             assert caught.value.reason == "access_changed"
             assert (await _write(db, family_id, record_id)).outcome == "write"
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_partial_create_rollback_requires_fresh_grants_for_expired_spaces(baby_api):
+    family_id, record_id = await _created(baby_api)
+    async with baby_api.sessions() as db:
+        async with db.begin():
+            access = await _build85_access(db, family_id)
+            savepoint = await db.begin_nested()
+            new_id = uuid4()
+            locked = await guard.lock_build85_create(
+                db, access, family_space_id=family_id, family_generation=1,
+                record_id=new_id, create_request_hmac=FIRST)
+            original = BabyRecord(
+                id=new_id, app_user_id="owner", space_id=locked.personal.id, generation=locked.personal.generation,
+                kind="journal", title="Synthetic check", body="", occurred_at=datetime.now(UTC),
+                creation_hash="b85-partial", data={"birth_step": "check", "just_me": True},
+            )
+            await touch(original, locked.personal)
+            await db.flush()
+            await savepoint.rollback()
+            with pytest.raises(guard.Build85WriteRejected) as caught:
+                await guard.lock_build85_create(
+                    db, access, family_space_id=family_id, family_generation=1,
+                    record_id=new_id, create_request_hmac=FIRST)
+            assert caught.value.reason == "access_changed"
+            with pytest.raises(guard.Build85WriteRejected) as caught:
+                await guard.lock_build85_mapped_write(
+                    db, access, family_space_id=family_id, family_generation=1,
+                    record_id=record_id, expected_wire_revision=1)
+            assert caught.value.reason == "access_changed"
+            assert (await _write(db, family_id, record_id)).outcome == "write"
+            assert (await _create(db, family_id, new_id, FIRST)).outcome == "new"

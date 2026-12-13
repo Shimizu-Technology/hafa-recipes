@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import inspect, select, text
 
 from app.domains.baby.labor_build85_mapping import (
     BabyLaborBuild85Mapping,
@@ -88,6 +88,11 @@ async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generat
         raise Build85WriteRejected("access_changed", "Build 85 locks need to be reacquired")
     family = access.target
     member = access.member
+    # A later savepoint can expire a touched space even when the original locks
+    # survive. Inspect ORM state without triggering an implicit async refresh.
+    grants = (family, *access.member_spaces, *access.locked_spaces)
+    if inspect(member).expired_attributes or any(inspect(grant.space).expired_attributes for grant in grants):
+        raise Build85WriteRejected("access_changed", "Build 85 grants need to be refreshed")
     personal_id = member.personal_space_id
     personal = next((grant for grant in access.member_spaces if grant.id == personal_id), None)
     locked = {grant.id for grant in access.locked_spaces}
