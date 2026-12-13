@@ -1157,6 +1157,44 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
+  it.each([false, true])("keeps drafts separate across Check remounts (second interruption %s)", async interrupted => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } });
+    linked([shared]);
+    await mount();
+    await press(stepTarget("Check"));
+    const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
+    await act(async () => { note().props.onChange("First text"); });
+    const resume = pauseWrites();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.records = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+      m.drawn();
+    });
+    await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    await act(async () => {
+      m.baby.state.records = [shared];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    await act(async () => { note().props.onChange("Second text"); });
+    if (interrupted) {
+      await act(async () => { m.baby.state.records = []; m.drawn(); });
+      await resume();
+      expect(m.baby.state.heldDrafts.map(({ draft }: { draft: { body: string } }) => draft.body))
+        .toEqual(["First text", "Second text"]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    await resume();
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+    expect(note()?.props.value).toBe("Second text");
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(saves()).toMatchObject([{ record: { id: "shared", body: "Second text" } }]);
+  });
+
   it("keeps a second editor and its text open when the first recovery completes", async () => {
     let resume!: ReturnType<typeof pauseWrites>;
     await typeThenAck("Check", "Note (optional)", "First words", async () => { resume = pauseWrites(); });

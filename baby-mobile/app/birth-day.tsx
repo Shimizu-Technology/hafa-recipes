@@ -575,7 +575,9 @@ export default function BirthDay() {
       note={held} source={pending}
       moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
       close={() => {
-        if (pendingText.current === pending) pendingText.current = undefined;
+        // A later sync page can reopen this same step while the previous draft is writing.
+        if (pendingText.current !== pending) return;
+        pendingText.current = undefined;
         setEditing(current => current === editing ? null : current);
       }} /> : !!open && (
       <StepEditor
@@ -593,7 +595,7 @@ export default function BirthDay() {
           // never another check, arrival or link to the original visit.
           const previous = pendingText.current;
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
-          const original = previous?.draft.id === open.id ? previous : {
+          const original = previous?.draft.id === open.id && !previous.recoveryId ? previous : {
             accessVersion: draftAccessVersion(b.state, spaceId),
             childId: child.id, childSpace: child.space_id,
             childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,
