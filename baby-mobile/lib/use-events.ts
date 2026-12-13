@@ -49,6 +49,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         return answer;
       });
       if (!b.current()) break;
+      const disputed = new Set<string>();
       let retry = false, complete = false, childComplete = false, applied = false;
       await b.commit((state) => {
         b.api.assertLease(lease);
@@ -63,7 +64,23 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           retry = true;
           // A feed update or local restore can commit before a newer calendar
           // revision. Only advance existing Birth records in the same grant.
-          // Never infer additions or removals from this interrupted snapshot.
+          // A detail fetched during this list may already have been deleted.
+          // Withhold only that exact copy until rechecked, unless the list
+          // predates its creation. Never discard edits waiting on this phone.
+          if (calendar.newerDetail()) {
+            const present = new Set(rows.map(row => row.id));
+            const queued = new Set(state.outbox.flatMap(mutationRecordIds));
+            const records = state.records.filter(row => {
+              if (!calendar.readDuring(row) || present.has(row.id) || queued.has(row.id) ||
+                  (through > 0 && Date.parse(row.created_at) > through)) return true;
+              if (row.child_id) disputed.add(row.child_id);
+              return false;
+            });
+            if (records.length !== state.records.length) {
+              applied = true;
+              state = { ...state, records };
+            }
+          }
           const byId = new Map(state.records.map(row => [row.id, row]));
           const updates = currentListRows(state, rows, state.laborArrivalVersion)
             .filter(row => newerBirthRevision(row, byId.get(row.id)));
@@ -99,6 +116,11 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       // A partial snapshot can still add a Birth record. Older reads
       // must recheck before treating its absence as authoritative.
       if (applied) calendar.keepList(through);
+      for (const id of disputed) {
+        // Only this retry or a later complete read may settle the omission.
+        pending.failed.set(id, token);
+        failures.set(id, token);
+      }
       if (complete || childComplete) {
         pending.active.delete(token);
         for (const [id, prior] of failures) {

@@ -82,6 +82,17 @@ describe("the birth record (#986)", () => {
     await act(async () => { finish(); });
     expect(all("VisitPapers").map((n) => n.props.event.id)).toEqual(["theirs"]);
   });
+  it("does not offer a new paper holder when an open record disappears during a refresh", async () => {
+    m.baby.records = [{ id: "rec", kind: "event", child_id: "c", data: { birth_record: true } }];
+    await mount();
+    expect(all("VisitPapers")[0].props.event.id).toBe("rec");
+    m.keep.mockResolvedValueOnce("offline");
+    m.baby.records = [];
+    await act(async () => { renderer!.update(<BirthRecord />); });
+    expect(m.keep).toHaveBeenCalledTimes(1);
+    expect(all("VisitPapers")).toHaveLength(0);
+    expect(all("Button").some(button => button.props.title === "Try again")).toBe(true);
+  });
   it("offers a retry instead of duplicate papers after two superseded calendar reads", async () => {
     m.keep.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
       m.baby.records = [{ id: "existing", kind: "event", child_id: "c", data: { birth_record: true } }];

@@ -370,3 +370,28 @@ it.each(["earlier", "later", "unknown"])("checks creation against the overlappin
   else await expect(delayed).rejects.toMatchObject({ status: 0 });
   expect(state.records).toEqual(timing === "earlier" ? [birth] : []);
 });
+
+it.each(["earlier", "later", "unknown"])("reconciles a missing Birth event when its detail commits first (%s calendar)", async timing => {
+  const birth = { ...row(1), child_id: "baby", space_id: "family", generation: 1, data: { birth_record: true }, created_at: "2026-12-12T10:00:01Z" };
+  let state = emptyState(), release!: (page: RecordPage) => void;
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true,
+    api: { records, record: async () => birth, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const calendar = keepEvents(account);
+  await readRecord(account, birth.id);
+  expect(state.records).toEqual([birth]);
+  release({ items: [], total: 0, has_more: false, server_now: timing === "unknown" ? undefined :
+    timing === "earlier" ? "2026-12-12T10:00:00Z" : "2026-12-12T10:00:02Z" });
+  expect(await calendar).toBe(false);
+  expect(state.records).toEqual(timing === "earlier" ? [birth] : []);
+  if (timing !== "earlier") {
+    expect(await keepEvents(account, "birth", "baby")).toBe(false);
+    records.mockResolvedValue({ items: [birth], total: 1, has_more: false });
+    expect(await keepEvents(account, "birth", "baby")).toBe(true);
+    expect(state.records).toEqual([birth]);
+  }
+});

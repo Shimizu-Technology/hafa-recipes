@@ -38,7 +38,7 @@ export default function EventDetail() {
       .then((shown) => { if (!shown && active) setError("This event isn’t here any more."); })
       .catch((e) => { if (active) setError(messageFor(e)); });
     return () => { active = false; };
-  }, [id, retry]);
+  }, [id, retry, !!row]);
   if (!row) return (
     <Screen title={error ? "Event unavailable" : "Opening this event"} back>
       {error ? <>
