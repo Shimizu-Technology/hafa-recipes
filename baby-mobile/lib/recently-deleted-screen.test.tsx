@@ -122,6 +122,22 @@ describe("Recently Deleted", () => {
     expect(api.record).toHaveBeenCalledWith(event.id);
     expect(mock.baby.state.records).toEqual(online ? [live] : []);
   });
+  it("keeps a restored paper on an uncached event when a different detail finishes first", async () => {
+    const api = setup({ items: [item("a", { kind: "file" })] });
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true, attachment_ids: ["paper"] } }), space_id: "fam", generation: 4, revision: 3 };
+    api.restoreTrash.mockImplementationOnce(async () => {
+      const other = { ...event, id: "other", child_id: "sibling" };
+      mock.baby.state.records = [other];
+      startCalendarRead(api).keepDetail(other);
+      return { record: event };
+    });
+    api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore photo");
+    expect(mock.baby.state.records).toContainEqual(event);
+    expect(api.record).not.toHaveBeenCalled();
+  });
   it("keeps a restored paper offline across an unchanged calendar snapshot", async () => {
     const api = setup();
     const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",

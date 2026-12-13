@@ -984,6 +984,8 @@ export interface DeviceState {
   laborRestoreVersion?: number;
   /** Events, resets or removal history evictions that can make a complete calendar snapshot obsolete. */
   calendarVersion?: number;
+  /** Children whose Birth event was withheld after conflicting calendar and detail reads. */
+  birthLookupPending?: string[];
   /** Which storage shape this was saved in. None means a build before spaces. */
   version?: number;
   /** How far `/changes` has come in each space, and the access versions that came with it. */
@@ -994,10 +996,13 @@ export interface DeviceState {
   /** Newer family grants seen by detail reads. Never advance the sync cursor or its access version here. */
   laborGrantFloor?: Record<string, { generation: number; version: number }>;
 }
-/** `birthSynced` for the babies `keeps` still holds, or nothing when none are left. */
-export const birthSyncedFor = (state: Pick<DeviceState, "birthSynced">, keeps: (childId: string) => boolean) => {
+/** Keep birth sync and paper lookup state only for babies still on this phone. */
+export const birthSyncedFor = (state: Pick<DeviceState, "birthSynced" | "birthLookupPending">, keeps: (childId: string) => boolean) => {
   const kept = Object.entries(state.birthSynced ?? {}).filter(([, done]) => keeps(done.child));
-  return kept.length ? { birthSynced: Object.fromEntries(kept) } : {};
+  return {
+    ...(kept.length ? { birthSynced: Object.fromEntries(kept) } : {}),
+    ...(state.birthLookupPending ? { birthLookupPending: state.birthLookupPending.filter(keeps) } : {}),
+  };
 };
 export const emptyState = (): DeviceState => ({
   version: deviceVersion,

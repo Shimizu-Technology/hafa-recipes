@@ -78,7 +78,8 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
             });
             if (records.length !== state.records.length) {
               applied = true;
-              state = { ...state, records };
+              state = { ...state, records,
+                birthLookupPending: [...new Set([...(state.birthLookupPending ?? []), ...disputed])] };
             }
           }
           const byId = new Map(state.records.map(row => [row.id, row]));
@@ -111,7 +112,8 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         }
         const next = withEventRows(state, kept, true);
         applied = complete || next !== state;
-        return next;
+        if (!next.birthLookupPending?.length || !(complete || childComplete)) return next;
+        return { ...next, birthLookupPending: complete ? [] : next.birthLookupPending.filter(id => id !== childId) };
       });
       // A partial snapshot can still add a Birth record. Older reads
       // must recheck before treating its absence as authoritative.
@@ -134,7 +136,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       if (error instanceof ApiError && error.local && error.status === 410) continue;
       // Only a first network failure permits offline creation. A failed commit proves nothing about existing papers.
       pending.active.delete(token);
-      if (firstPage && !attempt && first && !pending.failed.has(childId) && !activeForChild() &&
+      if (firstPage && !attempt && first && !b.latest().birthLookupPending?.includes(childId) && !pending.failed.has(childId) && !activeForChild() &&
           error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
         lastKept.delete(b.api);
         return "offline";

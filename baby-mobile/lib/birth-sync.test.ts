@@ -190,14 +190,17 @@ describe("the Undo window's clock (D4 review round 2)", () => {
 
 describe("what this phone made goes with the baby (follow-ups)", () => {
   it("is let go when its family is left, its generation moves on, or its access goes", () => {
-    const state = { ...reconcileBirth(phone("UTC"), child.id, random), outbox: [] }, mine = { [hepId]: done(hepId) };
+    const state = { ...reconcileBirth(phone("UTC"), child.id, random), outbox: [], birthLookupPending: [child.id] }, mine = { [hepId]: done(hepId) };
     expect(state.birthSynced).toBeDefined();
     expect(withoutFamily(state, "fam", random).birthSynced).toBeUndefined();
     expect(fencedState({ ...state, birthSynced: mine }, { generation: 5, spaces: [] } as never).birthSynced).toBeUndefined();
     const gone = sanitizeFamilyAccess({ ...state, birthSynced: mine, bootstrap: { ...state.bootstrap!, spaces: [], children: [] } } as DeviceState, { strict: true });
     expect(gone.birthSynced).toBeUndefined();
+    expect(gone.birthLookupPending).toEqual([]);
+    expect(withoutFamily(state, "fam", random).birthLookupPending).toEqual([]);
     const kept = sanitizeFamilyAccess({ ...state, birthSynced: mine }, { strict: true });
     expect(kept.birthSynced).toEqual(mine);
+    expect(kept.birthLookupPending).toEqual([child.id]);
   });
 });
 

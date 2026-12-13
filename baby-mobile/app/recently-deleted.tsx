@@ -16,7 +16,7 @@ import { Button, Copy, Icon, Loading, Notice, PressTarget, Screen, fonts, typeSc
 // An overlapping calendar snapshot that still contains the event can be
 // reconciled by revision. An absent event may have been deleted again.
 function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state: DeviceState, row: BabyRecord) {
-  return row.kind === "event" && (calendar.newerList() || calendar.newerDetail()) &&
+  return row.kind === "event" && calendar.newerList() &&
     !state.records.some(item => item.id === row.id && item.kind === "event" &&
       item.space_id === row.space_id && item.generation === row.generation);
 }

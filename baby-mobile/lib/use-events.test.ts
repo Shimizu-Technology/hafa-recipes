@@ -390,8 +390,13 @@ it.each(["earlier", "later", "unknown"])("reconciles a missing Birth event when 
   expect(state.records).toEqual(timing === "earlier" ? [birth] : []);
   if (timing !== "earlier") {
     expect(await keepEvents(account, "birth", "baby")).toBe(false);
+    state = JSON.parse(JSON.stringify(state));
+    const reopened = { ...account, api: { ...account.api, records, lease: () => 1, assertLease() {} } } as typeof account;
+    expect(await keepEvents(reopened, "birth", "baby")).toBe(false);
+    expect(await keepEvents(reopened, "birth", "other")).toBe("offline");
     records.mockResolvedValue({ items: [birth], total: 1, has_more: false });
-    expect(await keepEvents(account, "birth", "baby")).toBe(true);
+    expect(await keepEvents(reopened, "birth", "baby")).toBe(true);
     expect(state.records).toEqual([birth]);
+    expect(state.birthLookupPending ?? []).toEqual([]);
   }
 });
