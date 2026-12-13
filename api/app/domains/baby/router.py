@@ -70,7 +70,11 @@ from app.domains.baby.labor_projection import (
     parent_labor_links,
     resolve_labor_associations,
 )
-from app.domains.baby.labor_storage import labor_storage_available
+from app.domains.baby.labor_storage import (
+    clear_visit_anchor,
+    labor_storage_available,
+    visit_anchor_holders,
+)
 from app.domains.baby.lifecycle import (
     digest,
     erase_product_data,
@@ -1920,6 +1924,33 @@ async def add_session_action(db, access, row, body):
     return record_response(row, access)
 
 
+async def arrival_anchors(db, access, row):
+    """Private labor entries anchored to this journal entry as their visit, read under the entry's row lock (#1114)."""
+    if not access.enabled or row.kind != "journal" or not await labor_storage_available(db):
+        return None
+    return await visit_anchor_holders(db, row)
+
+
+async def release_arrival_anchors(db, access, row, anchors):
+    """Unlink each author's entry from a deleted arrival without picking another visit, and resend it to its author only.
+
+    Their personal spaces are locked in `access_for` order. The family's feed and access stay as they were.
+    """
+    if anchors is None:
+        return
+    if anchors:
+        spaces = {grant.id: grant for grant in access.locked_spaces}
+        for original in await db.scalars(
+            select(BabyRecord).where(BabyRecord.id.in_([record_id for record_id, _ in anchors]))
+            .order_by(BabyRecord.id).with_for_update().execution_options(populate_existing=True)
+        ):
+            grant = spaces[original.space_id]
+            original.revision, original.updated_at = original.revision + 1, now()
+            await touch(original, grant)
+    # Clear stale links too, without changing a former parent's personal feed.
+    await clear_visit_anchor(db, visit_id=row.id)
+
+
 @router.delete("/records/{identifier}", status_code=204)
 async def delete_record(
     identifier: UUID,
@@ -1930,11 +1961,23 @@ async def delete_record(
     client: Client = None,
     access: Access = None,
 ):
-    access.check_generation(generation)
-    row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
-    if parents_visit(row, access):
-        raise HTTPException(403, PARENTS_VISIT)
-    revision_matches(row, revision)
+    for attempt in range(2):
+        access.check_generation(generation)
+        row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
+        if parents_visit(row, access):
+            raise HTTPException(403, PARENTS_VISIT)
+        revision_matches(row, revision)
+        anchors = await arrival_anchors(db, access, row)
+        missing = {space_id for _, space_id in (anchors or ())} - {grant.id for grant in access.locked_spaces}
+        if not missing:
+            break
+        if attempt:
+            raise AccessChanged()
+        # Another parent's private entries hang off this arrival: start over, locking their spaces in order too.
+        target_id = access.target.id
+        await db.rollback()
+        access = await access_for(db, access.actor, client=client, space_id=target_id,
+                                  write=True, extra_space_ids=missing)
     # Cancel processing before deleting the source, so completion cannot recreate it.
     for job in await db.scalars(
         select(BabyImport).where(
@@ -1972,6 +2015,7 @@ async def delete_record(
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
     if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
