@@ -214,11 +214,8 @@ async def test_a_restore_holding_the_item_wins_over_expiry(baby_api):
     deleted = await _labor(baby_api, record_id)
     async with baby_api.sessions() as holder:
         await holder.scalar(select(BabyTrash).where(BabyTrash.id == item_id).with_for_update())
-        expiry = asyncio.create_task(_expire(baby_api))
-        await asyncio.sleep(0.3)
-        assert not expiry.done()
+        assert await asyncio.wait_for(_expire(baby_api), timeout=5) == 0
         await _restore_in(holder, item_id, personal)
-    assert await expiry == 0
     back = await _labor(baby_api, record_id)
     assert back["record"][2] is None and back["kept"] == 0
     assert (back["revisions"], back["link"], back["receipts"]) == (
@@ -298,3 +295,21 @@ async def test_before_074_expiry_and_delete_now_work_as_before(baby_api):
         rows = list(await db.scalars(select(BabyRecord).where(BabyRecord.id.in_(ids))))
         assert len(rows) == 2 and all(row.deleted_at is not None for row in rows)
         assert not await db.scalar(select(func.count()).select_from(BabyTrash))
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.parametrize("held", [BabyRecord, BabyLaborAssociation])
+@pytest.mark.asyncio
+async def test_expiry_defers_busy_record_or_child_link(baby_api, held):
+    family_id, record_id, patch, _, item_id, _ = await _kept(baby_api)
+    deleted = await _labor(baby_api, record_id)
+    async with baby_api.sessions() as holder:
+        # File recovery holds the original before fetching its entry. Child deletion can
+        # hold the association before updating records. Neither should wait on the sweep.
+        assert await holder.get(held, record_id, with_for_update=True) is not None
+        assert await asyncio.wait_for(_expire(baby_api), timeout=5) == 0
+        assert await holder.get(BabyTrash, item_id, with_for_update={"nowait": True}) is not None
+        await holder.rollback()
+    assert await _labor(baby_api, record_id) == deleted
+    assert await _expire(baby_api) == 1
+    await _assert_purged(baby_api, family_id, record_id, patch, deleted)

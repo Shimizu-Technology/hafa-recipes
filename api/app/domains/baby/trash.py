@@ -54,7 +54,11 @@ from app.domains.baby.attachments import (
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
-from app.domains.baby.labor_storage import labor_storage_available, purge_record_labor_state
+from app.domains.baby.labor_storage import (
+    BabyLaborAssociation,
+    labor_storage_available,
+    purge_record_labor_state,
+)
 from app.domains.baby.lifecycle import check_visit_link, now
 from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace, Base
 from app.domains.baby.security import BabyRoute
@@ -225,7 +229,25 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     the labor history of a personal entry they held."""
     if not await table_exists(db):
         return 0
-    expired = select(BabyTrash.id).where(BabyTrash.purge_after <= (at or now())).limit(limit).scalar_subquery()
+    # A file restore may hold the record before requesting the entry. Never wait on
+    # either lock in the sweep, and leave busy entries intact for the next pass.
+    candidates = (await db.execute(
+        select(BabyTrash.id, BabyTrash.record_id)
+        .join(BabyRecord, BabyRecord.id == BabyTrash.record_id)
+        .where(BabyTrash.purge_after <= (at or now()))
+        .order_by(BabyTrash.purge_after, BabyTrash.id).limit(limit)
+        .with_for_update(skip_locked=True)
+    )).all()
+    busy = set()
+    if candidates and await labor_storage_available(db):
+        # Child deletion may hold the link while waiting for another record in this batch.
+        # The locked originals prevent fresh FK links. Skip any link we cannot lock now.
+        links = select(BabyLaborAssociation.record_id).where(
+            BabyLaborAssociation.record_id.in_({row.record_id for row in candidates}))
+        existing = set(await db.scalars(links))
+        if existing:
+            busy = existing.difference(await db.scalars(links.with_for_update(skip_locked=True)))
+    expired = [row.id for row in candidates if row.record_id not in busy]
     purged = (await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)).returning(
         BabyTrash.kind, BabyTrash.space_id, BabyTrash.generation, BabyTrash.record_id, BabyTrash.snapshot))).all()
     await purge_labor(db, purged)
