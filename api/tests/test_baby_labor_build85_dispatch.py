@@ -64,7 +64,7 @@ async def _add_caregiver(baby_api, family_id):
 
 @pytest.mark.parametrize("baby_api", [76], indirect=True)
 @pytest.mark.asyncio
-async def test_flag_off_or_keyless_keeps_the_generic_family_save(baby_api, monkeypatch):
+async def test_flag_off_preserves_legacy_saves_but_misconfiguration_fails_closed(baby_api, monkeypatch):
     monkeypatch.setattr(dispatch, "get_settings", lambda: baby_api.settings)
     family_id, child_id = await creates._family(baby_api, partner=True)
     c = baby_api.client
@@ -72,13 +72,15 @@ async def test_flag_off_or_keyless_keeps_the_generic_family_save(baby_api, monke
     saved = await c.post("/api/v1/baby/records", json=off, headers=headers(family_id))
     assert saved.status_code == 200 and saved.json()["space_id"] == str(family_id)
 
-    # On without a usable key is still off.
+    # Explicit opt-in with broken configuration must never publish a private create.
     baby_api.settings.baby_labor_writes_enabled = True
-    keyless = creates.step_wire(uuid4(), child_id=child_id)
-    saved = await c.post("/api/v1/baby/records", json=keyless, headers=headers(family_id))
-    assert saved.status_code == 200 and saved.json()["space_id"] == str(family_id)
-    async with baby_api.sessions() as db:
-        assert await db.scalar(select(func.count()).select_from(BabyLaborBuild85Mapping)) == 0
+    for bad_key in (None, "invalid"):
+        baby_api.settings.baby_labor_receipt_hmac_key = bad_key
+        record_id = uuid4()
+        keyless = creates.step_wire(record_id, child_id=child_id)
+        saved = await c.post("/api/v1/baby/records", json=keyless, headers=headers(family_id))
+        assert saved.status_code == 503
+        assert (await _rows(baby_api, record_id))[:3] == (None, [], None)
 
     # Saved shared before the switch: a lost-reply retry after it replays that row and writes nothing.
     baby_api.settings.baby_labor_receipt_hmac_key = KEY
@@ -103,12 +105,17 @@ async def test_lost_replies_then_queued_delete_and_stale_retries(writes_on):
     wire = creates.step_wire(record_id, child_id=child_id)
     path = f"/api/v1/baby/records/{record_id}"
 
+    missing_id = {k: v for k, v in wire.items() if k != "id"}
+    refused = await c.post("/api/v1/baby/records", json=missing_id, headers=headers(family_id))
+    assert refused.status_code == 422
+    assert (await _rows(baby_api, record_id))[3] == 0
+
     # The create commits; its reply is lost, so the queue sends it again.
     first = await c.post("/api/v1/baby/records", json=wire, headers=headers(family_id))
     assert first.status_code == 200, first.text
     reply = first.json()
     assert (reply["space_id"], reply["generation"], reply["revision"], reply["child_id"]) == (
-        str(family_id), 1, 1, str(child_id))
+        str(personal), 1, 1, None)
     assert reply["data"]["check"] == {"dilation_cm": 4} and reply["data"]["just_me"] is True
     original, mappings, link, count = await _rows(baby_api, record_id)
     assert (original.space_id, original.child_id, original.data["just_me"]) == (personal, None, True)
@@ -127,10 +134,15 @@ async def test_lost_replies_then_queued_delete_and_stale_retries(writes_on):
 
     # The edit commits; its reply is lost, so it goes again at the same wire revision.
     patch = {"revision": 1, "body": "Synthetic note", "data": {"birth_step": "check", "check": {"dilation_cm": 5}}}
+    baby_api.settings.baby_labor_receipt_hmac_key = None
+    assert (await c.patch(path, json=patch, headers=headers(family_id))).status_code == 503
+    assert (await c.delete(path, params={"revision": 1}, headers=headers(family_id))).status_code == 503
+    assert (await _rows(baby_api, record_id))[0].revision == 1
+    baby_api.settings.baby_labor_receipt_hmac_key = KEY
     edited = await c.patch(path, json=patch, headers=headers(family_id))
     assert edited.status_code == 200, edited.text
     assert (edited.json()["space_id"], edited.json()["revision"], edited.json()["child_id"]) == (
-        str(family_id), 2, str(child_id))
+        str(personal), 2, None)
     assert edited.json()["data"]["check"] == {"dilation_cm": 5} and edited.json()["body"] == "Synthetic note"
     again = await c.patch(path, json=patch, headers=headers(family_id))
     assert again.status_code == 200 and again.json() == edited.json()
