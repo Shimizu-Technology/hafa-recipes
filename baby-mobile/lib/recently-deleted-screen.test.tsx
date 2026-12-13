@@ -103,7 +103,7 @@ describe("Recently Deleted", () => {
     expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
     expect(state.removed).toContain("fam:other");
   });
-  it.each(["live", "missing", "removed during confirmation"])("rechecks a delayed feed deletion during restore: %s", async outcome => {
+  it.each(["live", "missing", "removed during confirmation", "slow"])("rechecks a delayed feed deletion during restore: %s", async outcome => {
     const api = setup();
     const note = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Arrival", body: "", kind: "journal",
       occurred_at: "2026-12-01T00:00:00Z", data: { birth_step: "checked_in" } }), space_id: "fam", generation: 4, revision: 3 };
@@ -113,6 +113,7 @@ describe("Recently Deleted", () => {
       return { record: note };
     });
     api.record.mockImplementationOnce(async () => {
+      if (outcome === "slow") return new Promise(() => {});
       if (outcome === "missing") throw new ApiError("Gone", 404);
       if (outcome === "removed during confirmation") mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 3 };
       return note;
@@ -120,6 +121,7 @@ describe("Recently Deleted", () => {
     await mount();
     await choose(0, "Restore");
     expect(api.record).toHaveBeenCalledWith(note.id);
+    expect(mock.toast).toHaveBeenCalledWith("Restored.");
     expect(mock.baby.sync).toHaveBeenCalled();
     const state = mock.baby.state;
     expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);

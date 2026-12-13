@@ -268,3 +268,21 @@ it("rechecks an empty paper lookup after a partial calendar cached the newborn's
   expect(state.records).toEqual([newborn]);
   expect(records).toHaveBeenCalledTimes(3);
 });
+
+it("does not retry a newborn lookup after a background read filtered every sibling row", async () => {
+  const sibling = { ...row(1), space_id: "family", child_id: "older", data: { birth_record: true } };
+  const state = { ...emptyState(), removed: ["family:e1"] };
+  let release!: (answer: RecordPage) => void;
+  const page = { items: [sibling], total: 1, has_more: false };
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockResolvedValueOnce(page).mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const papers = keepEvents(account, "birth", "newborn");
+  expect(await keepEvents(account)).toBe(false);
+  release(page);
+  expect(await papers).toBe(true);
+  expect(records).toHaveBeenCalledTimes(2);
+});

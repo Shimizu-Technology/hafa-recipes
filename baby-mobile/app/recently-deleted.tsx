@@ -77,13 +77,16 @@ export default function RecentlyDeleted() {
       if (!interrupted) return;
       b.api.assertLease(lease);
       const before = b.latest();
-      const live = await b.api.record(record.id);
-      if (live.id !== record.id || live.space_id !== record.space_id || live.generation !== record.generation ||
-          live.revision < record.revision || live.kind !== record.kind) return;
-      await b.commit(state => {
-        b.api.assertLease(lease);
-        return confirmedBirthRestore(before, state, live);
-      });
+      // The restore succeeded. Let the screen acknowledge it and start
+      // sync immediately, even if this optional confirmation stalls.
+      void b.api.record(record.id).then(live => {
+        if (live.id !== record.id || live.space_id !== record.space_id || live.generation !== record.generation ||
+            live.revision < record.revision || live.kind !== record.kind) return;
+        return b.commit(state => {
+          b.api.assertLease(lease);
+          return confirmedBirthRestore(before, state, live);
+        });
+      }).catch(() => undefined);
     } catch {
       // Leave the marker for ordered sync if confirmation failed.
     }

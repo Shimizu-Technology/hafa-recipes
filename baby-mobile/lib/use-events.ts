@@ -73,6 +73,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           const ids = new Set(kept.map(row => row.id));
           childComplete = rows.every(row => ids.has(row.id) || (row.child_id && row.child_id !== childId));
         }
+        if (!complete && !kept.length) return state;
         applied = true;
         return withEventRows(state, kept, complete);
       });
