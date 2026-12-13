@@ -156,6 +156,12 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
                  "/care/stats?range=7d"):
         await call("GET", API + path, 200 if member or path == "/export" else hidden)
     await call("GET", API + "/changes", 200)
+    # This matrix runs before migration 074. No role may settle another author's IDs.
+    refresh = API + "/labor/links/refresh"
+    batch = {"record_ids": [owner.entry["id"]]}
+    await call("POST", refresh, 403, json=batch)
+    unavailable = await call("POST", refresh, 503, headers={**h, "X-Baby-Labor": "1"}, json=batch)
+    assert "gone_ids" not in unavailable.json() and owner.entry["id"] not in unavailable.text
     # A phone and its settings belong to the person, so every role has only their own.
     phone = f"{API}/push/devices/install-{actor}"
     registered = await call("PUT", phone, 200, json={"token": f"ExponentPushToken[{actor}]", "platform": "ios"})

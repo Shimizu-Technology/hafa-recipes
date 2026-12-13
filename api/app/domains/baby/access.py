@@ -441,7 +441,7 @@ def _snapshot(rows):
 
 
 async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=None,
-                     generation=None, write=False, bootstrap=False, actor_ids=(), active=True, extra_space_ids=(), poll=False):
+                     generation=None, write=False, bootstrap=False, actor_ids=(), active=True, extra_space_ids=(), poll=False, personal_refresh=False):
     """Discover, lock users ascending, lock spaces ascending, then recheck access.
 
     Workers and capabilities pass their stored destination; request headers cannot
@@ -465,15 +465,33 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
         # All writers in this domain use this order, including short worker claims.
         affected = set(await db.scalars(select(BabySpaceMember.app_user_id).where(
             BabySpaceMember.space_id.in_(lock_ids))))
-        for identifier in sorted({actor, *actor_ids, *affected}):
-            if await db.scalar(select(AppUser.id).where(AppUser.id == identifier).with_for_update(key_share=poll)) is None:
-                if identifier == actor:
-                    raise HTTPException(404, "Account unavailable")
+        if personal_refresh:
+            # Match Python's sorted user IDs even on a locale-aware database.
+            # Keep the two lock stages separate and include former members.
+            users = {actor, *actor_ids, *affected}
+            found = set(await db.scalars(
+                select(AppUser.id).where(AppUser.id.in_(users))
+                .order_by(AppUser.id.collate("C")).with_for_update(key_share=poll)
+            ))
+            if actor not in found:
+                raise HTTPException(404, "Account unavailable")
+            if found != users:
                 raise AccessChanged()
-        for identifier in lock_ids:
-            space = await db.scalar(select(BabySpace).where(BabySpace.id == identifier).with_for_update())
-            if space is not None:
-                locked.append(SpaceAccess(space, "internal", 0, db, db.get_transaction()))
+            spaces = await db.scalars(
+                select(BabySpace).where(BabySpace.id.in_(lock_ids))
+                .order_by(BabySpace.id).with_for_update()
+            )
+            locked.extend(SpaceAccess(space, "internal", 0, db, db.get_transaction()) for space in spaces)
+        else:
+            for identifier in sorted({actor, *actor_ids, *affected}):
+                if await db.scalar(select(AppUser.id).where(AppUser.id == identifier).with_for_update(key_share=poll)) is None:
+                    if identifier == actor:
+                        raise HTTPException(404, "Account unavailable")
+                    raise AccessChanged()
+            for identifier in lock_ids:
+                space = await db.scalar(select(BabySpace).where(BabySpace.id == identifier).with_for_update())
+                if space is not None:
+                    locked.append(SpaceAccess(space, "internal", 0, db, db.get_transaction()))
         affected_after = set(await db.scalars(select(BabySpaceMember.app_user_id).where(
             BabySpaceMember.space_id.in_(lock_ids))))
         if affected_after != affected:
@@ -482,6 +500,10 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
         member = await membership_for(db, actor, active=active)
         provisioned = None
         if member.personal_space_id is None:
+            # A read that settles queued IDs cannot rely on a space created
+            # inside its own rollback-only transaction.
+            if personal_refresh:
+                raise HTTPException(409, "Open Baby to initialize your personal space")
             from app.domains.baby.spaces import ensure_personal_space
 
             provisioned = await ensure_personal_space(db, member)
@@ -531,7 +553,8 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
             raise HTTPException(409, "Baby data changed; refresh before saving")
     if write:
         db.info["baby_family_write"] = True
-    helping = [grant.id for grant in grants if grant.role == "caregiver"]
+    # Personal refresh only serializes originals in the actor’s personal space.
+    helping = [] if personal_refresh else [grant.id for grant in grants if grant.role == "caregiver"]
     own_assets = frozenset(str(value) for value in await db.scalars(select(BabyAttachment.id).where(
         BabyAttachment.app_user_id == actor, BabyAttachment.space_id.in_(helping),
         BabyAttachment.state == "ready",
