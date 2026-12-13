@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from app.auth import ClerkUser
 from app.domains.baby import labor_router as labor_router_mod
 from app.domains.baby import router as baby_router_mod
-from app.domains.baby.access import AccessChanged, access_for, touch
+from app.domains.baby.access import AccessChanged, BabyAccess, access_for, touch
 from app.domains.baby.attachments import attachment_prefix, retire_unreferenced_attachments
 from app.domains.baby.dependencies import get_db
 from app.domains.baby.labor_storage import upsert_labor_association
@@ -137,7 +137,7 @@ def _make_access(
         generation=personal_generation,
         personal_space_id=personal_space_id,
     )
-    return SimpleNamespace(
+    return BabyAccess(
         actor=actor,
         member=member,
         spaces=tuple(spaces),
@@ -145,7 +145,6 @@ def _make_access(
         target=None,
         enabled=enabled,
         client=client,
-        personal_space_id=personal_space_id,
     )
 
 
@@ -660,6 +659,12 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         )
         await touch(arrival_a, family_write.target)
         await touch(arrival_b, family_write.target)
+        appointment = BabyRecord(
+            id=uuid4(), app_user_id="other", space_id=family.id, generation=2,
+            kind="event", child_id=child.id, title="Synthetic appointment", body="",
+            occurred_at=NOW, data={}, creation_hash="h_refresh_event",
+        )
+        await touch(appointment, family_write.target)
 
         owner_member = await db.get(BabyMembership, "owner")
         owner_personal_id = owner_member.personal_space_id
@@ -704,6 +709,13 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
             deleted_at=NOW,
             creation_hash="h_refresh_deleted_check",
         )
+        legacy = BabyRecord(
+            id=uuid4(), app_user_id="owner", space_id=owner_personal_id, generation=1,
+            kind="journal", title="Legacy check", body="Keep this note", child_id=child.id,
+            occurred_at=NOW, data={"birth_step": "check", "own_event_id": str(appointment.id)},
+            creation_hash="h_refresh_legacy",
+        )
+        await touch(legacy, owner_write.target)
         await touch(private_check, owner_write.target)
         await touch(ordinary_note, owner_write.target)
         await touch(deleted_check, owner_write.target)
@@ -859,6 +871,24 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
     async with baby_api.sessions() as db:
         assert (await db.get(BabySpace, owner_personal_id)).change_seq == owner_seq_before
 
+    async def check_legacy_links(*, allowed):
+        response = await baby_api.client.post(
+            "/api/v1/baby/labor/links/refresh", headers=LABOR_HEADERS,
+            json={"record_ids": [str(legacy.id)]},
+        )
+        assert response.status_code == 200, response.text
+        original, = response.json()["records"]
+        assert original["body"] == "Keep this note"
+        assert original["child_id"] == (str(child.id) if allowed else None)
+        if allowed:
+            assert original["data"]["own_event_id"] == str(appointment.id)
+        else:
+            assert "own_event_id" not in original["data"]
+            assert str(child.id) not in response.text
+            assert str(appointment.id) not in response.text
+
+    await check_legacy_links(allowed=True)
+
     # 4. Soft-deleting the arrival clears visit_id to None without guessing arrival_b.
     async with baby_api.sessions() as db:
         await db.execute(
@@ -896,6 +926,7 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
     assert demoted_body["records"][0]["id"] == str(private_check.id)
     assert "labor_association" not in demoted_body["records"][0]
     assert demoted_body["gone_ids"] == []
+    await check_legacy_links(allowed=False)
 
     # 6. Full revocation from the family space also keeps the personal original without family metadata.
     async with baby_api.sessions() as db:
@@ -917,6 +948,7 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
     assert revoked_body["records"][0]["id"] == str(private_check.id)
     assert "labor_association" not in revoked_body["records"][0]
     assert revoked_body["gone_ids"] == []
+    await check_legacy_links(allowed=False)
 
     # The same-generation rejoin authorizes a fresh projection, never the deleted arrival.
     async with baby_api.sessions() as db:
@@ -930,8 +962,11 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         **refreshed["labor_association"], "access_version": 7, "visit_id": None,
     }
 
+    await check_legacy_links(allowed=True)
+
     # A new generation cannot inherit a link to the previous family snapshot.
     async with baby_api.sessions() as db:
         await db.execute(update(BabySpace).where(BabySpace.id == family.id).values(generation=3))
         await db.commit()
     assert "labor_association" not in await refresh_original()
+    await check_legacy_links(allowed=False)

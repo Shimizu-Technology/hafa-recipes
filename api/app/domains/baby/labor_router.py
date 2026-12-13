@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -133,8 +134,12 @@ async def refresh_labor_links(
                     headers=request.headers,
                     storage_available=True,
                 )
-                journal_children = await readable_journal_children(db, eligible_rows, locked_access)
-                visit_links = await readable_visit_events(db, eligible_rows, locked_access)
+                # Ordinary Journal links allow caregivers. Labor refresh must
+                # also require parent access for pre-association child and visit IDs.
+                parents = tuple(grant for grant in locked_access.spaces if grant.role == "parent")
+                link_access = replace(locked_access, spaces=parents, member_spaces=parents)
+                journal_children = await readable_journal_children(db, eligible_rows, link_access)
+                visit_links = await readable_visit_events(db, eligible_rows, link_access)
                 hidden_attachments = await caregiver_labor_attachments(db, eligible_rows, locked_access)
                 records = [
                     attach_labor_association(
