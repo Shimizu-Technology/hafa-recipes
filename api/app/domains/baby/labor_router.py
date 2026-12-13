@@ -85,6 +85,7 @@ async def refresh_labor_links(
                 write=True,
                 bootstrap=True,
                 poll=True,
+                provision_personal=False,
             )
             personal_grant = _active_personal_grant(locked_access)
             if personal_grant is None:

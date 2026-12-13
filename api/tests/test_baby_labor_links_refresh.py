@@ -324,7 +324,7 @@ async def test_refresh_pre_074_storage_unavailable_returns_retryable_503(monkeyp
 
     async def fake_access_for(_db, actor, **kwargs):
         assert actor == "owner"
-        assert kwargs == {"client": "3", "write": True, "bootstrap": True, "poll": True}
+        assert kwargs == {"client": "3", "write": True, "bootstrap": True, "poll": True, "provision_personal": False}
         return access
 
     async def fake_storage_available(_db):
@@ -970,3 +970,27 @@ async def test_db_refresh_with_migration_074_covers_owner_revocation_arrival_una
         await db.commit()
     assert "labor_association" not in await refresh_original()
     await check_legacy_links(allowed=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [74], indirect=True)
+async def test_db_refresh_never_settles_ids_against_a_temporary_personal_space(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    actor = "uninitialized"
+    async with baby_api.sessions() as db:
+        db.add(AppUser(id=actor))
+        await db.flush()
+        db.add(BabyMembership(app_user_id=actor, generation=1, status="active"))
+        await db.commit()
+
+    response = await baby_api.client.post(
+        "/api/v1/baby/labor/links/refresh",
+        headers={**LABOR_HEADERS, "X-Test-Owner": actor},
+        json={"record_ids": [str(uuid4())]},
+    )
+    assert response.status_code == 409, response.text
+    assert "gone_ids" not in response.json()
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyMembership, actor)).personal_space_id is None
+        assert await db.scalar(select(BabySpace.id).where(BabySpace.created_by == actor)) is None

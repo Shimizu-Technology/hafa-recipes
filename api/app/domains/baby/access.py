@@ -441,7 +441,7 @@ def _snapshot(rows):
 
 
 async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=None,
-                     generation=None, write=False, bootstrap=False, actor_ids=(), active=True, extra_space_ids=(), poll=False):
+                     generation=None, write=False, bootstrap=False, actor_ids=(), active=True, extra_space_ids=(), poll=False, provision_personal=True):
     """Discover, lock users ascending, lock spaces ascending, then recheck access.
 
     Workers and capabilities pass their stored destination; request headers cannot
@@ -482,6 +482,10 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
         member = await membership_for(db, actor, active=active)
         provisioned = None
         if member.personal_space_id is None:
+            # A read that settles queued IDs cannot rely on a space created
+            # inside its own rollback-only transaction.
+            if not provision_personal:
+                raise HTTPException(409, "Open Baby to initialize your personal space")
             from app.domains.baby.spaces import ensure_personal_space
 
             provisioned = await ensure_personal_space(db, member)
