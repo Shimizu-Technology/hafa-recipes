@@ -24,6 +24,19 @@ export function birthGrant(state: DeviceState, id?: string | null) {
   return pageKey || (boot?.access_version === version && boot.membership_key) || version;
 }
 
+// Cached snapshots can predate membership keys. Adopt the first key only at
+// the exact captured version. Never replace a known key with another grant.
+export function upgradeBirthGrant(state: DeviceState, id?: string | null, captured?: string | number) {
+  if (!id || typeof captured !== "number") return captured;
+  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, undefined)
+    ?.spaces?.find(space => space.id === id)?.access_version;
+  return version === captured ? birthGrant(state, id) : captured;
+}
+
+export function sameBirthGrant(state: DeviceState, id?: string | null, captured?: string | number) {
+  return birthGrant(state, id) === upgradeBirthGrant(state, id, captured);
+}
+
 // A link refresh reports only a version. Wait for bootstrap or changes to identify the membership.
 export function waitingForBirthGrant(state: DeviceState, id?: string | null) {
   const floor = id && state.laborGrantFloor?.[id];
@@ -35,7 +48,7 @@ export function waitingForBirthGrant(state: DeviceState, id?: string | null) {
 
 export function birthDraftHidden(state: DeviceState, held: HeldDraft) {
   const recovery = held.birthRecovery, id = held.draft.space_id;
-  return !!recovery && (waitingForBirthGrant(state, id) || birthGrant(state, id) !== recovery.grant ||
+  return !!recovery && (waitingForBirthGrant(state, id) || !sameBirthGrant(state, id, recovery.grant) ||
     !state.bootstrap?.children.some(child => child.id === recovery.childId && child.space_id === id));
 }
 
@@ -221,7 +234,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
       const grant = families.get(row.draft.space_id ?? "");
       const child = childById.get(row.birthRecovery.childId);
       if (grant?.kind !== "family" || grant.role !== "parent" || grant.generation !== row.draft.generation ||
-          birthGrant(state, grant.id) !== row.birthRecovery.grant ||
+          !sameBirthGrant(state, grant.id, row.birthRecovery.grant) ||
           (child ? child.space_id !== grant.id || (child.generation ?? grant.generation) !== grant.generation :
             state.removed?.includes(`${grant.id}:${row.birthRecovery.childId}`) ||
             (!resyncing.has(grant.id) && !(more && (!state.changes?.moreSpaces || state.changes.moreSpaces.includes(grant.id)))))) {
@@ -231,6 +244,10 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     }
     return keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation);
   }).map(row => {
+    if (row.birthRecovery) {
+      const grant = upgradeBirthGrant(state, row.draft.space_id, row.birthRecovery.grant);
+      if (grant != null && grant !== row.birthRecovery.grant) row = { ...row, birthRecovery: { ...row.birthRecovery, grant } };
+    }
     // An acknowledgment during the gap cannot bypass a later membership or child removal.
     const target = row.birthRecovery?.confirmedPersonal;
     if (!target || birthDraftHidden(state, row) || target.space_id !== personal ||

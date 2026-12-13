@@ -14,7 +14,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
-import { birthAccessNotice, birthDraftHidden, birthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
+import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -615,7 +615,7 @@ export function acknowledgedBirthDrafts(state: DeviceState, sent: Mutation, resu
       result.space_id !== personal.id || result.generation !== personal.generation) return {};
   return { heldDrafts: state.heldDrafts.map(held => {
     const { birthRecovery, draft } = held;
-    if (birthRecovery?.mutationId !== sent.id || birthRecovery.grant !== birthGrant(state, family.id) || birthRecovery.childId !== sent.record.child_id ||
+    if (birthRecovery?.mutationId !== sent.id || !sameBirthGrant(state, family.id, birthRecovery.grant) || birthRecovery.childId !== sent.record.child_id ||
         draft.id !== result.id || draft.space_id !== family.id || draft.generation !== family.generation ||
         draft.files.length || draft.child_id != null || held.uncertain || held.followups?.length) return held;
     const confirmedPersonal = { space_id: personal.id, generation: personal.generation };

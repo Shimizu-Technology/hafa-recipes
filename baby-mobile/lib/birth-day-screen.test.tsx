@@ -1043,6 +1043,14 @@ describe("her private checks on Birth day (#1114)", () => {
     return created.id as string;
   };
 
+  it.each(["Check", "Sent home"])("keeps %s text when cached access receives its first membership key", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Offline words", async () => {
+      m.baby.state.bootstrap.spaces[1].membership_key = "first";
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", body: expect.stringContaining("Offline words") } }]);
+    expect(saves()).toHaveLength(0);
+  });
+
   // Simulate a vault write ahead of queued editor commits.
   const pauseWrites = () => {
     let release!: () => void;
@@ -1410,6 +1418,14 @@ describe("her private checks on Birth day (#1114)", () => {
         spaces: [{ id: "fam", generation: 1, access_version: 5, membership_key, cursor: reset ? 0 : 5, has_more: false, reset, items }],
         cursor: {}, has_more: reset, removed_space_ids: [],
       });
+      // Cached drafts from before membership keys can upgrade only at the same version.
+      const cached = { ...state, heldDrafts: state.heldDrafts!.map(row => ({
+        ...row, birthRecovery: { ...row.birthRecovery!, grant: 2 },
+      })) };
+      const upgraded = sanitizeFamilyAccess(cached);
+      expect(upgraded.heldDrafts?.[0].birthRecovery?.grant).toBe("continuous");
+      expect(acknowledgedBirthDrafts(cached, sent, result).heldDrafts?.[0].draft.space_id).toBe("me");
+      expect(sanitizeFamilyAccess(applyChanges(cached, page("different", true, []), () => "changed").state).heldDrafts).toEqual([]);
       const waiting = sanitizeFamilyAccess({ ...state, laborGrantFloor: { fam: { generation: 1, version: 5 } } }, { currentUserId: "kami" });
       expect(waiting.heldDrafts).toEqual(state.heldDrafts);
       expect(backupState(waiting).heldDrafts).toEqual([]);

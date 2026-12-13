@@ -27,7 +27,7 @@ import {
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
 import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
-import { birthGrant, waitingForBirthGrant } from "../lib/family-access";
+import { birthGrant, sameBirthGrant, upgradeBirthGrant, waitingForBirthGrant } from "../lib/family-access";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -189,7 +189,7 @@ function awaitingChild(state: DeviceState, source: PendingText) {
       boot.children.some(child => child.id === source.childId)) return false;
   const grant = boot.spaces?.find(space => space.id === id);
   return grant?.role === "parent" && grant.generation === source.childGeneration &&
-    birthGrant(state, id) === source.childAccess;
+    sameBirthGrant(state, id, source.childAccess);
 }
 
 function stillHasChild(state: DeviceState, source: PendingText) {
@@ -198,7 +198,7 @@ function stillHasChild(state: DeviceState, source: PendingText) {
   if (!boot || boot.active === false || !child || !canChangeBaby(boot, child)) return false;
   const space = boot.spaces?.find(item => item.id === child.space_id);
   return child.space_id === source.childSpace && (child.generation ?? space?.generation ?? boot.generation) === source.childGeneration
-    && birthGrant(state, child.space_id) === source.childAccess;
+    && sameBirthGrant(state, child.space_id, source.childAccess);
 }
 
 /**
@@ -248,7 +248,7 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
           if (source.removed || !allowed(source.draft) || !allowed(note)) return state;
           if (spacesLive(boot)) {
             if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
-            if (birthGrant(state, source.draft.space_id) !== source.grant) return state;
+            if (!sameBirthGrant(state, source.draft.space_id, source.grant)) return state;
           }
           if (awaitingChild(state, source)) {
             deferred = true;
@@ -269,7 +269,7 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
             change.type === "save" && !change.record.revision && change.record.id === draft.id &&
             change.space_id === draft.space_id && change.generation === draft.generation);
           const birthRecovery = draft.space_id && draft.space_id !== boot.personal_space_id && source.grant != null
-            ? { mutationId: create?.id, grant: source.grant, childId: source.childId } : undefined;
+            ? { mutationId: create?.id, grant: upgradeBirthGrant(state, draft.space_id, source.grant) ?? source.grant, childId: source.childId } : undefined;
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft, birthRecovery }] };
         });
@@ -349,9 +349,12 @@ export default function BirthDay() {
     retained.current = recoveries;
     // A failed write can be retried after the bounded settlement history rolls over.
     for (const source of [pendingText.current, ...recoveries.map(job => job.source)]) {
-      if (source?.createId) source.confirmedPersonal ??= b.state.settled?.[source.createId]?.personalBirth;
+      if (!source) continue;
+      source.grant = upgradeBirthGrant(b.state, source.draft.space_id, source.grant);
+      source.childAccess = upgradeBirthGrant(b.state, source.childSpace, source.childAccess);
+      if (source.createId) source.confirmedPersonal ??= b.state.settled?.[source.createId]?.personalBirth;
     }
-  }, [recoveries, b.state.settled]);
+  }, [recoveries, b.state.settled, b.state.bootstrap, b.state.changes]);
 
   // A role change can remount SpaceBoundary before this screen renders the new grant.
   useLayoutEffect(() => () => {
