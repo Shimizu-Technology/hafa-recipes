@@ -1,0 +1,420 @@
+import { byInstant, isBirthStep } from "./hospital-visit";
+import type { BabyRecord, Bootstrap, LaborAssociation, LaborPhase, LaborTimePrecision } from "./models";
+import { spacesLive } from "./spaces";
+
+export type { LaborAssociation, LaborPhase, LaborTimePrecision } from "./models";
+
+const LABOR_PHASES: ReadonlySet<LaborPhase> = new Set(["pre_delivery", "delivery", "postpartum", "unknown"]);
+const LABOR_TIME_PRECISIONS: ReadonlySet<LaborTimePrecision> = new Set(["exact", "approximate", "range", "unknown"]);
+/** Shared arrival steps that can serve as an immutable `visit_id` anchor (#1114). */
+const LABOR_ARRIVAL_STEPS: ReadonlySet<string> = new Set(["left_home", "checked_in", "admitted"]);
+
+export type LaborAssociationBootstrap = Pick<
+  Bootstrap,
+  "active" | "children" | "generation" | "personal_space_id" | "spaces"
+>;
+
+export type LaborVisitAnchorStatus = "anchored" | "ungrouped" | "anchor_missing";
+
+export interface LaborChildScope {
+  personalSpaceId: string;
+  personalGeneration: number;
+  childId: string;
+  childSpaceId: string;
+  childGeneration: number;
+  isFamilyChild: boolean;
+}
+
+export interface PendingLaborProjection {
+  /** Local pending personal journal record (new create or pending edit). */
+  record: BabyRecord;
+  /** Optional local pending author-only association projection (overrides `record.labor_association` when defined). */
+  labor_association?: LaborAssociation | null;
+  /** Optional local author ID when `record.created_by` has not yet been stamped by the API. */
+  author_id?: string | null;
+  /** True when the pending operation deletes this record and must hide any saved copy. */
+  deleted?: boolean;
+  /** True when the pending projection was revoked or marked gone and must be hidden. */
+  revoked?: boolean;
+  /** Optional personal-space generation captured when this pending item was staged. */
+  generation?: number;
+}
+
+export interface SelectLaborAssociationsInput {
+  bootstrap: LaborAssociationBootstrap | null | undefined;
+  /** Current viewer's stable application user ID. */
+  currentUserId: string | null | undefined;
+  /** Target child ID being viewed (e.g. Birth day or call sheet). */
+  childId: string | null | undefined;
+  /** Saved/visible records (both personal journal originals and shared family arrivals). */
+  records: readonly BabyRecord[];
+  /** Optional local pending private labor records/projections, oldest first. */
+  pending?: readonly PendingLaborProjection[];
+  /** Optional record IDs known to be deleted or gone locally. */
+  deletedRecordIds?: ReadonlySet<string> | readonly string[];
+}
+
+export interface AuthorizedLaborProjection {
+  /** Immutable record ID of the personal journal original (dedupe key). */
+  id: string;
+  /** The personal journal original, kept intact with its original `child_id` and `data`. */
+  record: BabyRecord;
+  /** Validated association with `visit_id` resolved against visible arrivals (`null` when ungrouped or anchor missing). */
+  association: LaborAssociation;
+  /** Resolved immutable arrival record ID, or `null` when ungrouped or anchor disappeared. */
+  visitId: string | null;
+  /** Whether this projection is anchored to a visible arrival, explicitly ungrouped, or had its anchor disappear. */
+  visitStatus: LaborVisitAnchorStatus;
+  /** True when the displayed projection comes from a local pending item rather than only the saved row. */
+  pending: boolean;
+}
+
+export interface LaborAssociationSelection {
+  /** Authorized projections for the target child, deduped by record ID and ordered chronologically. */
+  items: AuthorizedLaborProjection[];
+  /** Valid visible arrival records for the target child, keyed by immutable record ID. */
+  arrivalsById: Record<string, BabyRecord>;
+  /** Authorized projections grouped by validated immutable arrival record ID. */
+  byVisitId: Record<string, AuthorizedLaborProjection[]>;
+  /** Authorized projections without a valid visit anchor (explicitly ungrouped or anchor disappeared). */
+  ungrouped: AuthorizedLaborProjection[];
+}
+
+const emptySelection = (): LaborAssociationSelection => ({
+  items: [],
+  arrivalsById: {},
+  byVisitId: {},
+  ungrouped: [],
+});
+
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+
+/** Runtime shape check for a `LaborAssociation` projection. Rejects malformed or partial objects. */
+export function isValidLaborAssociationShape(value: unknown): value is LaborAssociation {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  if (!nonEmpty(candidate.child_id)) return false;
+  if (!nonEmpty(candidate.child_space_id)) return false;
+  if (
+    typeof candidate.child_generation !== "number" ||
+    !Number.isInteger(candidate.child_generation) ||
+    candidate.child_generation < 0
+  ) {
+    return false;
+  }
+  if (candidate.visit_id !== null && !nonEmpty(candidate.visit_id)) return false;
+  if (candidate.phase !== null && (!nonEmpty(candidate.phase) || !LABOR_PHASES.has(candidate.phase as LaborPhase))) {
+    return false;
+  }
+  if (
+    !nonEmpty(candidate.time_precision) ||
+    !LABOR_TIME_PRECISIONS.has(candidate.time_precision as LaborTimePrecision)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolvePersonalScope(
+  bootstrap: LaborAssociationBootstrap | null | undefined,
+): { personalSpaceId: string; personalGeneration: number } | null {
+  if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap) || !nonEmpty(bootstrap.personal_space_id)) {
+    return null;
+  }
+  const personalSpace = bootstrap.spaces?.find(
+    (space) => space.id === bootstrap.personal_space_id && space.kind === "personal",
+  );
+  if (!personalSpace) return null;
+  if (bootstrap.generation !== personalSpace.generation) return null;
+  return { personalSpaceId: personalSpace.id, personalGeneration: personalSpace.generation };
+}
+
+/** Resolve active personal and child parent-grant scope for labor association reads. Fails closed on missing/demoted/stale grants. */
+export function resolveAuthorizedLaborChildScope(
+  bootstrap: LaborAssociationBootstrap | null | undefined,
+  childId: string | null | undefined,
+): LaborChildScope | null {
+  if (!nonEmpty(childId)) return null;
+  const personal = resolvePersonalScope(bootstrap);
+  if (!personal || !bootstrap) return null;
+  const child = bootstrap.children.find((one) => one.id === childId);
+  if (!child) return null;
+  const childSpaceId = child.space_id ?? personal.personalSpaceId;
+  const childSpace = bootstrap.spaces?.find((space) => space.id === childSpaceId);
+  if (!childSpace) return null;
+  if (childSpace.kind === "family" && childSpace.role !== "parent") return null;
+  if (childSpace.kind === "personal" && childSpace.id !== personal.personalSpaceId) return null;
+  if (child.generation !== undefined && child.generation !== childSpace.generation) return null;
+  return {
+    ...personal,
+    childId: child.id,
+    childSpaceId: childSpace.id,
+    childGeneration: childSpace.generation,
+    isFamilyChild: childSpace.kind === "family",
+  };
+}
+
+/** True when `record` is a visible arrival step (`left_home`, `checked_in`, `admitted`) for the exact child, space and generation. */
+export function isVisibleLaborArrival(
+  record: Pick<BabyRecord, "kind" | "child_id" | "space_id" | "generation" | "data">,
+  scope: LaborChildScope,
+): boolean {
+  if (record.kind !== "journal") return false;
+  const step = record.data?.birth_step;
+  if (typeof step !== "string" || !LABOR_ARRIVAL_STEPS.has(step)) return false;
+  if (record.child_id !== scope.childId) return false;
+  const recordSpaceId = record.space_id ?? scope.personalSpaceId;
+  if (recordSpaceId !== scope.childSpaceId) return false;
+  if (record.generation !== undefined && record.generation !== scope.childGeneration) return false;
+  return true;
+}
+
+interface CandidateValidation {
+  record: BabyRecord;
+  association: unknown;
+  scope: LaborChildScope;
+  currentUserId: string;
+  pending: boolean;
+  pendingAuthorId?: string | null;
+  pendingGeneration?: number;
+  savedRecord?: BabyRecord;
+}
+
+function validateCandidate({
+  record,
+  association,
+  scope,
+  currentUserId,
+  pending,
+  pendingAuthorId,
+  pendingGeneration,
+  savedRecord,
+}: CandidateValidation): LaborAssociation | null {
+  if (!isValidLaborAssociationShape(association)) return null;
+  if (association.child_id !== scope.childId) return null;
+  if (association.child_space_id !== scope.childSpaceId) return null;
+  if (association.child_generation !== scope.childGeneration) return null;
+
+  // Must be a personal labor journal original; never project family rows or ordinary non-labor notes.
+  if (record.kind !== "journal" || !isBirthStep(record)) return null;
+  if (record.space_id !== scope.personalSpaceId) return null;
+  if (record.generation !== undefined && record.generation !== scope.personalGeneration) return null;
+  if (pendingGeneration !== undefined && pendingGeneration !== scope.personalGeneration) return null;
+
+  // Cross-space child_id on a personal original for a family child must stay null.
+  if (scope.isFamilyChild) {
+    if (record.child_id !== null) return null;
+  } else if (record.child_id !== null && record.child_id !== scope.childId) {
+    return null;
+  }
+
+  // Strict current-author validation; never infer authorship from record ownership on synced rows.
+  if (!pending) {
+    if (record.created_by !== currentUserId) return null;
+  } else {
+    if (savedRecord && savedRecord.created_by !== undefined && savedRecord.created_by !== currentUserId) return null;
+    if (record.created_by !== undefined && record.created_by !== currentUserId) return null;
+    if (pendingAuthorId !== undefined && pendingAuthorId !== currentUserId) return null;
+    const effectiveAuthor =
+      record.created_by !== undefined
+        ? record.created_by
+        : pendingAuthorId !== undefined
+          ? pendingAuthorId
+          : savedRecord?.created_by !== undefined
+            ? savedRecord.created_by
+            : record.revision === 0
+              ? currentUserId
+              : null;
+    if (effectiveAuthor !== currentUserId) return null;
+  }
+
+  return association;
+}
+
+/**
+ * Pure read-side selector for authorized author-only `labor_association` projections (#1114).
+ *
+ * - Reads only top-level `labor_association` (never `record.data`).
+ * - Validates current author, personal scope/generation, active parent grant, and matching child/space/generation.
+ * - Validates `visit_id` against visible arrivals for the same child/space/generation; missing anchors become ungrouped
+ *   (`visitId: null`, `visitStatus: "anchor_missing"`) without guessing another visit.
+ * - Deduplicates by record ID across saved and pending rows, hides stale/revoked/deleted projections, and keeps every
+ *   personal original intact.
+ */
+export function selectAuthorizedLaborAssociations({
+  bootstrap,
+  currentUserId,
+  childId,
+  records,
+  pending,
+  deletedRecordIds,
+}: SelectLaborAssociationsInput): LaborAssociationSelection {
+  if (!nonEmpty(currentUserId)) return emptySelection();
+  const scope = resolveAuthorizedLaborChildScope(bootstrap, childId);
+  if (!scope) return emptySelection();
+
+  const deletedIds = new Set<string>(deletedRecordIds ?? []);
+  const savedById = new Map<string, BabyRecord>();
+  for (const row of records) {
+    const existing = savedById.get(row.id);
+    if (!existing || row.revision >= existing.revision) {
+      savedById.set(row.id, row);
+    }
+  }
+
+  // Process pending entries oldest-first so the latest local intent per record ID wins,
+  // while never reviving a record marked deleted or revoked.
+  const latestPendingById = new Map<string, PendingLaborProjection>();
+  for (const entry of pending ?? []) {
+    if (entry.deleted || entry.revoked) {
+      deletedIds.add(entry.record.id);
+    }
+    latestPendingById.set(entry.record.id, entry);
+  }
+
+  const arrivalsById: Record<string, BabyRecord> = {};
+  for (const row of savedById.values()) {
+    if (!deletedIds.has(row.id) && isVisibleLaborArrival(row, scope)) {
+      arrivalsById[row.id] = row;
+    }
+  }
+
+  const candidateIds = new Set<string>([...savedById.keys(), ...latestPendingById.keys()]);
+  const items: AuthorizedLaborProjection[] = [];
+
+  for (const id of candidateIds) {
+    if (deletedIds.has(id)) continue;
+    const saved = savedById.get(id);
+    const pendingEntry = latestPendingById.get(id);
+
+    let record: BabyRecord;
+    let rawAssociation: unknown;
+    let isPending: boolean;
+    let pendingAuthorId: string | null | undefined;
+    let pendingGeneration: number | undefined;
+
+    if (saved && pendingEntry) {
+      if (saved.created_by !== undefined && saved.created_by !== currentUserId) continue;
+      if (saved.revision > pendingEntry.record.revision) {
+        record = saved;
+        rawAssociation = saved.labor_association;
+        isPending = false;
+      } else {
+        record = pendingEntry.record;
+        rawAssociation =
+          pendingEntry.labor_association !== undefined
+            ? pendingEntry.labor_association
+            : pendingEntry.record.labor_association;
+        isPending = true;
+        pendingAuthorId = pendingEntry.author_id;
+        pendingGeneration = pendingEntry.generation;
+      }
+    } else if (pendingEntry) {
+      record = pendingEntry.record;
+      rawAssociation =
+        pendingEntry.labor_association !== undefined
+          ? pendingEntry.labor_association
+          : pendingEntry.record.labor_association;
+      isPending = true;
+      pendingAuthorId = pendingEntry.author_id;
+      pendingGeneration = pendingEntry.generation;
+    } else if (saved) {
+      record = saved;
+      rawAssociation = saved.labor_association;
+      isPending = false;
+    } else {
+      continue;
+    }
+
+    const validAssociation = validateCandidate({
+      record,
+      association: rawAssociation,
+      scope,
+      currentUserId,
+      pending: isPending,
+      pendingAuthorId,
+      pendingGeneration,
+      savedRecord: saved,
+    });
+    if (!validAssociation) continue;
+
+    let visitId: string | null;
+    let visitStatus: LaborVisitAnchorStatus;
+    if (validAssociation.visit_id === null) {
+      visitId = null;
+      visitStatus = "ungrouped";
+    } else if (Object.hasOwn(arrivalsById, validAssociation.visit_id)) {
+      visitId = validAssociation.visit_id;
+      visitStatus = "anchored";
+    } else {
+      // Anchor disappeared or is not a valid visible arrival for this child: remove visit link without guessing.
+      visitId = null;
+      visitStatus = "anchor_missing";
+    }
+
+    items.push({
+      id,
+      record,
+      association: { ...validAssociation, visit_id: visitId },
+      visitId,
+      visitStatus,
+      pending: isPending,
+    });
+  }
+
+  items.sort((a, b) => byInstant(a.record.occurred_at, b.record.occurred_at) || a.id.localeCompare(b.id));
+
+  const byVisitId: Record<string, AuthorizedLaborProjection[]> = {};
+  const ungrouped: AuthorizedLaborProjection[] = [];
+  for (const item of items) {
+    if (item.visitId !== null) {
+      (byVisitId[item.visitId] ??= []).push(item);
+    } else {
+      ungrouped.push(item);
+    }
+  }
+
+  return { items, arrivalsById, byVisitId, ungrouped };
+}
+
+/**
+ * Pure cache-hygiene helper: strips unauthorized or stale `labor_association` projections from records while keeping
+ * personal journal originals intact without family identifiers. Never mutates input records.
+ */
+export function stripRevokedLaborAssociations(
+  records: readonly BabyRecord[],
+  bootstrap: LaborAssociationBootstrap | null | undefined,
+  currentUserId: string | null | undefined,
+): BabyRecord[] {
+  const scopeCache = new Map<string, LaborChildScope | null>();
+  const scopeFor = (childId: string) => {
+    if (!scopeCache.has(childId)) {
+      scopeCache.set(childId, resolveAuthorizedLaborChildScope(bootstrap, childId));
+    }
+    return scopeCache.get(childId)!;
+  };
+
+  return records.map((row) => {
+    if (row.labor_association === undefined) return row;
+    if (
+      nonEmpty(currentUserId) &&
+      isValidLaborAssociationShape(row.labor_association)
+    ) {
+      const scope = scopeFor(row.labor_association.child_id);
+      if (
+        scope &&
+        validateCandidate({
+          record: row,
+          association: row.labor_association,
+          scope,
+          currentUserId,
+          pending: false,
+        })
+      ) {
+        return row;
+      }
+    }
+    const { labor_association: _stripped, ...clean } = row;
+    return clean;
+  });
+}

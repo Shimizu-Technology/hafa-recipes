@@ -356,6 +356,21 @@ export interface SentHomeDetails {
   reasons?: SentHomeReason[];
   instructions?: string;
 }
+export type LaborPhase = "pre_delivery" | "delivery" | "postpartum" | "unknown";
+export type LaborTimePrecision = "exact" | "approximate" | "range" | "unknown";
+/**
+ * Author-only read projection linking a personal labor journal original (with null cross-space `child_id`) to a live
+ * child and optional shared arrival record ID. Never stored in generic `RecordData` or family payloads.
+ */
+export interface LaborAssociation {
+  child_id: string;
+  child_space_id: string;
+  child_generation: number;
+  /** Immutable record ID of the selected shared arrival, or null when ungrouped. */
+  visit_id: string | null;
+  phase: LaborPhase | null;
+  time_precision: LaborTimePrecision;
+}
 export interface RecordData {
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
@@ -483,6 +498,8 @@ export interface BabyRecord {
   own_attachment_ids?: string[];
   /** For a caregiver, from an API that says: whether it's a parent's own visit, which they see and never change (Dec 10). */
   parents_visit?: boolean;
+  /** Optional author-only labor association projection for capable readers (#1114). Never sent in generic `RecordWrite`. */
+  labor_association?: LaborAssociation | null;
 }
 export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;
