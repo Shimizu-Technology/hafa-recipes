@@ -597,7 +597,10 @@ export interface ChatResult {
  */
 export interface SaveBase { after: string[] }
 /** What became of a queued change: the revision it's proven to have made, or that it was discarded. Neither means not known. */
-export interface SettledChange { made?: number; discarded?: boolean; made_for?: Record<string, number>;
+export interface SettledChange {
+  /** The private destination of this create, even while sync is replacing the personal snapshot. */
+  personalBirth?: { space_id: string; generation: number };
+  made?: number; discarded?: boolean; made_for?: Record<string, number>;
   /** A sleep's End taken back by Undo, and the end time it carried. A draft still holding exactly that time lets it go (`settledDraft`). */
   ended?: string }
 /** How an open editor is changing a repeating event. `series` is the event as it was when she chose. */

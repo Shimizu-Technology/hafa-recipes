@@ -168,6 +168,8 @@ type PendingText = {
   interrupted?: boolean;
   removed?: boolean;
   recoveryId: string;
+  createId?: string;
+  confirmedPersonal?: { space_id: string; generation: number };
   recovering?: boolean;
 };
 
@@ -255,12 +257,13 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
           if (!stillHasChild(state, source)) return state;
           // A queued write or retry can run after the family create was acknowledged privately.
           const current = state.records.find(row => row.id === source.draft.id);
+          const confirmed = source.createId ? state.settled?.[source.createId]?.personalBirth ?? source.confirmedPersonal : undefined;
+          const target = current && current.space_id === boot.personal_space_id ? current : confirmed;
           let draft = note;
-          if (current && boot.personal_space_id && current.space_id === boot.personal_space_id &&
-              source.draft.space_id !== current.space_id) {
-            draft = { ...note, space_id: current.space_id, generation: current.generation };
-            if (!allowed(draft)) return state;
-            destination = { title: current.title, personal: true };
+          if (target?.space_id && source.draft.space_id !== target.space_id) {
+            draft = { ...note, space_id: target.space_id, generation: target.generation };
+            if (target.space_id !== boot.personal_space_id || !allowed(draft)) return state;
+            destination = { title: current?.title ?? "This step", personal: true };
           }
           const create = state.outbox.find(change =>
             change.type === "save" && !change.record.revision && change.record.id === draft.id &&
@@ -342,7 +345,13 @@ export default function BirthDay() {
 
   // Done clears the active editor, but a failed vault write still owns its retry.
   const retained = useRef(recoveries);
-  useLayoutEffect(() => { retained.current = recoveries; }, [recoveries]);
+  useLayoutEffect(() => {
+    retained.current = recoveries;
+    // A failed write can be retried after the bounded settlement history rolls over.
+    for (const source of [pendingText.current, ...recoveries.map(job => job.source)]) {
+      if (source?.createId) source.confirmedPersonal ??= b.state.settled?.[source.createId]?.personalBirth;
+    }
+  }, [recoveries, b.state.settled]);
 
   // A role change can remount SpaceBoundary before this screen renders the new grant.
   useLayoutEffect(() => () => {
@@ -671,6 +680,8 @@ export default function BirthDay() {
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
           const original = previous?.draft.id === open.id && !previous.recovering ? previous : {
             recoveryId: Crypto.randomUUID(),
+            createId: b.state.outbox.find(change => change.type === "save" && !change.record.revision &&
+              change.record.id === open.id && change.space_id === spaceId && change.generation === generation)?.id,
             grant: birthGrant(b.state, spaceId),
             childId: child.id, childSpace: child.space_id,
             childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,

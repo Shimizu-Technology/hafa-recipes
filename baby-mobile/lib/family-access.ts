@@ -10,6 +10,8 @@ import { stillHers } from "./reminder-due";
 import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
 import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
 
+export const birthAccessNotice = "Access changed. Unsent Birth day text was removed from this phone.";
+
 // File removals invalidate the snapshot without replacing membership. Trust a key only
 // at the newest observed version. Older servers supply only the conservative version fence.
 export function birthGrant(state: DeviceState, id?: string | null) {
@@ -236,7 +238,7 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
           space.role === "parent" && space.generation === target.generation)) return row;
     return { id: row.id, draft: { ...row.draft, ...target } };
   });
-  const notice = "Access changed. Unsent Birth day text was removed from this phone.";
+  const notice = birthAccessNotice;
 
   const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,

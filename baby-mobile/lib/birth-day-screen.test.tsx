@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyChanges, keepBirthRemovals } from "./changes";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
+import { noticeTitle, settledRecord, withSettled, acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
@@ -1036,6 +1036,7 @@ describe("her private checks on Birth day (#1114)", () => {
     await act(async () => {
       m.baby.state.records = [arrival, { ...created, child_id: null, space_id: "me", generation: 4, revision: 1, created_by: "kami", created_at: NOW, updated_at: NOW }];
       Object.assign(m.baby.state, acknowledgedBirthDrafts(m.baby.state, sent, m.baby.state.records[1]));
+      m.baby.state.settled = withSettled(m.baby.state, sent.id, settledRecord(m.baby.state, sent, m.baby.state.records[1])).settled;
       m.baby.state.outbox = [];
       m.drawn();
     });
@@ -1352,6 +1353,40 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
+  it.each(["Check", "Sent home"])("retains the private %s reply across a failed write and personal reset", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Retry words", async () => {
+      await act(async () => {
+        m.baby.state.bootstrap.children = [];
+        m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+        m.drawn();
+      });
+      m.baby.commit.mockRejectedValueOnce(new Error("storage"));
+      await act(async () => {
+        m.baby.state.bootstrap.children = [expecting];
+        delete m.baby.state.changes.resync;
+        m.drawn();
+      });
+      expect(button("Try again")(renderer!.root)).toBeDefined();
+    });
+    const personal = m.baby.state.records[1];
+    await act(async () => {
+      if (title === "Check") m.baby.state.settled = {}; // The bounded history rolled over.
+      m.baby.state.changes.resync = ["me"];
+      m.baby.state.records = [arrival];
+      m.drawn();
+    });
+    await press(button("Try again"));
+    await act(async () => {
+      delete m.baby.state.changes.resync;
+      m.baby.state.records = [arrival, personal];
+      m.drawn();
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", generation: 4, child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null, body: expect.stringContaining("Retry words") } }]);
+  });
+
   it.each(["Check", "Sent home"])("keeps %s privately when recovery finishes before acknowledgment", async title => {
     const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Early words", async () => {
       await act(async () => {
@@ -1399,6 +1434,7 @@ describe("her private checks on Birth day (#1114)", () => {
       expect(delayed.heldDrafts).toEqual([]);
       expect(delayed.feedNotices).toEqual(deleted.feedNotices);
       expect(delayed.changes?.cursor).toEqual(concurrent.changes.cursor);
+      expect(noticeTitle(deleted.feedNotices![0])).toBe("Unsent changes removed");
       expect(deleted.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
       const replaced = sanitizeFamilyAccess(applyChanges(state, page("replacement", true, []), () => "rejoin").state);
       expect(replaced.heldDrafts).toEqual([]);
