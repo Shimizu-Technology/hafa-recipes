@@ -168,6 +168,8 @@ export interface Bootstrap {
   ai_available: boolean;
   /** This API preserves reviewed visit imports and their original source spans. */
   visit_import_available?: boolean;
+  /** Server supports read-only labor association projections and `/labor/links/refresh` (#1114). Never enables writes. */
+  labor_links_available?: boolean;
   active?: boolean;
   /** Only with the API's family stack on. */
   personal_space_id?: string;

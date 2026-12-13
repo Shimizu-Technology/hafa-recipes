@@ -822,3 +822,160 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
     expect(elsewhere.message).not.toContain("restore");
   });
 });
+
+describe("Baby labor read capability negotiation and POST /labor/links/refresh (#1114)", () => {
+  const laborRow = { ...row, revision: 1, generation: 3, space_id: "space-personal-synth", created_by: "owner", data: { birth_step: "check" } };
+  const familyBootstrap = (extra: Record<string, unknown> = {}) => ({
+    generation: 3,
+    active: true,
+    personal_space_id: "space-personal-synth",
+    spaces: [
+      { id: "space-personal-synth", kind: "personal" as const, role: "parent" as const, generation: 3, access_version: 1 },
+      { id: "space-family-synth", kind: "family" as const, role: "parent" as const, generation: 2, access_version: 4 },
+    ],
+    children: [],
+    ai_available: false,
+    profile: { display_name: "Parent Synth", timezone: "UTC", ai_consent: false },
+    ...extra,
+  });
+  const headerOf = (call: Parameters<typeof fetch>, name: string) =>
+    (call[1]?.headers as Record<string, string> | undefined)?.[name];
+
+  it("negotiates X-Baby-Labor: 1 on GET/POST /bootstrap and gates supported reads on fresh capability only", async () => {
+    let held: ReturnType<typeof familyBootstrap> | undefined = familyBootstrap({ labor_links_available: true });
+    const transport = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const target = String(url);
+      if (target.endsWith("/bootstrap")) return Response.json(held);
+      if (target.includes("/changes")) return Response.json({ spaces: [], cursor: {}, has_more: false, removed_space_ids: [] });
+      if (target.includes("/labor/links/refresh")) return Response.json({ records: [laborRow], gone_ids: [] });
+      if (target.includes("/records?") || target.includes("/search?")) return Response.json({ items: [], total: 0, has_more: false });
+      return Response.json(row);
+    });
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport, () => held);
+
+    // Before a fresh bootstrap answers, cached labor_links_available: true must NOT enable X-Baby-Labor reads.
+    expect(api.laborLinksAvailable()).toBe(false);
+    await api.record("rec-1");
+    await api.changes({}, {});
+    await expect(api.refreshLaborLinks(["rec-1"], 3)).rejects.toMatchObject({ status: 503 });
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Labor")).toBeUndefined();
+    expect(headerOf(transport.mock.calls[1], "X-Baby-Labor")).toBeUndefined();
+
+    // GET and POST /bootstrap both send X-Baby-Client: 3 and X-Baby-Labor: 1.
+    transport.mockClear();
+    await api.request("/bootstrap", "GET");
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Client")).toBe("3");
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Labor")).toBe("1");
+    expect(api.laborLinksAvailable()).toBe(true);
+
+    transport.mockClear();
+    await api.bootstrap();
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Client")).toBe("3");
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Labor")).toBe("1");
+    expect(api.laborLinksAvailable()).toBe(true);
+
+    // Supported reads send X-Baby-Labor: 1; generic writes and other reads NEVER do.
+    transport.mockClear();
+    await api.record("rec-1");
+    await api.changes({ "space-personal-synth": 1 }, { "space-family-synth": 4 });
+    const refreshed = await api.refreshLaborLinks(["record"], 3);
+    expect(refreshed).toEqual({ records: [laborRow], goneIds: [] });
+
+    await api.records({ limit: 10 });
+    await api.search("check");
+    await api.save({ ...row, revision: 1 }, { generation: 3, space_id: "space-personal-synth" });
+    await api.save({ ...row, id: "new-rec", revision: undefined }, 3);
+    await api.remove({ ...row, revision: 1 }, 3);
+    await api.moveRecord({ ...row, revision: 1 }, "space-family-synth", 3);
+    await api.child({ id: "child-1", name: "Baby" }, 3);
+
+    const calls = transport.mock.calls;
+    // 0: record, 1: changes, 2: refreshLaborLinks
+    expect(headerOf(calls[0], "X-Baby-Labor")).toBe("1");
+    expect(headerOf(calls[1], "X-Baby-Labor")).toBe("1");
+    expect(headerOf(calls[2], "X-Baby-Labor")).toBe("1");
+    expect(headerOf(calls[2], "X-Baby-Client")).toBe("3");
+    expect(headerOf(calls[2], "X-Baby-Generation")).toBe("3");
+    expect(headerOf(calls[2], "X-Baby-Space")).toBeUndefined();
+    expect(JSON.parse(String(calls[2][1]?.body))).toEqual({ record_ids: ["record"] });
+
+    // 3..9: records, search, PATCH save, POST save, DELETE remove, moveRecord, child -> NEVER send X-Baby-Labor.
+    for (let i = 3; i < calls.length; i++) {
+      expect(headerOf(calls[i], "X-Baby-Labor")).toBeUndefined();
+    }
+
+    // Missing or false labor_links_available on a subsequent bootstrap disables labor reads immediately.
+    held = familyBootstrap({ labor_links_available: false });
+    await api.bootstrap();
+    expect(api.laborLinksAvailable()).toBe(false);
+    transport.mockClear();
+    await api.record("rec-1");
+    await api.changes({}, {});
+    expect(headerOf(transport.mock.calls[0], "X-Baby-Labor")).toBeUndefined();
+    expect(headerOf(transport.mock.calls[1], "X-Baby-Labor")).toBeUndefined();
+    await expect(api.refreshLaborLinks(["record"], 3)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("maps records and gone_ids -> goneIds and fails closed on malformed, missing, unsolicited, or duplicate IDs without leaking identifiers", async () => {
+    const held = familyBootstrap({ labor_links_available: true });
+    const recA = { ...laborRow, id: "rec-synth-a", revision: 2 };
+    const recB = { ...laborRow, id: "rec-synth-b", revision: 4 };
+    let nextBody: unknown = { records: [recA], gone_ids: ["rec-synth-b"] };
+    let nextStatus = 200;
+    const transport = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      if (String(url).endsWith("/bootstrap")) return Response.json(held);
+      return Response.json(nextBody, { status: nextStatus });
+    });
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport, () => held);
+    await api.bootstrap();
+
+    const ok = await api.refreshLaborLinks(["rec-synth-a", "rec-synth-b"], 3);
+    expect(ok).toEqual({ records: [recA], goneIds: ["rec-synth-b"] });
+
+    const invalidReplies: [string, unknown][] = [
+      ["null body", null],
+      ["array body", []],
+      ["missing gone_ids", { records: [recA, recB] }],
+      ["missing records", { gone_ids: ["rec-synth-a", "rec-synth-b"] }],
+      ["missing content and timestamps", { records: [{
+        id: recA.id, kind: "journal", revision: 2, child_id: null, data: recA.data,
+        space_id: recA.space_id, generation: 3, created_by: recA.created_by,
+      }], gone_ids: [recB.id] }],
+      ["incomplete journal", { records: [{ id: recA.id, kind: "journal", revision: 2 }], gone_ids: [recB.id] }],
+      ["malformed record entry", { records: [{ id: "rec-synth-a" }], gone_ids: ["rec-synth-b"] }],
+      ["missing requested ID", { records: [recA], gone_ids: [] }],
+      ["unsolicited record ID", { records: [recA, { ...recB, id: "rec-unsolicited" }], gone_ids: ["rec-synth-b"] }],
+      ["unsolicited gone ID", { records: [recA], gone_ids: ["rec-synth-b", "rec-unsolicited"] }],
+      ["duplicate record ID", { records: [recA, recA], gone_ids: ["rec-synth-b"] }],
+      ["duplicate gone ID", { records: [recA], gone_ids: ["rec-synth-b", "rec-synth-b"] }],
+      ["overlapping record and gone ID", { records: [recA, recB], gone_ids: ["rec-synth-b"] }],
+    ];
+    for (const [, bad] of invalidReplies) {
+      nextBody = bad;
+      nextStatus = 200;
+      const err = await api.refreshLaborLinks(["rec-synth-a", "rec-synth-b"], 3).catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.status).toBe(502);
+      expect(err.message).not.toContain("rec-synth");
+      expect(err.message).not.toContain("rec-unsolicited");
+    }
+
+    // Invalid client inputs fail closed before network.
+    transport.mockClear();
+    await expect(api.refreshLaborLinks([], 3)).rejects.toMatchObject({ status: 400 });
+    await expect(api.refreshLaborLinks(["rec-synth-a", "rec-synth-a"], 3)).rejects.toMatchObject({ status: 400 });
+    await expect(api.refreshLaborLinks(["rec-synth-a"], 0)).rejects.toMatchObject({ status: 400 });
+    expect(transport).not.toHaveBeenCalled();
+
+    // 409 and 503 surface as ApiError with safe messages.
+    for (const status of [409, 503]) {
+      nextBody = { detail: "Sensitive rec-synth-a detail" };
+      nextStatus = status;
+      const err = await api.refreshLaborLinks(["rec-synth-a"], 3).catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.status).toBe(status);
+      expect(err.message).not.toContain("rec-synth-a");
+    }
+  });
+});

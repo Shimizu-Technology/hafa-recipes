@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import type { BabyRecord, Kind } from "./models";
 import { allPages } from "./use-events";
@@ -30,11 +31,14 @@ export function useVisitRecords(id: string | undefined, loose = false) {
     const account = latest.current, lease = account.api.lease(), generation = account.state.bootstrap?.generation;
     void (async () => {
       for (const { filters, belongs } of visitReads(id, loose)) {
+        const arrivalVersion = account.state.laborArrivalVersion;
         const rows = await allPages((page) => account.api.records({ ...filters, ...page }));
         if (!active || !account.current()) return;
         await account.commit((state) => {
           account.api.assertLease(lease);
-          return state.bootstrap?.generation === generation ? withVisitRows(state, belongs, rows, true) : state;
+          if (state.bootstrap?.generation !== generation) return state;
+          const current = currentListRows(state, rows, arrivalVersion);
+          return withVisitRows(state, belongs, current, current.length === rows.length && arrivalVersion === state.laborArrivalVersion);
         });
       }
     })().catch(() => undefined);

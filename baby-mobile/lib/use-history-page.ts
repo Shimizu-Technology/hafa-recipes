@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
+import { currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { replaceRecord } from "@/lib/outbox";
@@ -24,18 +25,39 @@ export function useHistoryPage(filter: string, q: string) {
   viewKey.current = key;
   if (localChanges.current.key !== key) localChanges.current = { key, ids: new Set() };
   for (const change of b.state.outbox) if (change.type === "save") localChanges.current.ids.add(change.record.id);
-  const pager = useRef(createHistoryPager(async (filters, current) => {
+  const pager = useRef(createHistoryPager(async (filters, current, restart) => {
     const account = latest.current, lease = account.api.lease(),
       generation = account.state.bootstrap?.generation, capturedKey = viewKey.current;
-    const response = await account.api.records(filters);
-    if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
-    account.api.assertLease(lease);
-    await account.commit((state) => {
+    let snapshot = account.state;
+    // A newly synced arrival can change even an empty search or sort above
+    // the requested offset. Retry from the top once with the same filters.
+    // Reset and snapshot are separate feed responses. If the first retry
+    // starts between them, allow one final read after the snapshot changes.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const replaying = !!snapshot.changes?.resync?.length;
+      const { bootstrap, laborArrivalVersion } = snapshot;
+      const access = readAccessKey(bootstrap);
+      const response = await account.api.records(attempt ? { ...filters, offset: 0 } : filters);
+      if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
       account.api.assertLease(lease);
-      if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
-      return { ...state, records: response.items.reduce(replaceRecord, state.records) };
-    });
-    return response;
+      let retry = false;
+      await account.commit((state) => {
+        account.api.assertLease(lease);
+        if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
+        if (!readStillFits(state, bootstrap ?? {}, access, snapshot.changes?.access) ||
+            (state.laborArrivalVersion !== laborArrivalVersion && filters.kinds?.includes("journal"))) {
+          snapshot = state;
+          retry = true;
+          return state;
+        }
+        const rows = currentListRows(state, response.items, laborArrivalVersion);
+        return { ...state, records: rows.reduce(replaceRecord, state.records) };
+      });
+      if (!retry || !current() || !account.current() || capturedKey !== viewKey.current) return response;
+      restart();
+      if (attempt === 1 && !replaying) break;
+    }
+    throw new Error("Entries changed while loading. Try again.");
   }));
   async function loadHistory(ticket: number, capturedKey: string) {
     if (!pager.current.current(ticket) || capturedKey !== viewKey.current || pager.current.snapshot().busy) return;

@@ -105,7 +105,14 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, confirmedLaborRemoval, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import {
+  applyLaborLinkRefreshReply,
+  LABOR_LINK_REFRESH_BATCH_SIZE,
+  LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS,
+  nextLaborLinkRefreshBatch,
+  type ApplyLaborLinkRefreshResult,
+} from "./labor-link-refresh";
 import { withUploads } from "./moments";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
@@ -442,15 +449,17 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return;
       }
       const lease = api.lease(), access = readAccessKey(fresh);
+      const arrivalVersion = ref.current.laborArrivalVersion;
       const page = await api.records({ limit: 100 });
       const recent = page.items.filter((r) => r.kind !== "routine");
       await commit(
         // A read from before she lost access can't put rows back, nor one from before what she may see changed (#988).
-        (s) => (!readStillFits(s, fresh, access) ? s : {
-          ...s,
-          records: [...recent, ...s.records.filter((r) => !recent.some((f) => f.id === r.id))],
-          changes: seededAccess(s.changes, fresh),
-        }),
+        (s) => {
+          if (!readStillFits(s, fresh, access)) return s;
+          const merged = currentListRows(s, recent, arrivalVersion);
+          const ids = new Set(merged.map((row) => row.id));
+          return { ...s, records: [...merged, ...s.records.filter((row) => !ids.has(row.id))], changes: seededAccess(s.changes, fresh) };
+        },
         lease
       );
       await restoreRoutines();
@@ -535,10 +544,74 @@ export function BabyProvider({ children }: PropsWithChildren) {
         if (result?.changed && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
-        if (!result?.more || sameChanges(ref.current.changes, held)) return;
+        if (!result || result.unknown?.length) return false;
+        if (!result.more) return true;
+        if (sameChanges(ref.current.changes, held)) return false;
       }
       rerun.current = true;
     } catch { /* The next pass carries on from the saved cursor. */ }
+  }
+  /**
+   * Revalidates queued personal labor visit links in bounded sequential batches after `/changes` (#1114).
+   * Waits for fresh `labor_links_available`, avoids repeats and active paging, retains stale grant floors
+   * via `commit`, and keeps queued work on any failure (including 409/503) for a later bootstrap.
+   */
+  async function refreshLaborLinks() {
+    if (typeof api.refreshLaborLinks !== "function") return;
+    const capturedOwner = ownerRef.current;
+    if (!capturedOwner) return;
+    const lease = api.lease();
+    const attemptedIds = new Set<string>();
+    const canCommit = () =>
+      current() &&
+      !closing.current &&
+      !deleting.current &&
+      !reauthenticating.current &&
+      ownerRef.current === capturedOwner &&
+      api.lease() === lease;
+    for (let step = 0; step < LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS; step++) {
+      if (!canCommit() || !onlineRef.current || AppState.currentState === "background") return;
+      const currentState = ref.current;
+      const boot = currentState.bootstrap;
+      if (
+        !boot ||
+        boot.active === false ||
+        !spacesLive(boot) ||
+        boot.labor_links_available !== true ||
+        (typeof api.laborLinksAvailable === "function" && !api.laborLinksAvailable()) ||
+        currentState.changes?.more ||
+        (currentState.changes?.resync?.length ?? 0) > 0
+      ) {
+        return;
+      }
+      const batch = nextLaborLinkRefreshBatch(currentState, capturedOwner, {
+        limit: LABOR_LINK_REFRESH_BATCH_SIZE,
+        excludeIds: attemptedIds,
+      });
+      if (!batch) return;
+      for (const id of batch.recordIds) attemptedIds.add(id);
+      let reply;
+      try {
+        reply = await api.refreshLaborLinks(batch.recordIds, batch.personalGeneration);
+      } catch {
+        return;
+      }
+      if (!canCommit()) return;
+      let applied: ApplyLaborLinkRefreshResult | undefined;
+      try {
+        await commit((s) => {
+          if (!canCommit()) return s;
+          applied = applyLaborLinkRefreshReply(s, batch, reply, capturedOwner);
+          return applied.state;
+        }, lease);
+      } catch {
+        return;
+      }
+      if (!applied) return;
+      const progressed = applied.appliedIds.length > 0 || applied.clearedIds.length > 0;
+      if (progressed && current()) setChangeTick((tick) => tick + 1);
+      if (applied.stale || !progressed || !applied.remainingIds.length) return;
+    }
   }
   /**
    * "Still delete?" deletes whose row `/changes` said left its space. That says the same for a deletion as for a move, so
@@ -1012,7 +1085,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
       }
       // Before the releases: one that keeps failing mustn't stop the other phone's changes arriving.
-      if (spacesLive(latest)) await pullChanges();
+      if (spacesLive(latest) && await pullChanges()) await refreshLaborLinks();
       await recheckDeletes();
       if (latest.reminders?.push) {
         await sendDismissals(api, commit, () => ref.current);

@@ -19,7 +19,7 @@ export function historyKinds(filter: string): Kind[] {
 /** A request belongs to one focused view. Superseded pages cannot advance its
  * cursor or replace an error; the loader uses current() around durable commits. */
 export function createHistoryPager(
-  load: (filters: RecordFilters, current: () => boolean) => Promise<RecordPage>
+  load: (filters: RecordFilters, current: () => boolean, restart: () => void) => Promise<RecordPage>
 ) {
   let ticket = 0,
     offset = 0,
@@ -50,8 +50,7 @@ export function createHistoryPager(
     snapshot: () => ({ ticket, offset, more, busy, ids: [...ids] }),
     async next() {
       if (busy || !more) return null;
-      const captured = ticket,
-        start = offset;
+      const captured = ticket;
       busy = true;
       try {
         const page = await load(
@@ -61,12 +60,19 @@ export function createHistoryPager(
             include_general: true,
             q: view.query || undefined,
             limit: 30,
-            offset: start,
+            offset,
           },
-          () => current(captured)
+          () => current(captured),
+          () => {
+            // A reordered result invalidates both the offset and all earlier matches.
+            if (!current(captured)) return;
+            offset = 0;
+            refreshedIds = [];
+            ids = [];
+          }
         );
         if (!current(captured)) return null;
-        offset = start + page.items.length;
+        offset += page.items.length;
         refreshedIds = [...new Set([...refreshedIds, ...page.items.map((row) => row.id)])];
         more = page.has_more && page.items.length > 0 && offset < page.total;
         // Keep already displayed history during a refresh, but walk every new

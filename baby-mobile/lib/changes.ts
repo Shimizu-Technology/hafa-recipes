@@ -1,3 +1,4 @@
+import { isLaborArrivalStep } from "./labor-association";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
@@ -46,9 +47,12 @@ export const readAccessKey = (bootstrap?: Pick<Bootstrap, "spaces"> | null) =>
  * pass since has seen a later access version for any of them. Otherwise the read could put back what she may no
  * longer see, and the next pass, already at the later version, would never reset it away.
  */
-export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string) {
+export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string,
+  // A list fetched after a reset already reflects the feed versions known when it started.
+  // Keep checking the actual bootstrap key for membership, generation and role changes.
+  accessAtStart?: Record<string, number>) {
   return readAccessKey(state.bootstrap) === key
-    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= space.access_version);
+    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= Math.max(space.access_version, accessAtStart?.[space.id] ?? 0));
 }
 
 /**
@@ -73,6 +77,21 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
+
+/** Journal, visit and recent lists can finish after the ordered feed.
+ * Only the feed can confirm that a removed labor entry has returned. */
+export function currentListRows(state: DeviceState, items: readonly BabyRecord[], arrivalVersion: number | undefined) {
+  const cached = new Map(state.records.map((row) => [row.id, row]));
+  return items.filter((row) =>
+    row.kind !== "journal" || !row.data.birth_step ||
+    (arrivalVersion === state.laborArrivalVersion &&
+      !removedFrom(state, spaceOf(row, state.bootstrap?.personal_space_id), row.id))
+  ).map((row) => {
+    const prior = cached.get(row.id);
+    return prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+      prior.revision > row.revision ? prior : row;
+  });
+}
 
 /** The families an answer has a page for that this phone's bootstrap doesn't list (none when no spaces are listed at all). */
 export function unlistedSpaces(state: Pick<DeviceState, "bootstrap">, answer: Pick<ChangesAnswer, "spaces">) {
@@ -104,6 +123,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     moreSpaces.delete(space);
   }
   const restored = new Set<string>();
+  const arrivalChildren = new Map<string, number>();
   let arrivalChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
@@ -116,6 +136,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     // Which families have pages still to come, one by one: a stalled pass in one family says nothing about another's rows.
     if (page.has_more) moreSpaces.add(page.id); else moreSpaces.delete(page.id);
     if (page.reset) {
+      // A reset evicts records without individual removal markers.
+      arrivalChanged = true;
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
       changed = more = true;
@@ -152,6 +174,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
             row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
+          // A child can arrive later in this snapshot. This only invalidates
+          // a cached result. Applying a new link still requires the live child.
+          if (row.child_id && isLaborArrivalStep(row.data.birth_step)) {
+            arrivalChildren.set(removalKey(page.id, row.child_id), page.generation);
+          }
         }
         if (prior && prior.revision > row.revision) continue;
         rows.set(row.id, row);
@@ -164,6 +191,19 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         children = [prior && prior.revision > child.revision ? withToday(prior, today) : today, ...children.filter((known) => known.id !== child.id)];
         changed = true;
       }
+    }
+  }
+  // A restored arrival can make a previously null visit resolvable again.
+  // Drop only the old projection so reconciliation requests fresh authorization.
+  if (arrivalChildren.size) {
+    const cached = new Set(state.records);
+    for (const [id, row] of rows) {
+      const link = row.labor_association;
+      if (link?.visit_id !== null || !cached.has(row) ||
+          arrivalChildren.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) continue;
+      const { labor_association: _, ...original } = row;
+      rows.set(id, original);
+      changed = true;
     }
   }
   // A baby the API said is gone takes its alert with it, once all the pages are in and it still isn't here: a baby that only moved between spaces (removed from
