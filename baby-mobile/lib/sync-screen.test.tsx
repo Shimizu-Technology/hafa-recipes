@@ -550,3 +550,17 @@ it("lets a parent select interrupted family text without moving it into another 
   expect(renderer!.root.findByProps({ children: "Unsent words" }).props.selectable).toBe(true);
   expect(renderer!.root.findAll(n => n.props.title === "Keep this draft in my personal space")).toHaveLength(0);
 });
+
+it("hides a recovered Birth day note until membership catches up to a link refresh", async () => {
+  const b = setup([]);
+  b.state.bootstrap.spaces = [{ id: "fam", role: "parent", kind: "family", generation: 1, membership_key: "same", access_version: 2 }];
+  b.state.bootstrap.children = [{ id: "baby", space_id: "fam" }];
+  b.state.laborGrantFloor = { fam: { generation: 1, version: 3 } };
+  b.state.heldDrafts = [{ id: "held", birthRecovery: { grant: "same", childId: "baby" },
+    draft: { ...(save("draft") as any).record, files: [], body: "Unsynced words", generation: 1, space_id: "fam" } }];
+  await act(async () => { renderer = create(<Sync />); });
+  expect(JSON.stringify(renderer!.toJSON())).not.toContain("Unsynced words");
+  b.state.bootstrap.spaces[0].access_version = 3;
+  await act(async () => renderer!.update(<Sync />));
+  expect(JSON.stringify(renderer!.toJSON())).toContain("Unsynced words");
+});

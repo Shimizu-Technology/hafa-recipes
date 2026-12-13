@@ -27,7 +27,7 @@ import {
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
 import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
-import { birthGrant } from "../lib/family-access";
+import { birthGrant, waitingForBirthGrant } from "../lib/family-access";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -182,7 +182,8 @@ function removeUnsentText(source: PendingText) {
 // until this child returns under the same grant or the snapshot confirms it is gone.
 function awaitingChild(state: DeviceState, source: PendingText) {
   const boot = state.bootstrap, id = source.childSpace;
-  if (!boot || boot.active === false || !id || !state.changes?.resync?.includes(id) ||
+  if (waitingForBirthGrant(state, id) && stillHasChild(state, source)) return true;
+  if (!boot || boot.active === false || !id || state.removed?.includes(`${id}:${source.childId}`) || !state.changes?.resync?.includes(id) ||
       boot.children.some(child => child.id === source.childId)) return false;
   const grant = boot.spaces?.find(space => space.id === id);
   return grant?.role === "parent" && grant.generation === source.childGeneration &&

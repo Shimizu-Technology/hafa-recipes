@@ -1,7 +1,7 @@
 import { purgeUnheldContacts } from "./contacts";
 import { stripRevokedLaborAssociations } from "./labor-association";
 import { effectiveLaborBootstrap, reconcileLaborLinkRefresh } from "./labor-link-refresh";
-import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
+import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, HeldDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
 import { birthSyncedFor } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
@@ -15,11 +15,26 @@ import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
 export function birthGrant(state: DeviceState, id?: string | null) {
   if (!id) return;
   const boot = state.bootstrap?.spaces?.find(space => space.id === id);
-  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor)
+  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, undefined)
     ?.spaces?.find(space => space.id === id)?.access_version;
   if (version == null) return;
   const pageKey = state.changes?.access?.[id] === version && state.changes.memberships?.[id];
   return pageKey || (boot?.access_version === version && boot.membership_key) || version;
+}
+
+// A link refresh reports only a version. Wait for bootstrap or changes to identify the membership.
+export function waitingForBirthGrant(state: DeviceState, id?: string | null) {
+  const floor = id && state.laborGrantFloor?.[id];
+  if (!id || !floor) return false;
+  const space = state.bootstrap?.spaces?.find(item => item.id === id);
+  return space?.generation === floor.generation &&
+    floor.version > Math.max(space.access_version, state.changes?.access?.[id] ?? 0);
+}
+
+export function birthDraftHidden(state: DeviceState, held: HeldDraft) {
+  const recovery = held.birthRecovery, id = held.draft.space_id;
+  return !!recovery && (waitingForBirthGrant(state, id) || birthGrant(state, id) !== recovery.grant ||
+    !state.bootstrap?.children.some(child => child.id === recovery.childId && child.space_id === id));
 }
 
 type Scoped = { space_id?: string | null; generation?: number };
@@ -206,12 +221,20 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
       if (grant?.kind !== "family" || grant.role !== "parent" || grant.generation !== row.draft.generation ||
           birthGrant(state, grant.id) !== row.birthRecovery.grant ||
           (child ? child.space_id !== grant.id || (child.generation ?? grant.generation) !== grant.generation :
-            !resyncing.has(grant.id) && !(more && (!state.changes?.moreSpaces || state.changes.moreSpaces.includes(grant.id))))) {
+            state.removed?.includes(`${grant.id}:${row.birthRecovery.childId}`) ||
+            (!resyncing.has(grant.id) && !(more && (!state.changes?.moreSpaces || state.changes.moreSpaces.includes(grant.id)))))) {
         revokedText = true;
         return false;
       }
     }
     return keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation);
+  }).map(row => {
+    // An acknowledgment during the gap cannot bypass a later membership or child removal.
+    const target = row.birthRecovery?.confirmedPersonal;
+    if (!target || birthDraftHidden(state, row) || target.space_id !== personal ||
+        !bootstrap?.spaces?.some(space => space.id === personal && space.kind === "personal" &&
+          space.role === "parent" && space.generation === target.generation)) return row;
+    return { id: row.id, draft: { ...row.draft, ...target } };
   });
   const notice = "Access changed. Unsent Birth day text was removed from this phone.";
 
@@ -570,6 +593,6 @@ export function backupState(state: DeviceState) {
     profile: bootstrap.profile, children: bootstrap.children, generation: bootstrap.generation,
     personal_space_id: bootstrap.personal_space_id, contacts: bootstrap.contacts, care_contacts: bootstrap.care_contacts,
   };
-  return { bootstrap: account, records, drafts, heldDrafts, childDrafts, imports, outbox, visitDefaults,
+  return { bootstrap: account, records, drafts, heldDrafts: heldDrafts?.filter(held => !birthDraftHidden(state, held)), childDrafts, imports, outbox, visitDefaults,
     medicineChecks, pendingNews, feedTimer, contactDraft, peopleDraft, dueReminders, upcomingReminders, selectedChild };
 }

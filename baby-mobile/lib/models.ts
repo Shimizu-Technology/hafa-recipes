@@ -611,7 +611,8 @@ export const deviceVersion = 4;
 /** Unfinished editor work is recovery content, never an outbox mutation. */
 export interface HeldDraft {
   /** Source grant for a family Birth day note and its pending create, if any. */
-  birthRecovery?: { mutationId?: string; grant: string | number; childId: string };
+  birthRecovery?: { mutationId?: string; grant: string | number; childId: string;
+    confirmedPersonal?: { space_id: string; generation: number } };
   id: string;
   slot?: string;
   /** Only late autosaves replace this row; departure snapshots stay separate. */

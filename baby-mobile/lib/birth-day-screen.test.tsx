@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyChanges } from "./changes";
-import { sanitizeFamilyAccess } from "./family-access";
+import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
 import { acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
@@ -1354,7 +1354,15 @@ describe("her private checks on Birth day (#1114)", () => {
         spaces: [{ id: "fam", generation: 1, access_version: 5, membership_key, cursor: reset ? 0 : 5, has_more: false, reset, items }],
         cursor: {}, has_more: reset, removed_space_ids: [],
       });
-      const refresh = sanitizeFamilyAccess(applyChanges(state, page("continuous", true, []), () => "reset").state);
+      const waiting = sanitizeFamilyAccess({ ...state, laborGrantFloor: { fam: { generation: 1, version: 5 } } }, { currentUserId: "kami" });
+      expect(waiting.heldDrafts).toEqual(state.heldDrafts);
+      expect(backupState(waiting).heldDrafts).toEqual([]);
+      const early = { ...waiting, ...acknowledgedBirthDrafts(waiting, sent, result) };
+      expect(backupState(early).heldDrafts).toEqual([]);
+      const caughtUp = (key: string) => sanitizeFamilyAccess(applyChanges(early, page(key, false, []), () => "confirmed").state);
+      expect(caughtUp("continuous").heldDrafts).toMatchObject([{ draft: { space_id: "me" } }]);
+      expect(caughtUp("replacement").heldDrafts).toEqual([]);
+      const refresh = sanitizeFamilyAccess(applyChanges(waiting, page("continuous", true, []), () => "reset").state);
       expect(refresh.heldDrafts).toEqual(state.heldDrafts);
       const restored = sanitizeFamilyAccess(applyChanges(refresh, page("continuous", false, [{ ...expecting, entity: "child", seq: 5 }]), () => "restore").state);
       expect(restored.heldDrafts).toEqual(state.heldDrafts);
@@ -1363,6 +1371,7 @@ describe("her private checks on Birth day (#1114)", () => {
       expect(deleted.heldDrafts).toEqual([]);
       const removal = page("continuous", false, [{ id: expecting.id, seq: 6, removed: true }]);
       removal.spaces[0].cursor = 6;
+      removal.spaces[0].has_more = removal.has_more = true;
       expect(sanitizeFamilyAccess(applyChanges(restored, removal, () => "delete").state).heldDrafts).toEqual([]);
       expect(deleted.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
       const replaced = sanitizeFamilyAccess(applyChanges(state, page("replacement", true, []), () => "rejoin").state);
