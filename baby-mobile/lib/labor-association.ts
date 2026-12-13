@@ -4,7 +4,7 @@ import { spacesLive } from "./spaces";
 
 export type { LaborAssociation, LaborPhase, LaborTimePrecision } from "./models";
 
-const LABOR_PHASES: ReadonlySet<LaborPhase> = new Set(["pre_delivery", "delivery", "postpartum", "unknown"]);
+const LABOR_PHASES: ReadonlySet<LaborPhase> = new Set(["pre_delivery", "delivery", "postpartum", "unclassified"]);
 const LABOR_TIME_PRECISIONS: ReadonlySet<LaborTimePrecision> = new Set(["exact", "approximate", "range", "unknown"]);
 /** Shared arrival steps that can serve as an immutable `visit_id` anchor (#1114). */
 const LABOR_ARRIVAL_STEPS: ReadonlySet<string> = new Set(["left_home", "checked_in", "admitted"]);
@@ -98,12 +98,12 @@ export function isValidLaborAssociationShape(value: unknown): value is LaborAsso
   if (
     typeof candidate.child_generation !== "number" ||
     !Number.isInteger(candidate.child_generation) ||
-    candidate.child_generation < 0
+    candidate.child_generation <= 0
   ) {
     return false;
   }
   if (candidate.visit_id !== null && !nonEmpty(candidate.visit_id)) return false;
-  if (candidate.phase !== null && (!nonEmpty(candidate.phase) || !LABOR_PHASES.has(candidate.phase as LaborPhase))) {
+  if (!nonEmpty(candidate.phase) || !LABOR_PHASES.has(candidate.phase as LaborPhase)) {
     return false;
   }
   if (

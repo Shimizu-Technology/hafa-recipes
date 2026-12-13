@@ -89,6 +89,15 @@ function makePrivateCheck(overrides?: Partial<BabyRecord>): BabyRecord {
 }
 
 describe("labor-association pure read-side selector (#1114)", () => {
+  it("keeps an ungrouped check with the API default phase visible to its author", () => {
+    const association = makeAssociation({ visit_id: null, phase: "unclassified" });
+    const result = selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+      records: [makePrivateCheck({ labor_association: association })],
+    });
+    expect(result.ungrouped.map(item => item.association)).toEqual([association]);
+  });
+
   it("projects an author-only personal check under its validated shared arrival while keeping the personal original intact", () => {
     const bootstrap = makeBootstrap();
     const arrival = makeSharedArrival();
@@ -567,7 +576,9 @@ describe("labor-association pure read-side selector (#1114)", () => {
 
   it("validates LaborAssociation shape and visible arrival helper strictly", () => {
     expect(isValidLaborAssociationShape(makeAssociation())).toBe(true);
-    expect(isValidLaborAssociationShape(makeAssociation({ visit_id: null, phase: null, time_precision: "unknown" }))).toBe(true);
+    expect(isValidLaborAssociationShape(makeAssociation({ visit_id: null, phase: "unclassified", time_precision: "unknown" }))).toBe(true);
+    expect(isValidLaborAssociationShape({ ...makeAssociation(), phase: null })).toBe(false);
+    expect(isValidLaborAssociationShape(makeAssociation({ child_generation: 0 }))).toBe(false);
     expect(isValidLaborAssociationShape(null)).toBe(false);
     expect(isValidLaborAssociationShape([])).toBe(false);
     expect(isValidLaborAssociationShape({ ...makeAssociation(), child_id: "" })).toBe(false);

@@ -356,7 +356,7 @@ export interface SentHomeDetails {
   reasons?: SentHomeReason[];
   instructions?: string;
 }
-export type LaborPhase = "pre_delivery" | "delivery" | "postpartum" | "unknown";
+export type LaborPhase = "pre_delivery" | "delivery" | "postpartum" | "unclassified";
 export type LaborTimePrecision = "exact" | "approximate" | "range" | "unknown";
 /**
  * Author-only read projection linking a personal labor journal original (with null cross-space `child_id`) to a live
@@ -368,7 +368,7 @@ export interface LaborAssociation {
   child_generation: number;
   /** Immutable record ID of the selected shared arrival, or null when ungrouped. */
   visit_id: string | null;
-  phase: LaborPhase | null;
+  phase: LaborPhase;
   time_precision: LaborTimePrecision;
 }
 export interface RecordData {
