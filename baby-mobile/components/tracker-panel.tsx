@@ -103,7 +103,7 @@ function PumpPanel({ start, detail, panelProps, onSave }: { start: BottleChoice;
     same = start.fromLast && amount.amount === start.amount && amount.unit === start.unit,
     [empty, setEmpty] = useState(false), c = useColors(), { fontScale } = useWindowDimensions();
   return <Panel title="Pumping" detail={detail} {...panelProps}>
-    <AmountStepper typing amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
+    <AmountStepper amount={amount} onChange={(next) => { setAmount(next); setEmpty(false); }} steps={pumpStep} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((side) => <Option key={side} height={64} label={sideWords[side]} onPress={() => { if (amount.amount > 0 && amount.amount <= pumpMost) onSave(side, amount); else setEmpty(true); }} />)}
     </View>

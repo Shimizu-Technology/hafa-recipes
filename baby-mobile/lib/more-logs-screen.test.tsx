@@ -699,10 +699,10 @@ describe("from the re-check of #543", () => {
     await press("Left");
     expect(saved()[0].data).toMatchObject({ amount: 0.25, unit: "oz" });
   });
-  it("a bottle keeps its coarser steps", async () => {
+  it("bottles step by five milliliters or half an ounce", async () => {
     const { stepAmount } = await import("./quick-care");
-    expect(stepAmount({ amount: 20, unit: "ml" }, -1)).toBe(10);
-    expect(stepAmount({ amount: 10, unit: "ml" }, -1)).toBe(10);
+    expect(stepAmount({ amount: 20, unit: "ml" }, -1)).toBe(15);
+    expect(stepAmount({ amount: 10, unit: "ml" }, -1)).toBe(5);
     expect(stepAmount({ amount: 1, unit: "oz" }, -1)).toBe(0.5);
   });
   it("history arriving after the panel opens seeds an untouched amount", async () => {

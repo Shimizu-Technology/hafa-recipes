@@ -359,11 +359,11 @@ describe("Add", () => {
       await mount();
       await press("Bottle");
       await press("More");
-      expect(texts()).toContain("3.5");
+      expect(renderer!.root.findByProps({ accessibilityLabel: "Amount in oz" }).props.value).toBe("3.5");
       // Bigger text: Bottle is now a row of its own, under Breastfeed, and its panel follows it there as it was.
       scope.fontScale = 2;
       await act(async () => renderer!.update(<Add />));
-      expect(texts()).toContain("3.5");
+      expect(renderer!.root.findByProps({ accessibilityLabel: "Amount in oz" }).props.value).toBe("3.5");
       const labels = tiles().map((n) => n.props.accessibilityLabel as string);
       expect(labels.indexOf("Change time, Now")).toBe(labels.indexOf("Bottle") + 1);
     });

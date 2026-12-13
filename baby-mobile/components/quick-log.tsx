@@ -77,13 +77,13 @@ type DiaperType = (typeof diaperChoices)[number]["type"];
  */
 export const twoAcrossTextLimit = 1.6;
 /** One big choice inside a panel or running card. `strong` marks the suggested one. */
-export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, onPress }: { label: string; detail?: string;
+export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, disabled, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; height?: number;
   /** One of too many for a row, so it wraps rather than splitting a word. */
-  wraps?: boolean; twoColumns?: boolean; onPress: () => void }) {
+  wraps?: boolean; twoColumns?: boolean; disabled?: boolean; onPress: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
-  return <PressTarget accessibilityRole="button" accessibilityLabel={spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} onPress={onPress}
+  return <PressTarget accessibilityRole="button" accessibilityLabel={spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} disabled={disabled} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
     <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }}>{label}</Text>
@@ -453,14 +453,12 @@ export function Panel({ title, detail, at, now, day, timeZone, needTime, onTime,
 
 const amountDone = "amount-done";
 /** An amount to step up or down, whose middle changes the unit. */
-export function AmountStepper({ amount, onChange, note, keep, steps, typing }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string;
+export function AmountStepper({ amount, onChange, note, keep, steps }: { amount: AmountChoice; onChange: (next: AmountChoice) => void; note?: string;
   /** A note that comes and goes ("Same as last time"): its line is kept while it's gone, so the buttons under it never move. */
-  keep?: string; steps?: Record<"oz" | "ml", number>;
-  /** The number can be typed as well, and nothing typed is an amount of 0. */
-  typing?: boolean }) {
+  keep?: string; steps?: Record<"oz" | "ml", number>; }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), [text, setText] = useState<string | null>(null),
-    shown = note ?? (typing ? "Tap the number to type it" : ""),
-    room = [shown, keep ?? "", typing ? "Tap the number to type it" : ""].reduce((long, line) => (line.length > long.length ? line : long)),
+    shown = note ?? "Tap the number to type it",
+    room = [shown, keep ?? "", "Tap the number to type it"].reduce((long, line) => (line.length > long.length ? line : long)),
     unitWord = amount.unit === "oz" ? "oz" : "mL",
     step = (direction: 1 | -1, label: string) => <PressTarget accessibilityRole="button" accessibilityLabel={label} onPress={() => { tap(); setText(null); onChange({ unit: amount.unit, amount: stepAmount(amount, direction, steps) }); }}
       style={{ width: 64, minHeight: quickTarget, alignItems: "center", justifyContent: "center" }}>
@@ -469,7 +467,7 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
     // Both units in sight, so the one she wants is one tap whatever else is on the panel.
     unit = (value: "oz" | "ml", word: string, spoken: string) => {
       const on = amount.unit === value;
-      return <PressTarget key={value} accessibilityRole="radio" accessibilityLabel={spoken} accessibilityState={{ selected: on, checked: on }} onPress={() => { if (on) return; tap(); setText(null); onChange(changeUnit(amount, steps)); }}
+      return <PressTarget key={value} accessibilityRole="radio" accessibilityLabel={spoken} accessibilityState={{ selected: on, checked: on }} onPress={() => { if (on) return; tap(); setText(null); onChange(amount.amount > 0 ? changeUnit(amount, steps) : { unit: value, amount: 0 }); }}
         style={{ minWidth: 48, minHeight: 56, alignItems: "center", justifyContent: "center", borderRadius: 13, backgroundColor: on ? c.action : "transparent" }}>
         <Text key={fontScale} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 20, color: on ? c.onAction : c.text }}>{word}</Text>
       </PressTarget>;
@@ -479,21 +477,24 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
     <View style={{ flex: 1, minHeight: quickTarget, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 2 }}>
       {/* In large text the unit goes under the number whatever its width, so a step from 3 to 3.5 can't wrap it there and push the milks down. */}
       <View style={{ flexDirection: fontScale >= 1.5 ? "column" : "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 }}>
-        {typing ? <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={statusTextLimit}
-          onChangeText={(typed) => { const number = Number(typed); setText(typed); onChange({ unit: amount.unit, amount: typed && number > 0 ? number : 0 }); }}
-          style={{ minWidth: 48, minHeight: 44, textAlign: "right", fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }} />
-          : <Text key={fontScale} accessibilityLabel={`${amount.amount} ${unitWord}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }}>{String(amount.amount)}</Text>}
+        <TextInput key={fontScale} accessibilityLabel={`Amount in ${unitWord}`} value={text ?? String(amount.amount)} keyboardType="decimal-pad" selectTextOnFocus selectionColor={c.accentText} maxLength={8} inputAccessoryViewID={amountDone} maxFontSizeMultiplier={statusTextLimit}
+          onChangeText={(typed) => {
+            const decimal = typed.trim().replace(",", ".");
+            setText(typed);
+            onChange({ unit: amount.unit, amount: /^(?:\d+\.?\d*|\.\d+)$/.test(decimal) ? Number(decimal) : 0 });
+          }}
+          style={{ minWidth: 48, minHeight: 44, borderBottomWidth: 1, borderBottomColor: c.muted, textAlign: "center", fontFamily: fonts.semibold, fontSize: 20, lineHeight: 25, color: c.text, fontVariant: ["tabular-nums"] }} />
         <View accessibilityRole="radiogroup" accessibilityLabel="Unit" style={{ flexDirection: "row", borderRadius: 14, padding: 2, backgroundColor: c.surface }}>
           {unit("oz", "oz", "Ounces")}
           {unit("ml", "mL", "Milliliters")}
         </View>
       </View>
-      {!!(shown || keep) && <View>
+      <View>
         {/* The longest line it can show holds the room, unseen; what it shows now sits over it. */}
         <Text key={`k:${fontScale}`} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, textAlign: "center", opacity: 0 }}>{room}</Text>
         <Text key={`d:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ ...typeScale.caption, color: c.muted, textAlign: "center", position: "absolute", top: 0, left: 0, right: 0 }}>{shown}</Text>
-      </View>}
-      {typing && <KeyboardDone id={amountDone} />}
+      </View>
+      <KeyboardDone id={amountDone} />
     </View>
     {step(1, "More")}
   </View>;
@@ -502,12 +503,13 @@ export function AmountStepper({ amount, onChange, note, keep, steps, typing }: {
 /** The amount, the unit, and the two milks. Choosing a milk saves it. */
 function BottlePanel({ start, detail, at, now, day, timeZone, needTime, onTime, onSave, twoColumns }: { start: BottleChoice; detail?: string; at: string | null; now: Date; day?: PastDay; timeZone?: string | null; needTime?: boolean; onTime: (iso: string | null) => void; onSave: (bottle: Pick<BottleChoice, "amount" | "unit" | "contents">) => void; twoColumns?: boolean }) {
   const [bottle, setBottle] = useState<AmountChoice>({ amount: start.amount, unit: start.unit }),
+    invalid = bottle.amount <= 0 || bottle.amount > 10000,
     same = start.fromLast && bottle.amount === start.amount && bottle.unit === start.unit;
   return <Panel title="Bottle" detail={detail} at={at} now={now} day={day} timeZone={timeZone} needTime={needTime} onTime={onTime}>
-    <AmountStepper amount={bottle} onChange={setBottle} note={same ? "Same as last time" : undefined} keep={start.fromLast ? "Same as last time" : undefined} />
+    <AmountStepper amount={bottle} onChange={setBottle} note={invalid ? "Enter a valid amount" : same ? "Same as last time" : undefined} keep="Same as last time" />
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["breast_milk", "formula"] as const).map((contents) => <Option key={contents} label={contentWords[contents]} strong={start.contents === contents} height={64} twoColumns={twoColumns}
-        onPress={() => onSave({ ...bottle, contents })} />)}
+        disabled={invalid} onPress={() => { if (!invalid) onSave({ ...bottle, contents }); }} />)}
     </View>
   </Panel>;
 }
