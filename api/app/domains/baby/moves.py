@@ -1,6 +1,7 @@
 """Transactional moves preserve creator IDs and publish removals in the old space."""
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -21,6 +22,8 @@ from app.domains.baby.attachments import (
     put_payload,
     read_bytes,
 )
+from app.domains.baby.labor_projection import is_valid_labor_arrival
+from app.domains.baby.labor_storage import labor_storage_available
 from app.domains.baby.lifecycle import now, validate_relations
 from app.domains.baby.models import (
     BabyAttachment,
@@ -203,6 +206,36 @@ def check_move(access, row, destination):
             and row.app_user_id is not None and row.app_user_id != access.actor):
         raise HTTPException(403, "Only the creator can make this shared entry personal")
     return source
+
+
+def anchorable(row, grant, data):
+    """Whether the entry, as stored in `grant`'s space with `data`, is an arrival a private check can hang off."""
+    return is_valid_labor_arrival(
+        SimpleNamespace(id=row.id, deleted_at=None, kind=row.kind, data=data, child_id=row.child_id,
+                        space_id=grant.id, generation=grant.generation),
+        child_id=row.child_id, child_space_id=grant.id, child_generation=grant.generation,
+        is_family_space=grant.space.kind == "family")
+
+
+async def moved_arrival_anchors(db, access, row, destination, *, just_me=False):
+    """Private entries a move unhooks from this arrival, read under its row lock before it moves (#1114).
+
+    A link names the arrival's space and generation, so an arrival that leaves its space keeps none, as on delete.
+    One arriving in a space where it anchors again clears links left over from before without resending anyone:
+    moving it back never brings them back.
+    """
+    if not access.enabled or row.kind != "journal":
+        return None
+    data = {key: value for key, value in row.data.items() if key != "just_me"} | ({"just_me": True} if just_me else {})
+    if anchorable(row, access.grant(row), row.data):
+        if destination.id == row.space_id and anchorable(row, destination, data):
+            return None
+        from app.domains.baby.router import arrival_anchors
+
+        return await arrival_anchors(db, access, row)
+    if not anchorable(row, destination, data) or not await labor_storage_available(db):
+        return None
+    return []
 
 
 async def move_record(db, access, row, destination, *, just_me=False, batch_ids=frozenset(), file_map=None):

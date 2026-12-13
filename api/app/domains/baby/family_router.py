@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 from sqlalchemy import select
 
-from app.domains.baby.access import access_for
+from app.domains.baby.access import AccessChanged, access_for
 from app.domains.baby.dependencies import Database, Generation, User
 from app.domains.baby.models import BabyRecord, BabySpaceMember
-from app.domains.baby.moves import move_record, require_contract
+from app.domains.baby.moves import move_record, moved_arrival_anchors, require_contract
 from app.domains.baby.schemas import DomainModel
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.share_models import BabyShareCredential
@@ -94,6 +94,10 @@ async def move(identifier: UUID, body: MoveRequest, user: User, db: Database,
                generation: Generation, access: FamilyAccess = None):
     require_family_client(access)
     await require_contract(db)
+    return await move_entry(db, access, identifier, body, generation)
+
+
+async def move_entry(db, access, identifier, body, generation, relocked=False):
     row = await access.row(db, BabyRecord, identifier, write=True)
     access.check_generation(generation)
     if row.kind not in {"source", "collection", "journal"}:
@@ -103,7 +107,26 @@ async def move(identifier: UUID, body: MoveRequest, user: User, db: Database,
     destination = next((grant for grant in access.spaces if grant.id == body.space_id), None)
     if destination is None:
         raise HTTPException(403, "Baby space unavailable")
-    await move_record(db, access, row, destination, just_me=destination.space.kind == "personal")
+    just_me = destination.space.kind == "personal"
+    anchors = await moved_arrival_anchors(db, access, row, destination, just_me=just_me)
+    missing = {space_id for _, space_id in (anchors or ())} - {grant.id for grant in access.locked_spaces}
+    if missing:
+        if relocked:
+            raise AccessChanged()
+        # Another parent's private entries hang off this arrival: start over, locking their spaces in order too.
+        # Files staged before the first lock stay staged, and each is rechecked when it moves.
+        target_id, actor = access.target.id, access.actor
+        await db.rollback()
+        held = set(await db.scalars(select(BabyShareCredential.space_id).where(
+            BabyShareCredential.app_user_id == actor, BabyShareCredential.revoked_at.is_(None))))
+        access = await access_for(db, actor, client="3", space_id=target_id, write=True,
+                                  extra_space_ids=(held | missing) - {None})
+        return await move_entry(db, access, identifier, body, generation, relocked=True)
+    await move_record(db, access, row, destination, just_me=just_me)
+    if anchors is not None:
+        from app.domains.baby.router import release_arrival_anchors
+
+        await release_arrival_anchors(db, access, row, anchors)
     await db.commit()
     from app.domains.baby.router import record_reply
 
