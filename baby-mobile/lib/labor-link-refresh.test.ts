@@ -531,7 +531,7 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(clamped.recordIds.length).toBeLessThanOrEqual(LABOR_LINK_REFRESH_MAX_BATCH_SIZE);
 
     // Queue size is strictly bounded.
-    const manyChecks = Array.from({ length: LABOR_LINK_REFRESH_MAX_QUEUE + 25 }, (_, i) =>
+    const manyChecks = Array.from({ length: 2 * LABOR_LINK_REFRESH_MAX_QUEUE + 25 }, (_, i) =>
       makePrivateCheck(`chk-bulk-${i}`, { labor_association: undefined }),
     );
     const bounded = reconcileLaborLinkRefresh(
@@ -545,9 +545,13 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
       },
     );
     expect(bounded.laborLinkRefresh?.record_ids).toHaveLength(LABOR_LINK_REFRESH_MAX_QUEUE);
+    const firstWindow = new Set(bounded.laborLinkRefresh!.record_ids);
+    const pruned = simulateRelaunch({ ...bounded, records: bounded.records.filter(row => !firstWindow.has(row.id)) });
+    expect(pruned.laborLinkRefresh?.record_ids).toHaveLength(LABOR_LINK_REFRESH_MAX_QUEUE);
+    expect(pruned.laborLinkRefresh!.record_ids.some(id => firstWindow.has(id))).toBe(false);
     let current = simulateRelaunch(bounded);
     const visited = new Set<string>();
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 45; i++) {
       const batch = nextLaborLinkRefreshBatch(current, OWNER);
       if (!batch) break;
       batch.recordIds.forEach(id => visited.add(id));
@@ -555,6 +559,51 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     }
     expect(visited.size).toBe(manyChecks.length);
     expect(current.laborLinkRefresh).toBeUndefined();
+  });
+
+  it("retains queued originals through personal reset and prunes only after the final page", () => {
+    const before = makeState();
+    const bumped = sanitizeFamilyAccess(
+      { ...before, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }) },
+      { previous: before, currentUserId: OWNER },
+    );
+    const request = nextLaborLinkRefreshBatch(bumped, OWNER)!;
+    const page: ChangesPage = {
+      id: PERSONAL_SPACE, generation: 1, access_version: 1, cursor: 0, reset: true, has_more: true, items: [],
+    };
+    const reset = simulateRelaunch(applyChanges(bumped, {
+      spaces: [page], cursor: { [PERSONAL_SPACE]: 0 }, has_more: true, removed_space_ids: [],
+    }, () => "synth-uuid").state);
+    expect(reset.laborLinkRefresh?.record_ids).toEqual(request.recordIds);
+    expect(nextLaborLinkRefreshBatch(reset, OWNER)).toBeNull();
+    expect(applyLaborLinkRefreshReply(reset, request, { goneIds: request.recordIds }, OWNER).stale).toBe(true);
+    expect(simulateRelaunch({ ...reset, changes: bumped.changes }).laborLinkRefresh).toBeUndefined();
+    const returned = simulateRelaunch({ ...reset, changes: bumped.changes, records: bumped.records });
+    expect(nextLaborLinkRefreshBatch(returned, OWNER)?.recordIds).toEqual(request.recordIds);
+  });
+
+  it("waits for a newer grant or a fresh unlink when an arrival disappears in flight", () => {
+    const before = makeState();
+    const atVersion = (access_version: number) => makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version })] });
+    const bumped = sanitizeFamilyAccess({ ...before, bootstrap: atVersion(2) }, { previous: before, currentUserId: OWNER });
+    const request = nextLaborLinkRefreshBatch(bumped, OWNER)!;
+    const reply = (access_version: number, visit_id: string | null) => ({
+      records: [makePrivateCheck(request.recordIds[0], { labor_association: makeAssociation({ access_version, visit_id }) })],
+    });
+    const ahead = applyLaborLinkRefreshReply(bumped, request, reply(3, ARRIVAL_ID), OWNER);
+    expect(ahead.remainingIds).toEqual(request.recordIds);
+    expect(ahead.appliedIds).toEqual([]);
+    const caughtUp = simulateRelaunch({ ...ahead.state, bootstrap: atVersion(3) });
+    const retry = nextLaborLinkRefreshBatch(caughtUp, OWNER)!;
+    expect(applyLaborLinkRefreshReply(caughtUp, retry, reply(3, ARRIVAL_ID), OWNER).appliedIds).toEqual(request.recordIds);
+
+    const removed = { ...bumped, removed: [FAMILY_SPACE + ":" + ARRIVAL_ID], records: bumped.records.filter(r => r.id !== ARRIVAL_ID) };
+    const late = applyLaborLinkRefreshReply(removed, request, reply(2, ARRIVAL_ID), OWNER);
+    expect(late.appliedIds).toEqual([]);
+    expect(late.remainingIds).toEqual(request.recordIds);
+    const unlinked = applyLaborLinkRefreshReply(late.state, nextLaborLinkRefreshBatch(late.state, OWNER)!, reply(2, null), OWNER);
+    expect(unlinked.appliedIds).toEqual(request.recordIds);
+    expect(unlinked.remainingIds).toEqual([]);
   });
 
   it("guards refresh replies against late grant changes, wrong author/space, newer revisions, pending deletes, unsolicited rows, and stale replies while preserving private originals", () => {

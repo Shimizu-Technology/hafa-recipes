@@ -1,4 +1,4 @@
-import { readAccessKey } from "./changes";
+import { readAccessKey, removedFrom } from "./changes";
 import { isBirthStep } from "./hospital-visit";
 import {
   isValidLaborAssociationShape,
@@ -190,7 +190,7 @@ export function reconcileLaborLinkRefresh(
     beforeStrip.length === state.records.length &&
     beforeStrip.every((row, index) => row === state.records[index]);
 
-  if (!existingQueue?.scanAfter && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
+  if (existingQueue?.scanAfter === undefined && existingIds.length === 0 && !parentGrantRejoinedOrRegenerated && noStripChange) {
     return withoutLaborLinkRefresh(state);
   }
 
@@ -218,48 +218,40 @@ export function reconcileLaborLinkRefresh(
     }
   }
 
-  let scanAfter = existingQueue?.scanAfter;
-  if (scanAfter && existingIds.length < LABOR_LINK_REFRESH_MAX_QUEUE) {
-    candidateIds.push(...[...recordsById.keys()].filter(id => id > scanAfter!).sort());
-    scanAfter = undefined;
-  }
-  const seen = new Set<string>();
-  const nextIds: string[] = [];
-  for (const id of candidateIds) {
-    if (seen.has(id)) continue;
-    seen.add(id);
+  const paging = isPagingSpace(state, personal.id);
+  const eligible = (id: string) => {
     const row = recordsById.get(id);
-    if (
-      !row ||
-      row.labor_association !== undefined ||
-      !isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) ||
-      hasUnheldPendingDelete(state.outbox, id)
-    ) {
-      continue;
-    }
-    nextIds.push(id);
-    if (nextIds.length > LABOR_LINK_REFRESH_MAX_QUEUE) {
-      // Restart in stable ID order on new overflow. A missing link outside this
-      // window can be rediscovered even after the original grant was stripped.
-      const eligible = state.records.filter(row =>
-        row.labor_association === undefined &&
-        isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) &&
-        !hasUnheldPendingDelete(state.outbox, row.id)
-      ).map(row => row.id).sort();
-      const continuing = existingQueue?.scanAfter && !parentGrantRejoinedOrRegenerated && noStripChange;
-      const window = continuing ? nextIds : eligible;
-      const ids = window.slice(0, LABOR_LINK_REFRESH_MAX_QUEUE);
-      scanAfter = ids[ids.length - 1];
-      nextIds.splice(0, nextIds.length, ...ids);
-      break;
-    }
+    if (!row) return paging && !removedFrom(state, personal.id, id);
+    return row.labor_association === undefined &&
+      isEligiblePersonalLaborOriginal(row, personal.id, personal.generation, currentUserId) &&
+      !hasUnheldPendingDelete(state.outbox, id);
+  };
+
+  // Prune before deciding whether the window has room. A personal reset can
+  // temporarily remove every original, so don't advance the scan until it ends.
+  let nextIds = [...new Set(candidateIds)].filter(eligible);
+  let scanAfter = existingQueue?.scanAfter;
+  if (nextIds.length > LABOR_LINK_REFRESH_MAX_QUEUE) {
+    nextIds.sort();
+    nextIds.length = LABOR_LINK_REFRESH_MAX_QUEUE;
+    const last = nextIds[nextIds.length - 1];
+    if (paging) scanAfter = "";
+    else if (scanAfter === undefined || last < scanAfter) scanAfter = last;
+  }
+  if (!paging && scanAfter !== undefined && nextIds.length < LABOR_LINK_REFRESH_MAX_QUEUE) {
+    const after = scanAfter;
+    const queued = new Set(nextIds);
+    const tail = [...recordsById.keys()].filter(id => id > after && !queued.has(id) && eligible(id)).sort();
+    const refill = tail.slice(0, LABOR_LINK_REFRESH_MAX_QUEUE - nextIds.length);
+    nextIds.push(...refill);
+    scanAfter = tail.length > refill.length ? refill[refill.length - 1] : undefined;
   }
 
-  if (nextIds.length === 0) return withoutLaborLinkRefresh(state);
+  if (nextIds.length === 0 && scanAfter === undefined) return withoutLaborLinkRefresh(state);
   if (existingQueue && existingQueue.scanAfter === scanAfter && sameStringList(existingQueue.record_ids, nextIds)) return state;
   return {
     ...state,
-    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds, ...(scanAfter ? { scanAfter } : {}) },
+    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds, ...(scanAfter !== undefined ? { scanAfter } : {}) },
   };
 }
 
@@ -275,7 +267,7 @@ export function nextLaborLinkRefreshBatch(
   if (!nonEmpty(currentUserId) || !accessConfirmed(state.bootstrap)) return null;
   const personal = activePersonalScope(state.bootstrap);
   const queue = personal ? validQueue(state.laborLinkRefresh, currentUserId, personal.generation) : null;
-  if (!personal || !queue) return null;
+  if (!personal || !queue || state.changes?.resync?.includes(personal.id)) return null;
 
   const activeParents = activeFamilyParentSpaces(state.bootstrap);
   if (!activeParents.length) return null;
@@ -362,7 +354,7 @@ export function applyLaborLinkRefreshReply(
   }
 
   const queue = validQueue(state.laborLinkRefresh, request.owner, personal.generation);
-  if (!queue) return staleResult();
+  if (!queue || state.changes?.resync?.includes(personal.id)) return staleResult();
   const queued = new Set(queue.record_ids);
   const requestedSet = new Set(request.recordIds);
   const goneSet = new Set(reply.goneIds ?? []);
@@ -390,6 +382,7 @@ export function applyLaborLinkRefreshReply(
     }
 
     const existing = recordsById.get(id);
+    if (!existing && isPagingSpace(state, personal.id)) continue;
     if (!existing || !isEligiblePersonalLaborOriginal(existing, personal.id, personal.generation, request.owner)) {
       rejectedIds.push(id);
       settledIds.add(id);
@@ -446,6 +439,15 @@ export function applyLaborLinkRefreshReply(
     }
 
     const parentSpace = activeParentById.get(nextAssoc.child_space_id);
+    // A newer grant can reach the server before bootstrap. A removed arrival
+    // can also race this request without changing the grant or check revision.
+    if (
+      (parentSpace && nextAssoc.access_version > parentSpace.access_version) ||
+      (nextAssoc.visit_id && removedFrom(state, nextAssoc.child_space_id, nextAssoc.visit_id))
+    ) {
+      rejectedIds.push(id);
+      continue;
+    }
     if (
       !resolveAuthorizedLaborChildScope(state.bootstrap, nextAssoc.child_id) &&
       parentSpace &&
