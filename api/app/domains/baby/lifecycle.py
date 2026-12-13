@@ -401,8 +401,11 @@ async def erase_product_data(db, member, generation, *, erased=False):
     await ensure_personal_space(db, member)
 
 
-async def lock_family_data(db, owner, *, space_id=None):
-    """Discover the erasure graph before taking any account/space/asset lock."""
+async def lock_family_data(db, owner, *, space_id=None, member=None):
+    """Discover the erasure graph before taking any account/space/asset lock.
+
+    Removing `member` from `space_id` also locks the personal spaces holding their private labor links into it.
+    """
     from sqlalchemy import ARRAY, Text, cast
 
     from app.domains.baby.access import AccessChanged, SpaceAccess
@@ -426,6 +429,11 @@ async def lock_family_data(db, owner, *, space_id=None):
                 BabySpaceMember.space_id == BabySpace.id).exists())))
         if space_id:
             ids.add(space_id)
+            if member is not None and await labor_tables_exist(db):
+                from app.domains.baby.labor_storage import BabyLaborAssociation
+
+                ids.update(await db.scalars(select(BabyLaborAssociation.personal_space_id).where(
+                    BabyLaborAssociation.app_user_id == member, BabyLaborAssociation.child_space_id == space_id)))
         ids.discard(None)
         conversations = list(await db.execute(select(BabyConversation.space_id, BabyConversation.app_user_id).where(
             BabyConversation.context_space_ids.op("?|")(cast([str(key) for key in ids], ARRAY(Text)))))) if ids else []
@@ -450,6 +458,43 @@ async def lock_family_data(db, owner, *, space_id=None):
     if family_enabled():
         db.info["baby_family_write"] = True
     return tuple(grants)
+
+
+async def labor_tables_exist(db):
+    from app.domains.baby.labor_storage import labor_storage_available
+
+    return await labor_storage_available(db)
+
+
+async def release_family_labor_links(db, actor, family_id, grants, *, resend=True):
+    """Drop the private labor links an exiting parent kept into this family (#1114).
+
+    Each live original stays in its personal space without family identifiers and is resent to its author only, so
+    their other phones drop the link. Nothing reaches the family. A later rejoin finds no link to revive.
+    """
+    if not await labor_tables_exist(db):
+        return
+    from app.domains.baby.access import AccessChanged, is_labor_record, touch
+    from app.domains.baby.labor_storage import BabyLaborAssociation, detach_space_associations
+
+    if resend:
+        link = BabyLaborAssociation
+        spaces = {grant.id: grant for grant in grants}
+        for original in list(await db.scalars(select(BabyRecord).join(link, link.record_id == BabyRecord.id).where(
+                link.app_user_id == actor, link.child_space_id == family_id, BabyRecord.app_user_id == actor,
+                BabyRecord.space_id == link.personal_space_id, BabyRecord.generation == link.personal_generation,
+                BabyRecord.child_id.is_(None), BabyRecord.deleted_at.is_(None))
+                .order_by(BabyRecord.id).with_for_update(of=BabyRecord).execution_options(populate_existing=True))):
+            grant = spaces.get(original.space_id)
+            if grant is None:
+                raise AccessChanged()
+            space = grant.space
+            if (space.kind != "personal" or space.created_by != actor or space.status != "active"
+                    or space.generation != original.generation or not is_labor_record(original)):
+                continue
+            original.revision, original.updated_at = original.revision + 1, now()
+            await touch(original, grant)
+    await detach_space_associations(db, app_user_id=actor, child_space_id=family_id)
 
 
 async def erase_conversations(db, grants, *, actor=None, context=None):
@@ -520,6 +565,8 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
             if link.status != "removed":
                 link.status, link.access_version = "removed", link.access_version + 1
             await retire_reminders(db, actor, grant.id)
+            # Links left from before exits dropped them: no feed to resend, but none may outlive the removal.
+            await release_family_labor_links(db, actor, grant.id, grants, resend=False)
             await db.flush()
         return []
     parents = list(await db.scalars(select(BabySpaceMember.app_user_id).where(
@@ -529,6 +576,7 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
         if not allow_last:
             raise HTTPException(409, "The last parent must choose Delete family; export is available")
         return await erase_space(db, grant.space, grants)
+    await release_family_labor_links(db, actor, grant.id, grants)
     await erase_conversations(db, grants, actor=actor, context=grant.id)
     for credential in await db.scalars(select(BabyShareCredential).where(
             BabyShareCredential.app_user_id == actor, BabyShareCredential.space_id == grant.id,
