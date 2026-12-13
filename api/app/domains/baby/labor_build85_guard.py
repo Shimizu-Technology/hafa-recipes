@@ -1,6 +1,6 @@
 """Locked authorization and replay checks for Build 85 mapped family saves (#1114).
 
-Not wired to a route yet. A Build 85 create, edit or delete aimed at a family space calls
+The save routes are not wired yet. A Build 85 create, edit or delete aimed at a family space calls
 ``access_for(db, actor, client="3", space_id=family, generation=..., write=True)`` first, then one
 of the ``lock_build85_*`` helpers in the same transaction, before touching the personal original.
 
@@ -11,10 +11,10 @@ second sees the first's committed mapping and replays or conflicts.
 
 Every check fails closed with ``Build85WriteRejected``; nothing falls back to a shared write.
 
-Known gap: a membership row keeps its family generation across leave and rejoin, and the mapping
+A membership row keeps its family generation across leave and rejoin, and the mapping
 stores no access version, so stored state alone cannot tell a request from before the leave
-from one after the rejoin when no revision moved. Leave, removal and demotion must call
-``retire_build85_mappings_for_family_access_loss()`` in their own locked transaction to close it.
+from one after the rejoin when no revision moved. Leave and removal retire mappings in the same
+locked transaction. Any future in-place parent demotion must do the same.
 """
 
 from __future__ import annotations
@@ -90,9 +90,10 @@ async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generat
 
     # access_for holds these space locks; re-read so a cached or reused grant can't vouch for itself.
     for grant in sorted((family, personal), key=lambda grant: grant.id):
+        expected_generation = family_generation if grant is family else member.generation
         space = await db.get(BabySpace, grant.id, with_for_update=True, populate_existing=True)
         link = await db.get(BabySpaceMember, (grant.id, actor), populate_existing=True)
-        if (space is None or space.status != "active" or space.generation != grant.generation
+        if (space is None or space.status != "active" or space.generation != expected_generation
                 or link is None or link.status != "active" or link.role != "parent"
                 or link.access_version != grant.access_version):
             raise Build85WriteRejected("access_changed", "Build 85 grants changed")
@@ -127,7 +128,7 @@ def _check_live_mapping(mapping, original, association, *, actor, family, person
     if (association.app_user_id != actor or association.personal_space_id != personal.id
             or association.personal_generation != personal.generation
             or association.lifecycle_id != mapping.lifecycle_id
-            or (association.child_space_id == family.id and association.child_generation != family.generation)):
+            or association.child_space_id != family.id or association.child_generation != family.generation):
         raise Build85WriteRejected("stale", "Build 85 association changed")
 
 

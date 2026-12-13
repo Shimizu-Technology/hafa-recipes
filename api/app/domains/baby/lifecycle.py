@@ -501,6 +501,10 @@ async def end_family_membership(db, actor, grant, grants, *, removed=False, allo
     link = await db.get(BabySpaceMember, (grant.id, actor), populate_existing=True)
     if link is None:
         return []
+    # A rejoin can reuse the same generation. Retire old phone writes with the grant.
+    from app.domains.baby.labor_build85_guard import retire_build85_mappings_for_family_access_loss
+
+    await retire_build85_mappings_for_family_access_loss(db, app_user_id=actor, family_space_id=grant.id)
     if member := await db.get(BabyMembership, actor):
         from app.domains.baby.today import without_space
 

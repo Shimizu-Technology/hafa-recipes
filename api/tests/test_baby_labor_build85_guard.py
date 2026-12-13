@@ -291,16 +291,25 @@ async def test_stale_mapped_writes_after_leave_and_rejoin(baby_api):
     await _rejected(baby_api, "stale", lambda db: _write(db, family_id, record_id))
     await _rejected(baby_api, "stale", lambda db: _create(db, family_id, record_id, FIRST))
 
-    # Retired when access is lost, a mapping stays retired after rejoin whatever revision a request carries.
-    family_id, record_id = await _created(baby_api)
+
+@pytest.mark.parametrize("baby_api", [75, 76], indirect=True)
+@pytest.mark.parametrize("removed", [False, True])
+@pytest.mark.asyncio
+async def test_membership_exit_retires_mapping_even_without_an_intervening_edit(baby_api, removed):
+    family_id, record_id = await _created(baby_api, with_child=True)
     async with baby_api.sessions() as db:
-        await access_for(db, "owner", client="3", space_id=family_id, write=True)
-        assert await guard.retire_build85_mappings_for_family_access_loss(
-            db, app_user_id="owner", family_space_id=family_id) == 1
-        await db.execute(update(BabySpaceMember).where(
-            BabySpaceMember.space_id == family_id, BabySpaceMember.app_user_id == "owner",
-        ).values(status="left", access_version=BabySpaceMember.access_version + 1))
+        await access_for(db, "other", client="2", write=True)
+        db.add(BabySpaceMember(space_id=family_id, app_user_id="other", role="parent", access_version=1))
         await db.commit()
+    headers = {"X-Baby-Client": "3", "X-Baby-Space": str(family_id), "X-Baby-Generation": "1",
+               "X-Test-Owner": "other" if removed else "owner"}
+    path = f"/api/v1/baby/family/{family_id}"
+    if removed:
+        result = await baby_api.client.delete(f"{path}/members/owner", headers=headers)
+    else:
+        result = await baby_api.client.post(f"{path}/leave", headers=headers)
+    assert result.status_code == 200, result.text
+    # Simulate rejoining as a parent with the same family and personal generations.
     await _set_membership(baby_api, family_id, status="active")
     await _rejected(baby_api, "tombstoned", lambda db: _write(db, family_id, record_id))
     await _rejected(baby_api, "tombstoned", lambda db: _create(db, family_id, record_id, FIRST))
@@ -309,3 +318,31 @@ async def test_stale_mapped_writes_after_leave_and_rejoin(baby_api):
         assert original.deleted_at is None and original.data["just_me"] is True
         assert await guard.retire_build85_mappings_for_family_access_loss(
             db, app_user_id="owner", family_space_id=family_id) == 0
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_generation_refresh_cannot_overwrite_the_expected_generation(baby_api):
+    family_id, record_id = await _created(baby_api)
+
+    async def rotated(db):
+        access = await _build85_access(db, family_id)
+        await db.execute(update(BabySpace).where(BabySpace.id == family_id).values(generation=2)
+                         .execution_options(synchronize_session=False))
+        return await guard.lock_build85_mapped_write(
+            db, access, family_space_id=family_id, family_generation=1, record_id=record_id,
+            expected_wire_revision=1)
+
+    await _rejected(baby_api, "access_changed", rotated)
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_wrong_child_space_rejects_even_a_matching_lifecycle(baby_api):
+    family_id, record_id = await _created(baby_api, with_child=True)
+    async with baby_api.sessions() as db:
+        link = await db.get(BabyLaborAssociation, record_id)
+        link.child_space_id = link.personal_space_id
+        await db.commit()
+    await _rejected(baby_api, "stale", lambda db: _write(db, family_id, record_id))
+    await _rejected(baby_api, "stale", lambda db: _create(db, family_id, record_id, FIRST))
