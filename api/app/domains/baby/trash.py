@@ -53,6 +53,7 @@ from app.domains.baby.attachments import (
     thumbnail_bytes,
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
+from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
 from app.domains.baby.lifecycle import check_visit_link, now
 from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace, Base
 from app.domains.baby.security import BabyRoute
@@ -438,6 +439,8 @@ async def restore_entry(db, access, item, record, at):
         await release(db, [item], at)
         await db.commit()
         raise gone("already_back")
+    # It comes back in a new lifecycle: any Build 85 mapping still active stays retired (#1114).
+    await retire_build85_mappings_for_record(db, record, at=at)
     snapshot = item.snapshot
     data = dict(snapshot.get("data") or {})
     await cancel_cleanup(db, item, at)

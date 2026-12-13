@@ -660,3 +660,310 @@ async def test_mapping_rerun_rejects_nonnullable_personal_record(baby_api):
         await db.execute(text("ALTER TABLE baby_labor_build85_mappings ALTER COLUMN personal_record_id SET NOT NULL"))
     with pytest.raises(RuntimeError, match="Baby schema drift"):
         await _migration().run_migration(configured=baby_api.settings, migration_engine=baby_api.engine)
+
+
+class _RetireSession:
+    """Fake session for the Journal-delete retirement path: records lock order and compiled SQL."""
+
+    def __init__(self, *, present=True, rows=()):
+        self.present = present
+        self.rows = list(rows)
+        self.calls: list[str] = []
+        self.sql: list[str] = []
+
+    async def scalar(self, _stmt, params=None):
+        self.calls.append("to_regclass")
+        return self.present
+
+    async def get(self, model, pk, *, with_for_update=False, populate_existing=False):
+        assert model is BabyRecord and with_for_update
+        self.calls.append("lock_record")
+
+    async def scalars(self, stmt):
+        self.calls.append("lock_mappings")
+        self.sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return [row for row in self.rows if row.deleted_at is None]
+
+    async def flush(self):
+        self.calls.append("flush")
+
+
+def _active_mapping(record_id, **changes):
+    return BabyLaborBuild85Mapping(**({
+        "app_user_id": "synthetic-author", "family_space_id": uuid4(), "family_generation": 1,
+        "record_id": record_id, "personal_record_id": record_id, "personal_space_id": uuid4(),
+        "personal_generation": 2, "lifecycle_id": uuid4(), "wire_revision": 1, "personal_revision": 1,
+        "create_request_hmac": "a" * 64, "deleted_at": None,
+    } | changes))
+
+
+@pytest.mark.asyncio
+async def test_retire_skips_ordinary_kinds_and_pre_075_databases():
+    record = SimpleNamespace(id=uuid4(), kind="milestone", revision=1)
+    db = _RetireSession()
+    assert await mapping_mod.retire_build85_mappings_for_record(db, record) == 0
+    assert db.calls == []
+    journal = SimpleNamespace(id=uuid4(), kind="journal", revision=1)
+    before_075 = _RetireSession(present=False)
+    assert await mapping_mod.retire_build85_mappings_for_record(before_075, journal) == 0
+    assert before_075.calls == ["to_regclass"]
+    ordinary = _RetireSession()
+    assert await mapping_mod.retire_build85_mappings_for_record(ordinary, journal) == 0
+    assert ordinary.calls == ["to_regclass", "lock_record", "lock_mappings"]
+
+
+@pytest.mark.asyncio
+async def test_retire_locks_record_then_mappings_after_a_newer_phone_edit_and_keeps_stale_writes_rejected():
+    record_id = uuid4()
+    # A newer phone edited the entry twice: only the personal record's revision moved, not the mapping's.
+    row = _active_mapping(record_id)
+    original = SimpleNamespace(
+        app_user_id="synthetic-author", space_id=row.personal_space_id, generation=2, revision=3,
+        deleted_at=None, child_id=None, kind="journal", data={"birth_step": "check", "just_me": True})
+    scope = dict(app_user_id="synthetic-author", family_space_id=row.family_space_id, family_generation=1,
+                 record_id=record_id, personal_space_id=row.personal_space_id, personal_generation=2,
+                 expected_lifecycle_id=row.lifecycle_id, expected_wire_revision=1, expected_personal_revision=1)
+
+    class _Build85Session:
+        async def get(self, model, pk, *, with_for_update=False, populate_existing=False):
+            assert with_for_update
+            return original if model is BabyRecord else row
+
+        async def flush(self):
+            pass
+
+    # The Build 85 delete can't retire it: its personal revision is stale, and that check stays strict.
+    with pytest.raises(ValueError, match="Stale"):
+        await mapping_mod.tombstone_build85_mapping(_Build85Session(), **scope)
+    assert row.deleted_at is None
+
+    at = datetime(2026, 12, 13, tzinfo=UTC)
+    db = _RetireSession(rows=[row])
+    assert await mapping_mod.retire_build85_mappings_for_record(
+        db, SimpleNamespace(id=record_id, kind="journal", revision=3), at=at) == 1
+    assert db.calls == ["to_regclass", "lock_record", "lock_mappings", "flush"]
+    sql = db.sql[0]
+    assert "baby_labor_build85_mappings.personal_record_id =" in sql
+    assert "baby_labor_build85_mappings.deleted_at IS NULL" in sql
+    assert sql.index("ORDER BY") < sql.index("FOR UPDATE")
+    assert row.deleted_at == row.updated_at == at
+    assert (row.wire_revision, row.personal_revision) == (1, 1)
+
+    # A second retirement (restore, or a retried delete) finds nothing active and changes nothing.
+    again = _RetireSession(rows=[row])
+    assert await mapping_mod.retire_build85_mappings_for_record(again, SimpleNamespace(id=record_id, kind="journal")) == 0
+    assert row.deleted_at == at
+
+    # Old create, edit and delete retries all meet the tombstone, whatever revision they carry.
+    decision = classify_build85_create_retry(
+        row, create_request_hmac="a" * 64, expected_app_user_id="synthetic-author",
+        expected_family_space_id=row.family_space_id, expected_family_generation=1, expected_record_id=record_id)
+    assert decision.outcome == "tombstoned"
+    for transition in (mapping_mod.advance_build85_mapping, mapping_mod.tombstone_build85_mapping):
+        for revisions in ({}, {"expected_personal_revision": 3}):
+            with pytest.raises(ValueError, match="tombstoned"):
+                await transition(_Build85Session(), **(scope | revisions))
+    assert row.deleted_at == at and (row.wire_revision, row.personal_revision) == (1, 1)
+
+
+def _client_headers(personal):
+    return {"X-Baby-Client": "3", "X-Baby-Space": str(personal.id), "X-Baby-Generation": str(personal.generation)}
+
+
+async def _private_check_with_mapping(baby_api, *, mapped=True):
+    """A synthetic personal check mapped from a synthetic family, as a Build 85 create would leave it."""
+    from app.domains.baby.access import access_for, touch
+    from app.domains.baby.models import BabySpaceMember
+
+    family_id, record_id = uuid4(), uuid4()
+    async with baby_api.sessions() as db:
+        personal = (await access_for(db, "owner", client="2", write=True)).target
+        db.add(BabySpace(id=family_id, kind="family", created_by="other", generation=1))
+        await db.flush()
+        db.add(BabySpaceMember(space_id=family_id, app_user_id="owner", role="parent"))
+        original = BabyRecord(
+            id=record_id, app_user_id="owner", space_id=personal.id, generation=personal.generation,
+            kind="journal", title="Synthetic check", body="", occurred_at=datetime.now(UTC), creation_hash="b85",
+            data={"birth_step": "check", "check": {"dilation_cm": 3}, "just_me": True},
+        )
+        db.add(original)
+        await touch(original, personal)
+        await db.flush()
+        if mapped:
+            await mapping_mod.create_build85_mapping(
+                db, app_user_id="owner", family_space_id=family_id, family_generation=1, record_id=record_id,
+                personal_space_id=personal.id, personal_generation=personal.generation,
+                create_request_hmac="a" * 64,
+            )
+        await db.commit()
+        scope = dict(app_user_id="owner", family_space_id=family_id, family_generation=1, record_id=record_id)
+        return SimpleNamespace(id=personal.id, generation=personal.generation), record_id, scope
+
+
+async def _newer_phone_edit(baby_api, record_id):
+    """A newer phone's ordinary edit: the personal record moves to revision 2, the mapping stays at 1."""
+    from app.domains.baby.access import access_for, touch
+
+    async with baby_api.sessions() as db:
+        target = (await access_for(db, "owner", client="2", write=True)).target
+        row = await db.get(BabyRecord, record_id, with_for_update=True)
+        row.title, row.revision = "Edited on the newer phone", row.revision + 1
+        await touch(row, target)
+        await db.commit()
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_journal_delete_retires_mapping_after_newer_edit_and_restore_keeps_it_retired(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    headers = _client_headers(personal)
+    await _newer_phone_edit(baby_api, record_id)
+
+    stale = await baby_api.client.delete(f"/api/v1/baby/records/{record_id}?revision=1", headers=headers)
+    assert stale.status_code == 409, stale.text
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at is None and (row.wire_revision, row.personal_revision) == (1, 1)
+
+    gone = await baby_api.client.delete(f"/api/v1/baby/records/{record_id}?revision=2", headers=headers)
+    assert gone.status_code == 204, gone.text
+    async with baby_api.sessions() as db:
+        record = await db.get(BabyRecord, record_id)
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert record.deleted_at is not None and record.revision == 3
+        assert row.deleted_at is not None and row.personal_record_id == record_id
+        assert (row.wire_revision, row.personal_revision) == (1, 1)
+        retired_at = row.deleted_at
+
+    items = (await baby_api.client.get("/api/v1/baby/trash", headers=headers)).json()["items"]
+    assert [item["kind"] for item in items] == ["entry"]
+    restored = await baby_api.client.post(f"/api/v1/baby/trash/{items[0]['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["record"]["title"] == "Edited on the newer phone"
+
+    async with baby_api.sessions() as db:
+        record = await db.get(BabyRecord, record_id)
+        assert record.deleted_at is None and record.revision == 4
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at == retired_at
+        decision = classify_build85_create_retry(
+            row, create_request_hmac="a" * 64, expected_app_user_id="owner",
+            expected_family_space_id=scope["family_space_id"], expected_family_generation=1,
+            expected_record_id=record_id)
+        assert decision.outcome == "tombstoned"
+    # Old Build 85 edit and delete retries, at the old or the restored revision, can't touch the restored entry.
+    for transition in (mapping_mod.advance_build85_mapping, mapping_mod.tombstone_build85_mapping):
+        for personal_revision in (1, 4):
+            async with baby_api.sessions() as db:
+                with pytest.raises(ValueError, match="tombstoned"):
+                    await transition(
+                        db, **scope, personal_space_id=personal.id, personal_generation=personal.generation,
+                        expected_lifecycle_id=row.lifecycle_id, expected_wire_revision=1,
+                        expected_personal_revision=personal_revision)
+                await db.rollback()
+    async with baby_api.sessions() as db:
+        record = await db.get(BabyRecord, record_id)
+        assert record.deleted_at is None and record.revision == 4 and record.title == "Edited on the newer phone"
+        # The database guard keeps the tombstone even against a direct revival.
+        with pytest.raises(Exception, match="irreversible"):
+            await db.execute(text(
+                "UPDATE baby_labor_build85_mappings SET deleted_at = NULL WHERE record_id = :id"), {"id": record_id})
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_journal_delete_rolls_back_retirement_with_the_entry(baby_api, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.domains.baby import router as baby_router
+
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+
+    async def fail(*_args, **_kwargs):
+        raise HTTPException(503, "Synthetic failure after retirement")
+
+    keep_entry = baby_router.keep_entry
+    monkeypatch.setattr(baby_router, "keep_entry", fail)
+    failed = await baby_api.client.delete(
+        f"/api/v1/baby/records/{record_id}?revision=1", headers=_client_headers(personal))
+    assert failed.status_code == 503
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, record_id)).deleted_at is None
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at is None
+    monkeypatch.setattr(baby_router, "keep_entry", keep_entry)
+    retried = await baby_api.client.delete(
+        f"/api/v1/baby/records/{record_id}?revision=1", headers=_client_headers(personal))
+    assert retried.status_code == 204, retried.text
+    async with baby_api.sessions() as db:
+        assert (await mapping_mod.get_build85_mapping(db, **scope)).deleted_at is not None
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_journal_delete_waits_for_a_locked_build85_edit_and_then_rejects_its_stale_revision(baby_api):
+    import asyncio
+
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        lifecycle = row.lifecycle_id
+    async with baby_api.sessions() as build85:
+        # A Build 85 edit holds the record and mapping locks, in that order, until it commits.
+        await mapping_mod.advance_build85_mapping(
+            build85, **scope, personal_space_id=personal.id, personal_generation=personal.generation,
+            expected_lifecycle_id=lifecycle, expected_wire_revision=1, expected_personal_revision=1)
+        original = await build85.get(BabyRecord, record_id)
+        original.revision = 2
+        delete = asyncio.create_task(baby_api.client.delete(
+            f"/api/v1/baby/records/{record_id}?revision=1", headers=_client_headers(personal)))
+        await asyncio.sleep(0.3)
+        assert not delete.done()
+        await build85.commit()
+    gone = await asyncio.wait_for(delete, 30)
+    assert gone.status_code == 409, gone.text
+    async with baby_api.sessions() as db:
+        row = await mapping_mod.get_build85_mapping(db, **scope)
+        assert row.deleted_at is None and (row.wire_revision, row.personal_revision) == (2, 2)
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_ordinary_journal_delete_and_restore_leave_mappings_alone(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, scope = await _private_check_with_mapping(baby_api)
+    headers = _client_headers(personal)
+    saved = await baby_api.client.post("/api/v1/baby/records", headers=headers, json=shared.payload())
+    assert saved.status_code == 200, saved.text
+    gone = await baby_api.client.delete(f"/api/v1/baby/records/{saved.json()['id']}?revision=1", headers=headers)
+    assert gone.status_code == 204, gone.text
+    items = (await baby_api.client.get("/api/v1/baby/trash", headers=headers)).json()["items"]
+    restored = await baby_api.client.post(f"/api/v1/baby/trash/{items[0]['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    async with baby_api.sessions() as db:
+        assert (await mapping_mod.get_build85_mapping(db, **scope)).deleted_at is None
+
+
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("baby_api", [74], indirect=True)
+@pytest.mark.asyncio
+async def test_private_check_delete_and_restore_work_before_migration_075(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    personal, record_id, _scope = await _private_check_with_mapping(baby_api, mapped=False)
+    headers = _client_headers(personal)
+    async with baby_api.sessions() as db:
+        assert await build85_mapping_storage_available(db) is False
+    gone = await baby_api.client.delete(f"/api/v1/baby/records/{record_id}?revision=1", headers=headers)
+    assert gone.status_code == 204, gone.text
+    items = (await baby_api.client.get("/api/v1/baby/trash", headers=headers)).json()["items"]
+    restored = await baby_api.client.post(f"/api/v1/baby/trash/{items[0]['id']}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, record_id)).deleted_at is None
