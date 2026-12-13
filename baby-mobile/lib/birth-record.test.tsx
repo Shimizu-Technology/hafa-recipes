@@ -93,6 +93,13 @@ describe("the birth record (#986)", () => {
     expect(m.keep).toHaveBeenCalledTimes(2);
     expect(all("VisitPapers").map(node => node.props.event.id)).toEqual(["existing"]);
   });
+  it("keeps paper creation closed when a manual retry goes offline", async () => {
+    m.keep.mockResolvedValueOnce(false).mockRejectedValueOnce(Error("offline"));
+    await mount();
+    await act(async () => { all("Button").find(button => button.props.title === "Try again")!.props.onPress(); });
+    expect(all("VisitPapers")).toHaveLength(0);
+    expect(all("Button").some(button => button.props.title === "Try again")).toBe(true);
+  });
   it("with no signal, still lets her add the first paper", async () => {
     m.keep.mockRejectedValue(Error("offline"));
     await mount();

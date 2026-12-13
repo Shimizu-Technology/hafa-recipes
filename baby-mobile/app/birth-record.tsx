@@ -40,13 +40,13 @@ export default function BirthRecord() {
     [fresh] = useState(() => Crypto.randomUUID()), records = child ? birthRecords(b.records ?? [], child.id) : [];
   // With none on this phone yet, every event is read first, so a birth record the other phone made isn't made twice.
   // With no signal, a new one is made, and both show (`birthRecords`).
-  const [lookup, setLookup] = useState<"loading" | "ready" | "retry">(records.length ? "ready" : "loading");
+  const [lookup, setLookup] = useState<"loading" | "retrying" | "ready" | "retry">(records.length ? "ready" : "loading");
   useEffect(() => {
-    if (lookup !== "loading") return;
+    if (lookup !== "loading" && lookup !== "retrying") return;
     let active = true;
     void keepEvents(b).then(
       complete => { if (active) setLookup(complete === false ? "retry" : "ready"); },
-      () => { if (active) setLookup("ready"); }, // First offline lookup still permits a new paper.
+      () => { if (active) setLookup(lookup === "loading" ? "ready" : "retry"); }, // First offline lookup still permits a new paper.
     );
     return () => { active = false; };
   }, [lookup]);
@@ -112,8 +112,8 @@ export default function BirthRecord() {
     {/* The papers first: what she came to add, and saved as soon as each is added, not by this screen's Save. */}
     {!records.length && lookup === "retry" ? <>
       <Notice>Birth records changed while loading. Check again before adding papers.</Notice>
-      <Button secondary title="Try again" onPress={() => setLookup("loading")} />
-    </> : !records.length && lookup === "loading" ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
+      <Button secondary title="Try again" onPress={() => setLookup("retrying")} />
+    </> : !records.length && lookup !== "ready" ? <Loading label="Looking for papers already saved…" /> : (records.length ? records : [newBirthRecord(child, fresh, bootstrap.profile.timezone)]).map((record) => <VisitPapers key={record.id} event={record} on="birth" />)}
     <BirthPhotos child={child} babyName={babyName} family={family} />
     {/* When they left, checked in and labor started, then the birth: logged on the day, fixed here. */}
     <View style={{ gap: 10 }}>

@@ -4,7 +4,7 @@ import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import type { BabyRecord, Kind } from "./models";
 import { allPages } from "./use-events";
-import { replaceRecord } from "./outbox";
+import { readRecord } from "./record-read";
 import { withVisitRows } from "./visits";
 
 /**
@@ -54,15 +54,12 @@ export function useVisitEvent(id: string | undefined) {
   useEffect(() => {
     if (!id || event && !event.cache_partial) return;
     let active = true; setUnavailable(false);
-    const account = latest.current, lease = account.api.lease(), generation = account.state.bootstrap?.generation;
-    void account.api.record(id).then(async (found) => {
-      if (!active || !account.current()) return;
-      await account.commit((state) => {
-        account.api.assertLease(lease);
-        return state.bootstrap?.generation === generation ? { ...state, records: replaceRecord(state.records, found) } : state;
-      });
-      if (active && account.current()) redraw((value) => value + 1);
-    }).catch(() => { if (active) setUnavailable(true); });
+    const account = latest.current, current = () => active && account.current();
+    void readRecord(account, id, current).then((shown) => {
+      if (!current()) return;
+      if (shown) redraw((value) => value + 1);
+      else setUnavailable(true);
+    }).catch(() => { if (current()) setUnavailable(true); });
     return () => { active = false; };
   }, [id, event?.id, event?.cache_partial, b.state.bootstrap?.generation]);
   return { event, unavailable };
