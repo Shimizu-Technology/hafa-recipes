@@ -181,6 +181,28 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(result.ungrouped.map(item => [item.id, item.visitStatus])).toEqual([["check", "anchor_missing"]]);
   });
 
+  it("ignores an optimistic arrival time from a former grant on a revision tie", () => {
+    const edit = { ...in1, occurred_at: "2026-12-13T04:45:00Z" };
+    const check = privateCheck("check", in1.occurred_at, in1.id);
+    const result = display({
+      records: [...sharedRows, check], pending: [pending(edit, { access_version: 1 })],
+      legacySteps: birthSteps([left1, edit, home1, left2, admit2], FAMILY_CHILD),
+    });
+    expect(visits(result.timeline).map(checkIds)).toEqual([["check"], []]);
+    expect(visits(result.timeline)[0].steps).toContainEqual(in1);
+  });
+
+  it("excludes a legacy copy when only the pending envelope carries a rejected projection", () => {
+    const check = privateCheck("personal", in1.occurred_at, null, { child_id: PERSONAL_CHILD, labor_association: undefined });
+    const result = display({
+      childId: PERSONAL_CHILD, records: [], legacySteps: [check],
+      pending: [pending(check, { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3,
+        labor_association: link(null, { child_id: PERSONAL_CHILD, child_space_id: PERSONAL_SPACE, child_generation: 3 }) })],
+    });
+    expect(result.timeline).toEqual([]);
+    expect(result.ungrouped).toEqual([]);
+  });
+
   it("uses the queued arrival time at the same base revision", () => {
     const edit = { ...in1, occurred_at: "2026-12-12T20:45:00Z" };
     const result = display({ records: [in1], pending: [pending(edit)] });

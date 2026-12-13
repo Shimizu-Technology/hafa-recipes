@@ -1,5 +1,6 @@
 import { byInstant, groupBirthTimeline, type VisitGroup } from "./hospital-visit";
 import {
+  isLaborArrivalStep,
   selectAuthorizedLaborAssociations,
   type AuthorizedLaborProjection,
   type SelectLaborAssociationsInput,
@@ -42,11 +43,18 @@ export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput)
   // A denied association must not reappear through the legacy time-based path,
   // even if the screen passed an older copy without the association.
   for (const row of input.records) if (row.labor_association) projected.add(row.id);
+  const queuedArrivals = new Set<string>();
+  for (const { record, labor_association } of input.pending ?? []) {
+    if (labor_association || record.labor_association) projected.add(record.id);
+    if (isLaborArrivalStep(record.data.birth_step)) queuedArrivals.add(record.id);
+  }
   const savedIds = new Set(input.records.map((row) => row.id));
 
   const byId = new Map<string, BabyRecord>();
   for (const row of legacySteps) {
     if (row.labor_association || projected.has(row.id) || selection.deletedIds.has(row.id)) continue;
+    // The optimistic screen list may still contain an edit from a previous grant.
+    if (queuedArrivals.has(row.id) && !selection.arrivalsById[row.id]) continue;
     const existing = byId.get(row.id);
     if (!existing || existing.revision < row.revision) byId.set(row.id, row);
   }
@@ -54,8 +62,7 @@ export function laborDisplay({ legacySteps, born, ...input }: LaborDisplayInput)
     const existing = byId.get(id);
     // A saved arrival the screen left out stays out; only a queued one it hasn't seen yet joins.
     if (!existing && savedIds.has(id)) continue;
-    if (!existing || existing.revision < arrival.revision ||
-        (existing.revision === arrival.revision && selection.pendingArrivalIds.has(id))) byId.set(id, arrival);
+    if (!existing || existing.revision <= arrival.revision || queuedArrivals.has(id)) byId.set(id, arrival);
   }
   const steps = [...byId.values()].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id));
 
