@@ -591,6 +591,9 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     expect(isBirthEntry(sharedCheck)).toBe(true);
     expect(isBirthEntry(privateWater)).toBe(true);
     expect(isBirthEntry(ordinaryNote)).toBe(false);
+    for (const water of [false, 0, "  ", {}]) {
+      expect(isBirthEntry({ kind: "journal", data: { water } as BabyRecord["data"] })).toBe(true);
+    }
   });
 
   it("excludes private birth entries, maternal weight, and caregiver access from selectable hospital lines and HTML", () => {

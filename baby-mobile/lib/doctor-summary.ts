@@ -15,7 +15,7 @@ import { onceEachShot } from "./well-visits";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "./medical-wording";
 import { holdsPhotos, inAppWords, isConcern, knownVideo, photoCount, waitingFiles } from "./concerns";
 import { isMoment } from "./moments";
-import { birthSteps, dilationWords, groupBirthTimeline, hospitalSummaryLines, hospitalVisitSummary, isCheckStep, type VisitGroup } from "./hospital-visit";
+import { birthSteps, dilationWords, groupBirthTimeline, hospitalSummaryLines, hospitalVisitSummary, isBirthStep, isCheckStep, type VisitGroup } from "./hospital-visit";
 import { isCaregiver, spacesLive } from "./spaces";
 
 /** A page holds a month of daily rows and still has room for the rest. */
@@ -38,8 +38,7 @@ const otherTextureNote = (row: BabyRecord) =>
   row.kind === "diaper" && row.data.texture === "other" && diaperTexture(row.data).startsWith("Other: ");
 
 /** Any labor / birth-day journal entry: never listed in Your journal or Health concerns (#1112). */
-export const isBirthEntry = (row: Pick<BabyRecord, "kind" | "data">) =>
-  row.kind === "journal" && (!!row.data.birth_step || !!row.data.water || !!row.data.check || !!row.data.sent_home);
+export const isBirthEntry = isBirthStep;
 
 type AccessBootstrap = Pick<Bootstrap, "active" | "personal_space_id" | "spaces"> | null | undefined;
 
