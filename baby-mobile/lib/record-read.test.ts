@@ -181,3 +181,15 @@ it.each([true, false])("keeps an arrival read across an unrelated diaper removal
   await expect(read).resolves.toBe(true);
   expect(b.state.records).toEqual([received]);
 });
+
+it.each(["event", "journal"] as const)("keeps an uncached %s detail across another labor step's edit", async kind => {
+  const target: BabyRecord = kind === "event" ? { ...arrival(), id: "birth", kind, child_id: "child", data: { birth_record: true } } : arrival();
+  const { b, answers, settle } = phone(start());
+  const read = readRecord(b, target.id);
+  b.state = applyChanges(b.state, answer(page([{ ...arrival(2), id: "other", entity: "record", seq: 9 }])), () => "id").state;
+  answers[0].resolve(target);
+  await settle();
+  expect(b.api.record).toHaveBeenCalledTimes(1);
+  await expect(read).resolves.toBe(true);
+  expect(b.state.records).toContainEqual(target);
+});

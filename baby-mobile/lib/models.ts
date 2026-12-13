@@ -980,8 +980,6 @@ export interface DeviceState {
   removed?: string[];
   /** Reject in-flight visit reads across confirmed deletes and sync restores. */
   laborArrivalVersion?: number;
-  /** A restore can clear a removal before the feed caches the restored revision. */
-  laborRestoreVersion?: number;
   /** Events, resets or removal history evictions that can make a complete calendar snapshot obsolete. */
   calendarVersion?: number;
   /** Resets and evictions can lose proof that an uncached event was deleted. */

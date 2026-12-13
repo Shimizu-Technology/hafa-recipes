@@ -1,4 +1,4 @@
-import { calendarReadOutdated, currentListRows, readAccessKey, readStillFits } from "./changes";
+import { currentListRows, readAccessKey, readStillFits } from "./changes";
 import type { BabyRecord, DeviceState } from "./models";
 import { replaceRecord } from "./outbox";
 
@@ -70,10 +70,10 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
           return { ...s, birthLookupPending: [...(s.birthLookupPending ?? []), row.child_id] };
         return s;
       }
-      // An unrelated removal advances the shared counter. Keep this read
-      // only if the target itself is unchanged and its removal history is intact.
-      const unrelated = start.removed !== s.removed && start.laborRestoreVersion === s.laborRestoreVersion &&
-        !calendarReadOutdated(start, s) &&
+      // Sync can advance the shared counter for another record. The
+      // target must be unchanged and its removal history still intact.
+      // currentListRows also checks this ID for an explicit deletion.
+      const unrelated = start.removalHistoryVersion === s.removalHistoryVersion &&
         start.records.find(item => item.id === id) === cached;
       const [kept] = currentListRows(s, [row], advances || unrelated ? s.laborArrivalVersion : arrivalVersion);
       if (!kept) {
