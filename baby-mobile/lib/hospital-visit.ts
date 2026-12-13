@@ -27,6 +27,14 @@ export const sentHomeReasons: readonly { value: SentHomeReason; label: string; w
   { value: "other", label: "Other", words: "other" },
 ];
 
+const LABOR_DATA_KEYS = ["birth_step", "water", "check", "sent_home"] as const;
+
+const hasLaborValue = (value: unknown) => value !== undefined && value !== null && value !== "";
+
+/** Any Birth day / labor step (kept out of Ask). */
+export const isBirthStep = (row: Pick<BabyRecord, "kind" | "data">) =>
+  row.kind === "journal" && LABOR_DATA_KEYS.some((key) => hasLaborValue(row.data?.[key]));
+
 export const isWaterStep = (row: Pick<BabyRecord, "kind" | "title" | "data">) =>
   row.kind === "journal" && !!row.data.birth_step && (!!row.data.water || (row.data.birth_step === "other" && isWaterTitle(row.title)));
 

@@ -36,6 +36,7 @@ import { DeleteQuestions, RecordMenu } from "../../components/record-menu";
 import { AskButton } from "../../components/detail-chrome";
 import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/concerns";
 import { isMoment, momentLabel } from "../../lib/moments";
+import { isBirthStep } from "../../lib/hospital-visit";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
@@ -189,7 +190,7 @@ export default function RecordDetail() {
       numericSubtitle
       subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
         : friendlyTime(record.occurred_at, undefined, clock)) + (child ? " · " + babyLabel(child, b.state.bootstrap) : "")}
-      floating={!isCaregiver(b.state.bootstrap) && <AskButton
+      floating={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >

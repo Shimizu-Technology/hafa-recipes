@@ -24,6 +24,7 @@ export {
   hospitalSummaryLines,
   hospitalVisitSummary,
   isAdmittedStep,
+  isBirthStep,
   isCheckStep,
   isFalseAlarm,
   isSentHomeStep,
