@@ -5,9 +5,19 @@ import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], exportWait: null as Promise<void> | null, result: { level: 0, fits: true } }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], fitWait: null as Promise<void> | null, exportWait: null as Promise<void> | null, result: { level: 0, fits: true }, shareFits: true, beforeRemove: new Set<(event: { preventDefault: () => void; data?: { action?: { type?: string } } }) => void>() }));
 vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
-vi.mock("expo-router", () => ({ Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push }, useLocalSearchParams: () => mock.params }));
+vi.mock("expo-router", () => ({
+  Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null },
+  router: { push: mock.push },
+  useLocalSearchParams: () => mock.params,
+  useNavigation: () => ({
+    addListener: (name: string, fn: (event: { preventDefault: () => void; data?: { action?: { type?: string } } }) => void) => {
+      if (name === "beforeRemove") mock.beforeRemove.add(fn);
+      return () => { if (name === "beforeRemove") mock.beforeRemove.delete(fn); };
+    },
+  }),
+}));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/care-stats", () => import("./care-stats"));
@@ -22,7 +32,22 @@ vi.mock("@/lib/use-care-stats", () => ({ useCareStats: (choice: StatsChoice | nu
     queueCurrent: true, error: mock.error, refresh: () => mock.refresh(choice, child) };
 } }));
 vi.mock("@/lib/family-access", () => import("./family-access"));
-vi.mock("@/lib/files", () => ({ exportOnePagePdf: async (html: (level: number) => string, _level: number, _owner: string, _name: string, check: () => void) => { check(); mock.shared.push(html(0)); if (mock.exportWait) await mock.exportWait; return mock.result; } }));
+vi.mock("@/lib/files", () => ({
+  fitOnePagePdf: async (html: (level: number) => string, _lastLevel: number, check: () => void) => {
+    check();
+    if (mock.fitWait) await mock.fitWait;
+    check();
+    return { level: mock.result.level, fits: mock.result.fits, html: html(mock.result.level) };
+  },
+  shareOnePagePdf: async (html: string, _owner: string, _name: string, check: () => void) => {
+    check();
+    if (mock.exportWait) await mock.exportWait;
+    check();
+    if (!mock.shareFits) return { fits: false };
+    mock.shared.push(html);
+    return { fits: true };
+  },
+}));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
@@ -59,7 +84,7 @@ const update = () => act(async () => { renderer!.update(<DoctorSummary />); awai
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.params = {}; mock.shared = []; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
+  mock.params = {}; mock.shared = []; mock.fitWait = null; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.shareFits = true; mock.beforeRemove.clear(); mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
   mock.baby = { owner: "owner", latest: () => mock.baby.state, sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
     api: { records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
@@ -751,7 +776,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     await act(async () => { await footerButton().props.onPress(); });
     const previewHospitalChoices = () => section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice");
     expect(previewHospitalChoices().every((n) => n.props.selected === false)).toBe(true);
-    await act(async () => { previewHospitalChoices()[0].props.onPress(); });
+    await act(async () => { await previewHospitalChoices()[0].props.onPress(); await new Promise((resolve) => setTimeout(resolve, 5)); });
     const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
     expect(previewCardText).toContain("Last check: 2–3 cm");
     expect(previewCardText).not.toContain("Return at 5-1-1");
@@ -782,19 +807,167 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
 
     // Open offline questions-and-notes preview without hitting API or sharing yet.
     mock.baby.api.records.mockClear();
-    await act(async () => { button("Share questions and notes")!.props.onPress(); });
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
     expect(mock.shared).toEqual([]);
     expect(mock.baby.api.records).not.toHaveBeenCalled();
     const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
-    expect(previewCardText).toContain("Built from this phone only while offline");
+    expect(previewCardText).toContain("Built from this phone only. Earlier synced entries may be missing while offline or still loading.");
     expect(previewCardText).not.toContain("Last check:");
     expect(previewCardText).not.toContain("Return at 5-1-1");
 
     await act(async () => { await confirmButton()!.props.onPress(); });
     expect(mock.shared).toHaveLength(1);
-    expect(mock.shared[0]).toContain("Built from this phone only while offline");
+    expect(mock.shared[0]).toContain("Built from this phone only. Earlier synced entries may be missing while offline or still loading.");
     expect(mock.shared[0]).not.toContain("Hospital visits &amp; checks");
     expect(mock.shared[0]).not.toContain("189");
+  });
+
+  it("uses local-only coverage wording when opening questions-and-notes preview while server records are still loading", async () => {
+    serveAll();
+    const loading = later<any>();
+    mock.baby.api.records = vi.fn(() => loading.promise);
+    await mount();
+
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
+    expect(previewCardText).toContain("Built from this phone only. Earlier synced entries may be missing while offline or still loading.");
+    // Resolve pending fetch cleanly so no dangling promise remains; preview closes instead of silently mutating.
+    await act(async () => { loading.resolve({ items: allRecords, total: allRecords.length, has_more: false }); await new Promise((resolve) => setTimeout(resolve, 5)); });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
+
+  it("does not transfer hospital ticks when cache->server or retry reorders visits or replaces the latest check", async () => {
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    // Start with local cache holding one visit and a 2-3 cm check.
+    mock.baby.state.records = [sharedCheckIn, sharedCheck, sharedSentHome, ordinaryJournal, question];
+    const serverFetch = later<any>();
+    mock.baby.api.records = vi.fn((filters: { kinds: string[] }) =>
+      filters.kinds.includes("journal") ? serverFetch.promise : Promise.resolve({ items: [], total: 0, has_more: false }),
+    );
+    await mount();
+
+    const hospitalChoices = () => section("Hospital visits & checks")!.findAll((n) => String(n.type) === "Choice");
+    expect(hospitalChoices()).toHaveLength(2);
+    // Tick both latest check and Visit 1 from local cache.
+    await act(async () => { hospitalChoices()[0].props.onPress(); hospitalChoices()[1].props.onPress(); });
+    expect(hospitalChoices().every((n) => n.props.selected === true)).toBe(true);
+
+    // Server responds with an earlier visit AND a newer 4 cm check: ticks must NOT transfer to either line.
+    const earlierIn: BabyRecord = { ...row("h-early-in", "journal", "", "Checked in"), space_id: "fam", occurred_at: recent(6), data: { birth_step: "checked_in" } };
+    const earlierOut: BabyRecord = { ...row("h-early-out", "journal", "", "Sent home"), space_id: "fam", occurred_at: recent(5), data: { birth_step: "sent_home", sent_home: { reasons: ["contractions_slowed"] } } };
+    const newerCheck: BabyRecord = { ...row("h-chk-new", "journal", "", "Check"), space_id: "fam", occurred_at: recent(1.8), data: { birth_step: "check", check: { dilation_cm: 4 } } };
+    await act(async () => {
+      serverFetch.resolve({ items: [earlierIn, earlierOut, sharedCheckIn, sharedCheck, newerCheck, sharedSentHome, ordinaryJournal], total: 7, has_more: false });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    expect(hospitalChoices().every((n) => n.props.selected === false)).toBe(true);
+  });
+
+  it("fits before previewing a shortened level (including doctor), confirms that frozen HTML, and aborts if confirm no longer fits", async () => {
+    serveAll();
+    mock.baby.state.bootstrap.contacts = {};
+    mock.baby.state.bootstrap.children = [{ ...mock.baby.state.bootstrap.children[0], details: { doctor: { name: "Dr. Kim", phone: "555-0100" } } }];
+    const manyNotes = Array.from({ length: 6 }, (_, i) => ({
+      ...row(`note-${i}`, "feeding", `Long feeding note ${i} ${"detail ".repeat(25)}`),
+      occurred_at: recent(0.5 + i * 0.1),
+    }));
+    mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => {
+      const items = [...allRecords, ...manyNotes].filter((item) => filters.kinds.includes(item.kind));
+      return { items, total: items.length, has_more: false };
+    });
+    await mount();
+
+    // Tick doctor on page.
+    await act(async () => { choices().find((n) => /Dr\. Kim/.test(n.props.label))!.props.onPress(); });
+    // Simulate fitOnePagePdf needing level 4 (lastSummaryLevel) to fit on one page.
+    mock.result = { level: 4, fits: true };
+    await act(async () => { await footerButton().props.onPress(); });
+
+    expect(mock.shared).toEqual([]);
+    const previewCardText = section("Exact preview")!.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join("\n");
+    expect(previewCardText).toContain("For Dr. Kim · 555-0100");
+    expect(previewCardText).toContain("4 more entries not on this page.");
+    expect(notices().join()).toContain("shortened or left out");
+
+    // If confirm print suddenly runs over one page, abort without sharing.
+    mock.shareFits = false;
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+    expect(notices().join()).toContain("runs past a page");
+
+    // When it still fits on confirm, share that exact frozen shortened HTML.
+    mock.shareFits = true;
+    await act(async () => { await footerButton().props.onPress(); });
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toHaveLength(1);
+    expect(mock.shared[0]).toContain("For Dr. Kim · 555-0100");
+    expect(mock.shared[0]).toContain("4 more entries not on this page.");
+  });
+
+  it("aborts sharing if queued pending entries or stats change during async fitting or before confirm handoff", async () => {
+    serveAll();
+    await mount();
+
+    // Case 1: outbox entry content changes during async fitOnePagePdf.
+    const fitting = later<void>();
+    mock.fitWait = fitting.promise;
+    const opening = act(async () => { await footerButton().props.onPress(); });
+    mock.baby.state = {
+      ...mock.baby.state,
+      outbox: [{ id: "m1", generation: 1, type: "save", files: [], record: { ...ordinaryJournal, body: "Edited offline" } }],
+    };
+    fitting.resolve();
+    await opening;
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+    expect(notices().join()).toContain("Nothing was shared");
+
+    // Case 2: outbox mutates with the same mutation ID right before confirm handoff.
+    mock.fitWait = null;
+    mock.baby.state = { ...mock.baby.state, outbox: [] };
+    await update();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+
+    const handingOff = later<void>();
+    mock.exportWait = handingOff.promise;
+    const confirming = act(async () => { await confirmButton()!.props.onPress(); });
+    mock.baby.state = {
+      ...mock.baby.state,
+      outbox: [{ id: "m-new", generation: 1, type: "save", files: [], record: { ...ordinaryJournal, body: "Changed before handoff" } }],
+    };
+    handingOff.resolve();
+    await confirming;
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+    expect(notices().join()).toContain("Nothing was shared");
+  });
+
+  it("intercepts header Back and swipe-back while preview is open so drafts and filters return intact", async () => {
+    serveAll();
+    await mount();
+
+    // Tick the ordinary journal entry so we can verify edit state is preserved.
+    const parkChoice = () => choices().find((n) => n.props.label === "Park walk")!;
+    expect(parkChoice().props.selected).toBe(false);
+    await act(async () => { parkChoice().props.onPress(); });
+    expect(parkChoice().props.selected).toBe(true);
+
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    expect(mock.beforeRemove.size).toBe(1);
+
+    // Simulate header Back / swipe-back (`beforeRemove` with GO_BACK).
+    const preventDefault = vi.fn();
+    await act(async () => {
+      for (const listener of mock.beforeRemove) listener({ preventDefault, data: { action: { type: "GO_BACK" } } });
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(confirmButton()).toBeUndefined();
+    expect(parkChoice().props.selected).toBe(true);
+    expect(mock.shared).toEqual([]);
   });
 
   it("excludes videos from screen details, preview, and exported PDF", async () => {

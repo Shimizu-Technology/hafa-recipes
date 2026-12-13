@@ -210,6 +210,57 @@ async function writeExport(value: () => unknown, owner: string, check: () => voi
     await removeLocal(owner, target);
   }
 }
+const pdfPage = { width: 612, height: 792, margins: { top: 36, bottom: 36, left: 36, right: 36 } };
+
+/**
+ * Finds the first detail level that fits one page without sharing or keeping any temp file.
+ * `check` throws when access or summary state changed; runs before the first print and after each print.
+ */
+export async function fitOnePagePdf(html: (level: number) => string, lastLevel: number, check: () => void) {
+  if (Platform.OS === "web") throw Error("Share your summary from the installed app.");
+  const printed: string[] = [];
+  let level = 0;
+  check();
+  try {
+    for (;;) {
+      const markup = html(level);
+      const page = await Print.printToFileAsync({ html: markup, ...pdfPage });
+      printed.push(page.uri);
+      check();
+      if (page.numberOfPages <= 1) return { level, fits: true, html: markup };
+      if (level === lastLevel) return { level, fits: false, html: markup };
+      level++;
+    }
+  } finally {
+    await Promise.allSettled(printed.map((uri) => FileSystem.deleteAsync(uri, { idempotent: true })));
+  }
+}
+
+/**
+ * Prints and shares one exact already-previewed HTML string, aborting if it no longer fits one page.
+ * Keeps no copy of any temp or target file. `check` runs before print, after print, and right before sharing.
+ */
+export async function shareOnePagePdf(html: string, owner: string, name: string, check: () => void) {
+  if (Platform.OS === "web") throw Error("Share your summary from the installed app.");
+  await FileSystem.makeDirectoryAsync(directory(owner), { intermediates: true });
+  const target = directory(owner) + name;
+  let printedUri: string | undefined;
+  check();
+  try {
+    const page = await Print.printToFileAsync({ html, ...pdfPage });
+    printedUri = page.uri;
+    check();
+    if (page.numberOfPages > 1) return { fits: false };
+    await FileSystem.deleteAsync(target, { idempotent: true });
+    await FileSystem.moveAsync({ from: page.uri, to: target });
+    check();
+    await Sharing.shareAsync(target, { mimeType: "application/pdf", UTI: "com.adobe.pdf" });
+    return { fits: true };
+  } finally {
+    await Promise.allSettled([...(printedUri ? [printedUri] : []), target].map((uri) => FileSystem.deleteAsync(uri, { idempotent: true })));
+  }
+}
+
 /**
  * Prints each level in turn until it fits one page and shares that. One that never fits isn't shared. Keeps no copy of any try.
  * `check` throws when access changed since the tap; it runs before the first print, after each file write and right before sharing.
@@ -222,7 +273,7 @@ export async function exportOnePagePdf(html: (level: number) => string, lastLeve
   check();
   try {
     for (;;) {
-      const page = await Print.printToFileAsync({ html: html(level), width: 612, height: 792, margins: { top: 36, bottom: 36, left: 36, right: 36 } });
+      const page = await Print.printToFileAsync({ html: html(level), ...pdfPage });
       printed.push(page.uri);
       check();
       if (page.numberOfPages > 1) {

@@ -35,7 +35,7 @@ vi.mock("expo-image-manipulator", () => ({
 }));
 vi.mock("expo-print", () => ({ printToFileAsync: native.print }));
 import { readdirSync, readFileSync } from "node:fs";
-import { clearFiles, directory, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, openAttachment, preserveFile, sendablePhoto, uploadFile } from "./files";
+import { clearFiles, directory, dropTemporary, exportDeviceBackup, exportFile, exportOnePagePdf, fileDigest, fitOnePagePdf, openAttachment, preserveFile, sendablePhoto, shareOnePagePdf, uploadFile } from "./files";
 
 it("writes nothing if family access is purged while preparing the backup directory", async () => {
   let finishDirectory!: () => void;
@@ -170,6 +170,55 @@ describe("sharing a one-page PDF", () => {
     native.share.mockRejectedValue(Error("cancelled"));
     await expect(exportOnePagePdf(() => "x", 0, "owner", "s.pdf", () => {})).rejects.toThrow("cancelled");
     expect(native.remove.mock.calls.at(-1)![0]).toContain("s.pdf");
+  });
+});
+
+describe("fitOnePagePdf and shareOnePagePdf (#1112)", () => {
+  beforeEach(() => { native.print.mockReset(); native.move.mockReset(); native.remove.mockReset().mockResolvedValue(undefined); native.share.mockReset().mockResolvedValue(undefined); });
+  it("fits print-only without sharing or moving, and cleans up every temp file", async () => {
+    native.print
+      .mockResolvedValueOnce({ uri: "file:///cache/try0.pdf", numberOfPages: 2 })
+      .mockResolvedValueOnce({ uri: "file:///cache/try1.pdf", numberOfPages: 1 });
+    const html = vi.fn((level: number) => `<html>level-${level}</html>`);
+    await expect(fitOnePagePdf(html, 3, () => {})).resolves.toEqual({ level: 1, fits: true, html: "<html>level-1</html>" });
+    expect(html.mock.calls.map(([level]) => level)).toEqual([0, 1]);
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.move).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/try0.pdf", { idempotent: true });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/try1.pdf", { idempotent: true });
+  });
+  it("returns fits:false when even lastLevel runs over, cleaning up every temp file", async () => {
+    native.print
+      .mockResolvedValueOnce({ uri: "file:///cache/try0.pdf", numberOfPages: 2 })
+      .mockResolvedValueOnce({ uri: "file:///cache/try1.pdf", numberOfPages: 2 });
+    await expect(fitOnePagePdf((level) => `L${level}`, 1, () => {})).resolves.toEqual({ level: 1, fits: false, html: "L1" });
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/try0.pdf", { idempotent: true });
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/try1.pdf", { idempotent: true });
+  });
+  it("cleans up temp files and aborts fit when check throws mid-fit", async () => {
+    let changed = false;
+    native.print.mockImplementationOnce(async () => { changed = true; return { uri: "file:///cache/try0.pdf", numberOfPages: 2 }; });
+    await expect(fitOnePagePdf((level) => `L${level}`, 2, () => { if (changed) throw Error("Stale"); })).rejects.toThrow("Stale");
+    expect(native.print).toHaveBeenCalledTimes(1);
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/try0.pdf", { idempotent: true });
+  });
+  it("shares only the frozen HTML when it still fits one page, and aborts without sharing if it no longer fits", async () => {
+    native.print.mockResolvedValueOnce({ uri: "file:///cache/frozen.pdf", numberOfPages: 1 });
+    await expect(shareOnePagePdf("<html>exact</html>", "owner", "s.pdf", () => {})).resolves.toEqual({ fits: true });
+    expect(native.print).toHaveBeenCalledWith(expect.objectContaining({ html: "<html>exact</html>" }));
+    expect(native.share).toHaveBeenCalledTimes(1);
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/frozen.pdf", { idempotent: true });
+
+    native.print.mockReset().mockResolvedValueOnce({ uri: "file:///cache/over.pdf", numberOfPages: 2 });
+    native.share.mockReset();
+    native.move.mockReset();
+    native.remove.mockReset().mockResolvedValue(undefined);
+    await expect(shareOnePagePdf("<html>exact</html>", "owner", "s.pdf", () => {})).resolves.toEqual({ fits: false });
+    expect(native.move).not.toHaveBeenCalled();
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.remove).toHaveBeenCalledWith("file:///cache/over.pdf", { idempotent: true });
   });
 });
 

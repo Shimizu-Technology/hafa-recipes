@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, isBirthEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, type SummaryPage } from "./doctor-summary";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
@@ -688,15 +688,81 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     expect(preview.heading).toBe("Mia: questions and notes");
     expect(preview.meta).toContain("For Dr. Kim · 555-0100");
     expect(preview.meta).toContain("Care totals aren’t on this page.");
-    expect(preview.meta).toContain("Built from this phone only while offline. Earlier synced entries may be missing.");
+    expect(preview.meta).toContain("Built from this phone only. Earlier synced entries may be missing while offline or still loading.");
     expect(preview.sections.map((sec) => sec.title)).toEqual(["Hospital visits & checks", "Questions for the doctor", "Notes"]);
     expect(preview.sections[0].lines).toEqual(["Last check: 3–4 cm at 11:05 PM"]);
     expect(preview.sections[2].lines.join("\n")).toContain("Baby slept well after walk");
     expect(preview.sections[2].lines.join("\n")).not.toContain("Exam note");
 
     const html = summaryHtml(summary);
-    expect(html).toContain("Built from this phone only while offline. Earlier synced entries may be missing.");
+    expect(html).toContain("Built from this phone only. Earlier synced entries may be missing while offline or still loading.");
     expect(html).toContain("Last check: 3–4 cm at 11:05 PM");
     expect(html).not.toContain("Exam note");
+  });
+
+  it("keeps personal-space steps private even without a family, and fails closed on unknown or inactive access (L18)", () => {
+    const soloPersonalBootstrap = {
+      generation: 1,
+      active: true,
+      ai_available: false,
+      personal_space_id: "me",
+      spaces: [{ id: "me", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 }],
+      children: [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10", space_id: "me" }],
+      profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false },
+    };
+    const personalCheck = row("p-chk", "journal", "2026-11-03T13:05:00Z", "", {
+      title: "Check", space_id: "me", data: { birth_step: "check", check: { dilation_cm: 4 } },
+    });
+    const unspacedCheck = row("u-chk", "journal", "2026-11-03T13:10:00Z", "", {
+      title: "Check", data: { birth_step: "check", check: { dilation_cm: 2 } },
+    });
+    expect(isPrivateBirthEntry(personalCheck, soloPersonalBootstrap)).toBe(true);
+    expect(isPrivateBirthEntry(unspacedCheck, soloPersonalBootstrap)).toBe(true);
+    expect(selectableHospitalLines([personalCheck, unspacedCheck], { name: "Mia" }, "Pacific/Guam", soloPersonalBootstrap)).toEqual([]);
+
+    // Unknown or inactive access fails closed.
+    expect(isPrivateBirthEntry(sharedCheck, undefined)).toBe(true);
+    expect(isPrivateBirthEntry(sharedCheck, null)).toBe(true);
+    expect(isPrivateBirthEntry(sharedCheck, { active: false, spaces: familyBootstrap("parent").spaces })).toBe(true);
+    expect(isPrivateBirthEntry(sharedCheck, { active: true, spaces: [] })).toBe(true);
+    // Row with space_id when bootstrap has no spaces fails closed.
+    expect(isPrivateBirthEntry(sharedCheck, { active: true })).toBe(true);
+    expect(selectableHospitalLines([sharedCheck], { name: "Mia" }, "Pacific/Guam", undefined)).toEqual([]);
+    expect(selectableHospitalLines([sharedCheck], { name: "Mia" }, "Pacific/Guam", { active: false })).toEqual([]);
+    expect(localEntries({ ...emptyState(), records: [sharedCheck] }, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").hospitalSteps).toEqual([]);
+  });
+
+  it("binds selectable hospital line IDs to source records and rendered text so reorders or edits never inherit ticks", () => {
+    const firstVisit = [sharedCheckIn, sharedCheck, sharedSentHome];
+    const before = selectableHospitalLines(firstVisit, { name: "Mia" }, "Pacific/Guam", familyBootstrap("parent"));
+    // Adding an earlier visit reorders visits so the previous Visit 1 becomes Visit 2.
+    const earlierIn = row("b-early-in", "journal", "2026-11-03T10:00:00Z", "", { title: "Checked in", space_id: "fam", data: { birth_step: "checked_in" } });
+    const earlierOut = row("b-early-out", "journal", "2026-11-03T11:00:00Z", "", { title: "Sent home", space_id: "fam", data: { birth_step: "sent_home", sent_home: { reasons: ["contractions_slowed"] } } });
+    const afterReorder = selectableHospitalLines([earlierIn, earlierOut, ...firstVisit], { name: "Mia" }, "Pacific/Guam", familyBootstrap("parent"));
+    expect(afterReorder.map((line) => line.id)).not.toContain(before[1].id);
+
+    // Replacing latest check or editing its dilation changes its ID.
+    const editedCheck: BabyRecord = { ...sharedCheck, data: { birth_step: "check", check: { dilation_cm: 4, dilation_to_cm: 5 } } };
+    const afterEdit = selectableHospitalLines([sharedCheckIn, editedCheck, sharedSentHome], { name: "Mia" }, "Pacific/Guam", familyBootstrap("parent"));
+    expect(afterEdit[0].id).not.toBe(before[0].id);
+  });
+
+  it("keeps HTML and preview in exact parity at shortened truncation levels including doctor", () => {
+    const longNotes = Array.from({ length: 6 }, (_, i) =>
+      row(`n-${i}`, "journal", `2026-11-03T1${i}:00:00Z`, `Long note ${i} ${"word ".repeat(30)}`, { title: `Note ${i}` }),
+    );
+    const summary = page({ stats: null, notes: longNotes });
+    const doctor = { name: "Dr. Patel", phone: "671-555-0199" };
+    const html = withDoctor(summaryHtml(summary, lastSummaryLevel), doctor);
+    const preview = summaryPreview(summary, doctor, lastSummaryLevel);
+    expect(preview.meta[0]).toBe("For Dr. Patel · 671-555-0199");
+    expect(html).toContain("<p>For Dr. Patel · 671-555-0199</p>");
+    const notesSection = preview.sections.find((sec) => sec.title === "Notes")!;
+    // At lastSummaryLevel, limit.notes is 2 so 4 more entries are left off in BOTH HTML and preview.
+    expect(notesSection.lines).toHaveLength(3);
+    expect(notesSection.lines[2]).toBe("4 more entries not on this page.");
+    expect(html).toContain("4 more entries not on this page.");
+    expect(notesSection.lines[0]).toContain("…");
+    expect(html).toContain("…");
   });
 });
