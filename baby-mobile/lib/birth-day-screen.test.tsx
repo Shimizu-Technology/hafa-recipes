@@ -870,6 +870,15 @@ describe("her private checks on Birth day (#1114)", () => {
   };
   const privateRows = () => all("View").filter((node) => String(node.props.accessibilityLabel ?? "").includes("only you see this")).map((node) => node.props.accessibilityLabel);
 
+  it("does not treat the storage time of an untimed reading as the latest check", async () => {
+    linked([arrival, at("2026-12-09T09:10:00Z", { id: "old", title: "Check", data: { birth_step: "check", check: { dilation_cm: 2 } } }),
+      check("mine", "2026-12-09T09:30:00Z", "arr", { labor_association: { ...link("arr"), time_precision: "unknown" } })]);
+    await mount();
+    expect(copyTexts().join(" ")).toContain("Last check: 2 cm");
+    expect(privateRows()[0]).toContain("Time unknown");
+    expect(privateRows()[0]).not.toContain(":30");
+  });
+
   it("orders a private check between shared steps in its own visit", async () => {
     linked([arrival, at("2026-12-09T09:30:00Z", { id: "later", title: "Admitted", data: { birth_step: "admitted" } }),
       check("mine", "2026-12-09T09:10:00Z", "arr")]);

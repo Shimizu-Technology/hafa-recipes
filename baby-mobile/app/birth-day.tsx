@@ -27,7 +27,7 @@ import {
   type VisitOutcome,
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
-import { latestPrivateCheck, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -126,7 +126,7 @@ const unplaced: Record<AuthorizedLaborProjection["visitStatus"], string> = {
 /** One of her own private checks (#1114). Read only here: it isn't a shared step, so it never opens the step editor. */
 function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjection; now: Date; timeZone: string; born: Date | null }) {
   const c = useColors(), row = item.record, note = row.body.trim(),
-    subline = [friendlyTime(row.occurred_at, now, timeZone), stepDetailWords(row, born), unplaced[item.visitStatus], item.pending && "Waiting to sync"].filter(Boolean).join(" · ");
+    subline = [privateCheckTime(item, friendlyTime(row.occurred_at, now, timeZone)), stepDetailWords(row, born), unplaced[item.visitStatus], item.pending && "Waiting to sync"].filter(Boolean).join(" · ");
   return <View
     accessible
     accessibilityLabel={[`${row.title}, only you see this`, subline, note].filter(Boolean).join(". ")}
@@ -143,8 +143,16 @@ function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjec
   </View>;
 }
 
-const visitTime = (item: BabyRecord | AuthorizedLaborProjection) =>
-  ("record" in item ? item.record : item).occurred_at;
+function visitTime(item: BabyRecord | AuthorizedLaborProjection) {
+  if (!("record" in item)) return item.occurred_at;
+  const precision = item.association.time_precision;
+  return precision === "unknown" || precision === "range" ? undefined : item.record.occurred_at;
+}
+
+function compareVisitTimes(a: BabyRecord | AuthorizedLaborProjection, b: BabyRecord | AuthorizedLaborProjection) {
+  const left = visitTime(a), right = visitTime(b);
+  return left && right ? byInstant(left, right) : Number(!!right) - Number(!!left);
+}
 
 /** Group adjacent standalone steps into one Grouped card so the timeline stays calm and tidy. */
 function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit | { kind: "steps"; rows: BabyRecord[] })[] {
@@ -422,7 +430,7 @@ export default function BirthDay() {
               </View>
               <Grouped>
                 {[...block.steps, ...block.privateChecks]
-                  .sort((a, b) => byInstant(visitTime(a), visitTime(b)))
+                  .sort(compareVisitTimes)
                   .map(row => "record" in row ? (
                     <PrivateRow key={row.id} item={row} now={now} timeZone={timeZone} born={born} />
                   ) : (

@@ -19,7 +19,7 @@ import {
 } from "./hospital-visit";
 import { canChangeBaby, familySpaces, generationOf, spacesLive } from "./spaces";
 import { waterWords } from "./water";
-import { latestPrivateCheck, laborSteps, type LaborDisplay } from "./labor-display";
+import { latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplay } from "./labor-display";
 
 export interface CallSheetWater {
   id: string;
@@ -469,10 +469,12 @@ export function buildCallSheetModel(
 
 /** Her private checks by visit, then those not in one, without maternal weight or other clinical fields. */
 function privateCheckLines(labor: LaborDisplay, timeZone: string | null | undefined, now: Date): string[] {
-  const line = ({ record }: { record: BabyRecord }, visit?: number) => {
+  const line = (item: LaborDisplay["ungrouped"][number], visit?: number) => {
+    const { record } = item;
     const details = isCheckStep(record) ? checkWordsWithoutWeight(record.data.check).replace(/ · /g, ", ") : "";
-    const at = friendlyTime(record.occurred_at, now, timeZone);
-    return `${record.title}${visit ? ` (visit ${visit})` : ""}: ${[details, at].filter(Boolean).join(" at ")} · Only you`;
+    const at = privateCheckTime(item, friendlyTime(record.occurred_at, now, timeZone));
+    const separator = item.association.time_precision === "exact" ? " at " : " · ";
+    return `${record.title}${visit ? ` (visit ${visit})` : ""}: ${[details, at].filter(Boolean).join(separator)} · Only you`;
   };
   return [
     ...labor.timeline.flatMap((item) => item.kind === "visit" ? item.privateChecks.map((check) => line(check, item.number)) : []),

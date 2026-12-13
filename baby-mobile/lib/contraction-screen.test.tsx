@@ -3273,6 +3273,16 @@ describe("her private checks on the call sheet (#1114)", () => {
     labor_association: { access_version: 3, revision: 1, child_id: "baby", child_space_id: "fam-1", child_generation: 2, visit_id: visit, phase: "pre_delivery", time_precision: "exact" }, ...extra,
   });
 
+  it.each(["unknown", "range", "approximate"] as const)("labels a private %s time without declaring it last", async precision => {
+    const b = linkedSetup(), mine = check("mine", 2, null);
+    mine.labor_association = { ...mine.labor_association!, time_precision: precision };
+    b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } }), mine] };
+    await mount();
+    expect(words()).toContain("Last check: 2 cm");
+    expect(words()).toContain(precision === "approximate" ? "Around 10:00 AM" : precision === "range" ? "Time range recorded" : "Time unknown");
+    expect(words()).not.toMatch(/Last check: 7 cm|7 cm at 10:00 AM/);
+  });
+
   it("keeps a selected shared reading when a private reading arrives", async () => {
     const b = linkedSetup();
     b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } })] };
