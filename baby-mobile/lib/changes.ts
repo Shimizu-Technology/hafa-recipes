@@ -47,9 +47,12 @@ export const readAccessKey = (bootstrap?: Pick<Bootstrap, "spaces"> | null) =>
  * pass since has seen a later access version for any of them. Otherwise the read could put back what she may no
  * longer see, and the next pass, already at the later version, would never reset it away.
  */
-export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string) {
+export function readStillFits(state: Pick<DeviceState, "bootstrap" | "changes">, fresh: Pick<Bootstrap, "spaces">, key: string,
+  // A list fetched after a reset already reflects the feed versions known when it started.
+  // Keep checking the actual bootstrap key for membership, generation and role changes.
+  accessAtStart?: Record<string, number>) {
   return readAccessKey(state.bootstrap) === key
-    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= space.access_version);
+    && (fresh.spaces ?? []).every((space) => (state.changes?.access?.[space.id] ?? 0) <= Math.max(space.access_version, accessAtStart?.[space.id] ?? 0));
 }
 
 /**

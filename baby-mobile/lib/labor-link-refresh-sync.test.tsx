@@ -253,7 +253,7 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     };
   }
 
-  it.each(["removal", "reset", "unrelated edit"])("handles a delayed Journal page across %s", async (change) => {
+  it.each(["removal", "reset", "same-version reset", "unrelated edit"])("handles a delayed Journal page across %s", async (change) => {
     const boot = makeBootstrap(2);
     mock.saved = { ...emptyState(), bootstrap: boot, records: change === "unrelated edit" ? [] : [makeArrival()] };
     mock.api = baseApi(() => boot);
@@ -261,8 +261,9 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     let release!: (page: RecordPage) => void;
     const held = new Promise<RecordPage>((resolve) => { release = resolve; });
     mock.api.records.mockReturnValueOnce(held);
+    let journal!: ReturnType<typeof useHistoryPage>;
     function Journal() {
-      useHistoryPage("journal", "");
+      journal = useHistoryPage("journal", "");
       return null;
     }
     await act(async () => {
@@ -272,10 +273,10 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(mock.api.records).toHaveLastReturnedWith(held);
     const page = { ...emptyPage, total: 1, items: [makeArrival()] };
     if (change !== "removal") {
-      const reset = change === "reset";
+      const reset = change.endsWith("reset");
       await act(async () => {
         await baby.commit((state) => applyChanges(state, {
-          spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: reset ? 3 : 2, cursor: 6,
+          spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: change === "reset" ? 3 : 2, cursor: 6,
             has_more: reset, reset, items: reset ? [] : [
               { ...makeArrival(), id: "other-arrival", entity: "record", seq: 6 },
             ] }],
@@ -283,13 +284,13 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
         }, () => "uuid-synth").state);
       });
       const filters = mock.api.records.mock.calls.at(-1)[0];
-      mock.api.records.mockResolvedValueOnce(reset ? emptyPage : page);
+      mock.api.records.mockResolvedValueOnce(reset ? { ...page, items: [{ ...makeArrival(), id: "replacement" }] } : page);
       await act(async () => { release(page); await settle(); });
       expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(!reset);
-      if (!reset) {
-        expect(mock.api.records.mock.calls.at(-1)[0]).toEqual(filters);
-        expect(mock.api.records.mock.results.at(-1).value).not.toBe(held);
-      }
+      expect(journal.historyError).toBe("");
+      expect(journal.records.map(row => row.id)).toEqual([reset ? "replacement" : ARRIVAL_ID]);
+      expect(mock.api.records.mock.calls.at(-1)[0]).toEqual(filters);
+      expect(mock.api.records.mock.results.at(-1).value).not.toBe(held);
       return;
     }
     mock.api.changes.mockResolvedValueOnce({

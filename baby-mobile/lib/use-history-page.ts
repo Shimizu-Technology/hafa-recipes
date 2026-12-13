@@ -40,7 +40,7 @@ export function useHistoryPage(filter: string, q: string) {
       await account.commit((state) => {
         account.api.assertLease(lease);
         if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
-        if (!readStillFits(state, bootstrap ?? {}, access) ||
+        if (!readStillFits(state, bootstrap ?? {}, access, snapshot.changes?.access) ||
             (state.laborArrivalVersion !== laborArrivalVersion && response.items.some(row => row.kind === "journal" && row.data.birth_step))) {
           snapshot = state;
           retry = true;
