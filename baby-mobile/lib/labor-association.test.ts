@@ -194,6 +194,7 @@ describe("labor-association pure read-side selector (#1114)", () => {
       currentUserId: AUTHOR_A,
       childId: FAMILY_CHILD,
       records: [unrelatedArrival, explicitlyUngrouped, deletedAnchorCheck],
+      deletedRecordIds: ["arr-synth-deleted"],
     });
 
     expect(result.items).toHaveLength(2);
@@ -205,6 +206,29 @@ describe("labor-association pure read-side selector (#1114)", () => {
     // Original association object on the cached record was not mutated.
     expect(deletedAnchorCheck.labor_association?.visit_id).toBe("arr-synth-deleted");
     expect(result.ungrouped[1].association.visit_id).toBeNull();
+  });
+
+  it("keeps a queued visit link through partial history and resolves only the selected arrival", () => {
+    const arrival = makeSharedArrival({ revision: 0 });
+    const check = makePrivateCheck({ revision: 0, labor_association: undefined });
+    const pendingCheck = { record: check, labor_association: makeAssociation() };
+    const input = { bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD };
+    for (const records of [[], [{ ...arrival, cache_partial: true }]]) {
+      const result = selectAuthorizedLaborAssociations({ ...input, records, pending: [pendingCheck] });
+      expect(result.ungrouped[0]).toMatchObject({
+        visitStatus: "anchor_unresolved", visitId: null, association: { visit_id: arrival.id },
+      });
+    }
+    const queued = { record: arrival, generation: 7, author_id: AUTHOR_A };
+    const offline = (generation: number) => selectAuthorizedLaborAssociations({
+      ...input, records: [], pending: [{ ...queued, generation }, pendingCheck],
+    });
+    expect(offline(7).byVisitId[arrival.id][0].id).toBe(check.id);
+    expect(offline(6).items[0].visitId).toBeNull();
+    const deleted = selectAuthorizedLaborAssociations({
+      ...input, records: [arrival], pending: [pendingCheck, { ...queued, deleted: true }],
+    });
+    expect(deleted.items[0]).toMatchObject({ visitStatus: "anchor_missing", association: { visit_id: null } });
   });
 
   it("rejects invalid visit anchors (deleted, wrong child, wrong space, stale generation, or non-arrival step) without guessing", () => {
@@ -551,6 +575,10 @@ describe("labor-association pure read-side selector (#1114)", () => {
         visit_id: "arr-pers-1",
       }),
     });
+    const self = { ...personalArrival, labor_association: personalCheck.labor_association };
+    expect(selectAuthorizedLaborAssociations({
+      bootstrap, currentUserId: AUTHOR_A, childId: PERSONAL_CHILD, records: [self],
+    }).items[0].visitStatus).toBe("anchor_missing");
     const mismatchedChildPersonalCheck = makePrivateCheck({
       id: "chk-pers-mismatch",
       child_id: OTHER_FAMILY_CHILD,

@@ -14,7 +14,7 @@ export type LaborAssociationBootstrap = Pick<
   "active" | "children" | "generation" | "personal_space_id" | "spaces"
 >;
 
-export type LaborVisitAnchorStatus = "anchored" | "ungrouped" | "anchor_missing";
+export type LaborVisitAnchorStatus = "anchored" | "ungrouped" | "anchor_missing" | "anchor_unresolved";
 
 export interface LaborChildScope {
   personalSpaceId: string;
@@ -26,7 +26,7 @@ export interface LaborChildScope {
 }
 
 export interface PendingLaborProjection {
-  /** Local pending personal journal record (new create or pending edit). */
+  /** Local pending private record or shared arrival (new create or pending edit). */
   record: BabyRecord;
   /** Optional local pending author-only association projection (overrides `record.labor_association` when defined). */
   labor_association?: LaborAssociation | null;
@@ -36,7 +36,7 @@ export interface PendingLaborProjection {
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
   revoked?: boolean;
-  /** Optional personal-space generation captured when this pending item was staged. */
+  /** Optional record-space generation captured when this pending item was staged. */
   generation?: number;
 }
 
@@ -48,7 +48,7 @@ export interface SelectLaborAssociationsInput {
   childId: string | null | undefined;
   /** Saved/visible records (both personal journal originals and shared family arrivals). */
   records: readonly BabyRecord[];
-  /** Optional local pending private labor records/projections, oldest first. */
+  /** Optional local pending private records and shared arrivals, oldest first. */
   pending?: readonly PendingLaborProjection[];
   /** Optional record IDs known to be deleted or gone locally. */
   deletedRecordIds?: ReadonlySet<string> | readonly string[];
@@ -59,11 +59,11 @@ export interface AuthorizedLaborProjection {
   id: string;
   /** The personal journal original, kept intact with its original `child_id` and `data`. */
   record: BabyRecord;
-  /** Validated association with `visit_id` resolved against visible arrivals (`null` when ungrouped or anchor missing). */
+  /** Keep the requested ID during partial reads. Clear only a known invalid or deleted link. */
   association: LaborAssociation;
   /** Resolved immutable arrival record ID, or `null` when ungrouped or anchor disappeared. */
   visitId: string | null;
-  /** Whether this projection is anchored to a visible arrival, explicitly ungrouped, or had its anchor disappear. */
+  /** Unresolved means the arrival has not loaded yet. */
   visitStatus: LaborVisitAnchorStatus;
   /** True when the displayed projection comes from a local pending item rather than only the saved row. */
   pending: boolean;
@@ -76,7 +76,7 @@ export interface LaborAssociationSelection {
   arrivalsById: Record<string, BabyRecord>;
   /** Authorized projections grouped by validated immutable arrival record ID. */
   byVisitId: Record<string, AuthorizedLaborProjection[]>;
-  /** Authorized projections without a valid visit anchor (explicitly ungrouped or anchor disappeared). */
+  /** Authorized projections without a resolved visit, including those awaiting hydration. */
   ungrouped: AuthorizedLaborProjection[];
 }
 
@@ -159,7 +159,7 @@ export function isVisibleLaborArrival(
   record: Pick<BabyRecord, "kind" | "child_id" | "space_id" | "generation" | "data">,
   scope: LaborChildScope,
 ): boolean {
-  if (record.kind !== "journal") return false;
+  if (record.kind !== "journal" || (scope.isFamilyChild && record.data.just_me === true)) return false;
   const step = record.data?.birth_step;
   if (typeof step !== "string" || !LABOR_ARRIVAL_STEPS.has(step)) return false;
   if (record.child_id !== scope.childId) return false;
@@ -236,7 +236,7 @@ function validateCandidate({
  *
  * - Reads only top-level `labor_association` (never `record.data`).
  * - Validates current author, personal scope/generation, active parent grant, and matching child/space/generation.
- * - Validates `visit_id` against visible arrivals for the same child/space/generation; missing anchors become ungrouped
+ * - Validates `visit_id` against visible arrivals for the same child/space/generation; known invalid anchors become ungrouped
  *   (`visitId: null`, `visitStatus: "anchor_missing"`) without guessing another visit.
  * - Deduplicates by record ID across saved and pending rows, hides stale/revoked/deleted projections, and keeps every
  *   personal original intact.
@@ -272,14 +272,27 @@ export function selectAuthorizedLaborAssociations({
     latestPendingById.set(entry.record.id, entry);
   }
 
-  const arrivalsById: Record<string, BabyRecord> = {};
-  for (const row of savedById.values()) {
-    if (!deletedIds.has(row.id) && isVisibleLaborArrival(row, scope)) {
-      arrivalsById[row.id] = row;
-    }
+  // A queued change can supersede a cached arrival. Never revive a deleted
+  // anchor or treat a stale local edit as newer than a committed revision.
+  const arrivalsById: Record<string, BabyRecord> = Object.create(null);
+  const invalidAnchors = new Set(deletedIds);
+  const candidateIds = new Set([...savedById.keys(), ...latestPendingById.keys()]);
+  for (const id of candidateIds) {
+    if (deletedIds.has(id)) continue;
+    const saved = savedById.get(id);
+    const queued = latestPendingById.get(id);
+    const useQueued = queued && (!saved || queued.record.revision >= saved.revision);
+    const row = useQueued ? queued.record : saved;
+    if (!row || row.cache_partial) continue;
+    if (useQueued && (
+      (queued.generation !== undefined && queued.generation !== scope.childGeneration) ||
+      (queued.author_id !== undefined && queued.author_id !== currentUserId) ||
+      (row.created_by !== undefined && row.created_by !== currentUserId)
+    )) continue;
+    if (isVisibleLaborArrival(row, scope)) arrivalsById[id] = row;
+    else invalidAnchors.add(id);
   }
 
-  const candidateIds = new Set<string>([...savedById.keys(), ...latestPendingById.keys()]);
   const items: AuthorizedLaborProjection[] = [];
 
   for (const id of candidateIds) {
@@ -343,19 +356,21 @@ export function selectAuthorizedLaborAssociations({
     if (validAssociation.visit_id === null) {
       visitId = null;
       visitStatus = "ungrouped";
+    } else if (validAssociation.visit_id === id || invalidAnchors.has(validAssociation.visit_id)) {
+      visitId = null;
+      visitStatus = "anchor_missing";
     } else if (Object.hasOwn(arrivalsById, validAssociation.visit_id)) {
       visitId = validAssociation.visit_id;
       visitStatus = "anchored";
     } else {
-      // Anchor disappeared or is not a valid visible arrival for this child: remove visit link without guessing.
       visitId = null;
-      visitStatus = "anchor_missing";
+      visitStatus = "anchor_unresolved";
     }
 
     items.push({
       id,
       record,
-      association: { ...validAssociation, visit_id: visitId },
+      association: { ...validAssociation, visit_id: visitStatus === "anchor_missing" ? null : validAssociation.visit_id },
       visitId,
       visitStatus,
       pending: isPending,
@@ -364,7 +379,7 @@ export function selectAuthorizedLaborAssociations({
 
   items.sort((a, b) => byInstant(a.record.occurred_at, b.record.occurred_at) || a.id.localeCompare(b.id));
 
-  const byVisitId: Record<string, AuthorizedLaborProjection[]> = {};
+  const byVisitId: Record<string, AuthorizedLaborProjection[]> = Object.create(null);
   const ungrouped: AuthorizedLaborProjection[] = [];
   for (const item of items) {
     if (item.visitId !== null) {
