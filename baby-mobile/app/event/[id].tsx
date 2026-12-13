@@ -27,17 +27,26 @@ import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine 
 /** One event, on the date she opened. A repeating event says which dates a change reaches before making it. */
 export default function EventDetail() {
   const { id, at } = useLocalSearchParams<{ id: string; at?: string }>(), b = useBaby(), toast = useToast(),
-    [error, setError] = useState(""), [missing, setMissing] = useState(false), [asking, setAsking] = useState(false), [menu, setMenu] = useState(false),
+    [error, setError] = useState(""), [retry, setRetry] = useState(0), [asking, setAsking] = useState(false), [menu, setMenu] = useState(false),
     row = b.records.find((item) => item.id === id && item.kind === "event"), timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(new Date(), timezone)), children = b.state.bootstrap!.children, upcoming = useUpcomingEvents(row?.child_id ?? null, today);
   useEffect(() => {
+    setError("");
     if (row && !row.cache_partial) return;
     let active = true;
-    void readRecord(b, id, () => active).then((shown) => { if (!shown && active) { setError("This event isn’t here any more."); setMissing(true); } })
-      .catch((e) => { if (active) { setError(messageFor(e)); setMissing(true); } });
+    void readRecord(b, id, () => active)
+      .then((shown) => { if (!shown && active) setError("This event isn’t here any more."); })
+      .catch((e) => { if (active) setError(messageFor(e)); });
     return () => { active = false; };
-  }, [id]);
-  if (!row) return <Screen title={missing ? "Event unavailable" : "Opening this event"} back>{error ? <Notice error>{error}</Notice> : <Loading />}</Screen>;
+  }, [id, retry]);
+  if (!row) return (
+    <Screen title={error ? "Event unavailable" : "Opening this event"} back>
+      {error ? <>
+        <Notice error>{error}</Notice>
+        <Button secondary title="Try again" onPress={() => setRetry(value => value + 1)} />
+      </> : <Loading />}
+    </Screen>
+  );
   const shown = occurrenceAt(row, at), when = eventWhen(shown, today, timezone), original = shown.original_start, repeating = !!row.data.recurrence,
     date = dayName(recordDay(shown.occurrence_start, shown.all_day ? shown.timezone : timezone), today),
     // Mid-sentence, "Today" reads as "today": "Changes today only."
