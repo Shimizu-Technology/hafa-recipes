@@ -934,19 +934,26 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(1);
   });
 
-  it("stops editing when sync supersedes the queued draft while the sheet is open", async () => {
+  it.each([false, true])("keeps an unsent note when sync supersedes the open draft (storage retry %s)", async retry => {
     linked([arrival], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [],
       arrivalAccessVersion: 2, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
     m.alert.mockClear();
     await mount();
     await press(stepTarget("Checked in"));
     expect(all("DateField").length).toBeGreaterThan(0);
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Unsent arrival note"); });
+    if (retry) m.baby.commit.mockRejectedValueOnce(new Error("storage"));
     await act(async () => {
       m.baby.state.records = [{ ...arrival, revision: 2, occurred_at: "2026-12-09T09:30:00Z" }];
       m.drawn();
     });
     expect(all("DateField")).toHaveLength(0);
+    if (retry) {
+      expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+      await press(button("Try again"));
+    }
     expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id: "arr", body: "Unsent arrival note", space_id: "fam", files: [] } }]);
     expect(saves()).toHaveLength(1);
   });
 

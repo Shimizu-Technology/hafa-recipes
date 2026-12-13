@@ -152,9 +152,10 @@ function ReasonChips({ selected, onToggle }: { selected: readonly SentHomeReason
  * Undo. Uses KeyboardAvoidingView + automaticallyAdjustKeyboardInsets (matching components/sheet.tsx) so focused fields
  * and Done stay visible above the keyboard on an iPhone SE, and never moves the page behind it (UI-07).
  */
-export function StepEditor({ row, onDone, week, voice = "mine", call = true, logged = false, autoFocus = false }: {
+export function StepEditor({ row, onDone, onNoteDraft, week, voice = "mine", call = true, logged = false, autoFocus = false }: {
   row: BabyRecord;
   onDone: () => void;
+  onNoteDraft?: (text: string) => void;
   week?: number;
   voice?: Voice;
   call?: boolean;
@@ -293,6 +294,7 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
   const onNoteChange = (text: string) => {
     setNote(text);
     draftRef.current.note = text;
+    onNoteDraft?.(text);
     scheduleSave();
   };
   const onWeightChange = (text: string) => {

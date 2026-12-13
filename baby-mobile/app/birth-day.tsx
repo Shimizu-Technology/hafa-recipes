@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
+import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { same } from "../lib/same";
@@ -31,7 +32,7 @@ import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
 import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
-import type { BabyRecord } from "../lib/models";
+import type { BabyRecord, EditorDraft } from "../lib/models";
 import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
 
 const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
@@ -157,21 +158,47 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
 }
 
 /** Keep the Undo toast available and avoid opening an editor behind a queued change. */
-function BlockedEdit({ deleting, close }: { deleting: boolean; close: () => void }) {
+function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () => void; note?: EditorDraft }) {
+  const b = useBaby();
+  const [failed, setFailed] = useState(false);
   const handled = useRef(false);
-  useEffect(() => {
-    if (handled.current) return;
-    handled.current = true;
+  const recover = async () => {
+    let kept = false;
+    if (note) {
+      const id = Crypto.randomUUID();
+      try {
+        await b.commit(state => {
+          if (!state.bootstrap?.spaces?.some(space => space.id === note.space_id &&
+              space.generation === note.generation && space.role === "parent")) return state;
+          kept = true;
+          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
+        });
+      } catch {
+        setFailed(true);
+        return;
+      }
+    }
     close();
     if (deleting) {
       Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
     } else {
-      Alert.alert("Check pending changes", "This phone has a different edit waiting to sync. Review it before changing this step.", [
+      Alert.alert("Check pending changes", kept
+        ? "Your unsent note is in Unfinished drafts. Review the other edit before changing this step."
+        : "This phone has a different edit waiting to sync. Review it before changing this step.", [
         { text: "Cancel", style: "cancel" },
         { text: "Review changes", onPress: () => router.push("/sync") },
       ]);
     }
-  }, [deleting, close]);
+  };
+  useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
+    void recover();
+  });
+  if (failed) return <>
+    <Notice error>Your note couldn’t be saved on this phone.</Notice>
+    <Button secondary title="Try again" onPress={() => { setFailed(false); void recover(); }} />
+  </>;
   return null;
 }
 
@@ -187,6 +214,7 @@ export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
+    pendingNote = useRef<EditorDraft | undefined>(undefined),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -434,7 +462,9 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {blocked ? <BlockedEdit deleting={!draft} close={() => setEditing(null)} /> : !!open && (
+    {blocked ? <BlockedEdit deleting={!draft}
+      note={pendingNote.current?.id === editing?.id && pendingNote.current?.body.trim() !== draft?.body.trim() ? pendingNote.current : undefined}
+      close={() => { pendingNote.current = undefined; setEditing(null); }} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
@@ -443,7 +473,14 @@ export default function BirthDay() {
         call={!child.birth_date}
         logged={open.id === justLogged}
         autoFocus={!!editing?.focusNote}
-        onDone={() => { setEditing(null); setJustLogged(null); }}
+        onNoteDraft={body => {
+          // If sync interrupts the debounce, keep only the typed note for
+          // recovery. Never send the superseded edit or copy attachments.
+          pendingNote.current = { id: open.id, kind: "journal", title: open.title, body, child_id: open.child_id,
+            occurred_at: open.occurred_at, space_id: open.space_id, generation: open.generation ?? bootstrap.spaces?.find(space => space.id === open.space_id)?.generation,
+            revision: open.revision, existing: true, data: { birth_step: open.data.birth_step }, files: [] };
+        }}
+        onDone={() => { pendingNote.current = undefined; setEditing(null); setJustLogged(null); }}
       />
     )}
     {addingNote && (
