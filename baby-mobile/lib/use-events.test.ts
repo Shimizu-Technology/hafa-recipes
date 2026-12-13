@@ -352,7 +352,7 @@ it("keeps a newer Birth detail when the calendar commits an older revision first
 });
 
 it.each(["earlier", "later", "unknown"])("checks creation against the overlapping calendar's server time (%s)", async timing => {
-  const birth = { ...row(1), space_id: "family", generation: 1, data: { birth_record: true }, created_at: "2026-12-12T10:00:01Z" };
+  const birth = { ...row(1), child_id: "baby", space_id: "family", generation: 1, data: { birth_record: true }, created_at: "2026-12-12T10:00:01Z" };
   let state = emptyState(), release!: (r: BabyRecord) => void;
   const record = vi.fn().mockReturnValueOnce(new Promise<BabyRecord>(resolve => { release = resolve; }))
     .mockRejectedValueOnce(new ApiError("offline", 0));
@@ -369,6 +369,12 @@ it.each(["earlier", "later", "unknown"])("checks creation against the overlappin
   if (timing === "earlier") expect(await delayed).toBe(true);
   else await expect(delayed).rejects.toMatchObject({ status: 0 });
   expect(state.records).toEqual(timing === "earlier" ? [birth] : []);
+  if (timing !== "earlier") {
+    state = JSON.parse(JSON.stringify(state));
+    const offline = { ...account, api: { ...account.api, records: async () => { throw new ApiError("offline", 0); } } } as typeof account;
+    expect(await keepEvents(offline, "birth", "baby")).toBe(false);
+    expect(await keepEvents(offline, "birth", "other")).toBe("offline");
+  }
 });
 
 it.each(["earlier", "later", "unknown"])("reconciles a missing Birth event when its detail commits first (%s calendar)", async timing => {

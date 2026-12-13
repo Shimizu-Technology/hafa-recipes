@@ -65,7 +65,13 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       const cached = s.records.find(item => item.id === id);
       const advances = birth && newerBirthRevision(row, cached);
       if (birth && calendar.newerList() && !advances &&
-          (cached || row.cache_partial || !calendar.predatesCreation(row.created_at))) return s;
+          (cached || row.cache_partial || !calendar.predatesCreation(row.created_at))) {
+        // A paged list may miss an event created on a page already read.
+        // Remember the disagreement before retrying, even across relaunch.
+        if (!cached && row.child_id && !s.birthLookupPending?.includes(row.child_id))
+          return { ...s, birthLookupPending: [...(s.birthLookupPending ?? []), row.child_id] };
+        return s;
+      }
       // An unrelated removal advances the shared counter. Keep this read
       // only if the target itself is unchanged and its removal history is intact.
       const unrelated = start.removed !== s.removed && start.laborRestoreVersion === s.laborRestoreVersion &&
