@@ -770,3 +770,32 @@ async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visib
     assert "OLD_UNCITED_DB_SECRET" not in sent_dump
     assert "SAFE_DB_FOLLOWUP_REPLY" in sent_dump
     assert "How are feeds going?" in sent_dump
+
+
+async def test_labor_classification_matches_stored_json_in_both_ask_versions(baby_api):
+    from sqlalchemy import select
+
+    from app.domains.baby.chat import retrieve
+    from app.domains.baby.models import BabyRecord
+    from app.domains.baby.queries import is_labor_record, not_labor_condition
+    from app.domains.baby.schemas import ChatRequest
+
+    # Old persisted JSON may differ from the current write schema.
+    expected = set()
+    for index, data in enumerate(({}, {"check": None}, {"water": ""}, {"sent_home": {}}, {"birth_step": "check"})):
+        key = await add(baby_api, HEADERS, kind="journal", title=f"Notebook {index}", body="Notebook entry")
+        async with baby_api.sessions() as db:
+            row = await db.get(BabyRecord, UUID(key))
+            row.data = data
+            if not is_labor_record(row):
+                expected.add(key)
+            await db.commit()
+    assert len(expected) == 3
+    async with baby_api.sessions() as db:
+        ids = await db.scalars(select(BabyRecord.id).where(BabyRecord.kind == "journal", not_labor_condition()))
+        assert {str(key) for key in ids} == expected
+        question = ChatRequest(request_id=uuid4(), message="What did I write in my notebook?", scope="journal")
+        context, _, _ = await retrieve(db, "owner", 1, question, GUAM)
+        assert {item["id"] for item in context} == expected
+    journal = await run(baby_api, make_tools(), "journal", query=None, from_date=None, to_date=None)
+    assert {item["id"] for item in journal["entries"]} == expected

@@ -368,15 +368,20 @@ describe("Birth day step details and Ask", () => {
         spaces: [{ id: "own", kind: "personal", role: "owner" }, { id: "fam", kind: "family", role: "parent" }],
       },
     };
-    mock.baby.commit = async (fn: (s: any) => any) => {
-      mock.baby.state = fn(mock.baby.state);
-      mock.baby.records = mock.baby.state.records;
-    };
+    function LiveDetail() {
+      const [, refresh] = React.useReducer((n: number) => n + 1, 0);
+      mock.baby.commit = async (fn: (s: any) => any) => {
+        mock.baby.state = fn(mock.baby.state);
+        mock.baby.records = mock.baby.state.records;
+        refresh();
+      };
+      return <RecordDetail />;
+    }
     mock.baby.api.record = vi.fn(async () => {
       throw new Error("Offline");
     });
     mock.params = { id: missingId };
-    await mount(<RecordDetail />);
+    await mount(<LiveDetail />);
     expect(said()).toContain("Entry unavailable");
     expect(said()).toContain("Try again");
     expect(said()).not.toContain("Ask about this");
@@ -386,9 +391,8 @@ describe("Birth day step details and Ask", () => {
     }));
     await press("Try again");
     expect(mock.baby.api.record).toHaveBeenCalledWith(missingId);
-    await act(async () => renderer!.update(<RecordDetail />));
     expect(said()).not.toContain("Entry unavailable");
-    expect(said()).toContain("Check");
+    expect(said().split(" | ")).toContain("Check");
     expect(said()).toContain("Rested");
     expect(said()).toContain("Edit");
     expect(said()).not.toContain("Ask about this");
