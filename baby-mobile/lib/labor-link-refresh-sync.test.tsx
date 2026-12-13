@@ -276,6 +276,32 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(status === 502 ? true : undefined);
   });
 
+  it("retains dispatch evidence after a restart before the save reply", async () => {
+    const boot = makeBootstrap(), record = makeArrival();
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
+    let persisted: DeviceState;
+    const save = vi.fn().mockImplementationOnce(async () => {
+      persisted = structuredClone(mock.state!);
+      throw new ApiError("Changed", 409);
+    }).mockRejectedValueOnce(new ApiError("Changed", 409));
+    mock.api = baseApi(() => boot, { save });
+    await mount();
+    await act(async () => {
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [] });
+      await settle();
+      await settle();
+    });
+    expect(persisted!.outbox[0]).toMatchObject({ sent: true, uncertainArrivalRevision: record.revision });
+    await act(async () => {
+      await baby.commit(() => persisted!);
+      await baby.sync();
+      await settle();
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(true);
+  });
+
   it.each([0, 502])("keeps the uncertain first attempt (%s) when Retry gets a revision conflict", async status => {
     const boot = makeBootstrap(), record = makeArrival();
     mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
