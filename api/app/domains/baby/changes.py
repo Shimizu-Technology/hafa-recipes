@@ -11,6 +11,7 @@ from app.domains.baby.attachments import attachment_visibility, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.imports import import_response
+from app.domains.baby.labor_projection import attach_labor_association, resolve_labor_associations
 from app.domains.baby.lifecycle import readable_journal_children, readable_visit_events
 from app.domains.baby.models import (
     BabyAttachment,
@@ -64,10 +65,12 @@ ChangesAccess = Annotated[object, Depends(changes_access)]
 async def changes(db: Database, access: ChangesAccess,
                   cursor: Annotated[str, Query(max_length=2048)] = "{}",
                   access_version: Annotated[str, Query(max_length=2048)] = "{}",
-                  limit: Annotated[int, Query(ge=1, le=100)] = 100):
+                  limit: Annotated[int, Query(ge=1, le=100)] = 100,
+                  request: Request = None):
     from app.domains.baby.router import child_response, record_response
 
     cursors, versions = cursor_map(cursor), cursor_map(access_version)
+    headers = request.headers if request is not None else None
     if len(access.spaces) > MAX_SPACES:
         raise HTTPException(409, "Too many Baby spaces; refresh bootstrap")
     pages = []
@@ -94,6 +97,16 @@ async def changes(db: Database, access: ChangesAccess,
         candidates.sort(key=lambda item: item[0])
         selected = candidates[:limit]
         records = [row for _, entity, row in selected if entity == "record"]
+        live_personal_records = (
+            [row for row in records if row.deleted_at is None]
+            if grant.space.kind == "personal" and grant.id == getattr(access, "personal_space_id", None)
+            else []
+        )
+        labor_associations = (
+            await resolve_labor_associations(db, live_personal_records, access, headers=headers)
+            if live_personal_records
+            else {}
+        )
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
         hidden_attachments = await caregiver_labor_attachments(db, records, access)
@@ -109,7 +122,11 @@ async def changes(db: Database, access: ChangesAccess,
             if removed:
                 payload = {"id": str(row.record_id if entity == "removed" else row.id), "removed": True}
             elif entity == "record":
-                payload = record_response(row, access, journal_children, visit_links, hidden_attachments)
+                payload = attach_labor_association(
+                    record_response(row, access, journal_children, visit_links, hidden_attachments),
+                    row,
+                    labor_associations,
+                )
             elif entity == "child":
                 payload = child_response(row, access, today)
             elif entity == "attachment":
