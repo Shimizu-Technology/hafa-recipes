@@ -336,7 +336,7 @@ export function buildCallSheetModel(
   labor?: LaborDisplay,
 ): CallSheetModel {
   const steps = labor ? laborSteps(labor.timeline) : authorizedCallSheetSteps(records, child, bootstrap, owner);
-  const privateLatest = labor && latestPrivateCheck(labor, steps);
+  const privateLatest = labor && latestPrivateCheck(labor, steps, row => isCheckStep(row) && !!checkWordsWithoutWeight(row.data.check));
   const own = labor ? privateCheckLines(labor, timeZone, now) : [];
   if (privateLatest) own.unshift(`${formatCheckLineWithoutWeight(privateLatest, timeZone, now)} · Only you`);
   const privateParts = {

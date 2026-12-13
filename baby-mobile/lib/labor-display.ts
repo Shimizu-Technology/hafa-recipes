@@ -82,7 +82,7 @@ export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...inp
   });
 
   const ungrouped: AuthorizedLaborProjection[] = [];
-  for (const item of selection.items) {
+  for (const item of [...selection.items].sort(compareVisitTimes)) {
     const visit = item.visitId === null ? undefined : visitByArrival.get(item.visitId);
     if (visit) visit.privateChecks.push(item);
     else ungrouped.push(item);
@@ -93,6 +93,18 @@ export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...inp
 /** The shared steps on screen, in order: what the timeline grouped, with nothing private added. */
 export const laborSteps = (timeline: readonly LaborDisplayItem[]) =>
   timeline.flatMap((item) => item.kind === "visit" ? item.steps : [item.row]);
+
+function visitTime(item: BabyRecord | AuthorizedLaborProjection) {
+  if (!("record" in item)) return item.occurred_at;
+  const precision = item.association.time_precision;
+  return precision === "unknown" || precision === "range" ? undefined : item.record.occurred_at;
+}
+
+export function compareVisitTimes(a: BabyRecord | AuthorizedLaborProjection, b: BabyRecord | AuthorizedLaborProjection) {
+  const left = visitTime(a), right = visitTime(b);
+  if (!left && !right) return a.id.localeCompare(b.id);
+  return left && right ? byInstant(left, right) : Number(!!right) - Number(!!left);
+}
 
 // The read projection has precision but no range endpoints. Never turn
 // its storage timestamp into an exact clinical time.
@@ -107,10 +119,10 @@ export function privateCheckTime(item: AuthorizedLaborProjection, formatted: str
 
 // Only use this for the on-screen summary. Shared visits and exports keep
 // their own rows, even when a private check is the most recent reading.
-export function latestPrivateCheck(labor: LaborDisplay, steps: readonly BabyRecord[]) {
+export function latestPrivateCheck(labor: LaborDisplay, steps: readonly BabyRecord[], visible: (row: BabyRecord) => boolean = () => true) {
   const own = [...labor.ungrouped, ...labor.timeline.flatMap(item => item.kind === "visit" ? item.privateChecks : [])]
     .filter(item => item.association.time_precision === "exact").map(item => item.record);
   if (!own.length) return undefined;
-  const last = latestCheck([...steps, ...own].sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id)));
+  const last = latestCheck([...steps, ...own].filter(visible).sort((a, b) => byInstant(a.occurred_at, b.occurred_at) || a.id.localeCompare(b.id)));
   return last && own.includes(last) ? last : undefined;
 }

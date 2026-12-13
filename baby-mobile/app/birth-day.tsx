@@ -11,7 +11,6 @@ import {
   activeVisit,
   birthDayLines,
   birthSteps,
-  byInstant,
   bornAt,
   checkExtrasWords,
   isAdmittedStep,
@@ -27,7 +26,7 @@ import {
   type VisitOutcome,
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
-import { latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -141,17 +140,6 @@ function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjec
       {!!note && <Copy kind="small" tone="muted">{note}</Copy>}
     </View>
   </View>;
-}
-
-function visitTime(item: BabyRecord | AuthorizedLaborProjection) {
-  if (!("record" in item)) return item.occurred_at;
-  const precision = item.association.time_precision;
-  return precision === "unknown" || precision === "range" ? undefined : item.record.occurred_at;
-}
-
-function compareVisitTimes(a: BabyRecord | AuthorizedLaborProjection, b: BabyRecord | AuthorizedLaborProjection) {
-  const left = visitTime(a), right = visitTime(b);
-  return left && right ? byInstant(left, right) : Number(!!right) - Number(!!left);
 }
 
 /** Group adjacent standalone steps into one Grouped card so the timeline stays calm and tidy. */
