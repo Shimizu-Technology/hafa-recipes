@@ -1,6 +1,6 @@
 import { authorizedCallSheetSteps } from "./call-sheet";
 import { birthSteps, isBirthStep } from "./hospital-visit";
-import { resolveAuthorizedLaborChildScope, type PendingLaborProjection } from "./labor-association";
+import { isLaborArrivalStep, resolveAuthorizedLaborChildScope, type PendingLaborProjection } from "./labor-association";
 import { laborDisplay, type LaborDisplay } from "./labor-display";
 import { effectiveLaborBootstrap } from "./labor-link-refresh";
 import type { BabyRecord, Child, DeviceState } from "./models";
@@ -33,6 +33,15 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
     const space_id = change.space_id ?? record.space_id ?? prior?.space_id;
     const own = record.child_id === childId || (record.child_id == null && space_id === scope.personalSpaceId);
     if (!own || !isBirthStep(record)) continue;
+    // Creating a family moves the child but leaves personal Journal
+    // steps with their author. Keep edits on the legacy timeline only.
+    if (change.type === "save" && !revoked && record.child_id === childId &&
+        scope.childSpaceId !== scope.personalSpaceId && space_id === scope.personalSpaceId &&
+        prior?.space_id === space_id && prior.child_id === childId && prior.created_by === owner &&
+        isLaborArrivalStep(prior.data.birth_step) && isLaborArrivalStep(record.data.birth_step) &&
+        (prior.generation === undefined || prior.generation === scope.personalGeneration) &&
+        (record.generation === undefined || record.generation === scope.personalGeneration) &&
+        change.generation === scope.personalGeneration && !prior.labor_association && !record.labor_association) continue;
     pending.push({
       record: { ...record, ...(space_id ? { space_id } : {}) },
       author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,

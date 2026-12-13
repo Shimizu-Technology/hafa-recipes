@@ -140,3 +140,12 @@ describe("laborScreenDisplay: Birth day and the call sheet share one model (#111
     expect([...result.ungrouped, ...visits(result.timeline).flatMap((visit) => visit.privateChecks)]).toEqual([]);
   });
 });
+
+it.each(["birth_day", "call_sheet"] as const)("keeps a retained personal arrival editable on %s without using it as a shared anchor", screen => {
+  const original = { ...arrival, space_id: PERSONAL, generation: 3, created_by: ME };
+  const edit = { ...original, occurred_at: "2026-12-12T21:25:00Z" };
+  const s = state([original, check("private", "2026-12-12T21:30:00Z", original.id)], [save(edit)]);
+  const display = show(s, screen);
+  expect(laborSteps(display.timeline)).toMatchObject([{ id: original.id, occurred_at: edit.occurred_at }]);
+  expect(display.ungrouped.map(item => item.id)).toEqual(["private"]);
+});

@@ -480,9 +480,11 @@ export default function BirthDay() {
         onDraftText={body => {
           const spaceId = open.space_id ?? child.space_id ?? bootstrap.personal_space_id;
           const generation = open.generation ?? bootstrap.spaces?.find(space => space.id === spaceId)?.generation ?? bootstrap.generation;
-          pendingText.current = body ? { id: open.id, kind: "journal", title: open.title, body, child_id: open.child_id,
+          // A recovered copy is still labor text (excluded from Ask), but
+          // never another check, arrival or link to the original visit.
+          pendingText.current = body ? { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
             occurred_at: open.occurred_at, space_id: spaceId, generation,
-            revision: open.revision, existing: true, data: {}, files: [] } : undefined;
+            revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] } : undefined;
         }}
         onDone={() => { pendingText.current = undefined; setEditing(null); setJustLogged(null); }}
       />

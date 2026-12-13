@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { addMutation, pendingRecords } from "./outbox";
+import { addMutation, keepHeldDraft, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
@@ -974,6 +974,11 @@ describe("her private checks on Birth day (#1114)", () => {
     await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
     await act(async () => { state.outbox[0].conflict = true; m.drawn(); });
     expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: expected, files: [], generation: 4 } }]);
+    const held = m.baby.state.heldDrafts[0];
+    const recovered = keepHeldDraft(m.baby.state, held.id, () => "copy");
+    expect(recovered.outbox.at(-1)).toMatchObject({ type: "save", record: {
+      kind: "journal", child_id: null, body: expected, data: { birth_step: "other" },
+    } });
     expect(saves()).toHaveLength(1);
   });
 
