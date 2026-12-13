@@ -268,7 +268,9 @@ export function selectAuthorizedLaborAssociations({
       const complete = row.cache_partial && !existing.cache_partial ? existing : row;
       const other = complete === row ? existing : row;
       const preferLink = linkRank(other) > linkRank(complete);
-      savedById.set(row.id, preferLink && linkRank(complete) > 0
+      const sameOriginal = complete.created_by === currentUserId && complete.space_id === scope.personalSpaceId &&
+        complete.generation === other.generation && complete.child_id === other.child_id && isBirthStep(complete);
+      savedById.set(row.id, preferLink && sameOriginal
         ? { ...complete, labor_association: other.labor_association }
         : preferLink ? other : complete);
     } else {
@@ -316,10 +318,16 @@ export function selectAuthorizedLaborAssociations({
       prior && prior.record.revision === entry.record.revision && prior.author_id === entry.author_id &&
       prior.generation === entry.generation && prior.record.space_id === entry.record.space_id &&
       prior.record.generation === entry.record.generation && prior.record.created_by === entry.record.created_by;
+    const keepComplete = row.cache_partial && prior && !prior.record.cache_partial &&
+      prior.record.revision === row.revision && prior.record.space_id === row.space_id &&
+      prior.record.created_by === row.created_by && prior.record.child_id === row.child_id;
+    const merged = keepComplete ? { ...entry, record: {
+      ...prior.record, labor_association: row.labor_association,
+    } } : entry;
     latestPendingById.set(entry.record.id, inherit ? {
-      ...entry,
+      ...merged,
       labor_association: prior.labor_association !== undefined ? prior.labor_association : prior.record.labor_association,
-    } : entry);
+    } : merged);
   }
 
   // A queued change can supersede a cached arrival. Never revive a deleted

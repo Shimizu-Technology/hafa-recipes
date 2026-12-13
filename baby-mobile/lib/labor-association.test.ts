@@ -366,6 +366,19 @@ describe("labor-association pure read-side selector (#1114)", () => {
     }
   });
 
+  it("preserves the author's complete text on a renewed grant and on a partial queued check", () => {
+    const full = makePrivateCheck({ labor_association: makeAssociation({ access_version: 1 }) });
+    const partial = makePrivateCheck({ cache_partial: true, body: "", data: { birth_step: "check" } });
+    const input = { bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD };
+    const saved = selectAuthorizedLaborAssociations({ ...input, records: [full, partial] });
+    const queued = selectAuthorizedLaborAssociations({ ...input, records: [],
+      pending: [{ ...fence, record: makePrivateCheck() }, { ...fence, record: partial }] });
+    for (const result of [saved, queued]) {
+      expect(result.items[0].record.body).toBe(full.body);
+      expect(result.items[0].association.access_version).toBe(2);
+    }
+  });
+
   it("retains a queued-only complete arrival across a partial copy until deletion", () => {
     const arrival = makeSharedArrival({ revision: 0 });
     const full = { ...fence, generation: 7, record: arrival };
