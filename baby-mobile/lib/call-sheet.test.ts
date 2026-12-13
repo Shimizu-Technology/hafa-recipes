@@ -224,6 +224,8 @@ describe("call-sheet opt-in export text", () => {
     const build = (next: BabyRecord) => buildCallSheetModel([...fixture.slice(0, 3), next], child, parentBootstrap(), "parent-a", NOW, TZ);
     const before = build(step("second", 1, "Check", { birth_step: "check", check: { weight: 185, weight_unit: "lb" } }));
     const after = build(step("second", 1, "Checked in", { birth_step: "checked_in" }));
+    expect(before.exportParts.latestCheck?.key).toBe("check:chk");
+    expect(before.options.find((option) => option.kind === "discharge")?.label).toBe("Discharge instructions");
     const chosen = new Set(["discharge:sent"]);
     expect(callSheetExportText(blankSheet(), "", before, chosen)).toContain("What they said to do: Walk and rest");
     expect(callSheetExportText(blankSheet(), "", after, chosen)).toContain("Hospital visit 1 — what they said to do");

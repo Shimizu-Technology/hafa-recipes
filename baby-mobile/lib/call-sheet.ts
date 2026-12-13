@@ -11,7 +11,6 @@ import {
   isCheckStep,
   isSentHomeStep,
   isWaterStep,
-  latestCheck,
   maternalWeightWords,
   sentHomeReasons,
   sentHomeReasonWords,
@@ -360,7 +359,7 @@ export function buildCallSheetModel(
   const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
   const hospitalLines = [onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
 
-  const latest = latestCheck(steps);
+  const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
   if (latest) {
     const line = formatCheckLineWithoutWeight(latest, timeZone, now);
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
@@ -439,7 +438,7 @@ export function buildCallSheetModel(
       const baseOption = {
         key: dischargeKey,
         kind: "discharge" as const,
-        label: visitGroups.length > 1 ? `Discharge instructions (visit ${visit.number})` : "Discharge instructions",
+        label: multiple ? `Discharge instructions (visit ${visit.number})` : "Discharge instructions",
         detail: dischargePrivate ? `${exported.dischargeInstructions} · Private` : exported.dischargeInstructions,
         isPrivate: dischargePrivate,
       };

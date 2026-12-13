@@ -9,7 +9,7 @@ import type { LaborAlert as LaborAlertT } from "./labor-rule";
 import { applyChanges } from "./changes";
 import { sanitizeFamilyAccess } from "./family-access";
 
-const scope = vi.hoisted(() => ({ careAll: null as any, height: 0, fontScale: 1, careError: "", account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
+const scope = vi.hoisted(() => ({ careAll: null as any, height: 0, fontScale: 1, careError: "", retryCare: vi.fn(), account: null as any, toast: vi.fn(), open: vi.fn(async () => undefined), push: vi.fn(),
   careOptions: null as unknown, olderOptions: null as unknown, older: (_before: string) => [] as BabyRecord[], incomplete: false,
   // How the older days' read stands: on its way, failed, or more on the API. Nothing set is a complete page.
   olderState: {} as Partial<{ read: boolean; loading: boolean; error: string; incomplete: boolean }>, olderRefresh: vi.fn(), read: true, path: "/contractions", copy: vi.fn(async (_: string) => true), share: vi.fn(async (_: { message: string }) => ({ action: "sharedAction" })) }));
@@ -46,7 +46,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: { occurred_to?: str
       : { all: scope.older(options.occurred_to!), rows: [], read: true, loading: false, error: "", incomplete: false, refresh: scope.olderRefresh, ...scope.olderState };
   }
   scope.careOptions = options;
-  return { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: vi.fn() };
+  return { all: scope.careAll ?? pendingRecords(scope.account.state), rows: [], read: scope.read, loading: false, error: scope.careError ?? "", incomplete: scope.incomplete, refresh: scope.retryCare };
 } }));
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", Notice: "Notice", PressTarget: "Pressable", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   fonts: {}, radii: {}, space: {}, tap: () => undefined, typeScale: {}, useColors: () => ({ addFill: "clay", onAdd: "white", action: "cocoa" }), useToast: () => scope.toast }));
@@ -3078,10 +3078,27 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(words()).not.toContain("Nothing timed in this session yet");
     expect(button("Copy")[0].props.disabled).toBe(true);
     expect(button("Share")[0].props.disabled).toBe(true);
+    await act(async () => button("Retry loading contractions")[0].props.onPress());
+    expect(scope.retryCare).toHaveBeenCalledOnce();
     scope.read = true;
     await refresh();
     expect(words()).toContain("Nothing timed in this session yet");
     expect(button("Copy")[0].props.disabled).toBe(false);
+  });
+
+  it("offers a retry inside a loading preview and ignores a double confirmation", async () => {
+    familySetup();
+    await mount();
+    await openSharePreview();
+    scope.read = false;
+    await refresh();
+    expect(button("Update preview")).toHaveLength(0);
+    expect(previewSheet()!.findAll((n) => n.props.title === "Retry loading contractions").length).toBeGreaterThan(0);
+    scope.read = true;
+    await refresh();
+    const confirm = button("Share text")[0].props.onPress;
+    await act(async () => { await Promise.all([confirm(), confirm()]); });
+    expect(scope.share).toHaveBeenCalledOnce();
   });
 
   it("retries a failed symptoms save without losing the text", async () => {

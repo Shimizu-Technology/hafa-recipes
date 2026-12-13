@@ -305,7 +305,7 @@ export default function Contractions() {
       <QuietRow title="Add another moment" detail="Water broke, epidural, and more" onPress={() => router.push({ pathname: "/birth-day", params: { child: child.id } })} />
     </Section>}
     <DoctorNote childId={childId} voice={family.voice} child={child} week={week} />
-    <CallSheetCard loading={loadingCare} sheetAt={(at, baby, zone) => {
+    <CallSheetCard retry={() => void care.refresh()} loading={loadingCare} sheetAt={(at, baby, zone) => {
       const active = currentSession(rows, at);
       const progressAt = baby?.due_date ? pregnancyProgress(baby.due_date, profileToday(at, zone)) : null;
       return callSheet(active, progressAt, at, zone, sessionCutOff(rows, active, care.incomplete), history, mayBeMore);
@@ -588,7 +588,7 @@ interface CallSheetPreviewState {
 
 /** Beside the phone: what labor and delivery will ask, ready to read out, copy or send after preview, and who she chose to call. */
 function CallSheetCard({
-  loading, sheetAt,
+  loading, retry, sheetAt,
   sheet,
   calls,
   model,
@@ -598,6 +598,7 @@ function CallSheetCard({
   timeZone,
 }: {
   loading: boolean;
+  retry: () => void;
   sheetAt: (at: Date, baby: Child | null, zone: string) => CallSheet;
   sheet: CallSheet;
   calls: CallLine[];
@@ -612,6 +613,7 @@ function CallSheetCard({
     draftScope = callSheetSymptomsScope(b.state.bootstrap, b.owner, child),
     draftScopeKey = draftScope ? JSON.stringify([draftScope.owner, draftScope.child_id, draftScope.space_id ?? null, draftScope.generation ?? null]) : "",
     storedSymptoms = readCallSheetSymptoms(b.state, b.owner, child),
+    sending = useRef(false),
     writeId = useRef(0),
     [saveFailed, setSaveFailed] = useState(false),
     [symptomsFor, setSymptomsFor] = useState(draftScopeKey),
@@ -749,7 +751,7 @@ function CallSheetCard({
   };
 
   const confirmPreview = async () => {
-    if (!preview || preview.busy || stale) return;
+    if (!preview || preview.busy || sending.current || stale) return;
     const { latestAccess, latestModel, latestSymptoms, latestSheet, latestContent, contractionsChanged } = readLatestSnapshot();
     const latestText = callSheetExportText(latestSheet, latestSymptoms, latestModel, preview.selected);
     const accessLost = latestAccess !== preview.accessSig;
@@ -765,6 +767,7 @@ function CallSheetCard({
       return;
     }
     const { mode, frozenText } = preview;
+    sending.current = true;
     setPreview((current) => (current ? { ...current, busy: true, problem: "" } : null));
     try {
       if (mode === "copy") {
@@ -781,6 +784,8 @@ function CallSheetCard({
         busy: false,
         problem: mode === "copy" ? "That couldn’t be copied. Try again." : "Could not open sharing. Try again.",
       } : null));
+    } finally {
+      sending.current = false;
     }
   };
 
@@ -809,6 +814,7 @@ function CallSheetCard({
         <Button secondary icon="copy-outline" title="Copy" disabled={loading} onPress={() => openPreview("copy")} />
         <Button secondary icon="share-outline" title="Share" disabled={loading} onPress={() => openPreview("share")} />
       </View>
+      {loading && <Button secondary title="Retry loading contractions" onPress={retry} />}
       {saveFailed && <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
         <Notice error>Symptoms couldn’t be saved on this phone. Try again before leaving.</Notice>
         <Button secondary title="Retry saving symptoms" onPress={() => changeSymptoms(symptoms)} />
@@ -817,7 +823,10 @@ function CallSheetCard({
     </Card>
     <Sheet visible={!!preview} title={preview?.mode === "share" ? "Preview before sharing" : "Preview before copying"} onClose={closePreview} busy={preview?.busy}>
       {!!preview && <>
-        {stale && <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+        {loading ? <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+          <Notice>Loading contractions… You can retry if this takes too long.</Notice>
+          <Button secondary title="Retry loading contractions" onPress={retry} />
+        </View> : stale && <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
           <Notice error>
             {accessChanged
               ? "Access changed while this preview was open. Update the preview to review what can be included."
