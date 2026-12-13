@@ -105,7 +105,7 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, confirmedLaborRemoval, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -456,21 +456,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         // A read from before she lost access can't put rows back, nor one from before what she may see changed (#988).
         (s) => {
           if (!readStillFits(s, fresh, access)) return s;
-          // The ordered feed may have advanced while the list was in flight.
-          const cached = new Map(s.records.map((row) => [row.id, row]));
-          // A missing row has no revision to compare. Only the ordered feed
-          // can clear a removal, even when the same arrival ID is restored.
-          const merged = recent.filter((row) =>
-            row.kind !== "journal" || !row.data.birth_step ||
-            (arrivalVersion === s.laborArrivalVersion &&
-              !removedFrom(s, row.space_id ?? fresh.personal_space_id, row.id))
-          ).map((row) => {
-            const prior = cached.get(row.id);
-            cached.delete(row.id);
-            return prior && prior.space_id === row.space_id && prior.generation === row.generation &&
-              prior.revision > row.revision ? prior : row;
-          });
-          return { ...s, records: [...merged, ...cached.values()], changes: seededAccess(s.changes, fresh) };
+          const merged = currentListRows(s, recent, arrivalVersion);
+          const ids = new Set(merged.map((row) => row.id));
+          return { ...s, records: [...merged, ...s.records.filter((row) => !ids.has(row.id))], changes: seededAccess(s.changes, fresh) };
         },
         lease
       );

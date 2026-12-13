@@ -101,6 +101,8 @@ vi.mock("./push-native", () => ({
   }),
 }));
 
+vi.mock("expo-router", async () => ({ useFocusEffect: (fn: () => () => void) => React.useEffect(fn, [fn]) }));
+import { useHistoryPage } from "./use-history-page";
 import { BabyProvider, useBaby } from "./context";
 import { ApiError } from "./api";
 
@@ -245,6 +247,34 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
       ...overrides,
     };
   }
+
+  it("keeps a deleted check-in out of the shared cache when Journal finishes late", async () => {
+    const boot = makeBootstrap(2);
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [makeArrival()] };
+    mock.api = baseApi(() => boot);
+    await mount();
+    let release!: (page: RecordPage) => void;
+    const held = new Promise<RecordPage>((resolve) => { release = resolve; });
+    mock.api.records.mockReturnValueOnce(held);
+    function Journal() {
+      useHistoryPage("journal", "");
+      return null;
+    }
+    await act(async () => {
+      renderer!.update(React.createElement(BabyProvider, null, React.createElement(Probe), React.createElement(Journal)));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mock.api.records).toHaveLastReturnedWith(held);
+    mock.api.changes.mockResolvedValueOnce({
+      spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 6,
+        has_more: false, reset: false, items: [{ id: ARRIVAL_ID, removed: true, seq: 6 }] }],
+      cursor: { [FAMILY_SPACE]: 6 }, has_more: false, removed_space_ids: [],
+    });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
+    await act(async () => { release({ ...emptyPage, total: 1, items: [makeArrival()] }); await settle(); });
+    expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
+  });
 
   it("ignores a recent list spanning an arrival deletion until the ordered feed confirms a restore", async () => {
     const boot = makeBootstrap(2);

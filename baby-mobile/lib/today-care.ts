@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
 import { newestFirst } from "./feed-reducer";
@@ -81,6 +82,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
   async function refresh({ quiet = false } = {}) {
     if (!active.current) return;
     const account = latest.current,
+      arrivalVersion = account.state.laborArrivalVersion,
       capturedKey = key,
       ticket = ++request.current,
       lease = account.api.lease(),
@@ -146,7 +148,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       await account.commit((state) => {
         account.api.assertLease(lease);
         if (!valid() || state.bootstrap?.generation !== generation) return state;
-        const records = [...items, ...moved].reduce((rows, row) => {
+        const records = currentListRows(state, [...items, ...moved], arrivalVersion).reduce((rows, row) => {
           // A read begun before a local sync must not restore its older revision
           // or resurrect a delete that has already left the durable outbox.
           const prior = rows.find((item) => item.id === row.id);

@@ -75,6 +75,21 @@ const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 
+/** Journal, visit and recent lists can finish after the ordered feed.
+ * Only the feed can confirm that a removed labor entry has returned. */
+export function currentListRows(state: DeviceState, items: readonly BabyRecord[], arrivalVersion: number | undefined) {
+  const cached = new Map(state.records.map((row) => [row.id, row]));
+  return items.filter((row) =>
+    row.kind !== "journal" || !row.data.birth_step ||
+    (arrivalVersion === state.laborArrivalVersion &&
+      !removedFrom(state, spaceOf(row, state.bootstrap?.personal_space_id), row.id))
+  ).map((row) => {
+    const prior = cached.get(row.id);
+    return prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+      prior.revision > row.revision ? prior : row;
+  });
+}
+
 /** The families an answer has a page for that this phone's bootstrap doesn't list (none when no spaces are listed at all). */
 export function unlistedSpaces(state: Pick<DeviceState, "bootstrap">, answer: Pick<ChangesAnswer, "spaces">) {
   if (!spacesLive(state.bootstrap)) return [];

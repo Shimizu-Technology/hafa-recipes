@@ -1,9 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
-import { useBaby } from "@/lib/context";
-import { messageFor } from "@/lib/models";
-import { replaceRecord } from "@/lib/outbox";
-import { createHistoryPager, historyRows } from "@/lib/history";
+import { currentListRows } from "./changes";
+import { useBaby } from "./context";
+import { messageFor } from "./models";
+import { replaceRecord } from "./outbox";
+import { createHistoryPager, historyRows } from "./history";
 
 /**
  * One filtered, searchable history: what's on the phone first, then pages from the server. Journal and Care logs each
@@ -27,13 +28,14 @@ export function useHistoryPage(filter: string, q: string) {
   const pager = useRef(createHistoryPager(async (filters, current) => {
     const account = latest.current, lease = account.api.lease(),
       generation = account.state.bootstrap?.generation, capturedKey = viewKey.current;
+    const arrivalVersion = account.state.laborArrivalVersion;
     const response = await account.api.records(filters);
     if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
     account.api.assertLease(lease);
     await account.commit((state) => {
       account.api.assertLease(lease);
       if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
-      return { ...state, records: response.items.reduce(replaceRecord, state.records) };
+      return { ...state, records: currentListRows(state, response.items, arrivalVersion).reduce(replaceRecord, state.records) };
     });
     return response;
   }));
