@@ -673,12 +673,27 @@ it("does not offer a cross-space saved question on Today, in LinkQuestions, or i
   expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { kind: "question", data: { event_id: event.id } } });
 });
 
-it.each(["today", "journal", "record"])("resolves an uncached event before %s capture or linking", async (screen) => {
+it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(interrupted => ({ screen, interrupted }))))(
+  "resolves an uncached event before $screen capture or linking (interrupted $interrupted)", async ({ screen, interrupted }) => {
   const question = { ...record("q", "question"), space_id: "f" }, event = { ...record("visit", "event", { category: "appointment", timezone: guam }), space_id: "f" }, b = setup([question]);
-  b.current = () => true; b.api = { record: vi.fn(async () => event), lease: () => ({}), assertLease: vi.fn() };
+  let version = 1;
+  const interrupt = async () => {
+    b.state = { ...b.state, changes: { cursor: {}, access: { f: ++version } } };
+    return event;
+  };
+  const read = vi.fn(async () => event);
+  if (interrupted) read.mockImplementationOnce(interrupt).mockImplementationOnce(interrupt);
+  b.current = () => true; b.api = { record: read, lease: () => ({}), assertLease: vi.fn() };
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }] };
   mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")];
   await mount(screen === "today" ? <NextVisitQuestions items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} /> : <RecordVisit record={question} />);
+  if (interrupted) {
+    expect(b.api.record).toHaveBeenCalledTimes(2);
+    const retry = all("Button").find(button => button.props.title === "Try again");
+    expect(retry).toBeDefined();
+    await act(async () => retry!.props.onPress());
+    expect(b.api.record).toHaveBeenCalledTimes(3);
+  }
   expect(b.api.record).toHaveBeenCalledWith("visit");
   if (screen === "today") { await add("Add a question for the doctor", "Add question", "saved from Today"); expect(b.state.outbox[0]).toMatchObject({ space_id: "f", record: { data: { event_id: "visit" } } }); }
   else expect(all("Row").some((node) => String(node.props.title).startsWith("Add "))).toBe(true);

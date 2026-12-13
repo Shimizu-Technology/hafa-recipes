@@ -154,6 +154,8 @@ describe("Recently Deleted", () => {
     });
     await mount();
     await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledTimes(1);
+    expect(api.record).toHaveBeenCalledWith(birth.id);
     expect(mock.baby.state.records).toEqual([]);
     expect(mock.baby.state.removed).toContain("fam:r-a");
   });

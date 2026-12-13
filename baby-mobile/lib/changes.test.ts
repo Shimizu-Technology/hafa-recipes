@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChanges as applied, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
+import { applyChanges as applied, calendarReadOutdated, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
 import { accessKey, spacesLive } from "./spaces";
 import { sanitizeFamilyAccess } from "./family-access";
 import { decideAlert, defaultRule, type LaborAlert } from "./labor-rule";
@@ -235,6 +235,16 @@ describe("applying what the other phone did", () => {
     const { state } = applyChanges(start({ records: [row("a", 1, family)] }), answer(page(family, [], { reset: true, cursor: 0 })));
     expect(state.records).toEqual([]);
     expect(state.removed ?? []).toEqual([]);
+  });
+  it("remembers an eviction even after a later restore shrinks removal history", () => {
+    const before = start();
+    const full = applyChanges(before, answer(page(personal, Array.from({ length: 301 }, (_, i) =>
+      ({ id: String(i), removed: true as const, seq: i + 1 }))))).state;
+    const after = applyChanges(full, answer(page(personal, [{ ...row("1", 3, personal), generation: 1, kind: "journal",
+      data: { birth_step: "checked_in" }, entity: "record", seq: 302 }], { cursor: 302 }))).state;
+    expect(after.removed).toHaveLength(299);
+    expect(calendarReadOutdated(before, after)).toBe(true);
+    expect(calendarReadOutdated(full, after)).toBe(false);
   });
   it("keeps that list from growing without end", () => {
     const { state } = applyChanges(start({ removed: Array.from({ length: 300 }, (_, i) => String(i)) }), answer(page(personal, [{ id: "new", removed: true, seq: 2 }])));

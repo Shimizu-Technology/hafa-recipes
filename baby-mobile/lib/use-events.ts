@@ -68,13 +68,20 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         complete = kept.length === rows.length;
         // A sibling awaiting ordered restore makes the calendar partial,
         // but does not make this child's paper lookup incomplete.
-        if (!complete && purpose === "birth" && childId) {
+        if (!complete) {
           const ids = new Set(kept.map(row => row.id));
-          childComplete = rows.every(row => ids.has(row.id) || (row.child_id && row.child_id !== childId));
+          if (purpose === "birth" && childId) {
+            childComplete = rows.every(row => ids.has(row.id) || (row.child_id && row.child_id !== childId));
+          }
+          // All pages arrived. Preserve uncertain Birth records while
+          // reconciling ordinary appointments against the complete list.
+          for (const row of state.records) {
+            if (row.kind === "event" && row.data.birth_record === true && !ids.has(row.id)) kept.push(row);
+          }
         }
-        if (!complete && !kept.length) return state;
-        applied = true;
-        return withEventRows(state, kept, complete);
+        const next = withEventRows(state, kept, true);
+        applied = complete || next !== state;
+        return next;
       });
       // A partial snapshot can still add a Birth record. Older reads
       // must recheck before treating its absence as authoritative.

@@ -236,7 +236,9 @@ it("rechecks a later-started empty lookup when an earlier request already commit
 
 it("keeps a restored sibling out of the calendar without blocking the newborn's papers", async () => {
   const sibling = { ...row(1), space_id: "family", child_id: "older", data: { birth_record: true } };
-  let state: DeviceState = { ...emptyState(), removed: ["family:e1"], records: [row(2)] };
+  let state: DeviceState = { ...emptyState(), removed: ["family:e1"],
+    records: [row(2), row(3), { ...row(4), data: { birth_record: true } }],
+    outbox: [{ type: "save", id: "queued", generation: 1, record: row(3), files: [] }] };
   const records = vi.fn().mockResolvedValue({ items: [sibling], total: 1, has_more: false });
   const account = {
     latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
@@ -244,7 +246,7 @@ it("keeps a restored sibling out of the calendar without blocking the newborn's 
   } as unknown as Parameters<typeof keepEvents>[0];
   expect(await keepEvents(account, "birth", "older")).toBe(false);
   expect(await keepEvents(account, "birth", "newborn")).toBe(true);
-  expect(state.records.map(row => row.id)).toEqual(["e2"]);
+  expect(state.records.map(row => row.id).sort()).toEqual(["e3", "e4"]);
   records.mockRejectedValue(new ApiError("offline", 0));
   expect(await keepEvents(account, "birth", "older")).toBe(false);
 });

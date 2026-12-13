@@ -69,10 +69,7 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
 const removedKept = 300;
 /** If the removal history rolled past the start of the read, an ID check alone is inconclusive. */
 export function calendarReadOutdated(start: DeviceState, state: DeviceState) {
-  if (start.calendarVersion !== state.calendarVersion) return true;
-  if (state.removed === start.removed || !state.removed || state.removed.length < removedKept) return false;
-  const last = start.removed?.at(-1);
-  return !last || !state.removed.includes(last);
+  return start.calendarVersion !== state.calendarVersion;
 }
 // The Birth record is a calendar event. Labor steps are Journal entries.
 export const isBirthEntry = (row: BabyRecord) =>
@@ -83,17 +80,25 @@ export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, sp
   return {
     removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
-    ...(record.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
+    ...(record.kind === "event" || (state.removed?.length ?? 0) >= removedKept ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 
+function withoutStaleVisit(row: BabyRecord, children: ReadonlyMap<string, number>) {
+  const link = row.labor_association;
+  if (link?.visit_id !== null ||
+      children.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) return row;
+  const { labor_association: _, ...original } = row;
+  return original;
+}
+
 /** The restore POST itself confirms this entry is back. Only reads started
  * afterwards may use that confirmation, and a newer removal always wins. */
 export function confirmedBirthRestore(start: DeviceState, state: DeviceState, row: BabyRecord) {
-  if (!isBirthEntry(row) || row.cache_partial || !row.space_id ||
+  if (!isBirthEntry(row) || row.cache_partial || !row.space_id || row.generation === undefined ||
       start.laborArrivalVersion !== state.laborArrivalVersion ||
       !state.bootstrap?.spaces?.some(space => space.id === row.space_id && space.generation === row.generation) ||
       !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access)) return state;
@@ -102,10 +107,16 @@ export function confirmedBirthRestore(start: DeviceState, state: DeviceState, ro
   const prior = state.records.find(item => item.id === row.id);
   if (prior && (prior.space_id !== row.space_id || prior.generation !== row.generation)) return state;
   const key = removalKey(row.space_id, row.id);
+  const restored = prior && (prior.revision > row.revision || (prior.revision === row.revision && !prior.cache_partial))
+    ? prior : row;
+  let records = restored === prior ? state.records : replaceRecord(state.records, restored);
+  if (restored.kind === "journal" && restored.child_id && isLaborArrivalStep(restored.data.birth_step)) {
+    const children = new Map([[removalKey(row.space_id, restored.child_id), row.generation]]);
+    records = records.map(item => item === restored ? item : withoutStaleVisit(item, children));
+  }
   return {
     ...state, removed: state.removed?.filter(item => item !== key),
-    records: prior && (prior.revision > row.revision || (prior.revision === row.revision && !prior.cache_partial))
-      ? state.records : replaceRecord(state.records, row),
+    records,
     laborRestoreVersion: (state.laborRestoreVersion ?? 0) + 1,
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
     ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
@@ -233,10 +244,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   if (arrivalChildren.size) {
     const cached = new Set(state.records);
     for (const [id, row] of rows) {
-      const link = row.labor_association;
-      if (link?.visit_id !== null || !cached.has(row) ||
-          arrivalChildren.get(removalKey(link.child_space_id, link.child_id)) !== link.child_generation) continue;
-      const { labor_association: _, ...original } = row;
+      if (!cached.has(row)) continue;
+      const original = withoutStaleVisit(row, arrivalChildren);
+      if (original === row) continue;
       rows.set(id, original);
       changed = true;
     }
@@ -246,6 +256,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   // Only once nothing is coming: no pass has pages left and no family is still being sent again (another space's page finishing doesn't settle that).
   const everRemoved = [...(next.removed ?? []), ...removed], alerts = !more && resync.size === 0 && next.laborAlerts
     ? Object.fromEntries(Object.entries(next.laborAlerts).filter(([id]) => children.some((child) => child.id === id) || !everRemoved.some((key) => key.endsWith(`:${id}`)))) : undefined;
+  // Once a key is evicted, a later restore can shrink the history again.
+  // Advance the read clock at eviction, while the loss is observable.
+  const retained = everRemoved.filter(key => !restored.has(key));
   const refreshed: DeviceState = {
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
@@ -254,9 +267,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       // A move out and back can share one page. The last event in that space wins.
       ...(removed.length || (restored.size && next.removed?.length) ? {
-        removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
+        removed: retained.slice(-removedKept),
       } : {}),
-      ...(calendarChanged ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
+      ...(calendarChanged || retained.length > removedKept ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
       ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
