@@ -327,7 +327,11 @@ the role via Clerk:
 
 ## Database Migrations
 
-This repo uses simple numbered migration scripts in `migrations/` rather than Alembic.
+The numbered scripts in `migrations/` require the base schema. Migration 016
+reads existing tables such as `recipes` and `saved_recipes`. For a new local
+development database, `scripts/seed_development.py` creates the base tables
+before running the chain and seeding a sample recipe. Keep that seed command
+local to development.
 
 ```bash
 # Run the complete active, idempotent chain against the configured DATABASE_URL.
@@ -388,10 +392,14 @@ reconciliation procedure.
 
 1. Connect GitHub repo to Render
 2. Set environment variables in dashboard
-3. Before the first start of a new environment, confirm the server and database
-   selected by `DATABASE_URL`. From `api/`, run `uv run python -m migrations.run`
-   once against that new environment. For existing production databases use
-   the separately approved migration procedure below.
+3. Before the first start, confirm the server and database selected by
+   `DATABASE_URL`. If the database is empty, provision the base schema first.
+   Verify the base tables and configure the development or legacy Clerk issuer
+   required by migration 016. For a new production database, obtain approval,
+   take a backup and verify the restore points required by each enabled
+   migration, including 074 and 075 when Baby is enabled. Then run
+   `uv run python -m migrations.run` from `api/` as a one-time setup step.
+   For existing production databases, apply only separately approved updates.
 4. Set the pre-deploy command to `python -m app.grocery_membership_repair`
 5. Set the health-check path to `/up`
 6. Deploy API changes from `main` after checks pass
