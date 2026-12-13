@@ -363,3 +363,45 @@ async def test_db_pre_074_child_delete_is_unchanged(baby_api):
     author_next = await _fetch_changes(
         baby_api, actor="owner", cursors=author["cursor"], versions=_versions(author))
     assert _by_id(_space_page(author_next, seeded.personal_space_id)) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("direct", [False, True])
+async def test_personal_child_delete_resends_linked_check_once(baby_api, direct):
+    await _create_labor_tables(baby_api)
+    try:
+        seeded = await _seed_family_and_checks(baby_api, with_074=True)
+        space_id = seeded.personal_space_id
+        async with baby_api.sessions() as db:
+            grant = (await access_for(db, "owner", client="3", space_id=space_id, write=True)).target
+            child = BabyChild(id=uuid4(), app_user_id="owner", space_id=space_id, generation=grant.generation,
+                              name="Personal child", creation_hash="personal-child")
+            await touch(child, grant)
+            await db.flush()
+            link = await db.get(BabyLaborAssociation, seeded.check_a_id)
+            link.child_id, link.child_space_id, link.child_generation = child.id, space_id, grant.generation
+            link.visit_id = None
+            check = await db.get(BabyRecord, seeded.check_a_id)
+            if direct:
+                check.child_id = child.id
+                await touch(check, grant)
+            revision = check.revision
+            await db.commit()
+
+        page = await _fetch_changes(baby_api, actor="owner")
+        key = str(seeded.check_a_id)
+        assert _by_id(_space_page(page, space_id))[key][LABOR_ASSOCIATION_FIELD]["child_id"] == str(child.id)
+        response = await baby_api.client.delete(
+            f"/api/v1/baby/children/{child.id}", params={"revision": child.revision},
+            headers={"X-Baby-Client": "3", "X-Test-Owner": "owner", "X-Baby-Space": str(space_id),
+                     "X-Baby-Generation": str(child.generation)})
+        assert response.status_code == 204, response.text
+        delta = await _fetch_changes(baby_api, actor="owner", cursors=page["cursor"], versions=_versions(page))
+        personal = _space_page(delta, space_id)
+        assert not personal.get("reset")
+        item = _by_id(personal)[key]
+        assert item["revision"] == revision + 1
+        assert item.get("child_id") is None and not item.get(LABOR_ASSOCIATION_FIELD)
+    finally:
+        await _drop_labor_tables(baby_api)

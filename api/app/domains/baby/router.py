@@ -1064,7 +1064,8 @@ async def patch_child(
 async def child_association_holders(db, access, child):
     """Live private labor originals pointing at this child whose authors still parent it, read under its row lock (#1114).
 
-    An original in the child's own space is resent by the profile delete itself. Recomputed after relocking.
+    The ordinary delete loop resends records with a direct child_id. Association-only links
+    need an explicit resend even in the same personal space. Recompute after relocking.
     """
     if not access.enabled or not await labor_storage_available(db):
         return None
@@ -1080,7 +1081,7 @@ async def child_association_holders(db, access, child):
         .join(BabySpace, BabySpace.id == link.personal_space_id)
         .where(
             link.child_id == child.id, link.child_space_id == child.space_id,
-            link.child_generation == child.generation, link.personal_space_id != child.space_id,
+            link.child_generation == child.generation,
             BabyRecord.child_id.is_(None),
             BabySpaceMember.status == "active", BabySpaceMember.role == "parent",
             personal.status == "active", personal.role == "parent",
