@@ -104,6 +104,24 @@ describe("Recently Deleted", () => {
     expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
     expect(state.removed).toContain("fam:other");
   });
+  it.each([true, false])("confirms a paper under the refreshed grant before caching it (online %s)", async online => {
+    const api = setup();
+    const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 3 };
+    const live = { ...event, revision: 4, data: { ...event.data, attachment_ids: ["paper"] } };
+    api.restoreTrash.mockImplementationOnce(async () => {
+      const boot = mock.baby.state.bootstrap!;
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...boot, spaces: boot.spaces!.map(
+        (space: { id: string }) => space.id === "fam" ? { ...space, access_version: 2 } : space) } };
+      return { record: event };
+    });
+    if (online) api.record.mockResolvedValueOnce(live);
+    else api.record.mockRejectedValueOnce(new ApiError("Offline", 0));
+    await mount();
+    await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledWith(event.id);
+    expect(mock.baby.state.records).toEqual(online ? [live] : []);
+  });
   it("keeps a restored paper offline across an unchanged calendar snapshot", async () => {
     const api = setup();
     const event = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",

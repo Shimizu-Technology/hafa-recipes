@@ -4,7 +4,7 @@ import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type DeviceState, type TrashItem } from "../lib/models";
 import { startCalendarRead } from "../lib/record-read";
-import { confirmedBirthRestore, isBirthEntry } from "../lib/changes";
+import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
 import { daysLeft, trashCaption } from "../lib/recently-deleted";
@@ -81,15 +81,17 @@ export default function RecentlyDeleted() {
         // Restoring a paper can return its calendar event. A later list
         // may already have observed that event being deleted again.
         interrupted = start.laborArrivalVersion !== state.laborArrivalVersion ||
+          !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access) ||
           calendarLostEvent(calendar, state, record);
         if (interrupted) return state;
         return confirmedBirthRestore(start, state, record);
       });
-      // A delayed feed removal may describe the original delete or a new
-      // one. Confirm once with a fresh read before clearing the marker.
+      // Access may have changed since restore began, or a delayed removal
+      // may describe a new delete. Confirm once under the current grant.
       if (!interrupted) return;
       b.api.assertLease(lease);
       const before = b.latest(), confirmation = startCalendarRead(b.api);
+      if (!before.bootstrap?.spaces?.some(space => space.id === record.space_id && space.generation === record.generation && space.role === "parent")) return;
       // The restore succeeded. Let the screen acknowledge it and start
       // sync immediately, even if this optional confirmation stalls.
       void b.api.record(record.id).then(live => {
