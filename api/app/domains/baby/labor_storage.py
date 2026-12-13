@@ -14,13 +14,14 @@ Contract invariants:
 - ``baby_labor_revisions`` holds append-only immutable revision snapshots with actor,
   source revision, audience, lifecycle_id, operation_id, and canonical content digest.
 - ``baby_labor_receipts`` holds content-free operation replay receipts keyed uniquely
-  by ``(app_user_id, space_id, generation, operation_id)`` with request fingerprint,
+  by ``(app_user_id, generation, operation_id)`` with request fingerprint,
   lifecycle_id, and explicit retirement on delete/expire/purge.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -67,9 +68,10 @@ class BabyLaborAssociation(Base):
     """Author-scoped index linking a private personal journal original to an accessible child/visit.
 
     Never mapped in ``BABY_TABLES`` and never stored in ``BabyRecord.data`` or family payloads.
-    Deleting the personal record, author account, personal space, family space, or child cascades
+    Hard deletion of the personal record, author account, personal space, family space, or child cascades
     this index row while leaving the personal journal original intact when family access is lost.
-    Deleting the shared arrival anchor record sets ``visit_id`` to NULL without reassigning it.
+    Only hard deletion nulls the arrival FK. On soft deletion clear_visit_anchor must
+    run explicitly. Readers must recheck live child, arrival and membership access.
     """
 
     __tablename__ = "baby_labor_associations"
@@ -154,7 +156,8 @@ class BabyLaborRevision(Base):
     """Append-only immutable revision log for labor records.
 
     Purged automatically via ``ON DELETE CASCADE`` when the record, space, or owner account
-    is permanently erased.
+    is physically removed. Trash expiry and Delete now leave soft-deleted records
+    behind and must explicitly call purge_record_labor_state.
     """
 
     __tablename__ = "baby_labor_revisions"
@@ -208,7 +211,7 @@ class BabyLaborReceipt(Base):
     """Content-free operation replay receipt for idempotent labor mutations.
 
     Stores only references and canonical request fingerprints—never medical text or clinical
-    payloads. Uniqueness on ``(app_user_id, space_id, generation, operation_id)`` prevents
+    payloads. Uniqueness on ``(app_user_id, generation, operation_id)`` prevents
     duplicate mutations on retry or process death while enabling altered-retry rejection.
     """
 
@@ -245,7 +248,6 @@ class BabyLaborReceipt(Base):
     __table_args__ = (
         UniqueConstraint(
             "app_user_id",
-            "space_id",
             "generation",
             "operation_id",
             name="uq_baby_labor_receipts_op",
@@ -326,9 +328,12 @@ def canonical_digest(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def request_fingerprint(payload: Mapping[str, Any]) -> str:
-    """Compute the canonical request fingerprint bound to an operation receipt."""
-    return canonical_digest(payload)
+def request_fingerprint(payload: Mapping[str, Any], *, key: bytes, space_id: UUID) -> str:
+    """Bind a retry to its original space and payload using a server-held secret."""
+    if not key:
+        raise ValueError("A server fingerprint key is required")
+    digest = canonical_digest(payload)
+    return hmac.new(key, f"baby-labor-v1:{space_id}:{digest}".encode(), hashlib.sha256).hexdigest()
 
 
 def normalize_operation_id(operation_id: str) -> str:
@@ -377,30 +382,21 @@ def classify_receipt_replay(
     """Evaluate a retry against an existing operation receipt.
 
     Callers must check live actor access and record deletion state before replaying a receipt.
-    Altered payloads are always rejected as ``conflict``. Retired receipts, deleted records,
-    or receipts from an earlier lifecycle are rejected as ``retired`` so old retries never
-    revive deleted records or apply across a restore boundary.
+    Retire earlier receipts before recording a successful delete. Only that delete
+    can replay while the record is deleted, subject to the same lifecycle check.
     """
     if existing is None:
-        return ReplayDecision(outcome="new")
-    if existing.request_fingerprint != request_fingerprint:
-        return ReplayDecision(
-            outcome="conflict",
-            receipt=existing,
-            reason="operation_id_fingerprint_mismatch",
-        )
-    if existing.retired_at is not None or record_deleted:
-        return ReplayDecision(
-            outcome="retired",
-            receipt=existing,
-            reason="receipt_retired",
-        )
+        return ReplayDecision(outcome="retired" if record_deleted else "new")
+    if existing.retired_at is not None or (record_deleted and existing.operation_kind != "delete"):
+        return ReplayDecision(outcome="retired", receipt=existing, reason="receipt_retired")
     if active_lifecycle_id is not None and existing.lifecycle_id != active_lifecycle_id:
         return ReplayDecision(
             outcome="retired",
             receipt=existing,
             reason="lifecycle_superseded",
         )
+    if not hmac.compare_digest(existing.request_fingerprint, request_fingerprint):
+        return ReplayDecision(outcome="conflict", receipt=existing, reason="operation_id_fingerprint_mismatch")
     return ReplayDecision(outcome="replay", receipt=existing)
 
 
@@ -420,15 +416,14 @@ async def find_operation_receipt(
     db,
     *,
     app_user_id: str,
-    space_id: UUID,
     generation: int,
     operation_id: str,
 ) -> BabyLaborReceipt | None:
+    """Look up across spaces. Compare the space-bound fingerprint before replay."""
     cleaned = normalize_operation_id(operation_id)
     return await db.scalar(
         select(BabyLaborReceipt).where(
             BabyLaborReceipt.app_user_id == app_user_id,
-            BabyLaborReceipt.space_id == space_id,
             BabyLaborReceipt.generation == generation,
             BabyLaborReceipt.operation_id == cleaned,
         )
@@ -624,7 +619,7 @@ async def retire_record_receipts(
     record_id: UUID,
     retired_at: datetime | None = None,
 ) -> int:
-    """Retire active receipts for a record on delete, expire, or lifecycle transition."""
+    """Retire prior receipts before inserting a delete receipt or changing lifecycle."""
     result = await db.execute(
         update(BabyLaborReceipt)
         .where(BabyLaborReceipt.record_id == record_id, BabyLaborReceipt.retired_at.is_(None))
@@ -634,8 +629,8 @@ async def retire_record_receipts(
 
 
 async def purge_record_labor_state(db, *, record_id: UUID) -> None:
-    """Explicitly purge all labor storage rows tied to a permanently erased record."""
-    await db.execute(delete(BabyLaborReceipt).where(BabyLaborReceipt.record_id == record_id))
+    """Purge content at trash expiry, retaining retired operation IDs against retries."""
+    await retire_record_receipts(db, record_id=record_id)
     await db.execute(delete(BabyLaborRevision).where(BabyLaborRevision.record_id == record_id))
     await db.execute(delete(BabyLaborAssociation).where(BabyLaborAssociation.record_id == record_id))
 

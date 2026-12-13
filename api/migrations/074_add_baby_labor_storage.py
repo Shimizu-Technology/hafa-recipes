@@ -9,7 +9,7 @@ to existing Baby tables, routes, or runtime startup checks:
 - ``baby_labor_revisions``: append-only immutable revision log recording actor, source revision,
   audience, lifecycle_id, operation_id, and canonical content digest.
 - ``baby_labor_receipts``: content-free operation replay receipts keyed uniquely by
-  ``(app_user_id, space_id, generation, operation_id)`` with request fingerprint, lifecycle_id,
+  ``(app_user_id, generation, operation_id)`` with request fingerprint, lifecycle_id,
   and retirement support so altered retries are rejected and deleted records are never revived.
 
 Pre-migration safety:
@@ -18,6 +18,8 @@ Pre-migration safety:
 - Requires migration 073 and a named ``MIGRATION_074_RESTORE_POINT`` in production.
 
 Rollback:
+- Reverting destroys history, visit links and retry protection. Only revert before writes
+  or with an approved recovery plan.
 - A code rollback leaves these three additive tables harmlessly unused by older code.
 - To remove the tables as well after a code rollback: call ``revert_migration`` (or drop
   ``baby_labor_receipts``, ``baby_labor_revisions``, ``baby_labor_associations`` and delete
@@ -101,7 +103,7 @@ DDL = (
         status_code INTEGER NOT NULL DEFAULT 200,
         retired_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        CONSTRAINT uq_baby_labor_receipts_op UNIQUE (app_user_id, space_id, generation, operation_id),
+        CONSTRAINT uq_baby_labor_receipts_op UNIQUE (app_user_id, generation, operation_id),
         CONSTRAINT ck_baby_labor_receipt_generation CHECK (generation > 0),
         CONSTRAINT ck_baby_labor_receipt_operation_id CHECK (length(trim(operation_id)) > 0),
         CONSTRAINT ck_baby_labor_receipt_kind CHECK (operation_kind IN ('create','update','delete','restore','share','unshare')),

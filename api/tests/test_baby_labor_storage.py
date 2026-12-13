@@ -230,7 +230,7 @@ def test_receipt_table_is_content_free_and_enforces_unique_operation_key():
         if isinstance(c, UniqueConstraint)
     }
     assert unique_constraints == {
-        "uq_baby_labor_receipts_op": ("app_user_id", "space_id", "generation", "operation_id")
+        "uq_baby_labor_receipts_op": ("app_user_id", "generation", "operation_id")
     }
 
 
@@ -301,16 +301,23 @@ def test_request_fingerprint_and_replay_classification_reject_altered_and_retire
     payload_a_reordered = {"visit_id": "v1", "dilation_cm": 4, "birth_step": "check", "kind": "journal"}
     payload_altered = {"kind": "journal", "birth_step": "check", "dilation_cm": 5, "visit_id": "v1"}
 
-    fp_a = request_fingerprint(payload_a)
+    space = uuid4()
+    def fingerprint(payload):
+        return request_fingerprint(payload, key=b"synthetic", space_id=space)
+
+    fp_a = fingerprint(payload_a)
+    assert fp_a != request_fingerprint(payload_a, key=b"synthetic", space_id=uuid4())
+    assert fp_a != request_fingerprint(payload_a, key=b"other", space_id=space)
     assert len(fp_a) == 64
-    assert fp_a == request_fingerprint(payload_a_reordered)
-    fp_altered = request_fingerprint(payload_altered)
+    assert fp_a == fingerprint(payload_a_reordered)
+    fp_altered = fingerprint(payload_altered)
     assert fp_altered != fp_a
 
     lifecycle_1 = uuid4()
     lifecycle_2 = uuid4()
     receipt = SimpleNamespace(
         request_fingerprint=fp_a,
+        operation_kind="create",
         lifecycle_id=lifecycle_1,
         retired_at=None,
         record_id=uuid4(),
@@ -345,10 +352,14 @@ def test_request_fingerprint_and_replay_classification_reject_altered_and_retire
     assert superseded.outcome == "retired"
     assert superseded.reason == "lifecycle_superseded"
 
-    # Retired receipt stays retired, and altered payload on a retired receipt still conflicts.
+    deletion = SimpleNamespace(**{**receipt.__dict__, "operation_kind": "delete"})
+    assert classify_receipt_replay(deletion, request_fingerprint=fp_a, record_deleted=True).outcome == "replay"
+    assert classify_receipt_replay(deletion, request_fingerprint=fp_altered, record_deleted=True).outcome == "conflict"
+    assert classify_receipt_replay(None, request_fingerprint=fp_a, record_deleted=True).outcome == "retired"
+    # Retired operations stay retired regardless of payload.
     retired_receipt = SimpleNamespace(**{**receipt.__dict__, "retired_at": datetime.now(UTC)})
     assert classify_receipt_replay(retired_receipt, request_fingerprint=fp_a).outcome == "retired"
-    assert classify_receipt_replay(retired_receipt, request_fingerprint=fp_altered).outcome == "conflict"
+    assert classify_receipt_replay(retired_receipt, request_fingerprint=fp_altered).outcome == "retired"
 
 
 def test_association_projection_and_field_validation():
@@ -440,7 +451,7 @@ async def test_storage_helper_writes_and_purges_validate_inputs():
     record_id = uuid4()
     space_id = uuid4()
     lifecycle_id = uuid4()
-    fp = request_fingerprint({"synthetic": True})
+    fp = request_fingerprint({"synthetic": True}, key=b"synthetic", space_id=space_id)
 
     receipt = await labor_storage.record_operation_receipt(
         db,
