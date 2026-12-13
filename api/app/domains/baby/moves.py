@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import Uuid, any_, cast, or_, select, text, update
+from sqlalchemy import Text, Uuid, any_, cast, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -132,7 +132,12 @@ async def guard_family_media(db, access, row, destination):
     if not ids:
         return
     if destination.space.kind == "family":
-        if await labor_linked_ids(db, access, row.generation, ids):
+        if (await labor_linked_ids(db, access, row.generation, ids)
+                or await private_labor_originals(db, await db.scalars(select(BabyRecord.id).where(
+                    BabyRecord.space_id == row.space_id, BabyRecord.generation == row.generation,
+                    BabyRecord.deleted_at.is_(None), BabyRecord.kind == "journal", BabyRecord.id != row.id,
+                    # A held original keeps its file private even once its labor details are gone.
+                    BabyRecord.data["attachment_ids"].op("?|")(cast(sorted(map(str, ids)), ARRAY(Text))))))):
             raise HTTPException(422, "This entry has a Birth day file. Remove it from this entry before sharing")
         return
     # A standalone labor entry can return to Just me intact. Splitting a mixed file
