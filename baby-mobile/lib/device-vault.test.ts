@@ -180,3 +180,13 @@ describe("opening the vault after a reinstall (F4)", () => {
     expect(await p.openDeviceVault(p.make())).toEqual({ records: [], outbox: [{ id: "unsent" }] });
   });
 });
+
+it("keeps a restored child-linked arrival across relaunch behind newer care logs", () => {
+  const logs = Array.from({ length: 220 }, (_, n) => optimisticRecord({ id: String(n), kind: "diaper",
+    title: "", body: "", child_id: "child", occurred_at: "2026-12-01T00:00:00Z", data: { type: "wet" } }));
+  const arrival = optimisticRecord({ id: "arrival", kind: "journal", title: "Arrival", body: "", child_id: "child",
+    occurred_at: "2026-11-01T00:00:00Z", data: { birth_step: "checked_in" } });
+  const kept = persistedCache("records", [...logs, arrival]);
+  expect(kept).toContainEqual(arrival);
+  expect(kept).toHaveLength(201);
+});

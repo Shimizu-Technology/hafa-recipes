@@ -13,6 +13,7 @@ vi.mock("../components/album-tile", () => ({ tileCell: {} }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
   Screen: "Screen", fonts: {}, typeScale: { footnote: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }), useToast: () => mock.toast }));
+import { startCalendarRead } from "./record-read";
 import { currentListRows } from "./changes";
 import RecentlyDeleted from "../app/recently-deleted";
 import { ApiError } from "./api";
@@ -102,6 +103,26 @@ describe("Recently Deleted", () => {
     expect(currentListRows(state, [birth], 1)).toEqual([]);
     expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
     expect(state.removed).toContain("fam:other");
+  });
+  it.each(["POST", "confirmation"])("ignores an old Birth paper restore after a calendar commit during %s", async when => {
+    const api = setup();
+    const birth = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Birth", body: "", kind: "event",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_record: true } }), space_id: "fam", generation: 4, revision: 3 };
+    Object.assign(mock.baby.state, { removed: ["fam:r-a"], laborArrivalVersion: 1 });
+    api.restoreTrash.mockImplementationOnce(async () => {
+      if (when === "POST") startCalendarRead(api).keepList();
+      else mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 2 };
+      return { record: birth };
+    });
+    api.record.mockImplementationOnce(async () => {
+      if (when === "POST") throw new ApiError("Gone", 404);
+      startCalendarRead(api).keepList();
+      return birth;
+    });
+    await mount();
+    await choose(0, "Restore");
+    expect(mock.baby.state.records).toEqual([]);
+    expect(mock.baby.state.removed).toContain("fam:r-a");
   });
   it.each(["live", "missing", "removed during confirmation", "slow"])("rechecks a delayed feed deletion during restore: %s", async outcome => {
     const api = setup();

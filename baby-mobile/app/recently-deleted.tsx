@@ -3,6 +3,7 @@ import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type TrashItem } from "../lib/models";
+import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
@@ -61,7 +62,7 @@ export default function RecentlyDeleted() {
     }
   }
   const restore = (item: TrashItem) => void act(item, async fenced => {
-    const start = b.latest(), lease = b.api.lease();
+    const start = b.latest(), lease = b.api.lease(), calendar = startCalendarRead(b.api);
     const { record } = await b.api.restoreTrash(item, fenced);
     if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
     // The server already restored it. Sync still runs if local storage is unavailable.
@@ -69,14 +70,18 @@ export default function RecentlyDeleted() {
       let interrupted = false;
       await b.commit(state => {
         b.api.assertLease(lease);
-        interrupted = start.laborArrivalVersion !== state.laborArrivalVersion;
+        // Restoring a paper can return its calendar event. A later list
+        // may already have observed that event being deleted again.
+        interrupted = start.laborArrivalVersion !== state.laborArrivalVersion ||
+          (record.kind === "event" && (calendar.newerList() || calendar.newerDetail()));
+        if (interrupted) return state;
         return confirmedBirthRestore(start, state, record);
       });
       // A delayed feed removal may describe the original delete or a new
       // one. Confirm once with a fresh read before clearing the marker.
       if (!interrupted) return;
       b.api.assertLease(lease);
-      const before = b.latest();
+      const before = b.latest(), confirmation = startCalendarRead(b.api);
       // The restore succeeded. Let the screen acknowledge it and start
       // sync immediately, even if this optional confirmation stalls.
       void b.api.record(record.id).then(live => {
@@ -84,6 +89,7 @@ export default function RecentlyDeleted() {
             live.revision < record.revision || live.kind !== record.kind) return;
         return b.commit(state => {
           b.api.assertLease(lease);
+          if (live.kind === "event" && (confirmation.newerList() || confirmation.newerDetail())) return state;
           return confirmedBirthRestore(before, state, live);
         });
       }).catch(() => undefined);

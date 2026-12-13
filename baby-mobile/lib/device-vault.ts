@@ -22,9 +22,9 @@ export function persistedCache(section: string, value: unknown) {
   // its visits: an old repeat sits far behind a few days of newborn logs.
   return (value as BabyRecord[])
     .filter((record) => record.kind === "routine" || record.kind === "event" || !!record.data.event_id ||
-      // The refresh queue and its overflow scan need the personal original
-      // after restart, even when hundreds of newer care logs precede it.
-      (record.child_id === null && isBirthStep(record)) ||
+      // Keep both the personal originals and their child-linked visit
+      // steps available offline, including older entries just restored.
+      isBirthStep(record) ||
       (record.kind === "contraction" && new Date(record.occurred_at).getTime() >= horizon && contractions++ < cachedContractionLimit) || recent++ < 200)
     .map((record) => {
       if (record.kind !== "source") return record;
