@@ -5,7 +5,7 @@ No route calls this yet. A future ``PATCH /records/{id}`` branch for an old Buil
 ``edit_build85_private_record`` in the same transaction, before generic moved handling, commits on
 success, and rolls back and answers from the rejection's ``reason`` otherwise. Nothing falls back to
 a shared write. The reply projects ``revision`` as the mapping's ``wire_revision`` and ``child_id`` as
-the association's child, the way Build 85 first saw the step.
+the association's child, the way Build 85 first saw the step, for an edit and a replay alike.
 
 In one caller-owned transaction it:
 - refuses, before any lock, a file or a link into another space on the wire;
@@ -15,18 +15,25 @@ In one caller-owned transaction it:
   journal additions inside ``data``;
 - accepts the child only as the one the association already holds, and keeps the original
   childless, author-only and file-free, with its association and lifecycle untouched;
-- advances the mapping, then the original's revision and the personal feed, together.
+- advances the mapping, then the original's revision and the personal feed, together;
+- records a content-free 074 receipt under the actor, family generation and ``legacy_operation_id``
+  for the wire revision, fingerprinting the original PATCH envelope as Build 85 sent it.
 
-There is no edit receipt. A retry after a lost reply carries the old wire revision and is refused as
-``stale``, exactly like a competing edit; nothing guesses that it was the same edit. Build 85 then has
-to reread the step before saving again. Files, a changed child and a changed step wait for an updated
-client.
+A retry after a lost reply carries the old wire revision, so the guard first finds it ``stale``. Only
+then is the receipt read. It must be live, for this record, family, lifecycle and wire revision, with
+the same fingerprint, and the guard must pass again at the receipt's result revision: both grants,
+the mapping, the original's revision, its association and child, all locked. That returns the same
+acknowledgement and writes nothing. Matching content alone never counts. A different PATCH at the old
+revision, or any later edit, delete, restore, leave or newer-phone write, leaves the retry ``stale``
+or ``tombstoned``, and Build 85 has to reread the step. Files, a changed child and a changed step wait
+for an updated client.
 """
 
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from app.domains.baby.access import touch
@@ -37,7 +44,15 @@ from app.domains.baby.labor_build85_normalize import (
     Build85NormalizeRejected,
     build85_private_step,
 )
-from app.domains.baby.labor_storage import BabyLaborAssociation, labor_storage_available
+from app.domains.baby.labor_storage import (
+    BabyLaborAssociation,
+    classify_receipt_replay,
+    find_operation_receipt,
+    labor_storage_available,
+    record_operation_receipt,
+    request_fingerprint,
+)
+from app.domains.baby.labor_wire import build_patch_request_envelope, legacy_operation_id
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.schemas import RecordCreate, RecordPatch
@@ -45,12 +60,13 @@ from app.domains.baby.schemas import RecordCreate, RecordPatch
 
 @dataclass(frozen=True)
 class Build85PrivateEdited:
-    """The edited personal original and its advanced mapping; the association is unchanged."""
+    """The edited personal original and its advanced mapping, now or by the replayed PATCH; the association is unchanged."""
 
     original: BabyRecord
     mapping: BabyLaborBuild85Mapping
     association: BabyLaborAssociation | None
     child_id: UUID | None
+    outcome: Literal["edited", "replay"] = "edited"
 
 
 def _refuse_unsafe_wire(data) -> None:
@@ -91,6 +107,33 @@ def _edited(original: BabyRecord, body: RecordPatch, linked_child: UUID | None) 
     return edited
 
 
+async def _replayed(db, access, record_id: UUID, body: RecordPatch, fingerprint: str, operation_id: str, *,
+                    family_space_id: UUID, family_generation: int) -> Build85PrivateEdited | None:
+    """The earlier acknowledgement of this exact PATCH, if it is still the step's latest; None otherwise."""
+    receipt = await find_operation_receipt(
+        db, app_user_id=access.actor, generation=family_generation, operation_id=operation_id)
+    if (receipt is None or receipt.operation_kind != "update" or receipt.space_id != family_space_id
+            or receipt.record_id != record_id or receipt.source_revision != body.revision):
+        return None
+    # The guard rereads every grant and row under lock, and passes only if nothing moved since this receipt.
+    try:
+        locked = await lock_build85_mapped_write(
+            db, access, family_space_id=family_space_id, family_generation=family_generation,
+            record_id=record_id, expected_wire_revision=receipt.result_revision)
+    except Build85WriteRejected as rejected:
+        if rejected.reason == "stale":
+            return None
+        raise
+    decision = classify_receipt_replay(
+        receipt, request_fingerprint=fingerprint, operation_kind="update",
+        active_lifecycle_id=locked.mapping.lifecycle_id, record_deleted=False)
+    if decision.outcome != "replay":
+        return None
+    association = locked.association
+    return Build85PrivateEdited(locked.original, locked.mapping, association,
+                                association.child_id if association else None, "replay")
+
+
 async def edit_build85_private_record(
     db,
     access,
@@ -99,19 +142,38 @@ async def edit_build85_private_record(
     *,
     family_space_id: UUID,
     family_generation: int,
+    key: bytes,
 ) -> Build85PrivateEdited:
-    """Apply a Build 85 family ``PATCH /records/{id}`` to the mapped personal original, or refuse it."""
+    """Apply, or replay after a lost reply, a Build 85 family ``PATCH /records/{id}`` on the mapped personal original."""
     if not isinstance(body, RecordPatch):
         raise TypeError("body must be a RecordPatch instance")
     _refuse_unsafe_wire(body.data)
+    # Bind the wire before anything is normalized.
+    envelope = build_patch_request_envelope(
+        body, record_id=record_id, actor_id=access.actor, space_id=family_space_id, generation=family_generation)
+    fingerprint = request_fingerprint(envelope, key=key, space_id=family_space_id)
+    operation_id = legacy_operation_id("update", record_id=record_id, base_revision=body.revision)
     if not await labor_storage_available(db):
         raise Build85WriteRejected("storage_unavailable", "Build 85 private checks need migration 074")
-    locked = await lock_build85_mapped_write(
-        db, access, family_space_id=family_space_id, family_generation=family_generation,
-        record_id=record_id, expected_wire_revision=body.revision)
+    try:
+        locked = await lock_build85_mapped_write(
+            db, access, family_space_id=family_space_id, family_generation=family_generation,
+            record_id=record_id, expected_wire_revision=body.revision)
+    except Build85WriteRejected as rejected:
+        if rejected.reason != "stale":
+            raise
+        replayed = await _replayed(db, access, record_id, body, fingerprint, operation_id,
+                                   family_space_id=family_space_id, family_generation=family_generation)
+        if replayed is None:
+            raise
+        return replayed
     original, mapping, association, personal = locked.original, locked.mapping, locked.association, locked.personal
     linked_child = association.child_id if association else None
     edited = _edited(original, body, linked_child)
+    if await find_operation_receipt(db, app_user_id=access.actor, generation=family_generation,
+                                    operation_id=operation_id) is not None:
+        # This revision was acknowledged before, so the step can't be back at it honestly.
+        raise Build85WriteRejected("conflict", "This Build 85 edit was already recorded")
 
     try:
         mapping = await advance_build85_mapping(
@@ -126,4 +188,8 @@ async def edit_build85_private_record(
     original.revision, original.updated_at = original.revision + 1, now()
     await touch(original, personal)
     await db.flush()
+    await record_operation_receipt(
+        db, app_user_id=access.actor, space_id=family_space_id, generation=family_generation,
+        operation_id=operation_id, operation_kind="update", fingerprint=fingerprint, record_id=record_id,
+        lifecycle_id=mapping.lifecycle_id, source_revision=body.revision, result_revision=mapping.wire_revision)
     return Build85PrivateEdited(original, mapping, association, linked_child)
