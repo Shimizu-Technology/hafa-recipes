@@ -54,6 +54,7 @@ from app.domains.baby.attachments import (
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
+from app.domains.baby.labor_storage import labor_storage_available, purge_record_labor_state
 from app.domains.baby.lifecycle import check_visit_link, now
 from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace, Base
 from app.domains.baby.security import BabyRoute
@@ -171,6 +172,32 @@ async def release(db, items, at):
     for item in items:
         await db.delete(item)
     await db.flush()
+    await purge_labor(db, items)
+
+
+async def purge_labor(db, items):
+    """A personal Journal entry gone for good takes its labor history and child link with it (#1114).
+
+    Its receipts and Build 85 mapping stay, retired and content-free, so an old retry still can't replay or bring it
+    back. Only while it's still deleted, in the same personal space, with nothing else kept that could restore it: a
+    restore that got its lock first keeps everything. Before 074 there's nothing to purge.
+    """
+    entries = {item.record_id: item for item in items
+               if item.kind == "entry" and (item.snapshot or {}).get("kind") == "journal"}
+    if not entries or not await labor_storage_available(db):
+        return
+    for record_id in sorted(entries):
+        item = entries[record_id]
+        record = await db.scalar(select(BabyRecord).where(BabyRecord.id == record_id)
+                                 .with_for_update().execution_options(populate_existing=True))
+        if (record is None or record.deleted_at is None or record.kind != "journal"
+                or record.space_id != item.space_id or record.generation != item.generation):
+            continue
+        space = await db.get(BabySpace, record.space_id)
+        if space is None or space.kind != "personal" or await db.scalar(select(BabyTrash.id).where(
+                BabyTrash.record_id == record_id, BabyTrash.kind == "entry").limit(1)):
+            continue
+        await purge_record_labor_state(db, record_id=record_id)
 
 
 async def purge_person(db, person):
@@ -194,13 +221,16 @@ async def purge_space(db, space_id):
 
 
 async def purge_due(db, *, at=None, limit=PURGE_BATCH):
-    """Rows past their 30 days. Their files' cleanup came due on its own at the same time, so only the rows go."""
+    """Rows past their 30 days. Their files' cleanup came due on its own at the same time, so only the rows go, and
+    the labor history of a personal entry they held."""
     if not await table_exists(db):
         return 0
     expired = select(BabyTrash.id).where(BabyTrash.purge_after <= (at or now())).limit(limit).scalar_subquery()
-    result = await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)))
+    purged = (await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)).returning(
+        BabyTrash.kind, BabyTrash.space_id, BabyTrash.generation, BabyTrash.record_id, BabyTrash.snapshot))).all()
+    await purge_labor(db, purged)
     await db.commit()
-    return result.rowcount or 0
+    return len(purged)
 
 
 _last_purge = {"at": None}
