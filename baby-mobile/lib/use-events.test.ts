@@ -1,7 +1,7 @@
 import { readRecord } from "./record-read";
 import { ApiError } from "./api";
 import { expect, it, vi } from "vitest";
-import { applyChanges } from "./changes";
+import { applyChanges, confirmedBirthRestore } from "./changes";
 import { emptyState, type DeviceState, optimisticRecord, type BabyRecord, type RecordPage } from "./models";
 
 vi.mock("expo-router", () => ({ useFocusEffect: () => undefined }));
@@ -53,6 +53,27 @@ it.each(["removal", "restore", "access change"])("discards a calendar snapshot a
   release({ items: change === "restore" ? [] : [birth], total: 1, has_more: false });
   await read;
   expect(state.records).toEqual(change === "restore" ? [newer] : []);
+  expect(records).toHaveBeenCalledTimes(2);
+});
+
+it.each(["newer", "access changed", "older"])("reconciles a calendar overlapping a paper restore before an offline retry (%s)", async scenario => {
+  const restored = { ...row(1), space_id: "family", generation: 1, revision: 3, data: { birth_record: true, attachment_ids: ["paper"] } };
+  const response = { ...restored, revision: scenario === "older" ? 2 : 4, data: { birth_record: true, attachment_ids: [] } };
+  let state: DeviceState = { ...emptyState(), bootstrap: {
+    generation: 1, ai_available: false, children: [], profile: { display_name: "", timezone: "UTC", ai_consent: false },
+    spaces: [{ id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 }],
+  } };
+  const records = vi.fn().mockResolvedValueOnce({ items: [response], total: 1, has_more: false })
+    .mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const delayed = keepEvents(account);
+  state = confirmedBirthRestore(state, state, restored);
+  if (scenario === "access changed") state = { ...state, changes: { cursor: {}, access: { family: 2 } } };
+  await delayed;
+  expect(state.records).toEqual([scenario === "newer" ? response : restored]);
   expect(records).toHaveBeenCalledTimes(2);
 });
 

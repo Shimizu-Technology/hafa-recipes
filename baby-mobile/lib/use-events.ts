@@ -53,10 +53,26 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         if (state.bootstrap?.generation !== start.bootstrap?.generation) return state;
         // Request order need not match server read order. Recheck an overlap
         // instead of assuming either snapshot proves that an event is absent.
-        if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state) ||
-            !readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
+        if (!readStillFits(state, start.bootstrap ?? {}, access, start.changes?.access)) {
           retry = true;
           return state;
+        }
+        if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state)) {
+          retry = true;
+          // A restore can commit first even though the calendar saw a later
+          // revision. Only advance existing Birth records in the same grant.
+          // Never infer additions or removals from this interrupted snapshot.
+          if (start.laborRestoreVersion === state.laborRestoreVersion) return state;
+          const byId = new Map(state.records.map(row => [row.id, row]));
+          const updates = currentListRows(state, rows, state.laborArrivalVersion).filter(row => {
+            const prior = byId.get(row.id);
+            return prior?.kind === "event" && prior.data.birth_record === true &&
+              row.kind === "event" && row.data.birth_record === true && !row.cache_partial &&
+              row.space_id === prior.space_id && row.generation === prior.generation && row.revision > prior.revision;
+          });
+          if (!updates.length) return state;
+          applied = true;
+          return withEventRows(state, updates, false);
         }
         // Removals have no kind on the wire. Match an uncached deletion by ID
         // instead of rejecting the entire calendar for an unrelated deletion.
