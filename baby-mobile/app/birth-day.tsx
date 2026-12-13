@@ -27,6 +27,7 @@ import {
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
 import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { effectiveLaborBootstrap } from "../lib/labor-link-refresh";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
@@ -157,6 +158,8 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
+type PendingText = { draft: EditorDraft; accessVersion?: number };
+
 /**
  * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
  * this baby's timeline while open, as when its create is acknowledged as hers alone (#1114).
@@ -165,7 +168,7 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
   deleting: boolean;
   close: () => void;
   note?: EditorDraft;
-  source?: EditorDraft;
+  source?: PendingText;
   moved?: { title: string; personal: boolean };
 }) {
   const b = useBaby();
@@ -183,7 +186,15 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
             ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
             : !draft.space_id && draft.generation === boot.generation;
           // The family grant may change while the personal recovery waits to be written.
-          if (!allowed(note) || (source && (!allowed(source) || (spacesLive(boot) && boot.personal_space_id !== note.space_id)))) return state;
+          if (!allowed(note)) return state;
+          if (source) {
+            if (!allowed(source.draft)) return state;
+            if (spacesLive(boot)) {
+              const current = effectiveLaborBootstrap(boot, state.changes, state.laborGrantFloor);
+              const grant = current?.spaces?.find(space => space.id === source.draft.space_id);
+              if (boot.personal_space_id !== note.space_id || !grant || grant.access_version !== source.accessVersion) return state;
+            }
+          }
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
         });
@@ -232,7 +243,7 @@ export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
-    pendingText = useRef<EditorDraft | undefined>(undefined),
+    pendingText = useRef<PendingText | undefined>(undefined),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -256,7 +267,8 @@ export default function BirthDay() {
     // The open step left this baby's timeline, so its sheet can't stay: an acknowledged create kept as hers alone
     // (#1114), an Undo or a delete. Her unsent words go to Unfinished drafts once, never into a save.
     elsewhere = editing && !open && !draft ? b.records.find(row => row.id === editing.id) : undefined,
-    typed = editing && pendingText.current?.id === editing.id ? pendingText.current : undefined,
+    pending = editing && pendingText.current?.draft.id === editing.id ? pendingText.current : undefined,
+    typed = pending?.draft,
     gone = !!editing && !open && !draft && (!!typed || (editing.id === justLogged && !!elsewhere)),
     personal = !!elsewhere && (spacesLive(bootstrap) ? elsewhere.space_id === bootstrap.personal_space_id : !elsewhere.space_id),
     // Recover beside where the entry now lives, so keeping it stays private and needs no family write.
@@ -491,10 +503,10 @@ export default function BirthDay() {
     </Section>
 
     {blocked || gone ? <BlockedEdit key={editing?.id} deleting={!draft}
-      note={held} source={personal ? typed : undefined}
+      note={held} source={personal ? pending : undefined}
       moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
       close={() => {
-        if (pendingText.current === typed) pendingText.current = undefined;
+        if (pendingText.current === pending) pendingText.current = undefined;
         setEditing(current => current === editing ? null : current);
       }} /> : !!open && (
       <StepEditor
@@ -510,9 +522,16 @@ export default function BirthDay() {
           const generation = open.generation ?? bootstrap.spaces?.find(space => space.id === spaceId)?.generation ?? bootstrap.generation;
           // A recovered copy is still labor text (excluded from Ask), but
           // never another check, arrival or link to the original visit.
-          pendingText.current = body ? { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
-            occurred_at: open.occurred_at, space_id: spaceId, generation,
-            revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] } : undefined;
+          const previous = pendingText.current;
+          // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
+          const accessVersion = previous?.draft.id === open.id ? previous.accessVersion
+            : bootstrap.spaces?.find(space => space.id === spaceId)?.access_version;
+          pendingText.current = body ? {
+            accessVersion,
+            draft: { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
+              occurred_at: open.occurred_at, space_id: spaceId, generation,
+              revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] },
+          } : undefined;
         }}
         onDone={() => { pendingText.current = undefined; setEditing(null); setJustLogged(null); }}
       />

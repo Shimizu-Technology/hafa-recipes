@@ -1060,11 +1060,19 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic directions" } }]);
   });
 
-  it.each([{ role: "caregiver" }, { generation: 2 }])("rechecks the source before recovery after %o", async change => {
+  it.each([{ role: "caregiver" }, { generation: 2 }, { access_version: 3 }])("rechecks the source before recovery after %o", async change => {
     let resume!: ReturnType<typeof pauseWrites>;
     await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => { resume = pauseWrites(); });
     Object.assign(m.baby.state.bootstrap.spaces[1], change);
     await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(m.alert).not.toHaveBeenCalled();
+  });
+
+  it("uses the grant at typing even when changes reports a replacement before acknowledgment", async () => {
+    await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+    });
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
     expect(m.alert).not.toHaveBeenCalled();
   });
