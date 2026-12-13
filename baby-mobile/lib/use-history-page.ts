@@ -1,10 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
-import { useBaby } from "./context";
-import { messageFor } from "./models";
-import { replaceRecord } from "./outbox";
-import { createHistoryPager, historyRows } from "./history";
+import { useBaby } from "@/lib/context";
+import { messageFor } from "@/lib/models";
+import { replaceRecord } from "@/lib/outbox";
+import { createHistoryPager, historyRows } from "@/lib/history";
 
 /**
  * One filtered, searchable history: what's on the phone first, then pages from the server. Journal and Care logs each

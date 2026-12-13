@@ -101,6 +101,10 @@ vi.mock("./push-native", () => ({
   }),
 }));
 
+vi.mock("@/lib/context", () => import("./context"));
+vi.mock("@/lib/history", () => import("./history"));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("expo-router", async () => ({ useFocusEffect: (fn: () => () => void) => React.useEffect(fn, [fn]) }));
 import { useHistoryPage } from "./use-history-page";
 import { BabyProvider, useBaby } from "./context";
