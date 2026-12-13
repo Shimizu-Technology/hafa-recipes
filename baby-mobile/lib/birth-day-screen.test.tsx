@@ -1309,6 +1309,33 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(kept.outbox[0]).toMatchObject({ type: "save", space_id: "me", record: { child_id: null, body: expected, data: { birth_step: "other" } } });
   });
 
+  it("announces a personal acknowledgment after reopening an untouched Check", async () => {
+    await typeThenAck("Check", "Note (optional)", undefined, async () => {
+      await press(button("Done"));
+      await press(stepTarget("Check."));
+      expect(all("DateField")).toHaveLength(1);
+    });
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("is in your Journal"));
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it.each(["queued", "retry"])("uses the personal acknowledgment at recovery write time (%s)", async mode => {
+    let resume: (() => PromiseLike<void>) | undefined;
+    await typeThenAck("Check", "Note (optional)", "Private words", async () => {
+      if (mode === "retry") m.baby.commit.mockRejectedValueOnce(new Error("storage"));
+      else resume = pauseWrites();
+      await act(async () => { m.baby.state.outbox = []; m.drawn(); });
+    });
+    if (resume) await resume();
+    else await press(button("Try again"));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "Private words", space_id: "me", generation: 4 } }]);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("Unfinished drafts"));
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+  });
+
   it("closes the sheet with a plain word and no draft when nothing was typed before the acknowledgment", async () => {
     await typeThenAck("Sent home", "What they said to do");
     expect(all("DateField")).toHaveLength(0);

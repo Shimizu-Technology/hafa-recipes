@@ -231,7 +231,7 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
   const handled = useRef(false);
   const [, retryAfterReset] = useState(0);
   const recover = async () => {
-    let kept = false, deferred = false, duplicate = false;
+    let kept = false, deferred = false, duplicate = false, destination = moved;
     if (note && source) {
       // Returning pages can remount this component before the first vault write runs.
       source.recovering = true;
@@ -258,8 +258,17 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
             return state;
           }
           if (!stillHasChild(state, source)) return state;
+          // A queued write or retry can run after the family create was acknowledged privately.
+          const current = state.records.find(row => row.id === source.draft.id);
+          let draft = note;
+          if (current && boot.personal_space_id && current.space_id === boot.personal_space_id &&
+              source.draft.space_id !== current.space_id) {
+            draft = { ...note, space_id: current.space_id, generation: current.generation };
+            if (!allowed(draft)) return state;
+            destination = { title: current.title, personal: true };
+          }
           kept = true;
-          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
+          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft }] };
         });
       } catch {
         setFailed(true);
@@ -278,8 +287,8 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
       if (source) removeUnsentText(source);
       return;
     }
-    if (moved) {
-      if (moved.personal) Alert.alert("Kept just for you", `${moved.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
+    if (destination) {
+      if (destination.personal) Alert.alert("Kept just for you", `${destination.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
       else if (kept) Alert.alert(source?.interrupted ? "Draft kept" : "Step removed", "Your unsent text is in Unfinished drafts.");
     } else if (deleting) {
       Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
@@ -377,8 +386,8 @@ export default function BirthDay() {
     elsewhere = editing && !open && !draft ? b.records.find(row => row.id === editing.id) : undefined,
     pending = editing && pendingText.current?.draft.id === editing.id ? pendingText.current : undefined,
     typed = pending?.draft,
-    gone = !!editing && !open && !draft && (!!typed || (editing.id === justLogged && !!elsewhere)),
     personal = !!elsewhere && (spacesLive(bootstrap) ? elsewhere.space_id === bootstrap.personal_space_id : !elsewhere.space_id),
+    gone = !!editing && !open && !draft && (!!typed || personal || (editing.id === justLogged && !!elsewhere)),
     // Recover beside where the entry now lives, so keeping it stays private and needs no family write.
     held = typed && personal && elsewhere ? { ...typed, space_id: elsewhere.space_id,
       generation: spacesLive(bootstrap) ? bootstrap.spaces?.find(space => space.id === elsewhere.space_id)?.generation : bootstrap.generation } : typed,
