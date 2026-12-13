@@ -148,6 +148,22 @@ describe("labor media classification and filtering (#1111)", () => {
     expect(merged[0].data.attachment_ids).toEqual(["new"]);
   });
 
+  it("keeps uncached labor files hidden during removal, save and a later refresh", () => {
+    const read = row("old", "journal", { moment: true, attachment_ids: ["a", "b"] }, { revision: 2 });
+    const local = row("old", "journal", { moment: true, attachment_ids: ["b", "hidden", "upload"] }, { revision: 2 });
+    const pending = new Set(["old"]), uploads = new Map([["old", new Set(["upload"])]]);
+    expect(mergeRows([read], [local], new Set(), { pending, uploads })[0].data.attachment_ids).toEqual(["b", "upload"]);
+    const saved = { ...local, revision: 3 };
+    const options = { pending: new Set<string>(), cached: [saved] };
+    expect(mergeRows([read], [saved], new Set(), options)[0].data.attachment_ids).toEqual(["b"]);
+    const refreshed = { ...saved, data: { moment: true, attachment_ids: ["b", "upload"] } };
+    expect(mergeRows([refreshed], [saved], new Set(), options)[0].data.attachment_ids).toEqual(["b", "upload"]);
+    const stale = galleryReadRevisions([read], "baby-1", false);
+    const restored = { ...read, revision: 4 };
+    expect(mergeRows([refreshed], [restored], new Set(), { ...options, readRevisions: stale, cached: [restored] })[0].data.attachment_ids).toEqual(["b"]);
+    expect(mergeRows([restored], [restored], new Set(), options)[0].data.attachment_ids).toEqual(["a", "b"]);
+  });
+
   it("prevents stale equal-revision cached copies from leaking labor-linked media when no labor row is cached", () => {
     rememberAttachmentType("safe-photo", "image/jpeg");
     rememberAttachmentType("labor-photo", "image/jpeg");

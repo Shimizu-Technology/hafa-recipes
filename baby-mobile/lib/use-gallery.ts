@@ -54,6 +54,14 @@ export function useGallery(childId?: string) {
     [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: ReturnType<typeof galleryReadRevisions> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
+  // Refresh older gallery results after a detail edit, including saves without a /changes pass.
+  // Newly created entries are independent of that read and can still land immediately.
+  const stale = useMemo(() => {
+    const read = new Map(rows?.map((row) => [row.id, row.revision]));
+    return b.state.records.filter((row) => row.revision > (read.get(row.id) ?? Infinity) && row.data.attachment_ids?.length)
+      .map((row) => `${row.id}:${row.revision}`).join(",");
+  }, [rows, b.state.records]);
+  useEffect(() => { if (stale) setAttempt((n) => n + 1); }, [stale]);
   useEffect(() => {
     if (!childId) return;
     let active = true;
@@ -70,16 +78,21 @@ export function useGallery(childId?: string) {
   // With no signal, what's on this phone shows. When `rows` is present, it is an authoritative `files=true` result so
   // equal-revision synced cached copies never overwrite stripped attachments while pending edits still show.
   const items = useMemo(() => {
-    const pending = new Set<string>();
+    const pending = new Set<string>(), uploads = new Map<string, Set<string>>();
     for (const change of b.state.outbox) {
       if (change.left_space || (change.type === "save" && change.gone)) continue;
-      if (change.type === "save") pending.add(change.record.id);
+      if (change.type === "save") {
+        pending.add(change.record.id);
+        const files = uploads.get(change.record.id) ?? new Set<string>();
+        for (const file of change.files ?? []) files.add(file.uploaded_id ?? b.state.fileUploads?.[file.id] ?? file.id);
+        uploads.set(change.record.id, files);
+      }
       else if (change.type === "event_split") { pending.add(change.series.id); pending.add(change.event.id); }
     }
     return galleryItems(
       mergeRows(rows ?? [], settledRecords(state), deleted, {
         readRevisions: rows ? found?.revisions : undefined,
-        pending,
+        pending, uploads,
         cached: b.state.records,
       }),
       bootstrap,
