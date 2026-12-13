@@ -11,8 +11,8 @@ export type LaborScreen = "birth_day" | "call_sheet";
 
 /**
  * The outbox's birth steps for this child, oldest first, as the labor selector reads them (#1114). Only a save the API
- * may already have (`sent`, held saves only today) counts as awaiting its reply, and a conflict clears that. The phone
- * doesn't keep the grant a change was queued under, so each one carries the current grant. Read-only: nothing is written.
+ * may already have counts as awaiting its reply. A conflict clears that signal. Older queues without an arrival
+ * version retain their legacy behavior. Neither local field confers access.
  */
 export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "outbox" | "records">, owner: string | null | undefined, childId: string): PendingLaborProjection[] {
   const scope = resolveAuthorizedLaborChildScope(effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor), childId);
@@ -35,7 +35,7 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
     pending.push({
       record: { ...record, ...(space_id ? { space_id } : {}) },
       author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,
-      access_version: scope.childAccessVersion, generation: change.generation,
+      access_version: change.arrivalAccessVersion ?? scope.childAccessVersion, generation: change.generation,
       ...(change.type === "save" && change.sent && !change.conflict && !change.error && !change.gone ? { awaitingSaveReply: true } : {}),
       ...(change.type === "delete" ? { deleted: true } : {}),
       ...(revoked ? { revoked: true } : {}),

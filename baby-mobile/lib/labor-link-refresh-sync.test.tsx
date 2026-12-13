@@ -10,6 +10,7 @@ import {
   type LaborAssociation,
   type RecordPage,
 } from "./models";
+import { laborPending } from "./labor-screen";
 import { backupState } from "./family-access";
 import { LABOR_LINK_REFRESH_BATCH_SIZE, LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS } from "./labor-link-refresh";
 
@@ -252,6 +253,27 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
       ...overrides,
     };
   }
+
+  it("marks a normal arrival edit dispatched before save and drops that signal on conflict", async () => {
+    const boot = makeBootstrap(), record = makeArrival();
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
+    let during: boolean | undefined;
+    const save = vi.fn(async () => {
+      during = laborPending(baby.latest(), OWNER, CHILD_ID)[0]?.awaitingSaveReply;
+      throw new ApiError("Changed", 409);
+    });
+    mock.api = baseApi(() => boot, { save });
+    await mount();
+    await act(async () => {
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [] });
+      await settle();
+      await settle();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(during).toBe(true);
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBeUndefined();
+  });
 
   it.each(["removal", "reset", "same-version reset", "unrelated edit"])("handles a delayed Journal page across %s", async (change) => {
     const boot = makeBootstrap(2);

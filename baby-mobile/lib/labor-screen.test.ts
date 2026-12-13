@@ -4,7 +4,7 @@ import type { LaborAssociation } from "./labor-association";
 import { laborSteps, type LaborDisplayVisit } from "./labor-display";
 import { laborPending, laborScreenDisplay } from "./labor-screen";
 import { emptyState, type BabyRecord, type Bootstrap, type Child, type DeviceState, type Mutation } from "./models";
-import { pendingRecords } from "./outbox";
+import { addMutation, pendingRecords } from "./outbox";
 
 const ME = "user-synth-a", PARTNER = "user-synth-b", PERSONAL = "space-synth-me", FAMILY = "space-synth-fam", CHILD = "child-synth";
 const child: Child = { id: CHILD, name: "Synthetic Baby", due_date: "2026-12-20", revision: 1, space_id: FAMILY, generation: 7 };
@@ -38,6 +38,17 @@ const show = (s: DeviceState, screen: "birth_day" | "call_sheet" = "birth_day", 
 const visits = (timeline: ReturnType<typeof show>["timeline"]) => timeline.filter((item): item is LaborDisplayVisit => item.kind === "visit");
 
 describe("laborPending: the outbox as the labor selector reads it (#1114)", () => {
+  it("keeps the grant from enqueue when the family version advances", () => {
+    const edit = { ...arrival, title: "Queued change" };
+    const queued = addMutation(state([arrival]), save(edit));
+    const fresh = { ...queued, bootstrap: { ...bootstrap(), spaces: bootstrap().spaces!.map(space =>
+      space.id === FAMILY ? { ...space, access_version: 3 } : space) } };
+    expect(laborPending(fresh, ME, CHILD)[0].access_version).toBe(2);
+    expect(visits(show(fresh).timeline)[0].steps).toEqual([arrival]);
+    const removed = addMutation(state([arrival]), { type: "delete", id: "del", generation: 7, record: arrival });
+    expect(visits(show({ ...fresh, outbox: removed.outbox }).timeline)[0].steps).toEqual([arrival]);
+  });
+
   it("marks only a save the API may already have as awaiting its reply, never a queued one, and clears it on conflict", () => {
     const edit = { ...arrival, occurred_at: "2026-12-12T21:30:00Z" };
     const read = (extra: Partial<Extract<Mutation, { type: "save" }>>) => laborPending(state([arrival], [save(edit, extra)]), ME, CHILD)[0];

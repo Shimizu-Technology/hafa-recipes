@@ -1,3 +1,4 @@
+import { isLaborArrivalStep } from "./labor-association";
 import { same } from "./same";
 export { same } from "./same";
 import { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
@@ -88,6 +89,11 @@ export function addMutation(state: DeviceState, mutation: Mutation) {
       return state;
   }
   const { heldDrafts: _, ...rest } = state;
+  if (space && (mutation.type === "save" || mutation.type === "delete") &&
+      mutation.record.kind === "journal" && isLaborArrivalStep(mutation.record.data.birth_step)) {
+    const grant = state.bootstrap?.spaces?.find(candidate => candidate.id === space);
+    if (grant) mutation = { ...mutation, arrivalAccessVersion: grant.access_version };
+  }
   const stamped = space ? { ...mutation, space_id: space, generation: generationOf(state.bootstrap, space) ?? mutation.generation } : mutation,
     unbased = stamped.type === "save" && !stamped.base;
   const queued = unbased && stamped.type === "save" ? { ...stamped, base: baseOf(state, stamped.record.id) } : stamped,

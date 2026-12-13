@@ -106,6 +106,7 @@ import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileR
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
 import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { isLaborArrivalStep } from "./labor-association";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -907,7 +908,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             ];
             if (next.type === "save") {
               const value = { ...next.record, data: await withUploads(next.record, attachment_ids, (id) => api.record(id)) };
-              if (next.sleep_end || next.held_create || next.photo_removal) {
+              if (next.sleep_end || next.held_create || next.photo_removal ||
+                  (value.kind === "journal" && isLaborArrivalStep(value.data.birth_step))) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
                 await commit((s) => {
