@@ -33,7 +33,7 @@ import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
 import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
-import type { BabyRecord, EditorDraft } from "../lib/models";
+import type { BabyRecord, DeviceState, EditorDraft } from "../lib/models";
 import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
 
 const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
@@ -158,6 +158,12 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
+// Sync pages can advance access before the next bootstrap. Use the same view at capture and recovery.
+function draftAccessVersion(state: DeviceState, spaceId?: string | null) {
+  return effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor)
+    ?.spaces?.find(space => space.id === spaceId)?.access_version;
+}
+
 type PendingText = { draft: EditorDraft; accessVersion?: number };
 
 /**
@@ -185,15 +191,11 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
           const allowed = (draft: EditorDraft) => spacesLive(boot)
             ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
             : !draft.space_id && draft.generation === boot.generation;
-          // The family grant may change while the personal recovery waits to be written.
-          if (!allowed(note)) return state;
-          if (source) {
-            if (!allowed(source.draft)) return state;
-            if (spacesLive(boot)) {
-              const current = effectiveLaborBootstrap(boot, state.changes, state.laborGrantFloor);
-              const grant = current?.spaces?.find(space => space.id === source.draft.space_id);
-              if (boot.personal_space_id !== note.space_id || !grant || grant.access_version !== source.accessVersion) return state;
-            }
+          // Recheck the source even when sync has not brought the step back yet.
+          if (!source || !allowed(source.draft) || !allowed(note)) return state;
+          if (spacesLive(boot)) {
+            if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
+            if (draftAccessVersion(state, source.draft.space_id) !== source.accessVersion) return state;
           }
           kept = true;
           return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
@@ -503,7 +505,7 @@ export default function BirthDay() {
     </Section>
 
     {blocked || gone ? <BlockedEdit key={editing?.id} deleting={!draft}
-      note={held} source={personal ? pending : undefined}
+      note={held} source={pending}
       moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
       close={() => {
         if (pendingText.current === pending) pendingText.current = undefined;
@@ -525,7 +527,7 @@ export default function BirthDay() {
           const previous = pendingText.current;
           // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
           const accessVersion = previous?.draft.id === open.id ? previous.accessVersion
-            : bootstrap.spaces?.find(space => space.id === spaceId)?.access_version;
+            : draftAccessVersion(b.state, spaceId);
           pendingText.current = body ? {
             accessVersion,
             draft: { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,

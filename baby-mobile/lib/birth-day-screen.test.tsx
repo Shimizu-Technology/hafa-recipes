@@ -1017,10 +1017,11 @@ describe("her private checks on Birth day (#1114)", () => {
   });
 
   // A personal create acknowledgment (#1114) takes the step off this baby's timeline inside the 600ms debounce.
-  const typeThenAck = async (title: string, label: string, value?: string, beforeAck?: () => Promise<void>) => {
+  const typeThenAck = async (title: string, label: string, value?: string, beforeAck?: () => Promise<void>, beforeOpen?: () => void) => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date(NOW));
     linked([arrival]);
+    beforeOpen?.();
     m.alert.mockClear();
     await mount();
     await press(button(title));
@@ -1075,6 +1076,31 @@ describe("her private checks on Birth day (#1114)", () => {
     });
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
     expect(m.alert).not.toHaveBeenCalled();
+  });
+
+  it("does not recover old family text when the child reloads before the step after an access reset", async () => {
+    linked([at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } })]);
+    m.alert.mockClear();
+    await mount();
+    await press(stepTarget("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Earlier words"); });
+    await act(async () => {
+      m.baby.state.records = [];
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+      m.drawn();
+    });
+    await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(m.alert).not.toHaveBeenCalled();
+  });
+
+  it("keeps new text when changes refreshed access before typing and bootstrap is behind", async () => {
+    await typeThenAck("Check", "Note (optional)", "New words", undefined, () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "New words", space_id: "me" } }]);
+    expect(saves()).toHaveLength(0);
   });
 
   it("keeps a second editor and its text open when the first recovery completes", async () => {
