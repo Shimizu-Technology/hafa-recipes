@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -218,3 +218,17 @@ async def test_db_family_deletion_cannot_make_a_private_original_shareable(baby_
         assert await db.get(BabyLaborAssociation, record_id) is None
     destination, _ = await _family(baby_api, partner=True)
     await _assert_refused(baby_api, monkeypatch, record_id, destination, personal, generation)
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+async def test_create_family_lookup_exceeds_asyncpg_parameter_limit(baby_api):
+    family_id, child_id = await _family(baby_api)
+    record_id = uuid4()
+    await _committed(baby_api, family_id, step_wire(record_id, child_id=child_id))
+    # Both preflight and the locked pass look up every Journal ID, including ordinary entries.
+    rows = [SimpleNamespace(id=UUID(int=i), kind="journal") for i in range(32767)]
+    rows.append(SimpleNamespace(id=record_id, kind="journal"))
+    async with baby_api.sessions() as db:
+        assert await baby_moves.held_originals(db, rows) == {record_id}

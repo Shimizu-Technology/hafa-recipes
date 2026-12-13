@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import Uuid, any_, cast, or_, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.domains.baby.access import (
@@ -85,13 +86,15 @@ async def private_labor_originals(db, ids):
     ids = sorted(set(ids))
     if not ids:
         return set()
+    # One array parameter keeps large Journals below the asyncpg argument limit.
+    candidates = any_(cast(ids, ARRAY(Uuid)))
     found = set()
     if await labor_storage_available(db):
         for column in (BabyLaborAssociation.record_id, BabyLaborRevision.record_id, BabyLaborReceipt.record_id):
-            found |= set(await db.scalars(select(column).where(column.in_(ids)).distinct()))
+            found |= set(await db.scalars(select(column).where(column == candidates).distinct()))
     if await build85_mapping_storage_available(db):
         column = BabyLaborBuild85Mapping.personal_record_id
-        found |= set(await db.scalars(select(column).where(column.in_(ids)).distinct()))
+        found |= set(await db.scalars(select(column).where(column == candidates).distinct()))
     return found
 
 
