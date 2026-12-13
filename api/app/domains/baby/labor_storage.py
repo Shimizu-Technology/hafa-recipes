@@ -550,9 +550,12 @@ async def upsert_labor_association(
     phase: str,
     time_precision: str,
     lifecycle_id: UUID,
-    revision: int,
+    expected_revision: int | None,
 ) -> BabyLaborAssociation:
-    """Insert or update the author-scoped association index for a private labor original."""
+    """None requests a new link. An edit must match the locked revision and lifecycle."""
+    if expected_revision is not None and expected_revision < 1:
+        raise ValueError("Invalid association base revision")
+    revision = 1 if expected_revision is None else expected_revision + 1
     validate_association_fields(
         phase=phase,
         time_precision=time_precision,
@@ -564,6 +567,8 @@ async def upsert_labor_association(
     existing = await db.get(BabyLaborAssociation, record_id, with_for_update=True, populate_existing=True)
     timestamp = datetime.now(UTC)
     if existing is None:
+        if expected_revision is not None:
+            raise ValueError("Detached association or stale revision")
         existing = BabyLaborAssociation(
             record_id=record_id,
             app_user_id=app_user_id,
@@ -582,7 +587,8 @@ async def upsert_labor_association(
         )
         db.add(existing)
     else:
-        if existing.app_user_id != app_user_id or revision != existing.revision + 1:
+        if (existing.app_user_id != app_user_id or expected_revision != existing.revision
+                or existing.lifecycle_id != lifecycle_id):
             raise ValueError("Invalid association owner or stale revision")
         existing.personal_space_id = personal_space_id
         existing.personal_generation = personal_generation
@@ -592,7 +598,6 @@ async def upsert_labor_association(
         existing.visit_id = visit_id
         existing.phase = phase
         existing.time_precision = time_precision
-        existing.lifecycle_id = lifecycle_id
         existing.revision = revision
         existing.updated_at = timestamp
     await db.flush()

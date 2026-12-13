@@ -118,14 +118,15 @@ DDL = (
 
 # The FK can clear an anchor on physical deletion without going through the
 # application's soft-delete path. Both paths must invalidate the old revision.
-UNLINK_FUNCTION = """
-CREATE FUNCTION public.baby_labor_unlink_visit() RETURNS trigger LANGUAGE plpgsql AS $$
+UNLINK_BODY = """
 BEGIN
     NEW.revision := GREATEST(OLD.revision + 1, NEW.revision);
     NEW.updated_at := now();
     RETURN NEW;
 END;
-$$"""
+"""
+UNLINK_FUNCTION = """
+CREATE FUNCTION public.baby_labor_unlink_visit() RETURNS trigger LANGUAGE plpgsql AS $$%s$$""" % UNLINK_BODY
 UNLINK_TRIGGER = """
 CREATE TRIGGER baby_labor_unlink BEFORE UPDATE OF visit_id ON public.baby_labor_associations
 FOR EACH ROW WHEN (OLD.visit_id IS NOT NULL AND NEW.visit_id IS NULL)
@@ -252,7 +253,7 @@ async def run_migration(*, configured=None, migration_engine=None):
             SELECT EXISTS(SELECT 1 FROM pg_trigger
                 WHERE tgrelid='public.baby_labor_associations'::regclass
                   AND tgname='baby_labor_unlink' AND tgenabled IN ('O','A')
-                  AND tgfoid='public.baby_labor_unlink_visit()'::regprocedure
+                  AND tgfoid=to_regprocedure('public.baby_labor_unlink_visit()')
                   AND tgtype=19
                   AND tgattr::text=(SELECT attnum::text FROM pg_attribute
                       WHERE attrelid=tgrelid AND attname='visit_id' AND NOT attisdropped)
@@ -268,6 +269,13 @@ async def run_migration(*, configured=None, migration_engine=None):
                       WHERE attrelid=confrelid AND attname='id' AND NOT attisdropped)])
         """)):
             raise RuntimeError("Baby schema drift: labor unlink trigger")
+        body = await db.scalar(text("""
+            SELECT prosrc FROM pg_proc
+            WHERE oid=to_regprocedure('public.baby_labor_unlink_visit()')
+              AND prolang=(SELECT oid FROM pg_language WHERE lanname='plpgsql')
+        """))
+        if body != UNLINK_BODY:
+            raise RuntimeError("Baby schema drift: labor unlink function")
         await finish(db, VERSION, "Baby labor storage")
 
 

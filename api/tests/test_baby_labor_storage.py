@@ -85,6 +85,8 @@ class _FakeMigrationConnection:
                 return self.has_074
         if "pg_get_constraintdef" in sql:
             return getattr(self, "receipt_key", "UNIQUE (app_user_id, generation, operation_id)")
+        if "SELECT prosrc" in sql:
+            return getattr(self, "unlink_body", _migration().UNLINK_BODY)
         if "FROM pg_trigger" in sql:
             return True
         if "FROM pg_index" in sql:
@@ -291,6 +293,13 @@ async def test_migration_074_is_idempotent_and_reverts_cleanly():
     )
     assert not any("CREATE TABLE" in sql for sql, _ in recorded_conn.executed)
 
+    recorded_conn.unlink_body = "BEGIN RETURN NEW; END;"
+    with pytest.raises(RuntimeError, match="unlink function"):
+        await mod.run_migration(
+            configured=SimpleNamespace(baby_api_enabled=True, environment="test"),
+            migration_engine=_FakeEngine(recorded_conn),
+        )
+    recorded_conn.unlink_body = mod.UNLINK_BODY
     recorded_conn.receipt_key = "UNIQUE (app_user_id, space_id, generation, operation_id)"
     with pytest.raises(RuntimeError, match="receipt operation key"):
         await mod.run_migration(
@@ -496,20 +505,29 @@ async def test_storage_helper_writes_and_purges_validate_inputs():
     await labor_storage.purge_user_labor_state(db, app_user_id="synthetic-author")
     assert len(db.executed) == 6
 
+
 @pytest.mark.asyncio
-async def test_upsert_refreshes_and_locks_before_comparing_the_unlinked_revision():
+@pytest.mark.parametrize("state", ["unlinked", "detached", "recreated", "duplicate_create"])
+async def test_upsert_rejects_stale_associations(state):
+    lifecycle = uuid4()
     record_id = uuid4()
 
     class Session:
         async def get(self, model, identifier, *, with_for_update, populate_existing):
             assert model is BabyLaborAssociation and identifier == record_id
             assert with_for_update and populate_existing
-            return SimpleNamespace(app_user_id="synthetic", revision=8)
+            if state == "detached":
+                return None
+            return SimpleNamespace(
+                app_user_id="synthetic", revision=8 if state == "unlinked" else 7,
+                lifecycle_id=uuid4() if state == "recreated" else lifecycle,
+            )
 
     with pytest.raises(ValueError, match="stale revision"):
         await labor_storage.upsert_labor_association(
             Session(), record_id=record_id, app_user_id="synthetic",
             personal_space_id=uuid4(), personal_generation=1, child_id=uuid4(),
             child_space_id=uuid4(), child_generation=1, visit_id=uuid4(),
-            phase="unclassified", time_precision="exact", lifecycle_id=uuid4(), revision=8,
+            phase="unclassified", time_precision="exact", lifecycle_id=lifecycle,
+            expected_revision=None if state == "duplicate_create" else 7,
         )
