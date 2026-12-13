@@ -289,11 +289,12 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
   function captureDraft() {
     const { note, instructions, weight } = draftRef.current, saved = savedRef.current;
     const typed = weight.origin, lines: string[] = [];
-    if (note.trim() && note.trim() !== saved.note) lines.push(note.trim());
+    if (note.trim() !== saved.note) lines.push(note.trim() || "Unsent change: Clear note");
+    if (isCheck && !typed && saved.weight !== null) lines.push("Unsent change: Clear weight");
     if (isCheck && typed?.input.trim() && (parseWeight(typed.input) !== saved.weight || typed.unit !== saved.weightUnit))
       lines.push(`Weight: ${typed.input} ${typed.unit}`);
-    if (isSentHome && instructions.trim() && instructions.trim() !== saved.instructions)
-      lines.push(`What they said to do: ${instructions.trim()}`);
+    if (isSentHome && instructions.trim() !== saved.instructions)
+      lines.push(instructions.trim() ? `What they said to do: ${instructions.trim()}` : "Unsent change: Clear instructions");
     onDraftText?.(lines.join("\n"));
   }
 

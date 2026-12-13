@@ -977,6 +977,21 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it.each([
+    ["Check", "Her weight, lb (optional)", "Clear weight", { birth_step: "check", check: { weight: 120, weight_unit: "lb" } }],
+    ["Sent home", "What they said to do", "Clear instructions", { birth_step: "sent_home", sent_home: { instructions: "Old instructions" } }],
+    ["Checked in", "Note (optional)", "Clear note", { birth_step: "checked_in" }],
+  ] as const)("keeps an interrupted clear on %s without retaining the old value", async (title, label, intent, data) => {
+    const original = at(arrival.occurred_at, { id: "step", title, data, body: "Earlier words" });
+    linked([original], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], record: original }]);
+    await mount();
+    await press(stepTarget(title));
+    await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(""); });
+    await act(async () => { m.baby.state.outbox[0].conflict = true; m.drawn(); });
+    expect(m.baby.state.heldDrafts?.[0].draft.body).toBe("Unsent change: " + intent);
+    expect(saves()).toHaveLength(1);
+  });
+
   it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {
     linked([{ ...arrival, revision: 2 }], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict: true,
       arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
