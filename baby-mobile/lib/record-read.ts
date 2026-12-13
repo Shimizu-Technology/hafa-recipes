@@ -48,7 +48,8 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       if (birth && calendar.newerList()) return s;
       // An unrelated removal advances the shared counter. Keep this read
       // only if the target itself is unchanged and its removal history is intact.
-      const unrelated = start.removed !== s.removed && !calendarReadOutdated(start, s) &&
+      const unrelated = start.removed !== s.removed && start.laborRestoreVersion === s.laborRestoreVersion &&
+        !calendarReadOutdated(start, s) &&
         start.records.find(item => item.id === id) === s.records.find(item => item.id === id);
       const [kept] = currentListRows(s, [row], unrelated ? s.laborArrivalVersion : arrivalVersion);
       if (!kept) {

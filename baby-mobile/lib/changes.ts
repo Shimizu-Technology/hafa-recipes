@@ -100,6 +100,7 @@ export function confirmedBirthRestore(start: DeviceState, state: DeviceState, ro
   const key = removalKey(row.space_id, row.id);
   return {
     ...state, removed: state.removed?.filter(item => item !== key),
+    laborRestoreVersion: (state.laborRestoreVersion ?? 0) + 1,
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
     ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyChanges, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
+import { applyChanges, confirmedBirthRestore, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
 import { ApiError } from "./api";
 import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
 import { readRecord } from "./record-read";
@@ -33,6 +33,23 @@ const start = (records: BabyRecord[] = []): DeviceState =>
   ({ ...emptyState(), records, bootstrap: boot(), changes: { cursor: { [personal]: 5 }, access: { [personal]: 1 } } });
 
 describe("a delayed single-entry read (#1114)", () => {
+  it.each([false, true])("rechecks a labor step read across local restore (already removed: %s)", async removed => {
+    const { b, answers, settle } = phone(start());
+    const remove = () => { b.state = { ...b.state, ...confirmedLaborRemoval(b.state, arrival()) }; };
+    if (removed) remove();
+    const read = readRecord(b, "arrival");
+    if (!removed) remove();
+    const restored = arrival(3);
+    b.state = confirmedBirthRestore(b.state, b.state, restored);
+    answers[0].resolve(arrival());
+    await settle();
+    expect(b.state.records).toEqual([]);
+    expect(b.api.record).toHaveBeenCalledTimes(2);
+    answers[1].resolve(restored);
+    await expect(read).resolves.toBe(true);
+    expect(b.state.records).toEqual([restored]);
+  });
+
   it.each(["remote", "local"])("keeps a Birth record hidden after %s deletion until the feed restores it", async (source) => {
     const birth: BabyRecord = { ...arrival(), id: "birth", kind: "event", child_id: "child",
       data: { birth_record: true, category: "other", all_day: true, timezone: "UTC" } };
