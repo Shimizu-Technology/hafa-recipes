@@ -65,10 +65,28 @@ export default function RecentlyDeleted() {
     const { record } = await b.api.restoreTrash(item, fenced);
     if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
     // The server already restored it. Sync still runs if local storage is unavailable.
-    await b.commit(state => {
+    try {
+      let interrupted = false;
+      await b.commit(state => {
+        b.api.assertLease(lease);
+        interrupted = start.laborArrivalVersion !== state.laborArrivalVersion;
+        return confirmedBirthRestore(start, state, record);
+      });
+      // A delayed feed removal may describe the original delete or a new
+      // one. Confirm once with a fresh read before clearing the marker.
+      if (!interrupted) return;
       b.api.assertLease(lease);
-      return confirmedBirthRestore(start, state, record);
-    }).catch(() => undefined);
+      const before = b.latest();
+      const live = await b.api.record(record.id);
+      if (live.id !== record.id || live.space_id !== record.space_id || live.generation !== record.generation ||
+          live.revision < record.revision || live.kind !== record.kind) return;
+      await b.commit(state => {
+        b.api.assertLease(lease);
+        return confirmedBirthRestore(before, state, live);
+      });
+    } catch {
+      // Leave the marker for ordered sync if confirmation failed.
+    }
   }, "Restored.", true);
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },

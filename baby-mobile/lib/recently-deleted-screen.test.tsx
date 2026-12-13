@@ -26,7 +26,7 @@ const item = (id: string, more: Partial<TrashItem> = {}): TrashItem => ({ id, ki
 function setup({ items = [item("a"), item("b", { files: [] })], role = "parent", days = 30 }: { items?: TrashItem[]; role?: string; days?: number } = {}) {
   const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, recently_deleted: { days },
     spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 4, access_version: 1 }] } };
-  const api = { lease: () => 1, assertLease: vi.fn(), trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
+  const api = { record: vi.fn(), lease: () => 1, assertLease: vi.fn(), trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
     trashFileUrl: (a: string, f: string) => `https://api/trash/${a}/files/${f}`, fileHeaders: () => ({}), attachment: vi.fn(), attachmentUrl: vi.fn() };
   mock.baby = { state, commit: async (fn: (s: DeviceState) => DeviceState) => { mock.baby.state = fn(mock.baby.state); }, latest: () => mock.baby.state, api, getToken: async () => "header.e30.sig", sync: vi.fn(async () => undefined) };
   return api;
@@ -102,6 +102,27 @@ describe("Recently Deleted", () => {
     expect(currentListRows(state, [birth], 1)).toEqual([]);
     expect(currentListRows(state, [birth], state.laborArrivalVersion)).toEqual(deletedAgain ? [] : [birth]);
     expect(state.removed).toContain("fam:other");
+  });
+  it.each(["live", "missing", "removed during confirmation"])("rechecks a delayed feed deletion during restore: %s", async outcome => {
+    const api = setup();
+    const note = { ...optimisticRecord({ id: "r-a", child_id: "child", title: "Arrival", body: "", kind: "journal",
+      occurred_at: "2026-12-01T00:00:00Z", data: { birth_step: "checked_in" } }), space_id: "fam", generation: 4, revision: 3 };
+    Object.assign(mock.baby.state, { removed: ["fam:r-a"], laborArrivalVersion: 1 });
+    api.restoreTrash.mockImplementationOnce(async () => {
+      mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 2, removed: ["fam:r-a", "fam:r-a"] };
+      return { record: note };
+    });
+    api.record.mockImplementationOnce(async () => {
+      if (outcome === "missing") throw new ApiError("Gone", 404);
+      if (outcome === "removed during confirmation") mock.baby.state = { ...mock.baby.state, laborArrivalVersion: 3 };
+      return note;
+    });
+    await mount();
+    await choose(0, "Restore");
+    expect(api.record).toHaveBeenCalledWith(note.id);
+    expect(mock.baby.sync).toHaveBeenCalled();
+    const state = mock.baby.state;
+    expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);
   });
   it("asks before Delete now, and erases only when she says so", async () => {
     const api = setup();
