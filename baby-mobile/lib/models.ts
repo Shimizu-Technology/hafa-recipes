@@ -171,6 +171,11 @@ export interface Bootstrap {
   visit_import_available?: boolean;
   /** Server supports read-only labor association projections and `/labor/links/refresh` (#1114). Never enables writes. */
   labor_links_available?: boolean;
+  /**
+   * Server accepts private labor writes negotiated by `X-Baby-Labor: 1` on family birth_step saves (#1114). Separate from
+   * `labor_links_available`: reading links never means writes are ready. Not advertised yet; missing means off.
+   */
+  labor_writes_available?: boolean;
   active?: boolean;
   /** Only with the API's family stack on. */
   personal_space_id?: string;
