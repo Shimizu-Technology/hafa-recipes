@@ -98,6 +98,12 @@ const saves = () => scope.account.state.outbox.filter((m: Mutation) => m.type ==
 const stops = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "session_action") as Extract<Mutation, { type: "session_action" }>[];
 const running = (id: string, minutes = 0): BabyRecord => ({ ...optimisticRecord({ id, kind: "contraction", title: "Contraction", body: "", child_id: "baby", occurred_at: new Date(start.getTime() - minutes * 60_000).toISOString(), data: {} }), revision: 1 });
 const button = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Button").filter((n) => (n.props.accessibilityLabel ?? n.props.title) === title);
+const previewSheet = () => renderer!.root.findAll((n) => String(n.type) === "Sheet")[0];
+const previewChoices = () => previewSheet()?.findAll((n) => String(n.type) === "Choice") ?? [];
+const openCopyPreview = async () => { await act(async () => { button("Copy")[0].props.onPress(); }); };
+const openSharePreview = async () => { await act(async () => { button("Share")[0].props.onPress(); }); };
+const confirmCopy = async () => { await openCopyPreview(); await act(async () => { await button("Copy text")[0].props.onPress(); }); };
+const confirmShare = async () => { await openSharePreview(); await act(async () => { await button("Share text")[0].props.onPress(); }); };
 
 const strips = () => renderer!.root.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("This session:")).map((n) => n.props.accessibilityLabel);
 const strip = () => strips()[0];
@@ -261,7 +267,7 @@ describe("a long labor", () => {
     await mount();
     expect(words()).toContain("Summary covers the last 500 contractions");
     expect(words()).not.toContain("Timing began");
-    await act(async () => { button("Copy")[0].props.onPress(); });
+    await confirmCopy();
     expect(scope.copy.mock.lastCall![0]).toContain("Summary covers the last 500 contractions");
     expect(scope.copy.mock.lastCall![0]).not.toMatch(/Timing began|Since then/);
   });
@@ -327,8 +333,8 @@ describe("the hospital call sheet", () => {
     await mount();
     const field = renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Other symptoms")!;
     await act(async () => field.props.onChange("Some fluid"));
-    await act(async () => { button("Copy")[0].props.onPress(); });
-    await act(async () => { button("Share")[0].props.onPress(); });
+    await confirmCopy();
+    await confirmShare();
     const copied = scope.copy.mock.lastCall![0];
     expect(scope.share.mock.lastCall![0]).toEqual({ message: copied });
     expect(copied).toMatch(/^Contraction timing\nPregnancy: \d+ weeks/);
@@ -2081,37 +2087,62 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     await refresh();
     expect(waterRow()).toHaveLength(0);
   });
-  it("adds when the water broke and what she chose to the call sheet's Copy and Share, for two days", async () => {
+  it("shows when the water broke on screen, starts unchecked on Copy and Share, and includes it when selected for two days", async () => {
     const b = setup();
     b.state = { ...b.state, records: [water("w", 3)] };
     await mount();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).toContain("Water broke: 9:00 AM, gush, clear or pale");
+    await openCopyPreview();
+    expect(scope.copy).not.toHaveBeenCalled();
+    expect(previewChoices().every((choice) => choice.props.selected === false)).toBe(true);
+    // Unchecked by default: omitted until explicitly selected.
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+    // Explicitly selecting water adds it to Copy and Share.
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("\nWater broke: 9:00 AM, gush, clear or pale\n");
-    await act(async () => button("Share")[0].props.onPress());
+    await openSharePreview();
+    expect(previewChoices().every((choice) => choice.props.selected === false)).toBe(true);
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => { await button("Share text")[0].props.onPress(); });
     expect(scope.share.mock.lastCall![0].message).toContain("Water broke: 9:00 AM, gush, clear or pale");
     // Older than two days, it's from before this labor.
     b.state = { ...b.state, records: [water("w", 49)] };
     await refresh();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).not.toContain("Water broke:");
+    await openCopyPreview();
+    expect(previewChoices()).toHaveLength(0);
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
   });
   it("keeps the line for one the other parent's phone, running ahead, logged 'in the future' (Neon, #1085)", async () => {
     const b = setup();
     b.state = { ...b.state, records: [water("ahead", -5 / 60)] };
     await mount();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).toContain("Water broke: 12:05 PM, gush, clear or pale");
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("Water broke: 12:05 PM, gush, clear or pale");
   });
   it("says a false alarm as a possible water break, and the real one once there is one (Leon and Kami, Dec 12)", async () => {
     const b = setup();
     b.state = { ...b.state, records: [water("s", 3, { birth_step: "other", water: { amount: "trickle" }, false_alarm: true })] };
     await mount();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).toContain("Possible water break (false alarm): 9:00 AM, trickle");
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Possible water break (false alarm)")!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("\nPossible water break (false alarm): 9:00 AM, trickle\n");
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
     b.state = { ...b.state, records: [...b.state.records, water("real", 1)] };
     await refresh();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).toContain("Water broke: 11:00 AM, gush, clear or pale");
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).toContain("\nWater broke: 11:00 AM, gush, clear or pale\n");
     expect(scope.copy.mock.lastCall![0]).not.toContain("Possible water break");
   });
@@ -2120,7 +2151,10 @@ describe("the water breaking, at any week (TACO, Kami Dec 12)", () => {
     b.state = { ...b.state, records: [water("w", 1)], bootstrap: { ...b.state.bootstrap!, spaces: [{ id: "fam", kind: "family", role: "caregiver", generation: 1 } as any],
       children: [{ ...b.state.bootstrap!.children[0], space_id: "fam" }] } as DeviceState["bootstrap"] };
     await mount();
-    await act(async () => button("Copy")[0].props.onPress());
+    expect(words()).not.toContain("Water broke:");
+    await openCopyPreview();
+    expect(previewChoices()).toHaveLength(0);
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
     expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
   });
   it("gives a caregiver neither the Water broke row nor its false alarm row, and moves nothing above them when a false alarm comes (Leon and Kami, Dec 12)", async () => {
@@ -2157,7 +2191,7 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
   };
   const header = (hour: string) => renderer!.root.findAll((n) => ["View", "Pressable"].includes(String(n.type)) && String(n.props.accessibilityLabel).startsWith(`${hour},`))[0];
   const rowsShown = () => renderer!.root.findAll((n) => String(n.type) === "Pressable" && n.props.accessibilityHint === "Opens its times to fix");
-  const copied = async () => { await act(async () => { button("Copy")[0].props.onPress(); }); return scope.copy.mock.lastCall![0]; };
+  const copied = async () => { await confirmCopy(); return scope.copy.mock.lastCall![0]; };
 
   it("leads with the last hour, then the last 30 minutes and the trend, with the whole session below and smaller", async () => {
     await leon();
@@ -2246,7 +2280,7 @@ describe("right now first: Leon's phone, Dec 12 at 8:23 PM (40w 2d)", () => {
     expect(words()).toContain("Last hour: 16 contractions, about 3 minutes 32 seconds apart, about 39 seconds long | Last 30 minutes: 10 contractions, about 2 minutes 50 seconds apart, about 40 seconds long | Closer together than the hour before");
     expect(words()).toContain("Whole session: 35 contractions, average apart 4 minutes 8 seconds (1 break over 20 minutes left out), average length 39 seconds");
     const text = await copied();
-    await act(async () => { button("Share")[0].props.onPress(); });
+    await confirmShare();
     expect(scope.share.mock.lastCall![0]).toEqual({ message: text });
     expect(text).toBe([
       "Contraction timing",
@@ -2374,7 +2408,7 @@ describe("her notes after Stop: how strong, and where she was (item 7)", () => {
     expect(words()).toContain("Strong: 2 of 13");
     expect(headings()[0]).toMatch(/^8 PM · 13 · every ~\d+(½)? min · ~\d+ sec each · 2 strong$/);
     expect(words()).toContain("Last hour notes: 2 of 13 marked strong");
-    await act(async () => { button("Copy")[0].props.onPress(); });
+    await confirmCopy();
     const text = scope.copy.mock.lastCall![0];
     expect(text).toContain("\nLast hour notes: 2 of 13 marked strong\n");
     expect(rowsShown().filter((row) => String(row.props.accessibilityLabel).includes("marked strong"))).toHaveLength(2);
@@ -2430,7 +2464,7 @@ describe("every contraction on the timer, earlier ones included (item 8)", () =>
     b.state = { ...b.state, records: leonDayRows() };
     await mount();
     expect(words()).toContain("First contraction today: 4:21 AM | Timed since 5:15 PM");
-    await act(async () => { button("Copy")[0].props.onPress(); });
+    await confirmCopy();
     expect(scope.copy.mock.lastCall![0]).toContain("\nFirst contraction today: 4:21 AM\nTimed since 5:15 PM\nSince then: 35 contractions");
     expect(scope.copy.mock.lastCall![0]).toContain("Last hour: 16 contractions");
   });
@@ -2551,7 +2585,7 @@ describe("Neon's review of #1095: speed, honesty and reading it at any age", () 
     scope.incomplete = true;
     await leonDay();
     expect(words()).toContain("First contraction today: 4:21 AM or earlier");
-    await act(async () => { button("Copy")[0].props.onPress(); });
+    await confirmCopy();
     expect(scope.copy.mock.lastCall![0]).toContain("First contraction today: 4:21 AM or earlier");
     await act(async () => renderer!.unmount());
     scope.incomplete = false;
@@ -2832,4 +2866,203 @@ it("works out the call sheet's hospital lines once a minute, not every second (#
   expect(Array.isArray(before)).toBe(true);
   for (let tick = 0; tick < 3; tick++) { await act(async () => { vi.advanceTimersByTime(1000); }); await refresh(); }
   expect(card().props.hospital).toBe(before);
+});
+
+describe("hospital call sheet preview (#1113)", () => {
+  const familySetup = () => {
+    const b = setup();
+    b.owner = "parent-a";
+    b.state = {
+      ...b.state,
+      bootstrap: {
+        ...b.state.bootstrap!,
+        personal_space_id: "pers-a",
+        spaces: [
+          { id: "pers-a", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+          { id: "fam-1", kind: "family", role: "parent", generation: 2, access_version: 1 },
+        ],
+        children: [{ ...b.state.bootstrap!.children[0], space_id: "fam-1" }],
+      },
+    };
+    return b;
+  };
+  const stepRow = (id: string, hoursAgo: number, title: string, data: BabyRecord["data"], extra: Partial<BabyRecord> = {}): BabyRecord => ({
+    ...optimisticRecord({
+      id,
+      kind: "journal",
+      title,
+      body: "",
+      child_id: "baby",
+      occurred_at: new Date(start.getTime() - hoursAgo * 3600_000).toISOString(),
+      data,
+      space_id: "fam-1",
+      generation: 2,
+    }),
+    revision: 1,
+    created_by: "parent-a",
+    ...extra,
+  });
+
+  it("shows authorized checks, visits and own private water on screen, hides partner private entries, and starts Copy/Share with all details unchecked", async () => {
+    const b = familySetup();
+    b.state = {
+      ...b.state,
+      records: [
+        ended("c1", 5, 50),
+        stepRow("arr", 4, "Checked in", { birth_step: "checked_in" }, { created_by: "parent-b" }),
+        stepRow("chk", 3, "Check", {
+          birth_step: "check",
+          check: { dilation_cm: 2, dilation_to_cm: 3, effacement_pct: 60, station: -1, weight: 185, weight_unit: "lb" },
+        }, { created_by: "parent-b" }),
+        stepRow("sent", 2, "Sent home", {
+          birth_step: "sent_home",
+          sent_home: { reasons: ["not_dilated_enough"], instructions: "Return when 5 min apart" },
+        }, { created_by: "parent-b" }),
+        stepRow("water-own", 1, "Water broke", {
+          birth_step: "other",
+          water: { amount: "gush", color: "clear" },
+          just_me: true,
+        }, { space_id: "pers-a", generation: 1, created_by: "parent-a" }),
+        // Partner's private entries — must never appear on screen or in preview
+        stepRow("water-partner", 0.5, "Water broke", {
+          birth_step: "other",
+          water: { amount: "trickle", color: "green" },
+          just_me: true,
+        }, { space_id: "pers-b", generation: 1, created_by: "parent-b" }),
+        stepRow("chk-partner", 0.5, "Check", {
+          birth_step: "check",
+          check: { dilation_cm: 8, weight: 210, weight_unit: "lb" },
+          just_me: true,
+        }, { space_id: "fam-1", generation: 2, created_by: "parent-b" }),
+      ],
+    };
+    await mount();
+    // On screen: authorized check, visit, discharge, and own private water; never partner private
+    const screenText = words();
+    expect(screenText).toContain("Water broke: 11:00 AM, gush, clear or pale");
+    expect(screenText).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station, 185 lb)");
+    expect(screenText).toContain("Hospital visit 1:");
+    expect(screenText).not.toContain("green");
+    expect(screenText).not.toContain("8 cm");
+    expect(screenText).not.toContain("210 lb");
+
+    // Opening Copy preview starts every detail unchecked and never copies until explicitly confirmed
+    await expectNothingAboveMoves(renderer!, () => button("Copy")[0], async () => { button("Copy")[0].props.onPress(); });
+    expect(scope.copy).not.toHaveBeenCalled();
+    expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
+      ["Water broke", false],
+      ["Latest check", false],
+      ["Maternal weight", false],
+      ["Hospital visit 1", false],
+      ["Discharge instructions", false],
+    ]);
+
+    // Preview box matches exact outgoing text online and offline
+    const previewBox = () => previewSheet()!.findAll((n) => String(n.type) === "View" && String(n.props.accessibilityLabel).startsWith("Outgoing text preview."))[0];
+    const defaultPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
+    expect(defaultPreview).not.toContain("Water broke");
+    expect(defaultPreview).not.toContain("Last check");
+    expect(defaultPreview).not.toContain("185 lb");
+    expect(defaultPreview).not.toContain("Hospital visit 1");
+    expect(defaultPreview).not.toContain("Return when 5 min apart");
+
+    // Select own private water + check (without weight) -> exact preview updates and matches confirmed Copy
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    const selectedPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
+    expect(selectedPreview).toContain("Water broke: 11:00 AM, gush, clear or pale");
+    expect(selectedPreview).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
+    expect(selectedPreview).not.toContain("185 lb");
+
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toBe(selectedPreview);
+    expect(scope.toast).toHaveBeenCalledWith("Copied.");
+    expect(effects.lockScreen).not.toHaveBeenCalled();
+
+    // Re-opening Share offline starts all checkboxes unchecked again and matches exact outgoing Share text
+    (b as any).online = false;
+    await refresh();
+    await openSharePreview();
+    expect(previewChoices().every((c) => c.props.selected === false)).toBe(true);
+    const offlinePreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
+    await act(async () => { await button("Share text")[0].props.onPress(); });
+    expect(scope.share.mock.lastCall![0]).toEqual({ message: offlinePreview });
+  });
+
+  it("invalidates stale previews when content or access changes and keeps valid choices stable across refresh", async () => {
+    const b = familySetup();
+    const waterOwn = stepRow("w-own", 1, "Water broke", { birth_step: "other", water: { amount: "gush" }, just_me: true }, { space_id: "pers-a", generation: 1 });
+    const chkShared = stepRow("chk-1", 2, "Check", { birth_step: "check", check: { dilation_cm: 2 } }, { created_by: "parent-b" });
+    b.state = { ...b.state, records: [waterOwn, chkShared] };
+    await mount();
+
+    await openCopyPreview();
+    await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+
+    // 1) Content change while preview is open: invalidates preview and disables Copy text
+    b.state = {
+      ...b.state,
+      records: [waterOwn, { ...chkShared, revision: 2, data: { birth_step: "check", check: { dilation_cm: 4 } } }],
+    };
+    await refresh();
+    expect(button("Copy text")[0].props.disabled).toBe(true);
+    expect(words()).toContain("Details updated while this preview was open.");
+
+    // Updating preview refreshes content while preserving both valid selections (and leaving unselected ones unchecked)
+    await act(async () => { button("Update preview")[0].props.onPress(); });
+    expect(button("Copy text")[0].props.disabled).toBe(false);
+    expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
+      ["Water broke", true],
+      ["Latest check", true],
+      ["Hospital visit 1", false],
+    ]);
+    expect(words()).toContain("Last check: 4 cm");
+
+    // 2) Access change (demoted to caregiver) while preview is open: invalidates preview and drops revoked choices
+    b.state = {
+      ...b.state,
+      bootstrap: {
+        ...b.state.bootstrap!,
+        spaces: [
+          { id: "pers-a", kind: "personal", role: "parent", generation: 1, access_version: 1 },
+          { id: "fam-1", kind: "family", role: "caregiver", generation: 2, access_version: 2 },
+        ],
+      },
+    };
+    await refresh();
+    expect(button("Copy text")[0].props.disabled).toBe(true);
+    expect(words()).toContain("Access changed while this preview was open.");
+    await act(async () => { button("Update preview")[0].props.onPress(); });
+    expect(previewChoices()).toHaveLength(0);
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Water broke");
+    expect(scope.copy.mock.lastCall![0]).not.toContain("Last check");
+  });
+
+  it("preserves Other symptoms draft across navigation back/reload, supports large text, and offers next steps on errors", async () => {
+    const b = familySetup();
+    scope.fontScale = 2;
+    scope.careError = "Could not connect.";
+    await mount();
+    // Error state offers Try again next step
+    expect(button("Try again").length).toBeGreaterThan(0);
+
+    // Type symptoms draft, unmount (navigate back/reload), remount -> draft preserved
+    const symptomsField = () => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === "Other symptoms")!;
+    await act(async () => symptomsField().props.onChange("Mild cramping"));
+    await act(async () => renderer!.unmount());
+    await mount();
+    expect(symptomsField().props.value).toBe("Mild cramping");
+
+    // Copy failure keeps preview open with SheetProblem so the parent can retry or close
+    scope.copy.mockRejectedValueOnce(new Error("clipboard busy"));
+    await openCopyPreview();
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(previewSheet()).toBeDefined();
+    expect(previewSheet()!.findAll((n) => String(n.type) === "SheetProblem")[0].props.children).toBe("That couldn’t be copied. Try again.");
+    await act(async () => { button("Close")[0].props.onPress(); });
+    expect(previewSheet()).toBeUndefined();
+    scope.careError = "";
+  });
 });

@@ -875,6 +875,8 @@ export interface DeviceState {
   askNoticeSeen?: boolean;
   /** The contraction timer's list on this phone: by hour (the default, when unset) or one list, as she last chose. */
   contractionList?: "hours" | "one";
+  /** Other symptoms typed on the hospital call sheet, kept on this phone by child id so back and reload preserve the draft. */
+  callSheetSymptoms?: Record<string, string>;
   /** She's answered "so Kami can tell you the moment labor starts", either way: it's only asked once. */
   newsAskSeen?: boolean;
   /** She's answered Today's one-time "Turn on notifications", either way, on this phone. */
