@@ -179,7 +179,9 @@ export function reconcileLaborLinkRefresh(
   const prevEffective = accessConfirmed(prevBootstrap)
     ? effectiveLaborBootstrap(prevBootstrap, options?.previous?.changes)
     : undefined;
-  const prevParentById = prevEffective
+  // When grants return after an unknown bootstrap, rediscover candidates
+  // once. A vault reopen without a transition must not restart settled work.
+  const prevParentById = options?.previous
     ? new Map(activeFamilyParentSpaces(prevEffective).map((space) => [space.id, space]))
     : null;
 

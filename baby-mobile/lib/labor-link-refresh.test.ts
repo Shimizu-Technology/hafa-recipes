@@ -457,6 +457,27 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(visibleLinks(promoted)).toEqual([]);
   });
 
+  it("rediscovers unlinked checks after leaving, an unknown bootstrap and a confirmed rejoin", () => {
+    const before = makeState();
+    const left = sanitizeFamilyAccess(withoutFamily(before, FAMILY_SPACE, () => "synth-uuid"), {
+      previous: before, currentUserId: OWNER,
+    });
+    const unknown = simulateRelaunch({ ...left, bootstrap: { ...left.bootstrap!, spaces: undefined } });
+    expect(unknown.laborLinkRefresh).toBeUndefined();
+    expect(nextLaborLinkRefreshBatch(unknown, OWNER)).toBeNull();
+    const resume = (role: "parent" | "caregiver") => sanitizeFamilyAccess({
+      ...unknown, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ role, access_version: 3 })] }),
+    }, { previous: unknown, currentUserId: OWNER });
+    expect(resume("caregiver").laborLinkRefresh).toBeUndefined();
+    const rejoined = resume("parent");
+    expect(visibleLinks(rejoined)).toEqual([]);
+    expect(rejoined.changes?.cursor[PERSONAL_SPACE]).toBe(42);
+    expect(nextLaborLinkRefreshBatch(rejoined, OWNER)?.recordIds).toEqual(["chk-synth-1"]);
+    const settled = applyLaborLinkRefreshReply(rejoined, nextLaborLinkRefreshBatch(rejoined, OWNER)!,
+      { records: [makePrivateCheck("chk-synth-1", { labor_association: null })] }, OWNER);
+    expect(simulateRelaunch(settled.state).laborLinkRefresh).toBeUndefined();
+  });
+
   it("handles family generation changes and clears refresh work on personal generation reset", () => {
     const before = sanitizeFamilyAccess(makeState(), { currentUserId: OWNER });
     const famGenChanged = sanitizeFamilyAccess(
