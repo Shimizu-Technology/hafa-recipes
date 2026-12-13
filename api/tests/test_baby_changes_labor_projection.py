@@ -288,6 +288,10 @@ class _FakeChangesDB:
             return rows[:limit_val] if limit_val is not None else rows
         return []
 
+    async def execute(self, stmt):
+        # No membership links here, so no membership keys; test_baby_membership_key.py covers them on PostgreSQL.
+        return []
+
     async def rollback(self):
         self.rolled_back = True
 

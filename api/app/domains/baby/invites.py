@@ -107,6 +107,57 @@ async def record_disclosure(db, access, invite, version, *, action):
     await touch(personal.space, personal)
 
 
+MEMBERSHIP_KEY_DOMAIN = b"hafa-baby/family-membership-key/v1"
+
+
+def membership_key(actor, space_id, family_generation, account_generation, disclosures):
+    """An opaque name for one stretch of this person's parent membership of one family (#1114).
+
+    A phone tells a leave and rejoin from an ordinary access_version change with it, so it holds through those
+    changes and differs after a rejoin, even into the same generation. A rejoin always appends an accept disclosure
+    in the transaction that reactivates the link, so the newest one for this family marks it. A creator, or a
+    member from before disclosures, has none until their first rejoin. The account generation moves with an erase,
+    which clears the profile, so an erased-then-rejoined account never repeats an earlier key. None when the newest
+    entry can't be read. It's a hint for the phone's drafts, never an authorization.
+    """
+    if disclosures is not None and not isinstance(disclosures, list):
+        return None
+    anchor = "origin"
+    for entry in reversed(disclosures or []):
+        if isinstance(entry, dict) and entry.get("action") == "accept" and entry.get("space_id") == str(space_id):
+            try:
+                anchor = f"invite:{UUID(str(entry.get('invite_id')))}"
+            except ValueError:
+                return None
+            break
+    parts = (actor, str(space_id), str(family_generation), str(account_generation), anchor)
+    return "mk1_" + hashlib.sha256(b"\0".join([MEMBERSHIP_KEY_DOMAIN, *(part.encode() for part in parts)])).hexdigest()
+
+
+async def membership_keys(db, access):
+    """Keys for the caller's active parent grants in families, read in one statement with their links.
+
+    One statement sees the profile and the link at one moment, so a concurrent rejoin can't pair an old key with the
+    new access_version. A grant whose link has moved on since `access` read it gets no key, and the phone falls back
+    to treating its access_version as the membership.
+    """
+    families = {g.id: g for g in access.spaces if g.space.kind == "family" and g.role == "parent"}
+    if not families:
+        return {}
+    rows = await db.execute(select(BabySpaceMember.space_id, BabySpaceMember.access_version, BabyMembership.generation,
+                                   BabyMembership.profile["family_disclosures"])
+        .join(BabyMembership, BabyMembership.app_user_id == BabySpaceMember.app_user_id)
+        .where(BabySpaceMember.app_user_id == access.actor, BabySpaceMember.space_id.in_(families),
+               BabySpaceMember.status == "active", BabySpaceMember.role == "parent"))
+    keys = {}
+    for space_id, version, account_generation, disclosures in rows:
+        grant = families[space_id]
+        if version == grant.access_version and (key := membership_key(
+                access.actor, space_id, grant.generation, account_generation, disclosures)):
+            keys[space_id] = key
+    return keys
+
+
 def summary(row):
     return {"id": row.id, "role": row.role, "expires_at": row.expires_at,
             "used_at": row.used_at, "revoked_at": row.revoked_at}

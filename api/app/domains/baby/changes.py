@@ -78,13 +78,17 @@ async def changes(db: Database, access: ChangesAccess,
     headers = request.headers if request is not None else None
     if len(access.spaces) > MAX_SPACES:
         raise HTTPException(409, "Too many Baby spaces; refresh bootstrap")
+    from app.domains.baby.invites import membership_keys
+
+    keys = await membership_keys(db, access)
     pages = []
     for grant in access.spaces:
+        key = {"membership_key": keys[grant.id]} if grant.id in keys else {}
         start, ceiling = cursors.get(grant.id, 0), grant.space.change_seq
         reset = (grant.id in versions and versions[grant.id] != grant.access_version) or start > ceiling
         if reset:
             pages.append({"id": str(grant.id), "generation": grant.generation,
-                "access_version": grant.access_version, "cursor": 0, "items": [], "has_more": False, "reset": True})
+                "access_version": grant.access_version, **key, "cursor": 0, "items": [], "has_more": False, "reset": True})
             continue
         candidates = []
         for entity, model in ENTITIES:
@@ -156,7 +160,7 @@ async def changes(db: Database, access: ChangesAccess,
         # No visible rows remain below the locked frontier, including filtered
         # kinds. Advancing to it avoids rescanning hidden rows on every poll.
         next_cursor = selected[-1][0] if more else ceiling
-        pages.append({"id": str(grant.id), "generation": grant.generation, "access_version": grant.access_version,
+        pages.append({"id": str(grant.id), "generation": grant.generation, "access_version": grant.access_version, **key,
             "cursor": next_cursor, "items": items, "has_more": more, "reset": False})
     readable_ids = {grant.id for grant in access.spaces}
     result = {"spaces": pages, "cursor": {page["id"]: page["cursor"] for page in pages},
