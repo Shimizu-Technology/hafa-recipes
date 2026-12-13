@@ -29,6 +29,7 @@ export interface LaborLinkRefreshRequest {
   owner: string;
   personalSpaceId: string;
   personalGeneration: number;
+  arrivalVersion: number;
   accessKey: string;
   familyAccess: Record<string, number>;
   recordIds: string[];
@@ -324,6 +325,7 @@ export function nextLaborLinkRefreshBatch(
     owner: currentUserId,
     personalSpaceId: personal.id,
     personalGeneration: personal.generation,
+    arrivalVersion: state.laborArrivalVersion ?? 0,
     accessKey: readAccessKey(state.bootstrap),
     familyAccess,
     recordIds,
@@ -356,6 +358,7 @@ export function applyLaborLinkRefreshReply(
   const personal = activePersonalScope(state.bootstrap);
   if (
     !personal ||
+    (state.laborArrivalVersion ?? 0) !== request.arrivalVersion ||
     personal.id !== request.personalSpaceId ||
     personal.generation !== request.personalGeneration ||
     readAccessKey(state.bootstrap) !== request.accessKey
@@ -472,16 +475,14 @@ export function applyLaborLinkRefreshReply(
 
     const parentSpace = activeParentById.get(nextAssoc.child_space_id);
     const scope = resolveAuthorizedLaborChildScope(state.bootstrap, nextAssoc.child_id);
-    // Removal history survives a restore. Require a complete, visible arrival
-    // for this child before trusting a previously removed ID again.
+    // Cached rows alone cannot prove a restore. The ordered change feed
+    // clears the removal marker and invalidates requests from before it.
     const arrival = nextAssoc.visit_id ? recordsById.get(nextAssoc.visit_id) : undefined;
-    const removedArrival = nextAssoc.visit_id && removedFrom(state, nextAssoc.child_space_id, nextAssoc.visit_id);
-    // A newer grant can reach the server before bootstrap. A removed arrival
-    // can also race this request without changing the grant or check revision.
-    if (
-      (nextAssoc.visit_id && hasAnyPendingDelete(state.outbox, nextAssoc.visit_id)) ||
-      (removedArrival && (!arrival || arrival.cache_partial || !scope || !isVisibleLaborArrival(arrival, scope)))
-    ) {
+    if (nextAssoc.visit_id && (
+      hasAnyPendingDelete(state.outbox, nextAssoc.visit_id) ||
+      removedFrom(state, nextAssoc.child_space_id, nextAssoc.visit_id) ||
+      (arrival && (arrival.cache_partial || !scope || !isVisibleLaborArrival(arrival, scope)))
+    )) {
       rejectedIds.push(id);
       continue;
     }

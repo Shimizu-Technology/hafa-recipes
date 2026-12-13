@@ -505,6 +505,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
+        const arrivalVersion = ref.current.laborArrivalVersion;
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
@@ -524,6 +525,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
+          // Retry from the same cursor if this page predates a confirmed deletion.
+          if (s.laborArrivalVersion !== arrivalVersion) return s;
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();

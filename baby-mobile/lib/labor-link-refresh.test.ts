@@ -633,6 +633,11 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const late = applyLaborLinkRefreshReply(removed, request, reply(2, ARRIVAL_ID), OWNER);
     expect(late.appliedIds).toEqual([]);
     expect(late.remainingIds).toEqual(request.recordIds);
+    const whileDeleted = nextLaborLinkRefreshBatch(late.state, OWNER)!;
+    const stalePage = { ...late.state, records: [...late.state.records, makeArrival()] };
+    const staleLink = applyLaborLinkRefreshReply(stalePage, whileDeleted, reply(2, ARRIVAL_ID), OWNER);
+    expect(staleLink.appliedIds).toEqual([]);
+    expect(staleLink.remainingIds).toEqual(request.recordIds);
     const restore = (row: BabyRecord) => applyChanges(late.state, {
       spaces: [{
         id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 12, reset: false, has_more: false,
@@ -641,12 +646,16 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
       cursor: { [FAMILY_SPACE]: 12 }, has_more: false, removed_space_ids: [],
     }, () => "synth-uuid").state;
     const restored = restore(makeArrival({ revision: 3 }));
-    expect(restored.removed).toEqual(removed.removed);
+    expect(restored.removed).toEqual([]);
+    const obsolete = applyLaborLinkRefreshReply(restored, whileDeleted, reply(2, null), OWNER);
+    expect(obsolete.stale).toBe(true);
+    expect(obsolete.remainingIds).toEqual(request.recordIds);
     const refreshed = applyLaborLinkRefreshReply(restored, nextLaborLinkRefreshBatch(restored, OWNER)!, reply(2, ARRIVAL_ID), OWNER);
     expect(refreshed.appliedIds).toEqual(request.recordIds);
     expect(refreshed.remainingIds).toEqual([]);
     for (const row of [makeArrival({ child_id: "other" }), makeArrival({ generation: 1 }), makeArrival({ cache_partial: true })]) {
-      const wrong = applyLaborLinkRefreshReply(restore(row), request, reply(2, ARRIVAL_ID), OWNER);
+      const invalid = restore(row);
+      const wrong = applyLaborLinkRefreshReply(invalid, nextLaborLinkRefreshBatch(invalid, OWNER)!, reply(2, ARRIVAL_ID), OWNER);
       expect(wrong.appliedIds).toEqual([]);
       expect(wrong.remainingIds).toEqual(request.recordIds);
     }
