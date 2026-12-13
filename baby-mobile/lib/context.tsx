@@ -104,6 +104,7 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
+import { isLaborArrivalStep } from "./labor-association";
 import { heldRoutines } from "./routine-report";
 import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
@@ -919,12 +920,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
             ];
             if (next.type === "save") {
               const value = { ...next.record, data: await withUploads(next.record, attachment_ids, (id) => api.record(id)) };
-              if (next.sleep_end || next.held_create || next.photo_removal) {
+              if (next.sleep_end || next.held_create || next.photo_removal ||
+                  (value.kind === "journal" && isLaborArrivalStep(value.data.birth_step))) {
                 // As for a delete: once the request begins the API may have it, and Undo sees this before it can take it back.
                 let taken = false;
                 await commit((s) => {
                   taken = s.outbox.some((m) => m.id === next.id);
-                  return { ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type === "save" ? { ...m, sent: true } : m)) };
+                  // Persist before dispatch. A process exit can lose the
+                  // reply without ever reaching the transport error handler.
+                  const arrival = value.kind === "journal" && isLaborArrivalStep(value.data.birth_step);
+                  return { ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save"
+                    ? { ...m, sent: true, ...(arrival ? {
+                        uncertainArrivalRevision: value.revision ?? 0,
+                        uncertainArrivalAttachments: value.data.attachment_ids,
+                      } : {}) }
+                    : m) };
                 });
                 if (!taken) continue;
               }
@@ -1090,7 +1100,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409, ...(goneRecordId ? { gone: true } : {}) } : m
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
+                  // A definite rejection settles only this attempt, never a previous lost reply.
+                  ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
+                    ? { uncertainArrivalRevision: next.uncertainArrivalRevision,
+                        uncertainArrivalAttachments: next.uncertainArrivalAttachments } : {}),
+                  ...(goneRecordId ? { gone: true } : {}) } : m
               ),
             };
           });

@@ -2,12 +2,12 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { addMutation, pendingRecords } from "./outbox";
+import { addMutation, keepHeldDraft, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
-const m = vi.hoisted(() => ({ fontScale: 1, baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: m.fontScale, width: 402 }),
+const m = vi.hoisted(() => ({ alert: vi.fn(), fontScale: 1, baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
+vi.mock("react-native", () => ({ Alert: { alert: m.alert }, View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: m.fontScale, width: 402 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -851,5 +851,208 @@ describe("the contraction screen's false alarm row (Leon and Kami, Dec 12)", () 
     setup("parent", expecting, [scareStep("old", "2026-12-07T10:00:00Z")]);
     await mountRow();
     expect(scareRow(renderer!.root)).toBeUndefined();
+  });
+});
+
+describe("her private checks on Birth day (#1114)", () => {
+  // Synthetic two-parent family: the shared arrival is the other parent's, the checks live in each parent's personal space.
+  const link = (visit_id: string | null) => ({ access_version: 2, revision: 1, child_id: "c", child_space_id: "fam", child_generation: 1, visit_id, phase: "pre_delivery" as const, time_precision: "exact" as const });
+  const at = (time: string, extra: Partial<BabyRecord> & Pick<BabyRecord, "id" | "title" | "data">) =>
+    ({ kind: "journal", body: "", child_id: "c", occurred_at: time, revision: 1, created_at: time, updated_at: time, space_id: "fam", generation: 1, created_by: "partner", ...extra }) as BabyRecord;
+  const arrival = at("2026-12-09T09:00:00Z", { id: "arr", title: "Checked in", data: { birth_step: "checked_in" } });
+  const check = (id: string, time: string, visit: string | null, extra: Partial<BabyRecord> = {}) =>
+    at(time, { id, title: "Check", body: "Synthetic note", child_id: null, space_id: "me", generation: 4, created_by: "kami", data: { birth_step: "check", check: { dilation_cm: 4 } }, labor_association: link(visit), ...extra });
+  const linked = (records: BabyRecord[], outbox: DeviceState["outbox"] = []) => {
+    setup("parent", expecting, records);
+    const state = m.baby.state as DeviceState;
+    m.baby.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 4, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 2, parents: ["kami", "partner"] }];
+    state.outbox = outbox;
+  };
+  const privateRows = () => all("View").filter((node) => String(node.props.accessibilityLabel ?? "").includes("only you see this")).map((node) => node.props.accessibilityLabel);
+
+  it("does not treat the storage time of an untimed reading as the latest check", async () => {
+    linked([arrival, at("2026-12-09T09:10:00Z", { id: "old", title: "Check", data: { birth_step: "check", check: { dilation_cm: 2 } } }),
+      check("mine", "2026-12-09T09:30:00Z", "arr", { labor_association: { ...link("arr"), time_precision: "unknown" } })]);
+    await mount();
+    expect(copyTexts().join(" ")).toContain("Last check: 2 cm");
+    expect(privateRows()[0]).toContain("Time unknown");
+    expect(privateRows()[0]).not.toContain(":30");
+  });
+
+  it("orders a private check between shared steps in its own visit", async () => {
+    linked([arrival, at("2026-12-09T09:30:00Z", { id: "later", title: "Admitted", data: { birth_step: "admitted" } }),
+      check("mine", "2026-12-09T09:10:00Z", "arr")]);
+    await mount();
+    const labels = renderer!.root.findAll(node => typeof node.type === "string" &&
+      (node.props.accessibilityHint === "Opens this step to change" || node.props.accessibilityLabel?.includes("only you see this")))
+      .map(node => node.props.accessibilityLabel.split(/[.,]/)[0]);
+    expect(labels).toEqual(["Checked in", "Check", "Admitted"]);
+  });
+
+  it("labels the newest private reading as last without an edit action", async () => {
+    linked([arrival, at("2026-12-09T09:10:00Z", { id: "old", title: "Check", data: { birth_step: "check", check: { dilation_cm: 2 } } }),
+      check("mine", "2026-12-09T09:30:00Z", "arr")]);
+    await mount();
+    expect(copyTexts().join(" ")).toContain("Last check: 4 cm");
+    expect(copyTexts().join(" ")).not.toContain("Last check: 2 cm");
+    expect(stepTarget("Last check:")(renderer!.root)).toBeUndefined();
+  });
+
+  it("shows hers under the visit she saved it in, read only, and never the other parent's", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr"), check("theirs", "2026-12-09T09:40:00Z", "arr", { created_by: "partner", body: "Partner note" })]);
+    await mount();
+    expect(privateRows()).toEqual(["Check, only you see this. 7:30 PM · 4 cm. Synthetic note"]);
+    expect(copyTexts()).toContain("Visit 1");
+    expect(copyTexts()).not.toContain("Partner note");
+    // It isn't a shared step, so it never opens the step editor.
+    expect(stepTarget("Check.")(renderer!.root)).toBeUndefined();
+    expect(stepTarget("Checked in")(renderer!.root)).toBeDefined();
+  });
+
+  it("lists checks with no visit on screen apart, saying why, and never inside a visit", async () => {
+    linked([arrival, check("none", "2026-12-09T09:10:00Z", null), check("later", "2026-12-09T09:20:00Z", "arr-not-loaded")]);
+    await mount();
+    expect(copyTexts()).toContain("Not in a visit");
+    expect(privateRows()).toEqual([
+      "Check, only you see this. 7:10 PM · 4 cm. Synthetic note",
+      "Check, only you see this. 7:20 PM · 4 cm · Its visit hasn’t loaded yet. Synthetic note",
+    ]);
+  });
+
+  it("hides a check whose queued delete is out of date and says a sync will settle it", async () => {
+    const saved = check("mine", "2026-12-09T09:30:00Z", "arr", { revision: 2 });
+    linked([arrival, saved], [{ id: "del", type: "delete", generation: 4, space_id: "me", record: { ...saved, revision: 1 } }]);
+    await mount();
+    expect(privateRows()).toEqual([]);
+    expect(all("Notice").map((node) => node.props.children)).toContain("Some of your private checks are hidden until this phone syncs with your family’s latest sharing.");
+  });
+
+  it.each(["Checked in", "Left for hospital", "Staying"])("does not duplicate a queued %s after access changes", async title => {
+    linked([]);
+    await mount();
+    await press(button(title));
+    expect(saves()).toHaveLength(1);
+    await act(async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+      m.drawn();
+    });
+    await press(button(title));
+    expect(saves()).toHaveLength(1);
+    expect(all("DateField")).toHaveLength(1);
+  });
+
+  it.each([false, true])("keeps a superseded time out of the editor while the save waits (conflict %s)", async conflict => {
+    const corrected = { ...arrival, revision: 2, occurred_at: "2026-12-09T09:30:00Z" };
+    linked([corrected], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict,
+      arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
+    await mount();
+    expect(stepTarget("Checked in")(renderer!.root)!.props.accessibilityLabel).toContain("7:30 PM");
+    await press(stepTarget("Checked in"));
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+    expect(saves()).toHaveLength(1);
+  });
+
+  it.each([false, true])("keeps an unsent note when sync supersedes the open draft (storage retry %s)", async retry => {
+    linked([arrival], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [],
+      arrivalAccessVersion: 2, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
+    m.alert.mockClear();
+    await mount();
+    await press(stepTarget("Checked in"));
+    expect(all("DateField").length).toBeGreaterThan(0);
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Unsent arrival note"); });
+    if (retry) m.baby.commit.mockRejectedValueOnce(new Error("storage"));
+    await act(async () => {
+      m.baby.state.records = [{ ...arrival, revision: 2, occurred_at: "2026-12-09T09:30:00Z" }];
+      m.drawn();
+    });
+    expect(all("DateField")).toHaveLength(0);
+    if (retry) {
+      expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+      await press(button("Try again"));
+    }
+    expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id: "arr", body: "Unsent arrival note", space_id: "fam", files: [] } }]);
+    expect(saves()).toHaveLength(1);
+  });
+
+  it.each([
+    ["Check", "check", "Her weight, lb (optional)", "125.5", "Weight: 125.5 lb"],
+    ["Sent home", "sent_home", "What they said to do", "Synthetic instructions", "What they said to do: Synthetic instructions"],
+    ["Checked in", "checked_in", "Note (optional)", "Unsent words", "Unsent words"],
+  ])("preserves interrupted %s text without a second save on older solo accounts", async (title, step, label, value, expected) => {
+    const original = at(arrival.occurred_at, { id: "solo", title, data: { birth_step: step } as BabyRecord["data"],
+      space_id: undefined, generation: undefined, body: "Already saved" });
+    setup("parent", { ...expecting, space_id: undefined }, [original]);
+    const state = m.baby.state;
+    delete state.bootstrap.spaces;
+    delete state.bootstrap.personal_space_id;
+    state.outbox = [{ id: "edit", type: "save", generation: 4, files: [], record: original }];
+    await mount();
+    await press(stepTarget(title));
+    await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
+    await act(async () => { state.outbox[0].conflict = true; m.drawn(); });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: expected, files: [], generation: 4 } }]);
+    const held = m.baby.state.heldDrafts[0];
+    const recovered = keepHeldDraft(m.baby.state, held.id, () => "copy");
+    expect(recovered.outbox.at(-1)).toMatchObject({ type: "save", record: {
+      kind: "journal", child_id: null, body: expected, data: { birth_step: "other" },
+    } });
+    expect(saves()).toHaveLength(1);
+  });
+
+  it.each([
+    ["Check", "Her weight, lb (optional)", "Clear weight", { birth_step: "check", check: { weight: 120, weight_unit: "lb" } }],
+    ["Sent home", "What they said to do", "Clear instructions", { birth_step: "sent_home", sent_home: { instructions: "Old instructions" } }],
+    ["Checked in", "Note (optional)", "Clear note", { birth_step: "checked_in" }],
+  ] as const)("keeps an interrupted clear on %s without retaining the old value", async (title, label, intent, data) => {
+    const original = at(arrival.occurred_at, { id: "step", title, data, body: "Earlier words" });
+    linked([original], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], record: original }]);
+    await mount();
+    await press(stepTarget(title));
+    await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(""); });
+    await act(async () => { m.baby.state.outbox[0].conflict = true; m.drawn(); });
+    expect(m.baby.state.heldDrafts?.[0].draft.body).toBe("Unsent change: " + intent);
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {
+    linked([{ ...arrival, revision: 2 }], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict: true,
+      arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
+    m.params.edit = arrival.id;
+    m.alert.mockClear();
+    await mount();
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+  });
+
+  it("explains a pending delete when a corrected arrival returns under a new grant", async () => {
+    linked([{ ...arrival, revision: arrival.revision + 1 }], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
+    await mount();
+    await press(stepTarget("Checked in"));
+    expect(m.alert).toHaveBeenCalledWith("Deletion pending", expect.stringContaining("Undo"));
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.baby.state.outbox).toHaveLength(1);
+    await act(async () => { m.baby.state.outbox = []; m.drawn(); });
+    await press(stepTarget("Checked in"));
+    expect(all("DateField").length).toBeGreaterThan(0);
+  });
+
+  it("keeps a queued arrival edit on screen, with her check following it", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr")]);
+    await mount();
+    await press(stepTarget("Checked in"));
+    await act(async () => { all("DateField")[0].props.onChange("2026-12-09T08:00:00.000Z"); });
+    await press(button("Done"));
+    expect(saves().at(-1)!.record).toMatchObject({ id: "arr", occurred_at: "2026-12-09T08:00:00.000Z" });
+    expect(stepTarget("Checked in")(renderer!.root)!.props.accessibilityLabel).toContain("6:00 PM");
+    expect(privateRows()).toEqual(["Check, only you see this. 7:30 PM · 4 cm. Synthetic note"]);
+  });
+
+  it("never moves the quick actions as she logs with her checks on screen (UI-07)", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr"), check("none", "2026-12-09T09:10:00Z", null)]);
+    await mount();
+    await expectNothingAboveMoves(renderer!, button("Sent home"), () => button("Sent home")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(privateRows()).toHaveLength(2);
   });
 });

@@ -653,6 +653,8 @@ export interface EditorDraft {
   born_on?: string;
 }
 export type Mutation = {
+  /** Local display only. An arrival edit or delete retains the access version it was queued under. */
+  arrivalAccessVersion?: number;
   /** Recovery content from an editor, without Save intent. Never eligible for delivery. */
   draft_only?: boolean;
   localOnly?: boolean;
@@ -683,8 +685,12 @@ export type Mutation = {
       photo_removal?: string[];
       /** A new log waiting on this phone while its Undo shows, so Undo takes it back before the other phone ever sees it. */
       held_create?: boolean;
-      /** A held change whose request has begun, so the API may have it and Undo can no longer take it back. */
+      /** A held change or birth arrival whose request has begun. The API may have it. */
       sent?: boolean;
+      /** Base revision of a dispatched arrival save whose reply was lost. */
+      uncertainArrivalRevision?: number;
+      /** Actual attachment list on that request, including newly uploaded photos. */
+      uncertainArrivalAttachments?: string[];
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
       rebased?: number;
       /** An edit the API answered 404: its log was deleted, or this account can't see it now. It waits in Sync, and its copy isn't shown (`pendingRecords`). */

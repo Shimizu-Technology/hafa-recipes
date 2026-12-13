@@ -19,6 +19,7 @@ import {
 } from "./hospital-visit";
 import { canChangeBaby, familySpaces, generationOf, spacesLive } from "./spaces";
 import { waterWords } from "./water";
+import { latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplay } from "./labor-display";
 
 export interface CallSheetWater {
   id: string;
@@ -45,6 +46,10 @@ export interface CallSheetModel {
   water?: CallSheetWater;
   /** On-screen authorized checks and visits (never includes partner private entries or extra clinical fields). */
   hospitalLines: string[];
+  /** Her own private checks (#1114), on screen only: never an option, so Copy and Share can't include them. */
+  privateLines?: string[];
+  /** Some of her private checks wait for a sync after a sharing change, so they're hidden meanwhile. */
+  privateHidden?: boolean;
   /** Selectable optional details for Copy/Share preview; every item starts unchecked. */
   options: CallSheetOption[];
   /** Internal structured parts used by `callSheetExportText` to render exact outgoing text. */
@@ -328,10 +333,18 @@ export function buildCallSheetModel(
   now: Date,
   timeZone: string | null | undefined,
   born?: Date | null,
+  labor?: LaborDisplay,
 ): CallSheetModel {
-  const steps = authorizedCallSheetSteps(records, child, bootstrap, owner);
+  const steps = labor ? laborSteps(labor.timeline) : authorizedCallSheetSteps(records, child, bootstrap, owner);
+  const privateLatest = labor && latestPrivateCheck(labor, steps, row => isCheckStep(row) && !!checkWordsWithoutWeight(row.data.check));
+  const own = labor ? privateCheckLines(labor, timeZone, now) : [];
+  if (privateLatest) own.unshift(`${formatCheckLineWithoutWeight(privateLatest, timeZone, now)} · Only you`);
+  const privateParts = {
+    ...(own.length ? { privateLines: own } : {}),
+    ...(labor?.pendingRecheck ? { privateHidden: true } : {}),
+  };
   if (!steps.length) {
-    return { hospitalLines: [], options: [], exportParts: { visits: [] } };
+    return { hospitalLines: [], options: [], exportParts: { visits: [] }, ...privateParts };
   }
 
   const latestWater = latestAccessibleWater(steps, now, timeZone, bootstrap);
@@ -357,19 +370,21 @@ export function buildCallSheetModel(
   }
 
   const onScreenSummary = hospitalSummaryLines(steps, timeZone, now, { mode: "call_sheet", born });
-  const hospitalLines = [onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
+  const hospitalLines = [privateLatest ? "" : onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
 
   const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
   if (latest) {
-    const line = formatCheckLineWithoutWeight(latest, timeZone, now);
+    const formatted = formatCheckLineWithoutWeight(latest, timeZone, now);
+    // Export the same wording regardless of later private readings.
+    const line = formatted.replace(/^Last check:/, "Check:");
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
     const key = `check:${latest.id}`;
     exportParts.latestCheck = { key, line };
-    const checkDetail = line.replace(/^Last check:\s*/, "");
+    const checkDetail = formatted.replace(/^Last check:\s*/, "");
     const baseOption = {
       key,
       kind: "check" as const,
-      label: "Latest check",
+      label: "Check",
       detail: isPrivate ? `${checkDetail} · Private` : checkDetail,
       isPrivate,
     };
@@ -449,7 +464,22 @@ export function buildCallSheetModel(
     }
   }
 
-  return { water, hospitalLines, options, exportParts };
+  return { water, hospitalLines, options, exportParts, ...privateParts };
+}
+
+/** Her private checks by visit, then those not in one, without maternal weight or other clinical fields. */
+function privateCheckLines(labor: LaborDisplay, timeZone: string | null | undefined, now: Date): string[] {
+  const line = (item: LaborDisplay["ungrouped"][number], visit?: number) => {
+    const { record } = item;
+    const details = isCheckStep(record) ? checkWordsWithoutWeight(record.data.check).replace(/ · /g, ", ") : "";
+    const at = privateCheckTime(item, friendlyTime(record.occurred_at, now, timeZone));
+    const separator = item.association.time_precision === "exact" ? " at " : " · ";
+    return `${record.title}${visit ? ` (visit ${visit})` : ""}: ${[details, at].filter(Boolean).join(separator)} · Only you`;
+  };
+  return [
+    ...labor.timeline.flatMap((item) => item.kind === "visit" ? item.privateChecks.map((check) => line(check, item.number)) : []),
+    ...labor.ungrouped.map((check) => line(check)),
+  ];
 }
 
 /**

@@ -542,3 +542,11 @@ it("says a false alarm on both sides of a conflict review (Leon and Kami, Dec 12
   await act(async () => { await renderer!.root.findAll((n) => String(n.type) === "Button").find((n) => n.props.title === "Load saved version to compare")!.props.onPress(); });
   expect(said()).toHaveLength(2);
 });
+
+it("lets a parent select interrupted family text without moving it into another space", async () => {
+  const b = setup([]);
+  b.state.heldDrafts = [{ id: "held", draft: { ...(save("draft") as any).record, body: "Unsent words", space_id: "family", files: [] } }];
+  await act(async () => { renderer = create(<Sync />); });
+  expect(renderer!.root.findByProps({ children: "Unsent words" }).props.selectable).toBe(true);
+  expect(renderer!.root.findAll(n => n.props.title === "Keep this draft in my personal space")).toHaveLength(0);
+});

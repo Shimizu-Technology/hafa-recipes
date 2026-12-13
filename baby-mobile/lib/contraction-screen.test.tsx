@@ -2952,7 +2952,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.copy).not.toHaveBeenCalled();
     expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
       ["Water broke", false],
-      ["Latest check", false],
+      ["Check", false],
       ["Maternal weight", false],
       ["Hospital visit 1", false],
       ["Discharge instructions", false],
@@ -2969,10 +2969,10 @@ describe("hospital call sheet preview (#1113)", () => {
 
     // Select own private water + check (without weight) -> exact preview updates and matches confirmed Copy
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const selectedPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
     expect(selectedPreview).toContain("Water broke: 11:00 AM, gush, clear or pale");
-    expect(selectedPreview).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
+    expect(selectedPreview).toContain("Check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
     expect(selectedPreview).not.toContain("185 lb");
 
     await act(async () => { await button("Copy text")[0].props.onPress(); });
@@ -2999,7 +2999,7 @@ describe("hospital call sheet preview (#1113)", () => {
 
     await openCopyPreview();
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
 
     // 1) Content change while preview is open: invalidates preview, hides stale content, and disables Copy text
     b.state = {
@@ -3016,7 +3016,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(button("Copy text")[0].props.disabled).toBe(false);
     expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
       ["Water broke", true],
-      ["Latest check", false],
+      ["Check", false],
       ["Hospital visit 1", false],
     ]);
     expect(words()).toContain("4 cm");
@@ -3132,7 +3132,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.copy).not.toHaveBeenCalled();
     await act(async () => button("Update preview")[0].props.onPress());
     expect(button("Copy text")[0].props.disabled).toBe(false);
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const shown = previewSheet()!.findAll((n) => String(n.props.accessibilityLabel).startsWith("Outgoing text preview."))[0].props.accessibilityLabel;
     expect(shown).toContain("3 cm");
     await act(async () => { await button("Copy text")[0].props.onPress(); });
@@ -3166,7 +3166,7 @@ describe("hospital call sheet preview (#1113)", () => {
     await mount();
 
     await openCopyPreview();
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
 
     // 1) Content commits to b.latest() BEFORE React re-renders: confirm must refuse to copy stale text
     const updatedState: DeviceState = {
@@ -3186,7 +3186,7 @@ describe("hospital call sheet preview (#1113)", () => {
     // 2) Access revocation commits to b.latest() BEFORE React re-renders: confirm must refuse to share and hide revoked preview
     await act(async () => { button("Close")[0].props.onPress(); });
     await openSharePreview();
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const revokedState: DeviceState = {
       ...b.state,
       bootstrap: {
@@ -3251,5 +3251,126 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.toast).toHaveBeenCalledWith("Copied.");
     expect(previewSheet()).toBeUndefined();
     scope.careError = "";
+  });
+});
+
+describe("her private checks on the call sheet (#1114)", () => {
+  // Synthetic family: the shared arrival is the other parent's; her check lives in her personal space with no child_id.
+  const linkedSetup = () => {
+    const b = setup();
+    b.owner = "parent-a";
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "pers-a",
+      spaces: [{ id: "pers-a", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "fam-1", kind: "family", role: "parent", generation: 2, access_version: 3 }],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam-1" }] } };
+    return b;
+  };
+  const row = (id: string, hoursAgo: number, title: string, data: BabyRecord["data"], extra: Partial<BabyRecord> = {}): BabyRecord => ({
+    ...optimisticRecord({ id, kind: "journal", title, body: "", child_id: "baby", occurred_at: new Date(start.getTime() - hoursAgo * 3600_000).toISOString(), data, space_id: "fam-1", generation: 2 }),
+    revision: 1, created_by: "parent-b", ...extra,
+  });
+  const check = (id: string, hoursAgo: number, visit: string | null, extra: Partial<BabyRecord> = {}) => row(id, hoursAgo, "Check", { birth_step: "check", check: { dilation_cm: 7, weight: 190, weight_unit: "lb" } }, {
+    child_id: null, space_id: "pers-a", created_by: "parent-a",
+    labor_association: { access_version: 3, revision: 1, child_id: "baby", child_space_id: "fam-1", child_generation: 2, visit_id: visit, phase: "pre_delivery", time_precision: "exact" }, ...extra,
+  });
+
+  it.each(["unknown", "range", "approximate"] as const)("labels a private %s time without declaring it last", async precision => {
+    const b = linkedSetup(), mine = check("mine", 2, null);
+    mine.labor_association = { ...mine.labor_association!, time_precision: precision };
+    b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } }), mine] };
+    await mount();
+    expect(words()).toContain("Last check: 2 cm");
+    expect(words()).toContain(precision === "approximate" ? "Around 10:00 AM" : precision === "range" ? "Time range recorded" : "Time unknown");
+    expect(words()).not.toMatch(/Last check: 7 cm|7 cm at 10:00 AM/);
+  });
+
+  it("keeps the last visible reading when the newest private check has only weight", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } }),
+      check("weight", 2, null, { data: { birth_step: "check", check: { weight: 190, weight_unit: "lb" } } }),
+    ] };
+    await mount();
+    expect(words()).toContain("Last check: 2 cm");
+    expect(words()).not.toMatch(/Last check: 10:00 AM|190 lb/);
+  });
+
+  it("keeps a newer visible shared weight ahead of older private dilation", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      check("older", 3, null),
+      row("weight", 2, "Check", { birth_step: "check", check: { weight: 175, weight_unit: "lb" } }),
+    ] };
+    await mount();
+    expect(words()).not.toContain("Last check: 7 cm");
+    expect(words()).toMatch(/Last check: [^\n]*175 lb/);
+    expect(words()).toContain("7 cm at 9:00 AM · Only you");
+  });
+
+  it("keeps a selected shared reading when a private reading arrives", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } })] };
+    await mount();
+    await openCopyPreview();
+    await act(async () => previewChoices()[0].props.onPress());
+    b.state = { ...b.state, records: [...b.state.records, check("mine", 2, null)] };
+    await refresh();
+    expect(previewChoices()[0]?.props.selected).toBe(true);
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Check: 2 cm");
+    expect(scope.copy.mock.lastCall![0]).not.toContain("7 cm");
+  });
+
+  it("keeps the latest private reading on screen only, without weight", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      row("arr", 4, "Checked in", { birth_step: "checked_in" }),
+      row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } }),
+      check("mine", 2, "arr"),
+    ] };
+    await mount();
+    expect(words()).toContain("Last check: 7 cm at 10:00 AM · Only you");
+    expect(words()).not.toMatch(/Last check: 2 cm|190 lb/);
+    await openCopyPreview();
+    const earlier = previewChoices().find(c => c.props.label === "Check");
+    expect(earlier).toBeDefined();
+    await act(async () => earlier!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Check: 2 cm");
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/Last check|7 cm|190 lb|Only you/);
+  });
+
+  it("shows hers on screen under its visit, never the other parent's, and leaves both out of Copy and Share", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      row("arr", 3, "Checked in", { birth_step: "checked_in" }),
+      check("mine", 2, "arr"), check("none", 1, null),
+      check("theirs", 1.5, "arr", { created_by: "parent-b", data: { birth_step: "check", check: { dilation_cm: 9 } } }),
+    ] };
+    await mount();
+    const screen = words();
+    expect(screen).toContain("Check (visit 1): 7 cm at 10:00 AM · Only you");
+    expect(screen).toContain("Check: 7 cm at 11:00 AM · Only you");
+    expect(screen).toContain("Hospital visit 1: checked in 9:00 AM");
+    expect(screen).not.toMatch(/9 cm|190 lb/);
+
+    await openCopyPreview();
+    expect(previewChoices().map((c) => c.props.label)).toEqual(["Hospital visit 1"]);
+    for (const choice of previewChoices()) await act(async () => choice.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Hospital visit 1: checked in 9:00 AM");
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/7 cm|9 cm|190 lb|Only you/);
+  });
+
+  it("says when hers are hidden for a sync, and shows nothing private to a caregiver", async () => {
+    const b = linkedSetup(), saved = check("mine", 2, "arr", { revision: 2 });
+    b.state = { ...b.state, records: [row("arr", 3, "Checked in", { birth_step: "checked_in" }), saved],
+      outbox: [{ id: "del", type: "delete", generation: 2, space_id: "pers-a", record: { ...saved, revision: 1 } }] };
+    await mount();
+    expect(words()).toContain("Some of your private checks are hidden until this phone syncs.");
+    expect(words()).not.toContain("7 cm");
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, outbox: [], bootstrap: { ...b.state.bootstrap!, spaces: b.state.bootstrap!.spaces!.map((one) => one.id === "fam-1" ? { ...one, role: "caregiver" } : one) } };
+    await mount();
+    expect(words()).not.toMatch(/7 cm|Only you|Hospital visit/);
   });
 });

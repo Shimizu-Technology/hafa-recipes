@@ -1,17 +1,18 @@
-import { useState } from "react";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
+import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
+import { same } from "../lib/same";
 import { friendlyTime } from "../lib/care-format";
 import { photoWords, waitingFiles } from "../lib/concerns";
-import { canChangeBaby, familySpaces } from "../lib/spaces";
+import { canChangeBaby, familySpaces, spacesLive } from "../lib/spaces";
 import {
   activeVisit,
   birthDayLines,
   birthSteps,
   bornAt,
   checkExtrasWords,
-  groupBirthTimeline,
   isAdmittedStep,
   isCheckStep,
   isSentHomeStep,
@@ -22,15 +23,16 @@ import {
   otherSuggestions,
   stepDetailWords,
   type BirthStep,
-  type TimelineItem,
-  type VisitGroup,
   type VisitOutcome,
 } from "../lib/birth-day";
+import type { AuthorizedLaborProjection } from "../lib/labor-association";
+import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
 import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
-import type { BabyRecord } from "../lib/models";
+import type { BabyRecord, EditorDraft } from "../lib/models";
 import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
 
 const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
@@ -113,9 +115,36 @@ function StepRow({
   </View>;
 }
 
+const unplaced: Record<AuthorizedLaborProjection["visitStatus"], string> = {
+  anchored: "",
+  ungrouped: "",
+  anchor_missing: "Its visit was removed",
+  anchor_unresolved: "Its visit hasn’t loaded yet",
+};
+
+/** One of her own private checks (#1114). Read only here: it isn't a shared step, so it never opens the step editor. */
+function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjection; now: Date; timeZone: string; born: Date | null }) {
+  const c = useColors(), row = item.record, note = row.body.trim(),
+    subline = [privateCheckTime(item, friendlyTime(row.occurred_at, now, timeZone)), stepDetailWords(row, born), unplaced[item.visitStatus], item.pending && "Waiting to sync"].filter(Boolean).join(" · ");
+  return <View
+    accessible
+    accessibilityLabel={[`${row.title}, only you see this`, subline, note].filter(Boolean).join(". ")}
+    style={{ flexDirection: "row", alignItems: "flex-start", gap: 12, paddingHorizontal: space.gutter, paddingVertical: 12, minHeight: 60 }}
+  >
+    <View style={{ paddingTop: 2 }}>
+      <Icon name="lock-closed-outline" size={22} color={c.action} />
+    </View>
+    <View style={{ flex: 1, gap: 3 }}>
+      <Copy kind="label">{row.title}</Copy>
+      <Copy numeric kind="small" tone="muted">{[subline, "Only you"].filter(Boolean).join(" · ")}</Copy>
+      {!!note && <Copy kind="small" tone="muted">{note}</Copy>}
+    </View>
+  </View>;
+}
+
 /** Group adjacent standalone steps into one Grouped card so the timeline stays calm and tidy. */
-function timelineBlocks(items: readonly TimelineItem[]): (VisitGroup | { kind: "steps"; rows: BabyRecord[] })[] {
-  const blocks: (VisitGroup | { kind: "steps"; rows: BabyRecord[] })[] = [];
+function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit | { kind: "steps"; rows: BabyRecord[] })[] {
+  const blocks: (LaborDisplayVisit | { kind: "steps"; rows: BabyRecord[] })[] = [];
   for (const item of items) {
     if (item.kind === "visit") {
       blocks.push(item);
@@ -126,6 +155,55 @@ function timelineBlocks(items: readonly TimelineItem[]): (VisitGroup | { kind: "
     else blocks.push({ kind: "steps", rows: [item.row] });
   }
   return blocks;
+}
+
+/** Keep the Undo toast available and avoid opening an editor behind a queued change. */
+function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () => void; note?: EditorDraft }) {
+  const b = useBaby();
+  const [failed, setFailed] = useState(false);
+  const handled = useRef(false);
+  const recover = async () => {
+    let kept = false;
+    if (note) {
+      const id = Crypto.randomUUID();
+      try {
+        await b.commit(state => {
+          const boot = state.bootstrap;
+          if (!boot || boot.active === false) return state;
+          const allowed = spacesLive(boot)
+            ? boot.spaces?.some(space => space.id === note.space_id && space.generation === note.generation && space.role === "parent")
+            : !note.space_id && note.generation === boot.generation;
+          if (!allowed) return state;
+          kept = true;
+          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
+        });
+      } catch {
+        setFailed(true);
+        return;
+      }
+    }
+    close();
+    if (deleting) {
+      Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
+    } else {
+      Alert.alert("Check pending changes", kept
+        ? "Your unsent text is in Unfinished drafts. Review the other edit before changing this step."
+        : "This phone has a different edit waiting to sync. Review it before changing this step.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Review changes", onPress: () => router.push("/sync") },
+      ]);
+    }
+  };
+  useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
+    void recover();
+  });
+  if (failed) return <>
+    <Notice error>Your text couldn’t be saved on this phone.</Notice>
+    <Button secondary title="Try again" onPress={() => { setFailed(false); void recover(); }} />
+  </>;
+  return null;
 }
 
 /**
@@ -140,6 +218,7 @@ export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
+    pendingText = useRef<EditorDraft | undefined>(undefined),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -147,15 +226,25 @@ export default function BirthDay() {
   if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
-  const steps = birthSteps(b.records, child.id),
-    born = bornAt(child, timeZone),
+  // Shared steps as Birth day shows them, reconciled with the outbox, and her own private checks under their visits.
+  const born = bornAt(child, timeZone),
+    labor = laborScreenDisplay(b.state, b.records, b.owner, child, "birth_day", born),
+    steps = laborSteps(labor.timeline),
     visit = activeVisit(steps, born),
-    open = editing ? steps.find((row) => row.id === editing.id) : undefined,
+    editable = birthSteps(b.records, child.id),
+    open = editing ? steps.find(row => row.id === editing.id) : undefined,
+    draft = editing ? editable.find(row => row.id === editing.id) : undefined,
+    // Recheck on every render, including Contractions shortcuts and sync during editing.
+    blocked = editing && (open || draft) && (!open || !draft ||
+      draft.revision !== open.revision || draft.occurred_at !== open.occurred_at ||
+      draft.title !== open.title || draft.body !== open.body || !same(draft.data, open.data) ||
+      b.state.outbox.some(change => change.type === "save" && change.record.id === editing.id && change.conflict)),
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
+    privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
     lastCheckText = latestCheckLine(steps, timeZone, now),
     lastCheckExtra = lastCheck ? checkExtrasWords(lastCheck.data.check) : "",
-    timeline = timelineBlocks(groupBirthTimeline(steps, born)),
+    timeline = timelineBlocks(labor.timeline),
     laborRow = steps.find((row) => row.data.birth_step === "labor"),
     suggestion = laborRow ? null : laborSuggestion(b.records, child.id, now);
 
@@ -168,6 +257,18 @@ export default function BirthDay() {
   const openEditor = (row: BabyRecord, focusNote = false) => {
     setJustLogged(null);
     setEditing({ id: row.id, focusNote });
+  };
+
+  const logArrival = (current: BabyRecord | undefined, step: BirthStep, title: string) => {
+    if (current) return openEditor(current);
+    // A grant change can hide a queued arrival without cancelling its save.
+    // Check only the open visit so a return after Sent home is still new.
+    if (activeVisit(editable, born)?.steps.some(row => row.data.birth_step === step &&
+        b.state.outbox.some(change => change.type === "save" && change.record.id === row.id))) {
+      Alert.alert("Waiting to sync", "This step is already saved on this phone. Let it sync before logging it again.");
+      return;
+    }
+    void log(step, title);
   };
 
   const logAndOpen = async (step: BirthStep, title: string) => {
@@ -204,7 +305,7 @@ export default function BirthDay() {
             secondary
             icon={currentLeft ? "checkmark-circle" : "car-outline"}
             title="Left for hospital"
-            onPress={() => currentLeft ? openEditor(currentLeft) : void log("left_home", "Left for the hospital")}
+            onPress={() => logArrival(currentLeft, "left_home", "Left for the hospital")}
           />
         </View>
         <View style={actionCell}>
@@ -212,7 +313,7 @@ export default function BirthDay() {
             secondary
             icon={currentCheckedIn ? "checkmark-circle" : "business-outline"}
             title="Checked in"
-            onPress={() => currentCheckedIn ? openEditor(currentCheckedIn) : void log("checked_in", "Checked in")}
+            onPress={() => logArrival(currentCheckedIn, "checked_in", "Checked in")}
           />
         </View>
       </View>
@@ -229,7 +330,7 @@ export default function BirthDay() {
             secondary
             icon={currentAdmitted ? "checkmark-circle" : "checkmark-circle-outline"}
             title="Staying"
-            onPress={() => currentAdmitted ? openEditor(currentAdmitted) : void log("admitted", "Staying (admitted)")}
+            onPress={() => logArrival(currentAdmitted, "admitted", "Staying (admitted)")}
           />
         </View>
       </View>
@@ -285,7 +386,10 @@ export default function BirthDay() {
 
     {/* Everything logged goes under the buttons, so logging never shifts any control she's reaching for (UI-07). */}
     <Section title="Timeline">
-      {!!lastCheck && <PressTarget
+      {privateLatest ? <Card tone="hero">
+        <Copy kind="label" numeric>{latestCheckLine([privateLatest], timeZone, now)}</Copy>
+        <Copy kind="small" tone="muted">Only you</Copy>
+      </Card> : !!lastCheck && <PressTarget
         accessibilityRole="button"
         accessibilityLabel={[lastCheckText, lastCheckExtra].filter(Boolean).join(". ")}
         accessibilityHint="Opens the latest check to edit"
@@ -300,7 +404,9 @@ export default function BirthDay() {
         </Card>
       </PressTarget>}
 
-      {timeline.length === 0 ? (
+      {labor.pendingRecheck && <Notice>Some of your private checks are hidden until this phone syncs with your family’s latest sharing.</Notice>}
+
+      {timeline.length === 0 && labor.ungrouped.length === 0 ? (
         <Copy kind="small" tone="muted">Nothing logged yet. Tap any action above when it happens.</Copy>
       ) : (
         <View style={{ gap: space.md }}>
@@ -311,18 +417,22 @@ export default function BirthDay() {
                 <Copy kind="small" tone="muted">{outcomeLabel[block.outcome]}</Copy>
               </View>
               <Grouped>
-                {block.steps.map((row) => (
-                  <StepRow
-                    key={row.id}
-                    row={row}
-                    now={now}
-                    timeZone={timeZone}
-                    born={born}
-                    photos={photoWords(row, waitingFiles(b.state, row))}
-                    onEdit={() => openEditor(row, false)}
-                    onNote={() => openEditor(row, true)}
-                  />
-                ))}
+                {[...block.steps, ...block.privateChecks]
+                  .sort(compareVisitTimes)
+                  .map(row => "record" in row ? (
+                    <PrivateRow key={row.id} item={row} now={now} timeZone={timeZone} born={born} />
+                  ) : (
+                    <StepRow
+                      key={row.id}
+                      row={row}
+                      now={now}
+                      timeZone={timeZone}
+                      born={born}
+                      photos={photoWords(row, waitingFiles(b.state, row))}
+                      onEdit={() => openEditor(row, false)}
+                      onNote={() => openEditor(row, true)}
+                    />
+                  ))}
               </Grouped>
             </View>
           ) : (
@@ -341,6 +451,14 @@ export default function BirthDay() {
               ))}
             </Grouped>
           ))}
+          {labor.ungrouped.length > 0 && <View style={{ gap: space.sm }}>
+            <Copy kind="label">Not in a visit</Copy>
+            <Grouped>
+              {labor.ungrouped.map((item) => (
+                <PrivateRow key={item.id} item={item} now={now} timeZone={timeZone} born={born} />
+              ))}
+            </Grouped>
+          </View>}
         </View>
       )}
 
@@ -349,7 +467,9 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {!!open && (
+    {blocked ? <BlockedEdit deleting={!draft}
+      note={pendingText.current?.id === editing?.id ? pendingText.current : undefined}
+      close={() => { pendingText.current = undefined; setEditing(null); }} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
@@ -358,7 +478,16 @@ export default function BirthDay() {
         call={!child.birth_date}
         logged={open.id === justLogged}
         autoFocus={!!editing?.focusNote}
-        onDone={() => { setEditing(null); setJustLogged(null); }}
+        onDraftText={body => {
+          const spaceId = open.space_id ?? child.space_id ?? bootstrap.personal_space_id;
+          const generation = open.generation ?? bootstrap.spaces?.find(space => space.id === spaceId)?.generation ?? bootstrap.generation;
+          // A recovered copy is still labor text (excluded from Ask), but
+          // never another check, arrival or link to the original visit.
+          pendingText.current = body ? { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
+            occurred_at: open.occurred_at, space_id: spaceId, generation,
+            revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] } : undefined;
+        }}
+        onDone={() => { pendingText.current = undefined; setEditing(null); setJustLogged(null); }}
       />
     )}
     {addingNote && (

@@ -11,6 +11,8 @@ import {
   type LaborAssociation,
   type RecordPage,
 } from "./models";
+import { retryMutation } from "./outbox";
+import { laborPending } from "./labor-screen";
 import { backupState } from "./family-access";
 import { LABOR_LINK_REFRESH_BATCH_SIZE, LABOR_LINK_REFRESH_MAX_BATCHES_PER_PASS } from "./labor-link-refresh";
 
@@ -253,6 +255,76 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
       ...overrides,
     };
   }
+
+  it.each([409, 502, 422])("tracks whether the arrival edit could have committed after %s", async status => {
+    const boot = makeBootstrap(), record = makeArrival();
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
+    let during: boolean | undefined;
+    const save = vi.fn(async () => {
+      during = laborPending(baby.latest(), OWNER, CHILD_ID)[0]?.awaitingSaveReply;
+      throw new ApiError("Changed", status);
+    });
+    mock.api = baseApi(() => boot, { save });
+    await mount();
+    await act(async () => {
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [] });
+      await settle();
+      await settle();
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(during).toBe(true);
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: status === 409 });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(status === 502 ? true : undefined);
+  });
+
+  it("retains dispatch evidence after a restart before the save reply", async () => {
+    const boot = makeBootstrap(), record = { ...makeArrival(), data: { ...makeArrival().data, attachment_ids: ["old"] } };
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
+    let persisted: DeviceState;
+    const save = vi.fn().mockImplementationOnce(async () => {
+      persisted = structuredClone(mock.state!);
+      throw new ApiError("Changed", 409);
+    }).mockRejectedValueOnce(new ApiError("Changed", 409));
+    mock.api = baseApi(() => boot, { save });
+    await mount();
+    await act(async () => {
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [
+        { id: "local", uri: "file:///photo.jpg", name: "photo.jpg", mime_type: "image/jpeg", uploaded_id: "uploaded" },
+      ] });
+      await settle();
+      await settle();
+    });
+    expect(persisted!.outbox[0]).toMatchObject({ sent: true, uncertainArrivalRevision: record.revision, uncertainArrivalAttachments: ["old", "uploaded"] });
+    await act(async () => {
+      await baby.commit(() => persisted!);
+      await baby.sync();
+      await settle();
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0]).toMatchObject({ awaitingSaveReply: true, dispatchedAttachments: ["old", "uploaded"] });
+  });
+
+  it.each([0, 502])("keeps the uncertain first attempt (%s) when Retry gets a revision conflict", async status => {
+    const boot = makeBootstrap(), record = makeArrival();
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
+    const save = vi.fn().mockRejectedValueOnce(new ApiError("No reply", status)).mockRejectedValueOnce(new ApiError("Changed", 409));
+    mock.api = baseApi(() => boot, { save });
+    await mount();
+    await act(async () => {
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [] });
+      await settle();
+      await settle();
+    });
+    await act(async () => {
+      await baby.commit(s => ({ ...s, outbox: s.outbox.map(m => retryMutation(m)) }));
+      await baby.sync();
+      await settle();
+    });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(true);
+  });
 
   it.each(["removal", "reset", "same-version reset", "unrelated edit"])("handles a delayed Journal page across %s", async (change) => {
     const boot = makeBootstrap(2);

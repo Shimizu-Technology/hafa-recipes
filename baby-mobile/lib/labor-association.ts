@@ -42,8 +42,11 @@ export interface PendingLaborProjection {
   access_version: number;
   /** Only for a dispatched edit whose outcome is still unknown. Never
    * infer this from matching text, an offline queue, or the original author.
-   * Clear it on conflict. It only preserves Undo while the save settles. */
+   * A conflict on the first attempt clears it. A replay can still conflict
+   * with the original save. This only preserves Undo while the save settles. */
   awaitingSaveReply?: boolean;
+  /** For comparison only. Never attach these files to the displayed draft. */
+  dispatchedAttachments?: string[];
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
@@ -331,9 +334,10 @@ export function selectAuthorizedLaborAssociations({
     const staleGrant = entry.access_version !== scope.childAccessVersion;
     const staleRevision = saved && saved.revision > row.revision;
     // A local edit can reach the feed before its save reply. Only count
-    // the exact next revision with matching content, in this grant, and
-    // only for a delete queued after that edit on the same base.
-    if (!staleGrant && saved && saved.revision === row.revision + 1 &&
+    // the exact next revision with matching content and a following
+    // delete on the same base. A previous grant can suppress an exact
+    // match locally, never authorize a pending row or a private link.
+    if (entry.access_version <= scope.childAccessVersion && saved && saved.revision === row.revision + 1 &&
         isVisibleLaborArrival(saved, scope) && isVisibleLaborArrival(row, scope)) {
       if (entry.deleted && possibleEchoes.get(row.id) === row.revision) {
         deletedIds.add(row.id);
@@ -343,9 +347,11 @@ export function selectAuthorizedLaborAssociations({
       // original creator, who may be the other parent.
       const creatorFits = (row.created_by === undefined || saved.created_by === row.created_by) &&
         (row.revision > 0 || saved.created_by === currentUserId);
+      const sentData = entry.dispatchedAttachments
+        ? { ...row.data, attachment_ids: entry.dispatchedAttachments } : row.data;
       if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && creatorFits &&
           saved.title === row.title && saved.body === row.body &&
-          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(row.data))) {
+          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(sentData))) {
         possibleEchoes.set(row.id, row.revision);
       }
     }

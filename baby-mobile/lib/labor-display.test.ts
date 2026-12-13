@@ -83,6 +83,18 @@ const pending = (record: BabyRecord, overrides?: Partial<PendingLaborProjection>
 });
 
 describe("laborDisplay: one read model for Birth day and the call sheet (#1114)", () => {
+  it.each([in1.id, null])("puts untimed checks after timed checks for anchor %s", anchor => {
+    const rows = [
+      privateCheck("early", "2026-12-12T09:00:00Z", anchor),
+      privateCheck("unknown", "2026-12-12T10:00:00Z", anchor, { labor_association: link(anchor, { time_precision: "unknown" }) }),
+      privateCheck("range", "2026-12-12T10:30:00Z", anchor, { labor_association: link(anchor, { time_precision: "range" }) }),
+      privateCheck("late", "2026-12-12T11:00:00Z", anchor),
+    ];
+    const result = display({ records: [in1, ...rows] });
+    const items = anchor ? visits(result.timeline)[0].privateChecks : result.ungrouped;
+    expect(items.map(item => item.id)).toEqual(["early", "late", "range", "unknown"]);
+  });
+
   it("leaves legacy visits exactly as groupBirthTimeline gives them when nothing is projected", () => {
     const born = new Date("2026-12-13T09:00:00Z");
     const result = display({ records: sharedRows, born });
