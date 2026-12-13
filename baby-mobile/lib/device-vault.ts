@@ -6,6 +6,7 @@ import { createPartitionVault, type EncryptedFiles } from "./partition-vault";
 import { recoveredState } from "./outbox";
 import type { BabyRecord, DeviceState } from "./models";
 import { holdsFamilyWork } from "./spaces";
+import { isBirthStep } from "./hospital-visit";
 import { cachedContractionHours, cachedContractionLimit } from "./labor-rule";
 const encoder = new TextEncoder(),
   decoder = new TextDecoder();
@@ -21,6 +22,9 @@ export function persistedCache(section: string, value: unknown) {
   // its visits: an old repeat sits far behind a few days of newborn logs.
   return (value as BabyRecord[])
     .filter((record) => record.kind === "routine" || record.kind === "event" || !!record.data.event_id ||
+      // The refresh queue and its overflow scan need the personal original
+      // after restart, even when hundreds of newer care logs precede it.
+      (record.child_id === null && isBirthStep(record)) ||
       (record.kind === "contraction" && new Date(record.occurred_at).getTime() >= horizon && contractions++ < cachedContractionLimit) || recent++ < 200)
     .map((record) => {
       if (record.kind !== "source") return record;

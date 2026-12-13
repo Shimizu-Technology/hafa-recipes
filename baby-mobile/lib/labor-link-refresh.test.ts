@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("expo-file-system/legacy", () => ({}));
+vi.mock("expo-crypto", () => ({}));
+import { persistedCache } from "./device-vault";
 import { applyChanges, confirmedLaborRemoval, type ChangesAnswer, type ChangesPage } from "./changes";
 import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { selectAuthorizedLaborAssociations } from "./labor-association";
@@ -164,7 +168,7 @@ const visibleLinks = (state: DeviceState, userId = OWNER) =>
   }).items;
 
 const simulateRelaunch = (state: DeviceState, userId = OWNER): DeviceState => {
-  const restored = JSON.parse(JSON.stringify(state)) as DeviceState;
+  const restored = JSON.parse(JSON.stringify({ ...state, records: persistedCache("records", state.records) })) as DeviceState;
   return sanitizeFamilyAccess(restored, { currentUserId: userId });
 };
 
@@ -489,6 +493,18 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(personalReset.laborLinkRefresh).toBeUndefined();
   });
 
+  it("keeps a queued private original behind the native 200-record cap", () => {
+    const recent = Array.from({ length: 250 }, (_, i) => makeOrdinaryNote({ id: "recent-" + i }));
+    const before = makeState({ records: [...recent, makePrivateCheck()] });
+    const bumped = sanitizeFamilyAccess(
+      { ...before, bootstrap: makeBootstrap({ spaces: [personalSpace(), familySpace({ access_version: 2 })] }) },
+      { previous: before, currentUserId: OWNER },
+    );
+    const reopened = simulateRelaunch(bumped);
+    expect(reopened.records).toHaveLength(201);
+    expect(nextLaborLinkRefreshBatch(reopened, OWNER)?.recordIds).toEqual(["chk-synth-1"]);
+  });
+
   it("supports bounded batches and preserves failed or unanswered IDs across offline/relaunch", () => {
     const checks = Array.from({ length: 6 }, (_, i) => makePrivateCheck(`chk-synth-${i + 1}`));
     const before = sanitizeFamilyAccess(
@@ -638,13 +654,21 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     const staleLink = applyLaborLinkRefreshReply(stalePage, whileDeleted, reply(2, ARRIVAL_ID), OWNER);
     expect(staleLink.appliedIds).toEqual([]);
     expect(staleLink.remainingIds).toEqual(request.recordIds);
-    const restore = (row: BabyRecord) => applyChanges(late.state, {
+    const restore = (row: BabyRecord, source = late.state) => applyChanges(source, {
       spaces: [{
         id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 12, reset: false, has_more: false,
         items: [{ ...row, entity: "record", seq: 12 }],
       }],
       cursor: { [FAMILY_SPACE]: 12 }, has_more: false, removed_space_ids: [],
     }, () => "synth-uuid").state;
+    // Another device deleted and restored between pulls. This phone sees
+    // only the restored revision, with no removal marker in its history.
+    const remote = restore(makeArrival({ revision: 3 }), bumped);
+    const preRestore = applyLaborLinkRefreshReply(remote, request, reply(2, null), OWNER);
+    expect(preRestore.stale).toBe(true);
+    expect(preRestore.remainingIds).toEqual(request.recordIds);
+    const current = nextLaborLinkRefreshBatch(preRestore.state, OWNER)!;
+    expect(applyLaborLinkRefreshReply(preRestore.state, current, reply(2, ARRIVAL_ID), OWNER).appliedIds).toEqual(request.recordIds);
     const restored = restore(makeArrival({ revision: 3 }));
     expect(restored.removed).toEqual([]);
     const obsolete = applyLaborLinkRefreshReply(restored, whileDeleted, reply(2, null), OWNER);

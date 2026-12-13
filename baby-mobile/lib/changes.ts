@@ -104,6 +104,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     moreSpaces.delete(space);
   }
   const restored = new Set<string>();
+  let arrivalChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
@@ -136,6 +137,10 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         if (item.kind === "routine") continue;
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
         if (prior && prior.revision > row.revision) continue;
+        // A delete and restore between pulls appear as just the current row.
+        // Even a cached copy at this revision may have come from a later read.
+        if ((row.kind === "journal" && row.data.birth_step) ||
+            (prior?.kind === "journal" && prior.data.birth_step)) arrivalChanged = true;
         // A paginated record read may predate the delete. Only the ordered
         // change feed can confirm that a previously removed arrival is back.
         if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
@@ -167,8 +172,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       ...(removed.length || restored.size ? {
         removed: [...(next.removed ?? []).filter(key => !restored.has(key)), ...removed].slice(-removedKept),
-        laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1,
       } : {}),
+      ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };
