@@ -74,7 +74,14 @@ export function filterCallSheetSymptoms(
 /** Filter the proposed state before any caller can publish or persist it. */
 export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptions): DeviceState {
   // A reset mark means something only with spaces listed: without them (the feature off) nothing is coming back, so it goes.
-  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) { const { resync: _, more: __, moreSpaces: ___, ...changes } = state.changes; state = { ...state, changes }; }
+  if ((state.changes?.resync || state.changes?.more) && !spacesLive(state.bootstrap)) {
+    const { resync, more, moreSpaces, ...changes } = state.changes;
+    const personal = state.bootstrap?.personal_space_id ?? options?.previous?.bootstrap?.personal_space_id;
+    // Keep only the fact that personal work is incomplete, never the missing grants.
+    const interrupted = !personal || resync?.includes(personal) || (more && (!moreSpaces || moreSpaces.includes(personal)));
+    state = { ...state, changes, ...(interrupted && state.laborLinkRefresh
+      ? { laborLinkRefresh: { ...state.laborLinkRefresh, awaitingPersonalPage: true as const } } : {}) };
+  }
   const { bootstrap, feedTimer, organizeRun, laborAlerts, birthSynced: _birth, callSheetSymptoms, ...rest } = state;
   if (!options?.strict && !accessConfirmed(bootstrap)) {
     if (!callSheetSymptoms || !bootstrap) return retainCheckUnits(state);

@@ -596,6 +596,20 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(simulateRelaunch({ ...reset, changes: bumped.changes }).laborLinkRefresh).toBeUndefined();
     const returned = simulateRelaunch({ ...reset, changes: bumped.changes, records: bumped.records });
     expect(nextLaborLinkRefreshBatch(returned, OWNER)?.recordIds).toEqual(request.recordIds);
+
+    // The bootstrap can stop listing spaces between reset and the next page.
+    const unknown = simulateRelaunch({ ...reset, bootstrap: { ...reset.bootstrap!, spaces: undefined } });
+    expect(unknown.changes?.resync).toBeUndefined();
+    const resumed = simulateRelaunch({ ...unknown, bootstrap: bumped.bootstrap });
+    expect(resumed.laborLinkRefresh?.record_ids).toEqual(request.recordIds);
+    expect(nextLaborLinkRefreshBatch(resumed, OWNER)).toBeNull();
+    const finish = (items: ChangesPage["items"]) => simulateRelaunch(applyChanges(resumed, {
+      spaces: [{ ...page, cursor: 43, reset: false, has_more: false, items }],
+      cursor: { [PERSONAL_SPACE]: 43 }, has_more: false, removed_space_ids: [],
+    }, () => "synth-uuid").state);
+    expect(finish([]).laborLinkRefresh).toBeUndefined();
+    const filled = finish([{ ...makePrivateCheck(request.recordIds[0], { labor_association: undefined }), entity: "record", seq: 43 }]);
+    expect(nextLaborLinkRefreshBatch(filled, OWNER)?.recordIds).toEqual(request.recordIds);
   });
 
   it("discovers work when the grant changes on the same page that resets personal records", () => {
@@ -681,6 +695,10 @@ describe("durable bounded private visit-link refresh (#1114)", () => {
     expect(preRestore.remainingIds).toEqual(request.recordIds);
     const current = nextLaborLinkRefreshBatch(preRestore.state, OWNER)!;
     expect(applyLaborLinkRefreshReply(preRestore.state, current, reply(2, ARRIVAL_ID), OWNER).appliedIds).toEqual(request.recordIds);
+    const newer = { ...bumped, records: [...bumped.records.filter(row => row.id !== ARRIVAL_ID), makeArrival({ revision: 4 })] };
+    const skipped = restore(makeArrival({ revision: 3 }), newer);
+    expect(skipped.records.find(row => row.id === ARRIVAL_ID)?.revision).toBe(4);
+    expect(applyLaborLinkRefreshReply(skipped, request, reply(2, null), OWNER).stale).toBe(true);
     const restored = restore(makeArrival({ revision: 3 }));
     expect(restored.removed).toEqual([]);
     const obsolete = applyLaborLinkRefreshReply(restored, whileDeleted, reply(2, null), OWNER);

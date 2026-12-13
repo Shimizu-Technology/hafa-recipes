@@ -121,6 +121,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changed = more = true;
       continue;
     }
+    if (page.id === personal && !page.has_more && next.laborLinkRefresh?.awaitingPersonalPage) {
+      const { awaitingPersonalPage: _, ...laborLinkRefresh } = next.laborLinkRefresh;
+      next = { ...next, laborLinkRefresh };
+      changed = true;
+    }
     for (const item of page.items) {
       if (item.removed) {
         const key = removalKey(page.id, item.id);
@@ -138,7 +143,6 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         // Routines come from their own snapshot, which also sets their reminders.
         if (item.kind === "routine") continue;
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
-        if (prior && prior.revision > row.revision) continue;
         // A delete and restore between pulls appear as just the current row.
         // Even a cached copy at this revision may have come from a later read.
         if ((row.kind === "journal" && row.data.birth_step) ||
@@ -149,6 +153,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
             row.space_id === page.id && row.generation === page.generation) {
           restored.add(removalKey(page.id, row.id));
         }
+        if (prior && prior.revision > row.revision) continue;
         rows.set(row.id, row);
         changed = true;
       } else if (item.entity === "child") {

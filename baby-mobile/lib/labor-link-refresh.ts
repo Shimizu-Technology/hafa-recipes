@@ -235,7 +235,7 @@ export function reconcileLaborLinkRefresh(
     }
   }
 
-  const paging = isPagingSpace(state, personal.id);
+  const paging = existingQueue?.awaitingPersonalPage || isPagingSpace(state, personal.id);
   const eligible = (id: string) => {
     const row = recordsById.get(id);
     if (!row) return paging && !removedFrom(state, personal.id, id);
@@ -268,7 +268,11 @@ export function reconcileLaborLinkRefresh(
   if (existingQueue && existingQueue.scanAfter === scanAfter && sameStringList(existingQueue.record_ids, nextIds)) return state;
   return {
     ...state,
-    laborLinkRefresh: { owner: currentUserId, generation: personal.generation, record_ids: nextIds, ...(scanAfter !== undefined ? { scanAfter } : {}) },
+    laborLinkRefresh: {
+      owner: currentUserId, generation: personal.generation, record_ids: nextIds,
+      ...(existingQueue?.awaitingPersonalPage ? { awaitingPersonalPage: true } : {}),
+      ...(scanAfter !== undefined ? { scanAfter } : {}),
+    },
   };
 }
 
@@ -284,7 +288,7 @@ export function nextLaborLinkRefreshBatch(
   if (!nonEmpty(currentUserId) || !accessConfirmed(state.bootstrap)) return null;
   const personal = activePersonalScope(state.bootstrap);
   const queue = personal ? validQueue(state.laborLinkRefresh, currentUserId, personal.generation) : null;
-  if (!personal || !queue || state.changes?.resync?.includes(personal.id)) return null;
+  if (!personal || !queue || queue.awaitingPersonalPage || state.changes?.resync?.includes(personal.id)) return null;
 
   const activeParents = activeFamilyParentSpaces(state.bootstrap);
   if (!activeParents.length) return null;
@@ -377,7 +381,7 @@ export function applyLaborLinkRefreshReply(
   }
 
   const queue = validQueue(state.laborLinkRefresh, request.owner, personal.generation);
-  if (!queue || state.changes?.resync?.includes(personal.id)) return staleResult();
+  if (!queue || queue.awaitingPersonalPage || state.changes?.resync?.includes(personal.id)) return staleResult();
   const queued = new Set(queue.record_ids);
   const requestedSet = new Set(request.recordIds);
   const goneSet = new Set(reply.goneIds ?? []);
