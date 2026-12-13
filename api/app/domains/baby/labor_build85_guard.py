@@ -81,6 +81,11 @@ async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generat
     actor = _validate_actor_and_generations(app_user_id=access.actor, family_generation=family_generation)
     if not access.enabled or access.client != "3":
         raise Build85WriteRejected("access_changed", "Build 85 saves need a family-enabled client 3")
+    # Check before reading possibly expired ORM rows. Require fresh grants after leaving
+    # the lock-acquiring savepoint, including when the outer transaction is unchanged.
+    if (not _locked_here(db, access.target)
+            or (access.lock_savepoint is not None and access.lock_savepoint is not db.get_nested_transaction())):
+        raise Build85WriteRejected("access_changed", "Build 85 locks need to be reacquired")
     family = access.target
     member = access.member
     personal_id = member.personal_space_id
@@ -88,7 +93,7 @@ async def _lock_live_grants(db, access, *, family_space_id: UUID, family_generat
     locked = {grant.id for grant in access.locked_spaces}
     if (family is None or family.id != family_space_id or family.space.kind != "family"
             or family.space.status != "active" or family.role != "parent"
-            or family.generation != family_generation or not _locked_here(db, family)
+            or family.generation != family_generation
             or personal is None or personal.space.kind != "personal" or personal.space.created_by != actor
             or personal.space.status != "active" or personal.role != "parent"
             or personal.generation != member.generation or member.status != "active"

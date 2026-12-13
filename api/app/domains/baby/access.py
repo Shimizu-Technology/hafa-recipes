@@ -343,6 +343,8 @@ class BabyAccess:
     locked_spaces: tuple[SpaceAccess, ...] = ()
     # A caregiver's own uploads in the families they help in, which they always see on a record (#988).
     own_assets: frozenset[str] = frozenset()
+    # Rolling back a savepoint releases locks acquired inside it even if the outer transaction survives.
+    lock_savepoint: object = None
 
     @property
     def personal_space_id(self):
@@ -559,7 +561,8 @@ async def access_for(db, actor, *, client=None, space_id=None, stored_space_id=N
         BabyAttachment.app_user_id == actor, BabyAttachment.space_id.in_(helping),
         BabyAttachment.state == "ready",
         ~labor_linked_attachment(BabyAttachment)))) if helping else frozenset()
-    return BabyAccess(actor, member, grants, target, True, client, member_spaces, tuple(locked), own_assets)
+    return BabyAccess(actor, member, grants, target, True, client, member_spaces, tuple(locked), own_assets,
+                      lock_savepoint=db.get_nested_transaction() if write else None)
 
 
 async def touch(row, space):

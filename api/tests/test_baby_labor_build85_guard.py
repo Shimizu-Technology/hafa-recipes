@@ -400,3 +400,25 @@ async def test_unrelated_families_cannot_both_claim_one_record_id(baby_api):
         await asyncio.wait({pending}, timeout=0.2)
         await first.commit()
         assert await asyncio.wait_for(pending, timeout=5) == "conflict"
+
+
+@pytest.mark.parametrize("baby_api", [75], indirect=True)
+@pytest.mark.asyncio
+async def test_rolled_back_savepoint_requires_fresh_grants(baby_api):
+    family_id, record_id = await _created(baby_api)
+    async with baby_api.sessions() as db:
+        async with db.begin():
+            savepoint = await db.begin_nested()
+            stale = await _build85_access(db, family_id)
+            await savepoint.rollback()
+            with pytest.raises(guard.Build85WriteRejected) as caught:
+                await guard.lock_build85_create(
+                    db, stale, family_space_id=family_id, family_generation=1,
+                    record_id=uuid4(), create_request_hmac=FIRST)
+            assert caught.value.reason == "access_changed"
+            with pytest.raises(guard.Build85WriteRejected) as caught:
+                await guard.lock_build85_mapped_write(
+                    db, stale, family_space_id=family_id, family_generation=1,
+                    record_id=record_id, expected_wire_revision=1)
+            assert caught.value.reason == "access_changed"
+            assert (await _write(db, family_id, record_id)).outcome == "write"
