@@ -187,10 +187,14 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a pending delete after a ga
   const edit = { ...arrival, occurred_at: "2026-12-12T21:25:00Z" };
   const saved = { ...edit, revision: 2 };
   const queue: Mutation[] = [
-    save(edit, { sent: true, error: "Bad gateway", arrivalReplyUncertain: true }),
+    save(edit, { sent: true, error: "Bad gateway", uncertainArrivalRevision: edit.revision }),
     { id: "delete", type: "delete", generation: 7, space_id: FAMILY, record: edit },
   ];
   expect(show(state([saved], queue), screen).timeline).toEqual([]);
+  const replay = [save(edit, { sent: true, conflict: true, error: "Changed", uncertainArrivalRevision: edit.revision }), queue[1]];
+  expect(show(state([saved], replay), screen).timeline).toEqual([]);
+  const firstConflict = [save(edit, { sent: true, conflict: true, error: "Changed" }), queue[1]];
+  expect(laborSteps(show(state([saved], firstConflict), screen).timeline)).toEqual([saved]);
   const corrected = { ...saved, occurred_at: "2026-12-12T21:45:00Z" };
   expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
 });

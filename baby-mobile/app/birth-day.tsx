@@ -11,6 +11,7 @@ import {
   activeVisit,
   birthDayLines,
   birthSteps,
+  byInstant,
   bornAt,
   checkExtrasWords,
   isAdmittedStep,
@@ -141,6 +142,9 @@ function PrivateRow({ item, now, timeZone, born }: { item: AuthorizedLaborProjec
     </View>
   </View>;
 }
+
+const visitTime = (item: BabyRecord | AuthorizedLaborProjection) =>
+  ("record" in item ? item.record : item).occurred_at;
 
 /** Group adjacent standalone steps into one Grouped card so the timeline stays calm and tidy. */
 function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit | { kind: "steps"; rows: BabyRecord[] })[] {
@@ -417,21 +421,22 @@ export default function BirthDay() {
                 <Copy kind="small" tone="muted">{outcomeLabel[block.outcome]}</Copy>
               </View>
               <Grouped>
-                {block.steps.map((row) => (
-                  <StepRow
-                    key={row.id}
-                    row={row}
-                    now={now}
-                    timeZone={timeZone}
-                    born={born}
-                    photos={photoWords(row, waitingFiles(b.state, row))}
-                    onEdit={() => openEditor(row, false)}
-                    onNote={() => openEditor(row, true)}
-                  />
-                ))}
-                {block.privateChecks.map((item) => (
-                  <PrivateRow key={item.id} item={item} now={now} timeZone={timeZone} born={born} />
-                ))}
+                {[...block.steps, ...block.privateChecks]
+                  .sort((a, b) => byInstant(visitTime(a), visitTime(b)))
+                  .map(row => "record" in row ? (
+                    <PrivateRow key={row.id} item={row} now={now} timeZone={timeZone} born={born} />
+                  ) : (
+                    <StepRow
+                      key={row.id}
+                      row={row}
+                      now={now}
+                      timeZone={timeZone}
+                      born={born}
+                      photos={photoWords(row, waitingFiles(b.state, row))}
+                      onEdit={() => openEditor(row, false)}
+                      onNote={() => openEditor(row, true)}
+                    />
+                  ))}
               </Grouped>
             </View>
           ) : (

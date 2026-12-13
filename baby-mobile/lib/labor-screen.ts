@@ -57,10 +57,11 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
       record: { ...record, ...(space_id ? { space_id } : {}) },
       author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,
       access_version: change.arrivalAccessVersion ?? scope.childAccessVersion, generation: change.generation,
-      // A server error can follow a committed save. The selector still
-      // requires matching content and the exact next revision.
-      ...(change.type === "save" && change.sent && !change.conflict && !change.gone &&
-        (!change.error || change.arrivalReplyUncertain || (record.revision === 0 && isLaborArrivalStep(record.data.birth_step)))
+      // A retry conflict cannot tell us whether the original save
+      // committed. Keep that evidence only for the same base revision.
+      ...(change.type === "save" && change.sent && !change.gone &&
+        (change.uncertainArrivalRevision === record.revision ||
+          (!change.conflict && (!change.error || (record.revision === 0 && isLaborArrivalStep(record.data.birth_step)))))
         ? { awaitingSaveReply: true } : {}),
       ...(change.type === "delete" ? { deleted: true } : {}),
       ...(revoked ? { revoked: true } : {}),

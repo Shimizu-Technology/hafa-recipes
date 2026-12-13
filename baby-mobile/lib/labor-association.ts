@@ -42,7 +42,8 @@ export interface PendingLaborProjection {
   access_version: number;
   /** Only for a dispatched edit whose outcome is still unknown. Never
    * infer this from matching text, an offline queue, or the original author.
-   * Clear it on conflict. It only preserves Undo while the save settles. */
+   * A conflict on the first attempt clears it. A replay can still conflict
+   * with the original save. This only preserves Undo while the save settles. */
   awaitingSaveReply?: boolean;
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;

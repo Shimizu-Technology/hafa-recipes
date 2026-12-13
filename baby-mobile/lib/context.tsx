@@ -1043,6 +1043,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
             break;
           }
           if (status === 0 || status === 401) {
+            if (status === 0 && next.type === "save" && next.record.kind === "journal" && isLaborArrivalStep(next.record.data.birth_step)) {
+              await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save" && m.sent
+                ? { ...m, uncertainArrivalRevision: next.record.revision ?? 0 } : m) }));
+            }
             noteFailure(e);
             if (status === 401) {
               restoreAfterSync = false;
@@ -1081,8 +1085,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
                 m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
-                  ...(m.type === "save" && m.sent && m.record.kind === "journal" && isLaborArrivalStep(m.record.data.birth_step)
-                    ? { arrivalReplyUncertain: status >= 500 } : {}),
+                  ...(status >= 500 && m.type === "save" && m.sent && m.record.kind === "journal" && isLaborArrivalStep(m.record.data.birth_step)
+                    ? { uncertainArrivalRevision: m.record.revision ?? 0 } : {}),
                   ...(goneRecordId ? { gone: true } : {}) } : m
               ),
             };
