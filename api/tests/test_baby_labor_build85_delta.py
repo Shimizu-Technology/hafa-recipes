@@ -260,7 +260,7 @@ def test_restoring_part_of_a_hidden_check_does_not_restore_omitted_readings():
 
 @pytest.mark.parametrize(("kind", "label"), [
     ("check", "Check"), ("sent_home", "Sent home"), ("labor", "Labor started"),
-    ("other", "Water broke"), ("other", "Epidural"), ("other", "Pushing started"),
+    ("other", "Water broke"), ("other", "Epidural"), ("other", "Pushing started"), ("other", "Going home"),
 ])
 def test_custom_replacement_of_standard_step_label_is_private(kind, label):
     shared = step(kind, label)

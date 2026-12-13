@@ -39,7 +39,8 @@ from app.domains.baby.schemas import RecordCreate, RecordPatch
 Path = tuple[str, ...]
 # Free text a parent typed. A standard milestone title isn't anyone's words.
 STANDARD_TITLES = {**LOGISTICS_TITLES, "check": "Check", "sent_home": "Sent home", "labor": "Labor started"}
-OTHER_SUGGESTIONS = {"Water broke", "Epidural", "Pushing started"}
+# Older builds also offered Going home. Recognize the label without inferring a visit outcome.
+OTHER_SUGGESTIONS = {"Water broke", "Epidural", "Pushing started", "Going home"}
 TEXT_PATHS = {("title",), ("body",), ("data", "sent_home", "instructions")}
 # The step itself, its audience and its links change only through an updated client.
 STRUCTURAL = {
