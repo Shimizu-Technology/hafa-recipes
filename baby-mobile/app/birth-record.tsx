@@ -44,14 +44,14 @@ export default function BirthRecord() {
   useEffect(() => {
     if (lookup !== "loading" && lookup !== "retrying") return;
     let active = true;
-    void keepEvents(b, "birth").then(
+    void keepEvents(b, "birth", child?.id).then(
       result => {
         if (active) setLookup(result === false || (result === "offline" && lookup === "retrying") ? "retry" : "ready");
       },
       () => { if (active) setLookup("retry"); },
     );
     return () => { active = false; };
-  }, [lookup]);
+  }, [lookup, child?.id]);
   if (!child?.birth_date) return <Screen title="Birth record" back>
     <Notice>This baby’s birth isn’t on this phone. Add the birth from Today first.</Notice>
   </Screen>;
