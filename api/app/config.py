@@ -304,6 +304,8 @@ class Settings(BaseSettings):
     expo_access_token: SecretStr | None = None
     # Labor & delivery private writes (#1114). Stays off by default until storage,
     # HMAC key, and rollout checks are verified.
+    # Set across all instances before rollout. Keep on even when pausing writes.
+    baby_labor_private_creates_required: bool = False
     baby_labor_writes_enabled: bool = False
     # Dedicated 32-byte urlsafe base64 HMAC key for labor replay receipt fingerprints.
     # Validated fail-closed at use time so startup and unrelated features stay unaffected.

@@ -1,6 +1,7 @@
 """Route a Build 85 family save of a private birth-day step through its author's personal original (#1114).
 
-With labor writes off (the default), unmapped saves without ``X-Baby-Labor: 1`` go the generic way. Mapped IDs stay
+Before rollout, unmapped saves without a labor header go the generic way. Once private creates are
+required, pausing writes keeps pending private steps on the phone. Mapped IDs stay
 reserved, and a private step sent with the capability is refused rather than shared. Once enabled, a missing or invalid
 key refuses private saves. For a client 3 parent writing to a family:
 - ``POST /records`` of a private-default step (``build85_private_step``) creates the author's personal
@@ -36,7 +37,11 @@ from app.domains.baby.labor_build85_mapping import (
 )
 from app.domains.baby.labor_build85_normalize import Build85NormalizeRejected, build85_private_step
 from app.domains.baby.labor_storage import labor_capability_requested, labor_storage_available
-from app.domains.baby.labor_wire import labor_hmac_key_from_settings, labor_writes_enabled
+from app.domains.baby.labor_wire import (
+    LaborHmacKeyError,
+    labor_hmac_key_from_settings,
+    labor_writes_enabled,
+)
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.schemas import RecordCreate, RecordPatch
 
@@ -108,12 +113,11 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
     if mapping is not None and is_mapping_tombstoned(mapping):
         raise HTTPException(*REFUSED["tombstoned"])
     capable = labor_capability_requested(request.headers)
-    writes = getattr(get_settings(), "baby_labor_writes_enabled", False) is True
-    if not writes:
-        if mapping is not None:
-            raise HTTPException(*REFUSED["storage_unavailable"])
-        if "X-Baby-Labor" not in request.headers:
-            return None
+    settings = get_settings()
+    required = getattr(settings, "baby_labor_private_creates_required", False) is True
+    if (not required and not getattr(settings, "baby_labor_writes_enabled", False)
+            and mapping is None and "X-Baby-Labor" not in request.headers):
+        return None
     if build85_private_step(body.kind, body.title, body.data, body=body.body) is None:
         if mapping is not None:
             raise HTTPException(*REFUSED["conflict"])
@@ -125,7 +129,9 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
         from app.domains.baby.router import save_record
 
         return await save_record(db, body, access.actor, generation, access.client, access, replay_only=True)
-    if not writes or not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
+    replay_only = mapping is not None
+    if (not required or (not replay_only and not labor_writes_enabled(settings))
+            or not await labor_storage_available(db) or not await build85_mapping_storage_available(db)):
         # Asking for a private save never turns into a shared one.
         raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
     if mapping is None and not capable:
@@ -134,12 +140,15 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
         raise HTTPException(*REFUSED["capability_required"])
     if "id" not in body.model_fields_set:
         raise HTTPException(422, "A private birth-day step requires a stable record ID")
-    key = _key()
+    try:
+        key = labor_hmac_key_from_settings(settings)
+    except LaborHmacKeyError:
+        raise HTTPException(*REFUSED["storage_unavailable"]) from None
     submitted = await request.json()
     try:
         created = await create_build85_private_record(
             db, access, submitted, family_space_id=access.target.id, family_generation=generation, key=key,
-            phase=BUILD85_PHASE, time_precision=BUILD85_TIME_PRECISION)
+            phase=BUILD85_PHASE, time_precision=BUILD85_TIME_PRECISION, replay_only=replay_only)
     except (Build85WriteRejected, Build85NormalizeRejected) as rejected:
         raise await _refused(db, rejected) from None
     await db.commit()

@@ -27,6 +27,7 @@ KEY = base64.urlsafe_b64encode(b"k" * 32).decode()
 def writes_on(baby_api, monkeypatch):
     """Turn labor writes on for this synthetic app only; production settings stay off."""
     monkeypatch.setattr(dispatch, "get_settings", lambda: baby_api.settings)
+    baby_api.settings.baby_labor_private_creates_required = True
     baby_api.settings.baby_labor_writes_enabled = True
     baby_api.settings.baby_labor_receipt_hmac_key = KEY
     return baby_api
@@ -101,6 +102,7 @@ async def test_flag_off_preserves_legacy_saves_but_misconfiguration_fails_closed
     assert saved.status_code == 200 and saved.json()["space_id"] == str(family_id)
 
     # Explicit opt-in with broken configuration must never publish a private create.
+    baby_api.settings.baby_labor_private_creates_required = True
     baby_api.settings.baby_labor_writes_enabled = True
     for bad_key in (None, "invalid"):
         baby_api.settings.baby_labor_receipt_hmac_key = bad_key
@@ -455,3 +457,29 @@ async def test_build85_private_creates_wait_for_an_update_without_any_write(writ
     bare = creates.step_wire(uuid4(), child_id=child_id, step="checked_in", title="Checked in")
     shared_save = await c.post(path, json=bare, headers=headers(family_id))
     assert shared_save.status_code == 200 and shared_save.json()["space_id"] == str(family_id)
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_pausing_writes_keeps_old_phone_retries_private_and_replays_committed_creates(writes_on):
+    api = writes_on
+    family, child = await creates._family(api, partner=True)
+    path = "/api/v1/baby/records"
+    pending = creates.step_wire(uuid4(), child_id=child, step="sent_home", title="Sent home",
+                                data={"sent_home": {}})
+    committed = creates.step_wire(uuid4(), child_id=child)
+    assert (await api.client.post(path, json=pending, headers=headers(family))).status_code == 503
+    saved = await api.client.post(path, json=committed, headers=capable(family))
+    assert saved.status_code == 200 and saved.json()["space_id"] == str(await _personal(api))
+    feeds = await _feeds(api)
+    api.settings.baby_labor_writes_enabled = False
+    for auth in (headers(family), capable(family)):
+        for wire in (pending, {**pending, "body": "Synthetic instructions"}):
+            assert (await api.client.post(path, json=wire, headers=auth)).status_code == 503
+        replay = await api.client.post(path, json=committed, headers=auth)
+        assert replay.status_code == 200 and replay.json() == saved.json()
+        changed = await api.client.post(path, json={**committed, "body": "Different"}, headers=auth)
+        assert changed.status_code == 409
+    assert (await _rows(api, pending["id"]))[:3] == (None, [], None)
+    assert await _feeds(api) == feeds
+    assert (await api.client.get(path, params={"kind": "journal"}, headers=headers(family, "other"))).json()["items"] == []

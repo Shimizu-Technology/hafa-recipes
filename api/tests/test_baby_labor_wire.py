@@ -475,15 +475,18 @@ def test_validation_guards_on_envelope_and_operation_id():
 
 @pytest.mark.parametrize("key", [None, "", "invalid"])
 def test_writes_flag_alone_cannot_enable_writes(key):
-    settings = _make_settings(baby_labor_writes_enabled=True, baby_labor_receipt_hmac_key=key)
+    settings = _make_settings(baby_labor_writes_enabled=True, baby_labor_private_creates_required=True,
+                              baby_labor_receipt_hmac_key=key)
     assert labor_writes_enabled(settings) is False
 
 
 def test_settings_writes_flag_off_by_default_and_secret_is_hidden_without_startup_failure(monkeypatch):
+    monkeypatch.delenv("BABY_LABOR_PRIVATE_CREATES_REQUIRED", raising=False)
     monkeypatch.delenv("BABY_LABOR_WRITES_ENABLED", raising=False)
     monkeypatch.delenv("BABY_LABOR_RECEIPT_HMAC_KEY", raising=False)
     # Default settings boot cleanly with writes off and no HMAC key configured.
     default_settings = _make_settings()
+    assert default_settings.baby_labor_private_creates_required is False
     assert default_settings.baby_labor_writes_enabled is False
     assert labor_writes_enabled(default_settings) is False
     assert default_settings.baby_labor_receipt_hmac_key is None
@@ -508,7 +511,10 @@ def test_settings_writes_flag_off_by_default_and_secret_is_hidden_without_startu
     encoded_padded = base64.urlsafe_b64encode(raw_bytes).decode("ascii")
     encoded_unpadded = encoded_padded.rstrip("=")
 
+    assert not labor_writes_enabled(_make_settings(
+        baby_labor_writes_enabled=True, baby_labor_receipt_hmac_key=encoded_padded))
     enabled_settings = _make_settings(
+        baby_labor_private_creates_required=True,
         baby_labor_writes_enabled=True,
         baby_labor_receipt_hmac_key=encoded_padded,
     )
