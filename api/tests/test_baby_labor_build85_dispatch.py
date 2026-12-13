@@ -168,7 +168,7 @@ async def test_lost_replies_then_queued_delete_and_stale_retries(writes_on):
     assert (await _rows(baby_api, record_id))[0].revision == gone[0].revision
     # Late retries of the create and edit can't bring it back.
     assert (await c.post("/api/v1/baby/records", json=wire, headers=headers(family_id))).status_code == 410
-    assert (await c.patch(path, json=patch, headers=headers(family_id))).status_code == 410
+    assert (await c.patch(path, json=patch, headers=headers(family_id))).status_code == 409
     assert (await c.delete(path, params={"revision": 1}, headers=headers(family_id))).status_code == 404
     final = await _rows(baby_api, record_id)
     assert final[0].deleted_at is not None and final[3] == gone[3]
@@ -266,6 +266,9 @@ async def test_erased_create_cannot_return_as_shared_after_reenrollment(writes_o
     assert erased.status_code == 200, erased.text
     enrolled = await c.post("/api/v1/baby/enroll", headers={"X-Baby-Generation": str(erased.json()["generation"])})
     assert enrolled.status_code == 200, enrolled.text
+    erased_edit = await c.patch(f"{path}/{record_id}", json={"revision": 1, "body": "Old draft"},
+                                headers=headers(family_id))
+    assert erased_edit.status_code == 410
     for enabled in (False, True):
         api.settings.baby_labor_writes_enabled = enabled
         for payload in (wire, {**wire, "data": {}, "title": "Ordinary journal"}):
@@ -307,3 +310,29 @@ async def test_disappearing_foreign_id_cannot_turn_a_private_retry_into_a_shared
     assert removed
     assert response.status_code in (404, 409), response.text
     assert (await _rows(api, record_id)) == (None, [], None, 0)
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.parametrize("personal_delete", [False, True])
+@pytest.mark.asyncio
+async def test_delete_winning_before_mapped_patch_keeps_the_edit_for_review(writes_on, personal_delete):
+    api = writes_on
+    family_id, child_id = await creates._family(api, partner=True)
+    record_id = uuid4()
+    path = f"/api/v1/baby/records/{record_id}"
+    wire = creates.step_wire(record_id, child_id=child_id)
+    created = await api.client.post("/api/v1/baby/records", json=wire, headers=headers(family_id))
+    assert created.status_code == 200
+    target = await _personal(api) if personal_delete else family_id
+    deleted = await api.client.delete(path, params={"revision": 1}, headers=headers(target))
+    assert deleted.status_code == 204
+    # Build 85 drops a file-free save on 410. A plain 409 keeps it for conflict review.
+    draft = {"revision": 1, "body": "Unsent instructions"}
+    for _ in range(2):
+        refused = await api.client.patch(path, json=draft, headers=headers(family_id))
+        assert refused.status_code == 409 and isinstance(refused.json()["detail"], str)
+        assert draft["body"] not in refused.text
+    row, mappings, _, count = await _rows(api, record_id)
+    assert count == 1 and row.deleted_at is not None and row.revision == 2 and not row.body
+    assert mappings[0].deleted_at is not None
+    assert (await api.client.patch(path, json=draft, headers=headers(family_id, "other"))).status_code == 404

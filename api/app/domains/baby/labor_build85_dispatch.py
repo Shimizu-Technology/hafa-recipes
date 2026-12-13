@@ -138,13 +138,22 @@ async def build85_edit(db, access, generation: int, identifier: UUID, body: Reco
     if not _family_request(access):
         return None
     access.check_generation(generation)
-    if await _mapping(db, access, generation, identifier) is None:
+    mapping = await _mapping(db, access, generation, identifier)
+    if mapping is None:
         return None
     key = _key()
     try:
         edited = await edit_build85_private_record(
             db, access, identifier, body, family_space_id=access.target.id, family_generation=generation, key=key)
     except (Build85WriteRejected, Build85NormalizeRejected) as rejected:
+        # The guard has rechecked both parent grants and locked the mapping. Build 85
+        # discards a file-free PATCH on 410. Preserve a competing edit for review
+        # only in the same personal generation. Erased mappings remain terminal.
+        if (rejected.reason == "tombstoned" and mapping.personal_record_id == identifier
+                and mapping.personal_space_id == access.member.personal_space_id
+                and mapping.personal_generation == access.member.generation):
+            await db.rollback()
+            raise HTTPException(409, "This entry was removed. Review your local edit.") from None
         raise await _refused(db, rejected) from None
     await db.commit()
     return _reply(edited, access)
