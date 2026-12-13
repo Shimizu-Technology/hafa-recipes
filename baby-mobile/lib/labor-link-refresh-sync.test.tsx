@@ -106,7 +106,7 @@ vi.mock("@/lib/history", () => import("./history"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("expo-router", async () => ({ useFocusEffect: (fn: () => () => void) => React.useEffect(fn, [fn]) }));
-import { applyChanges } from "./changes";
+import { applyChanges, confirmedBirthRestore } from "./changes";
 import { useHistoryPage } from "./use-history-page";
 import { BabyProvider, useBaby } from "./context";
 import { ApiError } from "./api";
@@ -392,6 +392,26 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     feed(7, { ...makeArrival(), revision: 3, entity: "record" });
     await act(async () => { await baby.sync(); await settle(); });
     expect(baby.state.records.find((row) => row.id === ARRIVAL_ID)?.revision).toBe(3);
+  });
+
+  it("applies a whole-event deletion received during an individual paper restore", async () => {
+    const boot = makeBootstrap(2);
+    const event: BabyRecord = { ...makeArrival(), kind: "event", data: { birth_record: true } };
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [event] };
+    mock.api = baseApi(() => boot);
+    await mount();
+    mock.api.changes.mockImplementationOnce(async () => {
+      const start = baby.latest();
+      await baby.commit(s => confirmedBirthRestore(start, s, {
+        ...event, revision: 3, data: { birth_record: true, attachment_ids: ["paper"] },
+      }));
+      return { spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: 6,
+        has_more: false, reset: false, items: [{ id: event.id, removed: true, seq: 6 }] }],
+        cursor: { [FAMILY_SPACE]: 6 }, has_more: false, removed_space_ids: [] };
+    });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.latest().records.find(row => row.id === event.id)).toBeUndefined();
+    expect(baby.latest().removed).toContain(FAMILY_SPACE + ":" + event.id);
   });
 
   it("keeps a newer synced revision when a late recent list returns an older check", async () => {

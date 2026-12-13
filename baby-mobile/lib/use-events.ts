@@ -62,8 +62,6 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         }
         if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state)) {
           retry = true;
-          // A feed update or local restore can commit before a newer calendar
-          // revision. Only advance existing Birth records in the same grant.
           // An omission is disputed regardless of which read interrupted
           // this list. Preserve queued work and events created after the list.
           const present = new Set(rows.map(row => row.id));
@@ -80,15 +78,19 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
           }
           const byId = new Map(state.records.map(row => [row.id, row]));
           const eligible = currentListRows(state, rows, state.laborArrivalVersion);
-          // Either snapshot may have missed a new Birth record. Keep the
-          // child gated across relaunch until a fresh listing settles it.
-          for (const row of eligible) {
-            if (row.kind === "event" && row.data.birth_record === true && row.child_id && !byId.has(row.id))
-              disputed.add(row.child_id);
-          }
+          // As for detail reads, a new event created strictly after
+          // every overlapping list could not have been deleted in one.
+          const listOnly = calendar.newerList() && !calendarReadOutdated(start, state);
+          const updates = eligible.filter(row => {
+            const prior = byId.get(row.id);
+            if (prior) return newerBirthRevision(row, prior);
+            if (row.kind !== "event" || row.data.birth_record !== true || !row.child_id) return false;
+            if (listOnly && !row.cache_partial && calendar.predatesCreation(row.created_at)) return true;
+            disputed.add(row.child_id);
+            return false;
+          });
           if (disputed.size) state = { ...state,
             birthLookupPending: [...new Set([...(state.birthLookupPending ?? []), ...disputed])] };
-          const updates = eligible.filter(row => newerBirthRevision(row, byId.get(row.id)));
           if (!updates.length) return state;
           applied = true;
           return withEventRows(state, updates, false);

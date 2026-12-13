@@ -117,8 +117,13 @@ export function confirmedBirthRestore(start: DeviceState, state: DeviceState, ro
   return {
     ...state, removed: state.removed?.filter(item => item !== key),
     records,
-    laborRestoreVersion: (state.laborRestoreVersion ?? 0) + 1,
-    laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    // Restoring a paper updates a live event. Keep the feed running
+    // so a concurrent whole-event deletion wins. Only clearing a removal
+    // or restoring a Journal step invalidates older arrival reads.
+    ...(row.kind === "journal" || state.removed?.includes(key) ? {
+      laborRestoreVersion: (state.laborRestoreVersion ?? 0) + 1,
+      laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+    } : {}),
     ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
   };
 }
