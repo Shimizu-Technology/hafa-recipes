@@ -69,6 +69,28 @@ it("deletes a backup whose family role changed during the file write", async () 
   expect(native.share).not.toHaveBeenCalled();
 });
 
+it("discards a serialized Birth day backup when changes replaces the family membership", async () => {
+  let written!: () => void;
+  native.write.mockImplementationOnce(() => new Promise<void>(resolve => { written = resolve; }));
+  native.share.mockClear();
+  native.remove.mockClear().mockResolvedValue(undefined);
+  const family = { id: "f", kind: "family", role: "parent", generation: 2, access_version: 1, membership_key: "original" };
+  let state = { bootstrap: { active: true, spaces: [family], children: [{ id: "c", space_id: "f", generation: 2 }] },
+    heldDrafts: [{ id: "held", birthRecovery: { childId: "c", grant: "original" },
+      draft: { id: "check", kind: "journal", space_id: "f", generation: 2, body: "Synthetic draft", files: [] } }],
+    records: [], drafts: {}, outbox: [], imports: [] } as unknown as DeviceState;
+  const exporting = exportDeviceBackup(() => state, "owner");
+  await Promise.resolve();
+  const [path, json] = native.write.mock.calls.at(-1)!;
+  expect(json).toContain("Synthetic draft");
+  expect(json).not.toContain("birthRecovery");
+  state = { ...state, changes: { cursor: {}, access: { f: 3 }, memberships: { f: "replacement" } }, heldDrafts: [] };
+  written();
+  await expect(exporting).rejects.toThrow("Access changed");
+  expect(native.remove).toHaveBeenCalledWith(path, { idempotent: true });
+  expect(native.share).not.toHaveBeenCalled();
+});
+
 it("excludes top-level labor_association identifiers from device text backup even for an authorized parent reader (#1114)", async () => {
   native.makeDirectory.mockReset().mockResolvedValue(undefined);
   native.write.mockReset().mockResolvedValue(undefined);

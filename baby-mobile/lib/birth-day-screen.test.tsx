@@ -1,8 +1,10 @@
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyChanges, keepBirthRemovals } from "./changes";
+import { backupState, sanitizeFamilyAccess } from "./family-access";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { addMutation, keepHeldDraft, pendingRecords } from "./outbox";
+import { noticeTitle, settledRecord, withSettled, acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
@@ -32,6 +34,7 @@ const ui = vi.hoisted(() => () => ({
 }));
 vi.mock("@/components/ui", ui);
 vi.mock("../components/ui", ui);
+import { SpaceBoundary } from "../components/space-boundary";
 import BirthDay from "../app/birth-day";
 import { BirthTimeline, WaterRow } from "../components/birth-day";
 
@@ -1014,6 +1017,498 @@ describe("her private checks on Birth day (#1114)", () => {
     await act(async () => { m.baby.state.outbox[0].conflict = true; m.drawn(); });
     expect(m.baby.state.heldDrafts?.[0].draft.body).toBe("Unsent change: " + intent);
     expect(saves()).toHaveLength(1);
+  });
+
+  // A personal create acknowledgment (#1114) takes the step off this baby's timeline inside the 600ms debounce.
+  const typeThenAck = async (title: string, label: string, value?: string, beforeAck?: () => Promise<void>, beforeOpen?: () => void) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    linked([arrival]);
+    beforeOpen?.();
+    m.alert.mockClear();
+    await mount();
+    await press(button(title));
+    expect(all("DateField").length).toBeGreaterThan(0);
+    if (value !== undefined) await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
+    const sent = saves()[0], created = sent.record;
+    expect(saves()).toHaveLength(1);
+    await beforeAck?.();
+    await act(async () => {
+      m.baby.state.records = [arrival, { ...created, child_id: null, space_id: "me", generation: 4, revision: 1, created_by: "kami", created_at: NOW, updated_at: NOW }];
+      Object.assign(m.baby.state, acknowledgedBirthDrafts(m.baby.state, sent, m.baby.state.records[1]));
+      m.baby.state.settled = withSettled(m.baby.state, sent.id, settledRecord(m.baby.state, sent, m.baby.state.records[1])).settled;
+      m.baby.state.outbox = [];
+      m.drawn();
+    });
+    return created.id as string;
+  };
+
+  it.each(["Check", "Sent home"])("keeps %s text when cached access receives its first membership key", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Offline words", async () => {
+      m.baby.state.bootstrap.spaces[1].membership_key = "first";
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", body: expect.stringContaining("Offline words") } }]);
+    expect(saves()).toHaveLength(0);
+  });
+
+  // Simulate a vault write ahead of queued editor commits.
+  const pauseWrites = () => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const commit = m.baby.commit;
+    m.baby.commit = async (change: (s: DeviceState) => DeviceState) => {
+      await wait;
+      await commit(change);
+    };
+    return () => act(async () => { release(); });
+  };
+
+  it("does not both autosave and hold instructions when the acknowledgment wins the vault write", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Synthetic directions", async () => {
+      resume = pauseWrites();
+      await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    });
+    await resume();
+    expect(saves()).toHaveLength(0);
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic directions" } }]);
+  });
+
+  const expectAccessNotice = () => {
+    expect(m.alert.mock.calls).toEqual([["Unsent changes removed", "Access changed before this phone could save your edit."]]);
+  };
+
+  it.each(["before", "after", "during"])("waits for a child in a same-grant reset (recovery %s redraw)", async order => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Still authorized", async () => {
+      resume = pauseWrites();
+    }, () => {
+      m.baby.state.bootstrap.spaces[1].access_version = 3;
+      m.baby.state.changes = { cursor: {}, access: { fam: 1 } };
+    });
+    m.baby.state.bootstrap.children = [];
+    m.baby.state.changes = { cursor: {}, access: { fam: 3 }, resync: ["fam"] };
+    if (order !== "before") await act(async () => { m.drawn(); });
+    if (order !== "during") await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(m.alert).not.toHaveBeenCalled();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    if (order === "during") await resume();
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: {
+      body: "What they said to do: Still authorized", space_id: "me", child_id: null,
+    } }]);
+    expect(m.alert).toHaveBeenCalledTimes(1);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("waits for membership without repeated vault writes when the child is still present", async () => {
+    await typeThenAck("Check", "Note (optional)", "Waiting words", async () => {
+      m.baby.state.laborGrantFloor = { fam: { generation: 1, version: 3 } };
+      const commit = m.baby.commit;
+      // Bound the regression even if each deferred write schedules another render.
+      m.baby.commit = vi.fn(async (change: (state: DeviceState) => DeviceState) => {
+        if (m.baby.commit.mock.calls.length > 2) throw Error("repeated write");
+        await commit(change);
+      });
+    }, () => { m.baby.state.bootstrap.spaces[1].membership_key = "continuous"; });
+    await act(async () => { m.drawn(); });
+    expect(m.baby.commit).not.toHaveBeenCalled();
+    expect(all("Notice").some(node => String(node.props.children).includes("Checking access"))).toBe(true);
+    await act(async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 }, memberships: { fam: "continuous" } };
+      m.drawn();
+    });
+    expect(m.baby.commit).toHaveBeenCalledTimes(1);
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { space_id: "me", body: "Waiting words" } }]);
+  });
+
+  it("reports a missing child once when the replacement snapshot ends without it", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "Temporary", async () => { resume = pauseWrites(); });
+    m.baby.state.bootstrap.children = [];
+    m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+    await resume();
+    expect(m.alert).not.toHaveBeenCalled();
+    await act(async () => { delete m.baby.state.changes.resync; m.drawn(); });
+    expectAccessNotice();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+  });
+
+  it.each([true, false])("drops text and reports child deletion once (render before recovery %s)", async redraw => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Sent home", "What they said to do", "Synthetic instructions", async () => { resume = pauseWrites(); });
+    m.baby.state.bootstrap.children = [];
+    if (redraw) await act(async () => { m.drawn(); });
+    await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+    expectAccessNotice();
+  });
+
+  it.each([{ role: "caregiver" }, { generation: 2 }, { access_version: 3 }])("rechecks the source before recovery after %o", async change => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => { resume = pauseWrites(); });
+    Object.assign(m.baby.state.bootstrap.spaces[1], change);
+    await resume();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expectAccessNotice();
+  });
+
+  it("uses the grant at typing even when changes reports a replacement before acknowledgment", async () => {
+    await typeThenAck("Check", "Note (optional)", "Synthetic note", async () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+    });
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expectAccessNotice();
+  });
+
+  it("does not recover old family text when the child reloads before the step after an access reset", async () => {
+    linked([at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } })]);
+    m.alert.mockClear();
+    await mount();
+    await press(stepTarget("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Earlier words"); });
+    await act(async () => {
+      m.baby.state.records = [];
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+      m.drawn();
+    });
+    await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expectAccessNotice();
+  });
+
+  it("keeps new text when changes refreshed access before typing and bootstrap is behind", async () => {
+    await typeThenAck("Check", "Note (optional)", "New words", undefined, () => {
+      m.baby.state.changes = { cursor: {}, access: { fam: 3 } };
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "New words", space_id: "me" } }]);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it.each(["untouched", "between pages", "same page", "typing", "interrupted", "unit change", "failed after Done", "revoked after Done", "demoted after Done"])("keeps drafts separate across Check remounts (%s)", async scenario => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    m.alert.mockClear();
+    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: { weight: 145, weight_unit: "lb" } } });
+    linked([shared]);
+    await act(async () => { renderer = create(<Live>{() => <SpaceBoundary><BirthDay /></SpaceBoundary>}</Live>); });
+    await press(stepTarget("Check"));
+    const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
+    await act(async () => { note().props.onChange("First text"); });
+    const commit = m.baby.commit;
+    const fails = scenario.endsWith("after Done");
+    if (fails) commit.mockRejectedValueOnce(new Error("storage"));
+    const resume = pauseWrites();
+    if (scenario === "unit change") {
+      await act(async () => { all("Chips").find(node => node.props.label === "Weight unit")!.props.onChange("kg"); });
+    }
+    await act(async () => {
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.records = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+      m.drawn();
+    });
+    if (!fails && scenario !== "same page" && scenario !== "unit change") await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    if (scenario === "between pages") await resume();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
+      m.baby.state.records = [shared];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    if (scenario === "unit change") {
+      await resume();
+      expect(m.baby.state.checkDisplayUnits.shared.unit).toBe("kg");
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    if (fails) {
+      await press(button("Done"));
+      await resume();
+      expect(button("Try again")(renderer!.root)).toBeDefined();
+      if (scenario === "revoked after Done" || scenario === "demoted after Done") {
+        await act(async () => {
+          if (scenario === "demoted after Done") m.baby.state.bootstrap.spaces[1].role = "caregiver";
+          else m.baby.state.changes.access.fam = 3;
+          m.drawn();
+        });
+        expect(button("Try again")(renderer!.root)).toBeUndefined();
+        expectAccessNotice();
+        expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+        return;
+      }
+      await press(button("Try again"));
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    if (scenario === "untouched" || scenario === "same page" || scenario === "between pages") {
+      if (scenario !== "between pages") await resume();
+      expect(note()).toBeDefined();
+      expect(m.alert).not.toHaveBeenCalledWith("Step removed", expect.anything());
+      await press(button("Done"));
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    await act(async () => { note().props.onChange("Second text"); });
+    if (scenario === "interrupted") {
+      await act(async () => { m.baby.state.records = []; m.drawn(); });
+      await resume();
+      expect(m.baby.state.heldDrafts.map(({ draft }: { draft: { body: string } }) => draft.body))
+        .toEqual(["First text", "Second text"]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    await resume();
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+    expect(note()?.props.value).toBe("Second text");
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(saves()).toMatchObject([{ record: { id: "shared", body: "Second text" } }]);
+  });
+
+  it("does not recreate a discarded draft after switching to a conflicting step", async () => {
+    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } });
+    linked([shared]);
+    await mount();
+    await press(stepTarget("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Discard me"); });
+    const resume = pauseWrites();
+    await act(async () => {
+      m.baby.state.bootstrap.children = [];
+      m.baby.state.records = [];
+      m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+      m.drawn();
+    });
+    await act(async () => {
+      m.baby.state.bootstrap.children = [expecting];
+      m.baby.state.records = [arrival];
+      m.baby.state.outbox = [{ type: "save", id: "conflict", generation: 1, space_id: "fam", record: arrival, files: [], conflict: true }];
+      m.drawn();
+    });
+    await press(stepTarget("Checked in"));
+    await resume();
+    expect(m.baby.state.heldDrafts).toHaveLength(1);
+    await act(async () => {
+      await m.baby.commit((state: DeviceState) => withoutHeldDraft(state, state.heldDrafts![0].id));
+      m.baby.state.records = [arrival, shared];
+      m.baby.state.outbox = [];
+      delete m.baby.state.changes.resync;
+      m.drawn();
+    });
+    // Resolving the conflict must not reopen the dismissed second editor.
+    expect(all("DateField")).toHaveLength(0);
+    await press(stepTarget("Check."));
+    expect(m.baby.state.heldDrafts).toHaveLength(0);
+  });
+
+  it("reports unsent text once when demotion remounts the navigation boundary", async () => {
+    linked([arrival]);
+    m.alert.mockClear();
+    await act(async () => { renderer = create(<Live>{() => <SpaceBoundary><BirthDay /></SpaceBoundary>}</Live>); });
+    await press(button("Check"));
+    await act(async () => { all("Field").find(f => f.props.label === "Note (optional)")!.props.onChange("Private draft"); });
+    await act(async () => { m.baby.state.bootstrap.spaces[1].role = "caregiver"; m.drawn(); });
+    expectAccessNotice();
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+  });
+
+  it("keeps a second editor and its text open when the first recovery completes", async () => {
+    let resume!: ReturnType<typeof pauseWrites>;
+    await typeThenAck("Check", "Note (optional)", "First words", async () => { resume = pauseWrites(); });
+    await press(stepTarget("Checked in"));
+    const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
+    await act(async () => { note().props.onChange("Second words"); });
+    await resume();
+    expect(note()?.props.value).toBe("Second words");
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First words" } }]);
+  });
+
+  it.each([
+    ["Sent home", "What they said to do", "Synthetic instructions", "What they said to do: Synthetic instructions"],
+    ["Check", "Note (optional)", "Synthetic words", "Synthetic words"],
+  ])("keeps %s text typed before a personal acknowledgment once, privately, with no save", async (title, label, value, expected) => {
+    const id = await typeThenAck(title, label, value);
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("Your unsent text is in Unfinished drafts."));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, body: expected, space_id: "me", generation: 4, child_id: null, files: [] } }]);
+    await act(async () => { vi.advanceTimersByTime(5000); m.drawn(); m.drawn(); });
+    // The cancelled debounce never saves, to the family or the personal entry, and redraws hold no second copy.
+    expect(saves()).toHaveLength(0);
+    expect(m.baby.state.heldDrafts).toHaveLength(1);
+    expect(m.alert).toHaveBeenCalledTimes(1);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.heldDrafts).toHaveLength(0);
+    expect(kept.outbox).toHaveLength(1);
+    expect(kept.outbox[0]).toMatchObject({ type: "save", space_id: "me", record: { child_id: null, body: expected, data: { birth_step: "other" } } });
+  });
+
+  it("announces a personal acknowledgment after reopening an untouched Check", async () => {
+    await typeThenAck("Check", "Note (optional)", undefined, async () => {
+      await press(button("Done"));
+      await press(stepTarget("Check."));
+      expect(all("DateField")).toHaveLength(1);
+    });
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("is in your Journal"));
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it.each(["Check", "Sent home"])("retains the private %s reply across a failed write and personal reset", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Retry words", async () => {
+      await act(async () => {
+        m.baby.state.bootstrap.children = [];
+        m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+        m.drawn();
+      });
+      m.baby.commit.mockRejectedValueOnce(new Error("storage"));
+      await act(async () => {
+        m.baby.state.bootstrap.children = [expecting];
+        delete m.baby.state.changes.resync;
+        m.drawn();
+      });
+      expect(button("Try again")(renderer!.root)).toBeDefined();
+    });
+    const personal = m.baby.state.records[1];
+    await act(async () => {
+      if (title === "Check") m.baby.state.settled = {}; // The bounded history rolled over.
+      m.baby.state.changes.resync = ["me"];
+      m.baby.state.records = [arrival];
+      m.drawn();
+    });
+    await press(button("Try again"));
+    await act(async () => {
+      delete m.baby.state.changes.resync;
+      m.baby.state.records = [arrival, personal];
+      m.drawn();
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", generation: 4, child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null, body: expect.stringContaining("Retry words") } }]);
+  });
+
+  it.each(["Check", "Sent home"])("keeps %s privately when recovery finishes before acknowledgment", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Early words", async () => {
+      await act(async () => {
+        m.baby.state.bootstrap.children = [];
+        m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+        m.drawn();
+      });
+      await act(async () => {
+        m.baby.state.bootstrap.children = [expecting];
+        delete m.baby.state.changes.resync;
+        m.drawn();
+      });
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { space_id: "fam" } }]);
+      const sent = saves()[0], state: DeviceState = m.baby.state;
+      const result = at(sent.record.occurred_at, { ...sent.record, space_id: "me", generation: 4, child_id: null });
+      expect(acknowledgedBirthDrafts(state, { ...sent, id: "another" }, result)).toEqual({});
+      expect(acknowledgedBirthDrafts(state, sent, { ...result, space_id: "fam" })).toEqual({});
+      // A rejoin can replace the grant before the reply, without changing generation.
+      expect(sanitizeFamilyAccess(state).heldDrafts).toEqual(state.heldDrafts);
+      const page = (membership_key: string, reset: boolean, items: Parameters<typeof applyChanges>[1]["spaces"][number]["items"]) => ({
+        spaces: [{ id: "fam", generation: 1, access_version: 5, membership_key, cursor: reset ? 0 : 5, has_more: false, reset, items }],
+        cursor: {}, has_more: reset, removed_space_ids: [],
+      });
+      // Cached drafts from before membership keys can upgrade only at the same version.
+      const cached = { ...state, heldDrafts: state.heldDrafts!.map(row => ({
+        ...row, birthRecovery: { ...row.birthRecovery!, grant: 2 },
+      })) };
+      const upgraded = sanitizeFamilyAccess(cached);
+      expect(upgraded.heldDrafts?.[0].birthRecovery?.grant).toBe("continuous");
+      expect(acknowledgedBirthDrafts(cached, sent, result).heldDrafts?.[0].draft.space_id).toBe("me");
+      expect(sanitizeFamilyAccess(applyChanges(cached, page("different", true, []), () => "changed").state).heldDrafts).toEqual([]);
+      const waiting = sanitizeFamilyAccess({ ...state, laborGrantFloor: { fam: { generation: 1, version: 5 } } }, { currentUserId: "kami" });
+      expect(waiting.heldDrafts).toEqual(state.heldDrafts);
+      expect(backupState(waiting).heldDrafts).toEqual([]);
+      const early = { ...waiting, ...acknowledgedBirthDrafts(waiting, sent, result) };
+      expect(backupState(early).heldDrafts).toEqual([]);
+      const caughtUp = (key: string) => sanitizeFamilyAccess(applyChanges(early, page(key, false, []), () => "confirmed").state);
+      expect(caughtUp("continuous").heldDrafts).toMatchObject([{ draft: { space_id: "me" } }]);
+      expect(caughtUp("replacement").heldDrafts).toEqual([]);
+      const refresh = sanitizeFamilyAccess(applyChanges(waiting, page("continuous", true, []), () => "reset").state);
+      expect(refresh.heldDrafts).toEqual(state.heldDrafts);
+      const restored = sanitizeFamilyAccess(applyChanges(refresh, page("continuous", false, [{ ...expecting, entity: "child", seq: 5 }]), () => "restore").state);
+      expect(restored.heldDrafts).toEqual(state.heldDrafts);
+      expect(acknowledgedBirthDrafts(restored, sent, result).heldDrafts).toMatchObject([{ draft: { space_id: "me" } }]);
+      const deleted = sanitizeFamilyAccess(applyChanges(refresh, page("continuous", false, []), () => "gone").state);
+      expect(deleted.heldDrafts).toEqual([]);
+      const removal = page("continuous", false, [{ id: expecting.id, seq: 6, removed: true }]);
+      removal.spaces[0].cursor = 6;
+      removal.spaces[0].has_more = removal.has_more = true;
+      expect(sanitizeFamilyAccess(applyChanges(restored, removal, () => "delete").state).heldDrafts).toEqual([]);
+      const concurrent = { ...restored, laborArrivalVersion: 42, changes: { ...restored.changes!, resync: ["fam"] } };
+      const delayed = sanitizeFamilyAccess(keepBirthRemovals(restored, concurrent, removal));
+      expect(delayed.heldDrafts).toEqual([]);
+      expect(delayed.feedNotices).toEqual(deleted.feedNotices);
+      expect(delayed.changes?.cursor).toEqual(concurrent.changes.cursor);
+      expect(noticeTitle(deleted.feedNotices![0])).toBe("Unsent changes removed");
+      expect(deleted.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
+      const replaced = sanitizeFamilyAccess(applyChanges(state, page("replacement", true, []), () => "rejoin").state);
+      expect(replaced.heldDrafts).toEqual([]);
+      expect(replaced.feedNotices).toEqual(["Access changed. Unsent Birth day text was removed from this phone."]);
+      const late = sanitizeFamilyAccess({ ...replaced, ...acknowledgedBirthDrafts(replaced, sent, result) });
+      expect(late.heldDrafts).toEqual([]);
+      expect(late.feedNotices).toEqual(replaced.feedNotices);
+      expect(acknowledgedBirthDrafts(withoutHeldDraft(state, state.heldDrafts![0].id), sent, result)).toEqual({});
+      await press(button("Done"));
+    }, () => { m.baby.state.bootstrap.spaces[1].membership_key = "continuous"; });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", generation: 4, child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null, body: expect.stringContaining("Early words") } }]);
+  });
+
+  it.each(["queued", "retry"])("uses the personal acknowledgment at recovery write time (%s)", async mode => {
+    let resume: (() => PromiseLike<void>) | undefined;
+    await typeThenAck("Check", "Note (optional)", "Private words", async () => {
+      if (mode === "retry") m.baby.commit.mockRejectedValueOnce(new Error("storage"));
+      else resume = pauseWrites();
+      await act(async () => { m.baby.state.outbox = []; m.drawn(); });
+    });
+    if (resume) await resume();
+    else await press(button("Try again"));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "Private words", space_id: "me", generation: 4 } }]);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("Unfinished drafts"));
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("closes the sheet with a plain word and no draft when nothing was typed before the acknowledgment", async () => {
+    await typeThenAck("Sent home", "What they said to do");
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", "Sent home is in your Journal, where only you see it.");
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("keeps the old family draft rules when the step is removed rather than kept as hers", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    linked([arrival]);
+    m.alert.mockClear();
+    await mount();
+    await press(button("Sent home"));
+    await act(async () => { all("Field").find(f => f.props.label === "What they said to do")!.props.onChange("Synthetic instructions"); });
+    await undo();
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Step removed", "Your unsent text is in Unfinished drafts.");
+    // Still in the family's space, so Sync offers copying the text, never keeping or sending it on its own.
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic instructions", space_id: "fam", generation: 1 } }]);
+    expect(m.baby.state.heldDrafts[0].uncertain).toBeUndefined();
+    // Only the original create and Undo's delete: the typed words were never saved.
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0].record.data.sent_home).toEqual({});
   });
 
   it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {

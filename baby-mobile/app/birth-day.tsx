@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams } from "expo-router";
@@ -27,12 +27,13 @@ import {
 } from "../lib/birth-day";
 import type { AuthorizedLaborProjection } from "../lib/labor-association";
 import { compareVisitTimes, latestPrivateCheck, privateCheckTime, laborSteps, type LaborDisplayItem, type LaborDisplayVisit } from "../lib/labor-display";
+import { birthGrant, sameBirthGrant, upgradeBirthGrant, waitingForBirthGrant } from "../lib/family-access";
 import { laborScreenDisplay } from "../lib/labor-screen";
 import { laborView } from "../lib/labor";
 import { pregnancyProgress, profileToday } from "../lib/timing";
 import { QuickNoteSheet, StepEditor, useBirthDayLog } from "../components/birth-day";
 import { useMinuteClock } from "../components/care-glance";
-import type { BabyRecord, EditorDraft } from "../lib/models";
+import type { BabyRecord, DeviceState, EditorDraft } from "../lib/models";
 import { Button, Card, Copy, Grouped, Icon, Notice, PressTarget, Screen, Section, radii, space, useColors, type IconName } from "@/components/ui";
 
 const stepIcon = (row: BabyRecord, born?: Date | null): IconName => {
@@ -157,33 +158,142 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
-/** Keep the Undo toast available and avoid opening an editor behind a queued change. */
-function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () => void; note?: EditorDraft }) {
+type PendingText = {
+  draft: EditorDraft;
+  grant?: string | number;
+  childId: string;
+  childSpace?: string;
+  childGeneration?: number;
+  childAccess?: string | number;
+  interrupted?: boolean;
+  removed?: boolean;
+  recoveryId: string;
+  createId?: string;
+  confirmedPersonal?: { space_id: string; generation: number };
+  recovering?: boolean;
+};
+
+// The screen and a queued recovery can observe the same revocation. Report it once, without any draft content.
+function removeUnsentText(source: PendingText) {
+  if (source.removed) return;
+  source.removed = true;
+  Alert.alert("Unsent changes removed", "Access changed before this phone could save your edit.");
+}
+
+// A reset removes children before the replacement pages arrive. Keep text only in memory
+// until this child returns under the same grant or the snapshot confirms it is gone.
+function awaitingChild(state: DeviceState, source: PendingText) {
+  const boot = state.bootstrap, id = source.childSpace;
+  if (waitingForBirthGrant(state, id) && stillHasChild(state, source)) return true;
+  if (!boot || boot.active === false || !id || state.removed?.includes(`${id}:${source.childId}`) || !state.changes?.resync?.includes(id) ||
+      boot.children.some(child => child.id === source.childId)) return false;
+  const grant = boot.spaces?.find(space => space.id === id);
+  return grant?.role === "parent" && grant.generation === source.childGeneration &&
+    sameBirthGrant(state, id, source.childAccess);
+}
+
+function stillHasChild(state: DeviceState, source: PendingText) {
+  const boot = state.bootstrap;
+  const child = boot?.children.find(item => item.id === source.childId);
+  if (!boot || boot.active === false || !child || !canChangeBaby(boot, child)) return false;
+  const space = boot.spaces?.find(item => item.id === child.space_id);
+  return child.space_id === source.childSpace && (child.generation ?? space?.generation ?? boot.generation) === source.childGeneration
+    && sameBirthGrant(state, child.space_id, source.childAccess);
+}
+
+/**
+ * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
+ * this baby's timeline while open, as when its create is acknowledged as hers alone (#1114).
+ */
+type Recovery = {
+  deleting: boolean;
+  note?: EditorDraft;
+  source?: PendingText;
+  moved?: { title: string; personal: boolean };
+};
+
+function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery & {
+  close: () => void;
+  retain: () => void;
+}) {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
+  // Recovery can outlast the sheet it started for. Only the current render knows
+  // whether the step has returned and there is a new editor alongside us.
+  const currentClose = useRef<(() => void) | null>(close);
+  useLayoutEffect(() => {
+    currentClose.current = close;
+    return () => { currentClose.current = null; };
+  }, [close]);
   const handled = useRef(false);
+  const [, retryAfterReset] = useState(0);
   const recover = async () => {
-    let kept = false;
-    if (note) {
-      const id = Crypto.randomUUID();
+    let kept = false, deferred = false, duplicate = false, destination = moved;
+    if (note && source) {
+      // Returning pages can remount this component before the first vault write runs.
+      source.recovering = true;
+      const id = source.recoveryId;
       try {
         await b.commit(state => {
           const boot = state.bootstrap;
           if (!boot || boot.active === false) return state;
-          const allowed = spacesLive(boot)
-            ? boot.spaces?.some(space => space.id === note.space_id && space.generation === note.generation && space.role === "parent")
-            : !note.space_id && note.generation === boot.generation;
-          if (!allowed) return state;
+          const allowed = (draft: EditorDraft) => spacesLive(boot)
+            ? boot.spaces?.some(space => space.id === draft.space_id && space.generation === draft.generation && space.role === "parent")
+            : !draft.space_id && draft.generation === boot.generation;
+          // Recheck the source even when sync has not brought the step back yet.
+          if (state.heldDrafts?.some(item => item.id === id)) {
+            duplicate = true;
+            return state;
+          }
+          if (source.removed || !allowed(source.draft) || !allowed(note)) return state;
+          if (spacesLive(boot)) {
+            if (moved?.personal && boot.personal_space_id !== note.space_id) return state;
+            if (!sameBirthGrant(state, source.draft.space_id, source.grant)) return state;
+          }
+          if (awaitingChild(state, source)) {
+            deferred = true;
+            return state;
+          }
+          if (!stillHasChild(state, source)) return state;
+          // A queued write or retry can run after the family create was acknowledged privately.
+          const current = state.records.find(row => row.id === source.draft.id);
+          const confirmed = source.createId ? state.settled?.[source.createId]?.personalBirth ?? source.confirmedPersonal : undefined;
+          const target = current && current.space_id === boot.personal_space_id ? current : confirmed;
+          let draft = note;
+          if (target?.space_id && source.draft.space_id !== target.space_id) {
+            draft = { ...note, space_id: target.space_id, generation: target.generation };
+            if (target.space_id !== boot.personal_space_id || !allowed(draft)) return state;
+            destination = { title: current?.title ?? "This step", personal: true };
+          }
+          const create = state.outbox.find(change =>
+            change.type === "save" && !change.record.revision && change.record.id === draft.id &&
+            change.space_id === draft.space_id && change.generation === draft.generation);
+          const birthRecovery = draft.space_id && draft.space_id !== boot.personal_space_id && source.grant != null
+            ? { mutationId: create?.id, grant: upgradeBirthGrant(state, draft.space_id, source.grant) ?? source.grant, childId: source.childId } : undefined;
           kept = true;
-          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft: note }] };
+          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft, birthRecovery }] };
         });
       } catch {
         setFailed(true);
         return;
       }
     }
-    close();
-    if (deleting) {
+    if (deferred) {
+      handled.current = false;
+      // React may batch the reset and returning page without unmounting the sheet.
+      if (source && !awaitingChild(b.latest(), source)) retryAfterReset(n => n + 1);
+      return;
+    }
+    currentClose.current?.();
+    if (duplicate) return;
+    if (note && !kept) {
+      if (source) removeUnsentText(source);
+      return;
+    }
+    if (destination) {
+      if (destination.personal) Alert.alert("Kept just for you", `${destination.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
+      else if (kept) Alert.alert(source?.interrupted ? "Draft kept" : "Step removed", "Your unsent text is in Unfinished drafts.");
+    } else if (deleting) {
       Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
     } else {
       Alert.alert("Check pending changes", kept
@@ -194,11 +304,20 @@ function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () =
       ]);
     }
   };
+  const waiting = !!source && awaitingChild(b.state, source);
+  const retained = useRef(false);
   useEffect(() => {
-    if (handled.current) return;
+    if (source && !retained.current) {
+      retained.current = true;
+      source.recovering = true;
+      retain();
+    }
+    // A vault write itself redraws the screen. Wait for a sync change before trying it.
+    if (handled.current || waiting) return;
     handled.current = true;
     void recover();
   });
+  if (waiting) return <Notice>Checking access. Stay on this screen until sync finishes so you don’t lose your draft.</Notice>;
   if (failed) return <>
     <Notice error>Your text couldn’t be saved on this phone.</Notice>
     <Button secondary title="Try again" onPress={() => { setFailed(false); void recover(); }} />
@@ -218,12 +337,59 @@ export default function BirthDay() {
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
-    pendingText = useRef<EditorDraft | undefined>(undefined),
+    pendingText = useRef<PendingText | undefined>(undefined),
+    [recoveries, setRecoveries] = useState<Recovery[]>([]),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
 
-  if (!child) return <Screen title="Birth day" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
+  // Done clears the active editor, but a failed vault write still owns its retry.
+  const retained = useRef(recoveries);
+  useLayoutEffect(() => {
+    retained.current = recoveries;
+    // A failed write can be retried after the bounded settlement history rolls over.
+    for (const source of [pendingText.current, ...recoveries.map(job => job.source)]) {
+      if (!source) continue;
+      source.grant = upgradeBirthGrant(b.state, source.draft.space_id, source.grant);
+      source.childAccess = upgradeBirthGrant(b.state, source.childSpace, source.childAccess);
+      if (source.createId) source.confirmedPersonal ??= b.state.settled?.[source.createId]?.personalBirth;
+    }
+  }, [recoveries, b.state.settled, b.state.bootstrap, b.state.changes]);
+
+  // A role change can remount SpaceBoundary before this screen renders the new grant.
+  useLayoutEffect(() => () => {
+    const state = b.latest();
+    if (!state.bootstrap) return;
+    const sources = [pendingText.current, ...retained.current.map(job => job.source)];
+    for (const source of sources) {
+      if (source && !stillHasChild(state, source) && !awaitingChild(state, source)) removeUnsentText(source);
+    }
+  }, []);
+
+  useEffect(() => {
+    for (const job of recoveries) {
+      if (!job.source || stillHasChild(b.state, job.source) || awaitingChild(b.state, job.source)) continue;
+      if (pendingText.current === job.source) {
+        pendingText.current = undefined;
+        setEditing(current => current?.id === job.source?.draft.id ? null : current);
+      }
+      removeUnsentText(job.source);
+      setRecoveries(jobs => jobs.filter(item => item !== job));
+    }
+    const pending = pendingText.current;
+    if (!pending || (child && canChangeBaby(bootstrap, child))) return;
+    if (awaitingChild(b.state, pending)) {
+      pending.interrupted = true;
+      return;
+    }
+    pendingText.current = undefined;
+    setEditing(current => current?.id === pending.draft.id ? null : current);
+    removeUnsentText(pending);
+  });
+
+  if (!child) return <Screen title="Birth day" back><Notice>{pendingText.current && awaitingChild(b.state, pendingText.current)
+    ? "Syncing this baby. Stay here while we check access to your draft."
+    : "This baby isn’t on this phone."}</Notice></Screen>;
   if (!canChangeBaby(bootstrap, child)) return <Screen title="Birth day" back><Notice>Only a parent can see and change the birth day.</Notice></Screen>;
 
   // Shared steps as Birth day shows them, reconciled with the outbox, and her own private checks under their visits.
@@ -239,6 +405,16 @@ export default function BirthDay() {
       draft.revision !== open.revision || draft.occurred_at !== open.occurred_at ||
       draft.title !== open.title || draft.body !== open.body || !same(draft.data, open.data) ||
       b.state.outbox.some(change => change.type === "save" && change.record.id === editing.id && change.conflict)),
+    // The open step left this baby's timeline, so its sheet can't stay: an acknowledged create kept as hers alone
+    // (#1114), an Undo or a delete. Her unsent words go to Unfinished drafts once, never into a save.
+    elsewhere = editing && !open && !draft ? b.records.find(row => row.id === editing.id) : undefined,
+    pending = editing && pendingText.current?.draft.id === editing.id ? pendingText.current : undefined,
+    typed = pending?.draft,
+    personal = !!elsewhere && (spacesLive(bootstrap) ? elsewhere.space_id === bootstrap.personal_space_id : !elsewhere.space_id),
+    gone = !!editing && !open && !draft && (!!typed || personal || (editing.id === justLogged && !!elsewhere)),
+    // Recover beside where the entry now lives, so keeping it stays private and needs no family write.
+    held = typed && personal && elsewhere ? { ...typed, space_id: elsewhere.space_id,
+      generation: spacesLive(bootstrap) ? bootstrap.spaces?.find(space => space.id === elsewhere.space_id)?.generation : bootstrap.generation } : typed,
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
@@ -293,6 +469,14 @@ export default function BirthDay() {
     members = parents ? parents.map((app_user_id) => ({ app_user_id, role: "parent" as const, status: "active" as const })) : null,
     voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members }).voice,
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
+
+  // Keep each recovery mounted until its own write succeeds or access is lost. Done and
+  // later edits belong to the new sheet and must not take away a failed write's retry.
+  const jobs = [...recoveries];
+  if ((blocked || gone || pending?.interrupted) && !jobs.some(job => job.source === pending)) {
+    jobs.push({ deleting: !draft, note: held, source: pending,
+      moved: gone || pending?.interrupted ? { title: elsewhere?.title ?? "This step", personal } : undefined });
+  }
 
   return <Screen title="Birth day" back lowToasts>
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
@@ -467,9 +651,21 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {blocked ? <BlockedEdit deleting={!draft}
-      note={pendingText.current?.id === editing?.id ? pendingText.current : undefined}
-      close={() => { pendingText.current = undefined; setEditing(null); }} /> : !!open && (
+    {jobs.map(job => <BlockedEdit key={job.source?.recoveryId ?? editing?.id} {...job}
+      retain={() => setRecoveries(items => items.includes(job) ? items : [...items, job])}
+      close={() => {
+        if (job.source) {
+          setRecoveries(items => items.filter(item => item !== job));
+          if (pendingText.current !== job.source) return;
+          pendingText.current = undefined;
+        }
+        if (job.source !== pending) return;
+        // The child can arrive a page before its Check. Keep the selection across that gap.
+        if (!open && !draft && !elsewhere && pending?.childSpace &&
+            b.state.changes?.resync?.includes(pending.childSpace) && stillHasChild(b.state, pending)) return;
+        if (!open || blocked) setEditing(current => current === editing ? null : current);
+      }} />)}
+    {!blocked && !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}
         row={open}
@@ -483,9 +679,23 @@ export default function BirthDay() {
           const generation = open.generation ?? bootstrap.spaces?.find(space => space.id === spaceId)?.generation ?? bootstrap.generation;
           // A recovered copy is still labor text (excluded from Ask), but
           // never another check, arrival or link to the original visit.
-          pendingText.current = body ? { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
-            occurred_at: open.occurred_at, space_id: spaceId, generation,
-            revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] } : undefined;
+          const previous = pendingText.current;
+          // Keep the grant from the first unsaved keystroke. Rejoining can reuse the same family generation.
+          const original = previous?.draft.id === open.id && !previous.recovering ? previous : {
+            recoveryId: Crypto.randomUUID(),
+            createId: b.state.outbox.find(change => change.type === "save" && !change.record.revision &&
+              change.record.id === open.id && change.space_id === spaceId && change.generation === generation)?.id,
+            grant: birthGrant(b.state, spaceId),
+            childId: child.id, childSpace: child.space_id,
+            childGeneration: child.generation ?? bootstrap.spaces?.find(space => space.id === child.space_id)?.generation ?? bootstrap.generation,
+            childAccess: birthGrant(b.state, child.space_id),
+          };
+          pendingText.current = body ? {
+            ...original,
+            draft: { id: open.id, kind: "journal", title: "Birth day note", body, child_id: null,
+              occurred_at: open.occurred_at, space_id: spaceId, generation,
+              revision: open.revision, existing: true, data: { birth_step: "other" }, files: [] },
+          } : undefined;
         }}
         onDone={() => { pendingText.current = undefined; setEditing(null); setJustLogged(null); }}
       />

@@ -14,7 +14,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
-import { caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
+import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -463,7 +463,7 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     records: isRow ? replaceRecord(state.records, moved.record as BabyRecord) : state.records };
 }
 /** What a notice is about. Most are a tap, and these aren't. */
-export const noticeTitle = (notice: string) => (notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space"
+export const noticeTitle = (notice: string) => (notice === birthAccessNotice ? "Unsent changes removed" : notice === heldUpgradeNotice ? "Drafts kept on this phone" : notice === recoveredNotice ? "Back on this phone" : notice === leftFamilyNotice ? "Your family" : notice.startsWith("Saved to your own space") ? "Kept in your space"
   : [changedEndNotice, removedEndNotice, refusedEndNotice].includes(notice) ? "Contraction end not changed" : isParentsVisitLine(notice) ? "Visit not changed" : "A tap wasn’t added");
 /** The line a caregiver is shown when a change to a parent's own visit was refused (`parentsVisitLine`). */
 export const isParentsVisitLine = (notice: string) => notice.startsWith("Only ") && notice.endsWith(" can change their own visits.");
@@ -592,6 +592,38 @@ export function holdEditor(state: DeviceState, slot: string, draft: EditorDraft,
   const held = state.heldDrafts ?? [], at = held.findIndex((one) => one.editor && one.slot === slot);
   return queueRemovedUploads(state, { ...state, drafts, heldDrafts: at < 0 ? [...held, { id: uuid(), slot, editor: true, draft }] : held.map((one, index) => index === at ? { ...one, draft } : one) });
 }
+/** Remember the destination even when the first draft write failed and there is nothing held yet. */
+export function settledRecord(state: DeviceState, sent: Mutation, result: BabyRecord): SettledChange {
+  const made = producedRevision(sent, result);
+  if (sent.type !== "save" || sent.record.revision || sent.record.kind !== "journal" || !sent.record.data?.birth_step ||
+      sent.record.id !== result.id || result.kind !== "journal" || result.child_id != null ||
+      !sent.space_id || sent.space_id === result.space_id || !result.space_id || !result.generation ||
+      result.space_id !== state.bootstrap?.personal_space_id) return { made };
+  return { made, personalBirth: { space_id: result.space_id, generation: result.generation } };
+}
+
+/** A reset can recover text before the create returns, even if Birth day has since closed. */
+export function acknowledgedBirthDrafts(state: DeviceState, sent: Mutation, result: BabyRecord): Partial<DeviceState> {
+  if (sent.type !== "save" || sent.record.revision || sent.record.kind !== "journal" ||
+      sent.record.id !== result.id || result.kind !== "journal" || result.child_id != null ||
+      !state.heldDrafts?.some(held => held.birthRecovery?.mutationId === sent.id)) return {};
+  const boot = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor);
+  const family = boot?.spaces?.find(space => space.id === sent.space_id);
+  const personal = boot?.spaces?.find(space => space.id === boot.personal_space_id);
+  if (!boot || boot.active === false || family?.kind !== "family" || family.role !== "parent" ||
+      family.generation !== sent.generation || personal?.kind !== "personal" || personal.role !== "parent" ||
+      result.space_id !== personal.id || result.generation !== personal.generation) return {};
+  return { heldDrafts: state.heldDrafts.map(held => {
+    const { birthRecovery, draft } = held;
+    if (birthRecovery?.mutationId !== sent.id || !sameBirthGrant(state, family.id, birthRecovery.grant) || birthRecovery.childId !== sent.record.child_id ||
+        draft.id !== result.id || draft.space_id !== family.id || draft.generation !== family.generation ||
+        draft.files.length || draft.child_id != null || held.uncertain || held.followups?.length) return held;
+    const confirmedPersonal = { space_id: personal.id, generation: personal.generation };
+    if (birthDraftHidden(state, held)) return { ...held, birthRecovery: { ...birthRecovery, confirmedPersonal } };
+    return { id: held.id, draft: { ...draft, ...confirmedPersonal } };
+  }) };
+}
+
 /** Keep exactly the row shown, never a later draft of that entry. Other drafts remain separately recoverable. */
 export function keepHeldDraft(state: DeviceState, id: string, uuid: () => string, latest = false): DeviceState {
   const held = state.heldDrafts?.find((one) => one.id === id);

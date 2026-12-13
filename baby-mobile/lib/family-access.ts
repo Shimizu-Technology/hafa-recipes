@@ -1,7 +1,7 @@
 import { purgeUnheldContacts } from "./contacts";
 import { stripRevokedLaborAssociations } from "./labor-association";
 import { effectiveLaborBootstrap, reconcileLaborLinkRefresh } from "./labor-link-refresh";
-import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
+import type { BabyRecord, Bootstrap, DeviceState, EditorDraft, HeldDraft, ImportJob, Kind, Mutation, RecordData } from "./models";
 import { birthSyncedFor } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
 import type { OrganizeRun } from "./organize-waiting";
@@ -9,6 +9,48 @@ import { medicalVisit } from "./prenatal";
 import { stillHers } from "./reminder-due";
 import { accessConfirmed, caregiverCanWrite, familySpaces, spacesLive } from "./spaces";
 import { caregiverHiddenPhotos, isMoment, shownToCaregivers } from "./moments";
+
+export const birthAccessNotice = "Access changed. Unsent Birth day text was removed from this phone.";
+
+// File removals invalidate the snapshot without replacing membership. Trust a key only
+// at the newest observed version. Older servers supply only the conservative version fence.
+export function birthGrant(state: DeviceState, id?: string | null) {
+  if (!id) return;
+  const boot = state.bootstrap?.spaces?.find(space => space.id === id);
+  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, undefined)
+    ?.spaces?.find(space => space.id === id)?.access_version;
+  if (version == null) return;
+  const pageKey = state.changes?.access?.[id] === version && state.changes.memberships?.[id];
+  return pageKey || (boot?.access_version === version && boot.membership_key) || version;
+}
+
+// Cached snapshots can predate membership keys. Adopt the first key only at
+// the exact captured version. Never replace a known key with another grant.
+export function upgradeBirthGrant(state: DeviceState, id?: string | null, captured?: string | number) {
+  if (!id || typeof captured !== "number") return captured;
+  const version = effectiveLaborBootstrap(state.bootstrap, state.changes, undefined)
+    ?.spaces?.find(space => space.id === id)?.access_version;
+  return version === captured ? birthGrant(state, id) : captured;
+}
+
+export function sameBirthGrant(state: DeviceState, id?: string | null, captured?: string | number) {
+  return birthGrant(state, id) === upgradeBirthGrant(state, id, captured);
+}
+
+// A link refresh reports only a version. Wait for bootstrap or changes to identify the membership.
+export function waitingForBirthGrant(state: DeviceState, id?: string | null) {
+  const floor = id && state.laborGrantFloor?.[id];
+  if (!id || !floor) return false;
+  const space = state.bootstrap?.spaces?.find(item => item.id === id);
+  return space?.generation === floor.generation &&
+    floor.version > Math.max(space.access_version, state.changes?.access?.[id] ?? 0);
+}
+
+export function birthDraftHidden(state: DeviceState, held: HeldDraft) {
+  const recovery = held.birthRecovery, id = held.draft.space_id;
+  return !!recovery && (waitingForBirthGrant(state, id) || !sameBirthGrant(state, id, recovery.grant) ||
+    !state.bootstrap?.children.some(child => child.id === recovery.childId && child.space_id === id));
+}
 
 type Scoped = { space_id?: string | null; generation?: number };
 
@@ -184,6 +226,37 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
   const keepsReminder = (row: { space_id?: string }) =>
     held(row.space_id, row.space_id ? previouslyHeld.get(row.space_id)?.generation : undefined);
 
+  // A rejoin can replace a parent grant without changing the family generation.
+  // Drop unresolved text on the first confirmed change, even if the create never replies.
+  let revokedText = false;
+  const heldDrafts = state.heldDrafts?.filter(row => {
+    if (row.birthRecovery) {
+      const grant = families.get(row.draft.space_id ?? "");
+      const child = childById.get(row.birthRecovery.childId);
+      if (grant?.kind !== "family" || grant.role !== "parent" || grant.generation !== row.draft.generation ||
+          !sameBirthGrant(state, grant.id, row.birthRecovery.grant) ||
+          (child ? child.space_id !== grant.id || (child.generation ?? grant.generation) !== grant.generation :
+            state.removed?.includes(`${grant.id}:${row.birthRecovery.childId}`) ||
+            (!resyncing.has(grant.id) && !(more && (!state.changes?.moreSpaces || state.changes.moreSpaces.includes(grant.id)))))) {
+        revokedText = true;
+        return false;
+      }
+    }
+    return keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation);
+  }).map(row => {
+    if (row.birthRecovery) {
+      const grant = upgradeBirthGrant(state, row.draft.space_id, row.birthRecovery.grant);
+      if (grant != null && grant !== row.birthRecovery.grant) row = { ...row, birthRecovery: { ...row.birthRecovery, grant } };
+    }
+    // An acknowledgment during the gap cannot bypass a later membership or child removal.
+    const target = row.birthRecovery?.confirmedPersonal;
+    if (!target || birthDraftHidden(state, row) || target.space_id !== personal ||
+        !bootstrap?.spaces?.some(space => space.id === personal && space.kind === "personal" &&
+          space.role === "parent" && space.generation === target.generation)) return row;
+    return { id: row.id, draft: { ...row.draft, ...target } };
+  });
+  const notice = birthAccessNotice;
+
   const cleaned = purgeUnheldContacts(withoutParentOnly(previousRecords, {
     ...rest,
     ...(bootstrap ? { bootstrap: { ...bootstrap, children } } : {}),
@@ -192,7 +265,8 @@ export function sanitizeFamilyAccess(state: DeviceState, options?: SanitizeOptio
     outbox,
     imports,
     ...(nextOrganizeRun ? { organizeRun: nextOrganizeRun } : {}),
-    ...(state.heldDrafts ? { heldDrafts: state.heldDrafts.filter((row) => keepsDraft(row.draft) && (row.followups ?? []).every(keepsMutation)) } : {}),
+    ...(heldDrafts ? { heldDrafts } : {}),
+    ...(revokedText && !state.feedNotices?.includes(notice) ? { feedNotices: [...(state.feedNotices ?? []), notice] } : {}),
     ...(state.childDrafts ? { childDrafts: Object.fromEntries(Object.entries(state.childDrafts).filter(([id, draft]) => id === "new" || keepsChild(id, draft.space_generation))) } : {}),
     ...(state.visitDefaults ? { visitDefaults: Object.fromEntries(Object.entries(state.visitDefaults).filter(([key]) => {
       const separator = key.lastIndexOf(":"), space = key.slice(0, separator);
@@ -538,6 +612,7 @@ export function backupState(state: DeviceState) {
     profile: bootstrap.profile, children: bootstrap.children, generation: bootstrap.generation,
     personal_space_id: bootstrap.personal_space_id, contacts: bootstrap.contacts, care_contacts: bootstrap.care_contacts,
   };
-  return { bootstrap: account, records, drafts, heldDrafts, childDrafts, imports, outbox, visitDefaults,
+  return { bootstrap: account, records, drafts, childDrafts,
+    heldDrafts: heldDrafts?.filter(held => !birthDraftHidden(state, held)).map(({ birthRecovery: _, ...held }) => held), imports, outbox, visitDefaults,
     medicineChecks, pendingNews, feedTimer, contactDraft, peopleDraft, dueReminders, upcomingReminders, selectedChild };
 }

@@ -64,6 +64,8 @@ import {
   shouldRetry,
   birthExtrasPending,
   advancePending,
+  acknowledgedBirthDrafts,
+  settledRecord,
   advanceAfterImport,
   birthStep,
   feedEdit,
@@ -1014,7 +1016,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           const takenOff = Crypto.randomUUID();
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
-            ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
+            ...(result ? acknowledgedBirthDrafts(s, next, result) : {}),
+            ...(result ? { settled: withSettled(s, next.id, settledRecord(s, next, result)).settled } : {}),
             ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
             records: result
               ? replaceRecord(s.records, result)

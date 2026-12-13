@@ -1,3 +1,4 @@
+import { birthDraftHidden } from "../lib/family-access";
 import { WaitingShares } from "@/components/waiting-shares";
 import { WidgetTaps } from "@/components/widget-taps";
 import { careTapCount } from "@/lib/care-widget";
@@ -103,7 +104,9 @@ export default function Sync() {
         onPress={() => void run(b.sync)}
       />}
       {!!b.state.heldDrafts?.length && <Section title="Unfinished drafts · not sent">
-        {b.state.heldDrafts.map((held) => { const latest = latestHeldSave(held),
+        {b.state.heldDrafts.map((held) => {
+          if (birthDraftHidden(b.state, held)) return <Notice key={held.id}>Sync again to check access to your Birth day draft.</Notice>;
+          const latest = latestHeldSave(held),
           personal = personalRecovery(b.state, { id: held.id, type: "save", generation: held.draft.generation ?? 1,
             space_id: held.draft.space_id, record: held.draft, files: held.draft.files }) &&
             (held.followups ?? []).every((m) => personalRecovery(b.state, m));
