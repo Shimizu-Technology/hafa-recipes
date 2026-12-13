@@ -19,6 +19,7 @@ import {
 } from "./hospital-visit";
 import { canChangeBaby, familySpaces, generationOf, spacesLive } from "./spaces";
 import { waterWords } from "./water";
+import { laborSteps, type LaborDisplay } from "./labor-display";
 
 export interface CallSheetWater {
   id: string;
@@ -45,6 +46,10 @@ export interface CallSheetModel {
   water?: CallSheetWater;
   /** On-screen authorized checks and visits (never includes partner private entries or extra clinical fields). */
   hospitalLines: string[];
+  /** Her own private checks (#1114), on screen only: never an option, so Copy and Share can't include them. */
+  privateLines?: string[];
+  /** Some of her private checks wait for a sync after a sharing change, so they're hidden meanwhile. */
+  privateHidden?: boolean;
   /** Selectable optional details for Copy/Share preview; every item starts unchecked. */
   options: CallSheetOption[];
   /** Internal structured parts used by `callSheetExportText` to render exact outgoing text. */
@@ -328,10 +333,16 @@ export function buildCallSheetModel(
   now: Date,
   timeZone: string | null | undefined,
   born?: Date | null,
+  labor?: LaborDisplay,
 ): CallSheetModel {
-  const steps = authorizedCallSheetSteps(records, child, bootstrap, owner);
+  const steps = labor ? laborSteps(labor.timeline) : authorizedCallSheetSteps(records, child, bootstrap, owner);
+  const own = labor ? privateCheckLines(labor, timeZone, now) : [];
+  const privateParts = {
+    ...(own.length ? { privateLines: own } : {}),
+    ...(labor?.pendingRecheck ? { privateHidden: true } : {}),
+  };
   if (!steps.length) {
-    return { hospitalLines: [], options: [], exportParts: { visits: [] } };
+    return { hospitalLines: [], options: [], exportParts: { visits: [] }, ...privateParts };
   }
 
   const latestWater = latestAccessibleWater(steps, now, timeZone, bootstrap);
@@ -449,7 +460,20 @@ export function buildCallSheetModel(
     }
   }
 
-  return { water, hospitalLines, options, exportParts };
+  return { water, hospitalLines, options, exportParts, ...privateParts };
+}
+
+/** Her private checks by visit, then those not in one, without maternal weight or other clinical fields. */
+function privateCheckLines(labor: LaborDisplay, timeZone: string | null | undefined, now: Date): string[] {
+  const line = ({ record }: { record: BabyRecord }, visit?: number) => {
+    const details = isCheckStep(record) ? checkWordsWithoutWeight(record.data.check).replace(/ · /g, ", ") : "";
+    const at = friendlyTime(record.occurred_at, now, timeZone);
+    return `${record.title}${visit ? ` (visit ${visit})` : ""}: ${[details, at].filter(Boolean).join(" at ")} · Only you`;
+  };
+  return [
+    ...labor.timeline.flatMap((item) => item.kind === "visit" ? item.privateChecks.map((check) => line(check, item.number)) : []),
+    ...labor.ungrouped.map((check) => line(check)),
+  ];
 }
 
 /**

@@ -89,3 +89,7 @@ export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...inp
   }
   return { timeline, ungrouped, pendingRecheck: selection.pendingRecheck };
 }
+
+/** The shared steps on screen, in order: what the timeline grouped, with nothing private added. */
+export const laborSteps = (timeline: readonly LaborDisplayItem[]) =>
+  timeline.flatMap((item) => item.kind === "visit" ? item.steps : [item.row]);

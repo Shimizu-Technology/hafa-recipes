@@ -853,3 +853,67 @@ describe("the contraction screen's false alarm row (Leon and Kami, Dec 12)", () 
     expect(scareRow(renderer!.root)).toBeUndefined();
   });
 });
+
+describe("her private checks on Birth day (#1114)", () => {
+  // Synthetic two-parent family: the shared arrival is the other parent's, the checks live in each parent's personal space.
+  const link = (visit_id: string | null) => ({ access_version: 2, revision: 1, child_id: "c", child_space_id: "fam", child_generation: 1, visit_id, phase: "pre_delivery" as const, time_precision: "exact" as const });
+  const at = (time: string, extra: Partial<BabyRecord> & Pick<BabyRecord, "id" | "title" | "data">) =>
+    ({ kind: "journal", body: "", child_id: "c", occurred_at: time, revision: 1, created_at: time, updated_at: time, space_id: "fam", generation: 1, created_by: "partner", ...extra }) as BabyRecord;
+  const arrival = at("2026-12-09T09:00:00Z", { id: "arr", title: "Checked in", data: { birth_step: "checked_in" } });
+  const check = (id: string, time: string, visit: string | null, extra: Partial<BabyRecord> = {}) =>
+    at(time, { id, title: "Check", body: "Synthetic note", child_id: null, space_id: "me", generation: 4, created_by: "kami", data: { birth_step: "check", check: { dilation_cm: 4 } }, labor_association: link(visit), ...extra });
+  const linked = (records: BabyRecord[], outbox: DeviceState["outbox"] = []) => {
+    setup("parent", expecting, records);
+    const state = m.baby.state as DeviceState;
+    m.baby.state.bootstrap.spaces = [{ id: "me", kind: "personal", role: "parent", generation: 4, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1, access_version: 2, parents: ["kami", "partner"] }];
+    state.outbox = outbox;
+  };
+  const privateRows = () => all("View").filter((node) => String(node.props.accessibilityLabel ?? "").includes("only you see this")).map((node) => node.props.accessibilityLabel);
+
+  it("shows hers under the visit she saved it in, read only, and never the other parent's", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr"), check("theirs", "2026-12-09T09:40:00Z", "arr", { created_by: "partner", body: "Partner note" })]);
+    await mount();
+    expect(privateRows()).toEqual(["Check, only you see this. 7:30 PM · 4 cm. Synthetic note"]);
+    expect(copyTexts()).toContain("Visit 1");
+    expect(copyTexts()).not.toContain("Partner note");
+    // It isn't a shared step, so it never opens the step editor.
+    expect(stepTarget("Check.")(renderer!.root)).toBeUndefined();
+    expect(stepTarget("Checked in")(renderer!.root)).toBeDefined();
+  });
+
+  it("lists checks with no visit on screen apart, saying why, and never inside a visit", async () => {
+    linked([arrival, check("none", "2026-12-09T09:10:00Z", null), check("later", "2026-12-09T09:20:00Z", "arr-not-loaded")]);
+    await mount();
+    expect(copyTexts()).toContain("Not in a visit");
+    expect(privateRows()).toEqual([
+      "Check, only you see this. 7:10 PM · 4 cm. Synthetic note",
+      "Check, only you see this. 7:20 PM · 4 cm · Its visit hasn’t loaded yet. Synthetic note",
+    ]);
+  });
+
+  it("hides a check whose queued delete is out of date and says a sync will settle it", async () => {
+    const saved = check("mine", "2026-12-09T09:30:00Z", "arr", { revision: 2 });
+    linked([arrival, saved], [{ id: "del", type: "delete", generation: 4, space_id: "me", record: { ...saved, revision: 1 } }]);
+    await mount();
+    expect(privateRows()).toEqual([]);
+    expect(all("Notice").map((node) => node.props.children)).toContain("Some of your private checks are hidden until this phone syncs with your family’s latest sharing.");
+  });
+
+  it("keeps a queued arrival edit on screen, with her check following it", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr")]);
+    await mount();
+    await press(stepTarget("Checked in"));
+    await act(async () => { all("DateField")[0].props.onChange("2026-12-09T08:00:00.000Z"); });
+    await press(button("Done"));
+    expect(saves().at(-1)!.record).toMatchObject({ id: "arr", occurred_at: "2026-12-09T08:00:00.000Z" });
+    expect(stepTarget("Checked in")(renderer!.root)!.props.accessibilityLabel).toContain("6:00 PM");
+    expect(privateRows()).toEqual(["Check, only you see this. 7:30 PM · 4 cm. Synthetic note"]);
+  });
+
+  it("never moves the quick actions as she logs with her checks on screen (UI-07)", async () => {
+    linked([arrival, check("mine", "2026-12-09T09:30:00Z", "arr"), check("none", "2026-12-09T09:10:00Z", null)]);
+    await mount();
+    await expectNothingAboveMoves(renderer!, button("Sent home"), () => button("Sent home")(renderer!.root)!.props.onPress(), { ignore: ["Modal"] });
+    expect(privateRows()).toHaveLength(2);
+  });
+});

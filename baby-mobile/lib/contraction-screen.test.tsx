@@ -3253,3 +3253,58 @@ describe("hospital call sheet preview (#1113)", () => {
     scope.careError = "";
   });
 });
+
+describe("her private checks on the call sheet (#1114)", () => {
+  // Synthetic family: the shared arrival is the other parent's; her check lives in her personal space with no child_id.
+  const linkedSetup = () => {
+    const b = setup();
+    b.owner = "parent-a";
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, personal_space_id: "pers-a",
+      spaces: [{ id: "pers-a", kind: "personal", role: "parent", generation: 2, access_version: 1 }, { id: "fam-1", kind: "family", role: "parent", generation: 2, access_version: 3 }],
+      children: [{ ...b.state.bootstrap!.children[0], space_id: "fam-1" }] } };
+    return b;
+  };
+  const row = (id: string, hoursAgo: number, title: string, data: BabyRecord["data"], extra: Partial<BabyRecord> = {}): BabyRecord => ({
+    ...optimisticRecord({ id, kind: "journal", title, body: "", child_id: "baby", occurred_at: new Date(start.getTime() - hoursAgo * 3600_000).toISOString(), data, space_id: "fam-1", generation: 2 }),
+    revision: 1, created_by: "parent-b", ...extra,
+  });
+  const check = (id: string, hoursAgo: number, visit: string | null, extra: Partial<BabyRecord> = {}) => row(id, hoursAgo, "Check", { birth_step: "check", check: { dilation_cm: 7, weight: 190, weight_unit: "lb" } }, {
+    child_id: null, space_id: "pers-a", created_by: "parent-a",
+    labor_association: { access_version: 3, revision: 1, child_id: "baby", child_space_id: "fam-1", child_generation: 2, visit_id: visit, phase: "pre_delivery", time_precision: "exact" }, ...extra,
+  });
+
+  it("shows hers on screen under its visit, never the other parent's, and leaves both out of Copy and Share", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [
+      row("arr", 3, "Checked in", { birth_step: "checked_in" }),
+      check("mine", 2, "arr"), check("none", 1, null),
+      check("theirs", 1.5, "arr", { created_by: "parent-b", data: { birth_step: "check", check: { dilation_cm: 9 } } }),
+    ] };
+    await mount();
+    const screen = words();
+    expect(screen).toContain("Check (visit 1): 7 cm at 10:00 AM · Only you");
+    expect(screen).toContain("Check: 7 cm at 11:00 AM · Only you");
+    expect(screen).toContain("Hospital visit 1: checked in 9:00 AM");
+    expect(screen).not.toMatch(/9 cm|190 lb/);
+
+    await openCopyPreview();
+    expect(previewChoices().map((c) => c.props.label)).toEqual(["Hospital visit 1"]);
+    for (const choice of previewChoices()) await act(async () => choice.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Hospital visit 1: checked in 9:00 AM");
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/7 cm|9 cm|190 lb|Only you/);
+  });
+
+  it("says when hers are hidden for a sync, and shows nothing private to a caregiver", async () => {
+    const b = linkedSetup(), saved = check("mine", 2, "arr", { revision: 2 });
+    b.state = { ...b.state, records: [row("arr", 3, "Checked in", { birth_step: "checked_in" }), saved],
+      outbox: [{ id: "del", type: "delete", generation: 2, space_id: "pers-a", record: { ...saved, revision: 1 } }] };
+    await mount();
+    expect(words()).toContain("Some of your private checks are hidden until this phone syncs.");
+    expect(words()).not.toContain("7 cm");
+    await act(async () => renderer!.unmount());
+    b.state = { ...b.state, outbox: [], bootstrap: { ...b.state.bootstrap!, spaces: b.state.bootstrap!.spaces!.map((one) => one.id === "fam-1" ? { ...one, role: "caregiver" } : one) } };
+    await mount();
+    expect(words()).not.toMatch(/7 cm|Only you|Hospital visit/);
+  });
+});

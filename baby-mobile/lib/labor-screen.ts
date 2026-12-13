@@ -1,0 +1,66 @@
+import { authorizedCallSheetSteps } from "./call-sheet";
+import { birthSteps, isBirthStep } from "./hospital-visit";
+import { resolveAuthorizedLaborChildScope, type PendingLaborProjection } from "./labor-association";
+import { laborDisplay, type LaborDisplay } from "./labor-display";
+import { effectiveLaborBootstrap } from "./labor-link-refresh";
+import type { BabyRecord, Child, DeviceState } from "./models";
+import { mutationRecordIds } from "./mutation-chain";
+import { canChangeBaby } from "./spaces";
+
+export type LaborScreen = "birth_day" | "call_sheet";
+
+/**
+ * The outbox's birth steps for this child, oldest first, as the labor selector reads them (#1114). Only a save the API
+ * may already have (`sent`, held saves only today) counts as awaiting its reply, and a conflict clears that. The phone
+ * doesn't keep the grant a change was queued under, so each one carries the current grant. Read-only: nothing is written.
+ */
+export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "outbox" | "records">, owner: string | null | undefined, childId: string): PendingLaborProjection[] {
+  const scope = resolveAuthorizedLaborChildScope(effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor), childId);
+  if (!owner || !scope) return [];
+  const pending: PendingLaborProjection[] = [], gone = new Set<string>();
+  for (const change of state.outbox) {
+    if (change.left_space || (change.type !== "save" && change.type !== "delete")) continue;
+    // As `pendingRecords`: an edit the API answered 404 hides its row and whatever is queued after it.
+    if (change.type === "save" && change.gone) gone.add(change.record.id);
+    const revoked = mutationRecordIds(change).some((id) => gone.has(id));
+    const prior = state.records.find((row) => row.id === change.record.id);
+    const record: BabyRecord = change.type === "delete" ? change.record : {
+      ...change.record, revision: change.record.revision ?? 0,
+      created_at: prior?.created_at ?? change.record.occurred_at, updated_at: change.record.occurred_at,
+      ...(prior && prior.created_by !== undefined ? { created_by: prior.created_by } : {}),
+    };
+    const space_id = change.space_id ?? record.space_id ?? prior?.space_id;
+    const own = record.child_id === childId || (record.child_id == null && space_id === scope.personalSpaceId);
+    if (!own || !isBirthStep(record)) continue;
+    pending.push({
+      record: { ...record, ...(space_id ? { space_id } : {}) },
+      author_id: owner, child_id: childId, child_space_id: scope.childSpaceId, child_generation: scope.childGeneration,
+      access_version: scope.childAccessVersion, generation: change.generation,
+      ...(change.type === "save" && change.sent && !change.conflict && !change.error && !change.gone ? { awaitingSaveReply: true } : {}),
+      ...(change.type === "delete" ? { deleted: true } : {}),
+      ...(revoked ? { revoked: true } : {}),
+    });
+  }
+  return pending;
+}
+
+/** Birth day's and the call sheet's one way to the labor display: each keeps its own filter and who may see it. */
+export function laborScreenDisplay(
+  state: Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "outbox" | "records">,
+  shown: readonly BabyRecord[],
+  owner: string | null | undefined,
+  child: Pick<Child, "id" | "birth_date" | "space_id"> | null | undefined,
+  screen: LaborScreen,
+  born?: Date | null,
+): LaborDisplay {
+  const visibleSteps = (rows: readonly BabyRecord[]) => !child ? [] : screen === "call_sheet"
+    ? authorizedCallSheetSteps(rows, child, state.bootstrap, owner) : birthSteps(rows, child.id);
+  return laborDisplay({
+    eligible: !!child && canChangeBaby(state.bootstrap, child) && (screen === "birth_day" || !child.birth_date),
+    bootstrap: effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor),
+    currentUserId: owner, childId: child?.id, records: state.records,
+    pending: child ? laborPending(state, owner, child.id) : [],
+    legacySteps: visibleSteps(shown), visibleSteps, born,
+  });
+}
+

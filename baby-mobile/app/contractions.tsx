@@ -35,6 +35,7 @@ import { BirthDaySteps, WaterRow } from "@/components/birth-day";
 import { canChangeBaby } from "../lib/spaces";
 import { birthDayDue, bornAt } from "../lib/birth-day";
 import { buildCallSheetModel, callSheetAccessSignature, callSheetContentSignature, callSheetExportText, callSheetSymptomsScope, pruneCallSheetSelection, readCallSheetSymptoms, type CallSheetModel, type CallSheetOption } from "../lib/call-sheet";
+import { laborScreenDisplay } from "../lib/labor-screen";
 import { pendingRecords } from "../lib/outbox";
 import { Sheet, SheetProblem } from "../components/sheet";
 
@@ -137,8 +138,8 @@ export default function Contractions() {
     born = child ? bornAt(child, timeZone) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the minute, not the second; the records through the state
     callSheetModel = useMemo(
-      () => buildCallSheetModel(b.records, child, b.state.bootstrap, b.owner, minute, timeZone, born),
-      [child?.id, child?.birth_date, child?.space_id, b.state.bootstrap, b.owner, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox],
+      () => buildCallSheetModel(b.records, child, b.state.bootstrap, b.owner, minute, timeZone, born, laborScreenDisplay(b.state, b.records, b.owner, child, "call_sheet", born)),
+      [child?.id, child?.birth_date, child?.space_id, b.state.bootstrap, b.owner, minuteKey, timeZone, born?.getTime(), b.state.records, b.state.outbox, b.state.changes, b.state.laborGrantFloor],
     );
   // Reset during render, not after it, so the older days' read never runs once for the new baby with the old cursor.
   if (pagedFor !== childId) {
@@ -666,7 +667,8 @@ function CallSheetCard({
     const latestAccess = callSheetAccessSignature(latestState, b.owner, latestChildId, latestTimeZone);
     const latestRecords = latestState === b.state ? b.records : pendingRecords(latestState);
     const latestBorn = latestChild ? bornAt(latestChild, latestTimeZone) : null;
-    const latestModel = buildCallSheetModel(latestRecords, latestChild, latestState.bootstrap, b.owner, at, latestTimeZone, latestBorn);
+    const latestModel = buildCallSheetModel(latestRecords, latestChild, latestState.bootstrap, b.owner, at, latestTimeZone, latestBorn,
+      laborScreenDisplay(latestState, latestRecords, b.owner, latestChild, "call_sheet", latestBorn));
     const latestSymptoms = latestState.callSheetSymptoms !== b.state.callSheetSymptoms
       ? readCallSheetSymptoms(latestState, b.owner, latestChild)
       : symptoms;
@@ -794,6 +796,8 @@ function CallSheetCard({
       {!!sheet.progress && <Copy numeric kind="label" limit={1.5}>{progressWords(sheet.progress)}</Copy>}
       {!!model.water && <Copy numeric kind="small" limit={1.5}>{model.water.line}</Copy>}
       {hospital.map((line) => <Copy key={line} numeric kind="small" limit={1.5}>{line}</Copy>)}
+      {model.privateLines?.map((line, index) => <Copy key={`${index}:${line}`} numeric kind="small" tone="muted" limit={1.5}>{line}</Copy>)}
+      {!!model.privateHidden && <Copy kind="small" tone="muted" limit={1.5}>Some of your private checks are hidden until this phone syncs.</Copy>}
       {/* What's happening now first, as Copy and Share give it; the whole session after, smaller. */}
       {count > 0 && <View style={{ gap: 2 }}>
         <Copy numeric kind="label" limit={1.5}>{`Last hour: ${spreadWords(hour)}`}</Copy>
