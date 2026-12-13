@@ -47,7 +47,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from sqlalchemy.sql import func
 
-from app.domains.baby.models import Base
+from app.domains.baby.models import BabyMembership, BabyRecord, BabySpace, BabySpaceMember, Base
 
 LABOR_CAPABILITY_HEADER = "X-Baby-Labor"
 LABOR_CAPABILITY_VERSION = "1"
@@ -613,16 +613,38 @@ async def upsert_labor_association(
     return existing
 
 
-async def visit_anchor_holders(db, *, visit_id: UUID) -> list[tuple[UUID, UUID]]:
-    """Each ``(record_id, personal_space_id)`` anchored to an arrival, in record order.
+async def visit_anchor_holders(db, arrival) -> list[tuple[UUID, UUID]]:
+    """Only live originals whose authors can still see this arrival. Recomputed after relocking."""
+    from sqlalchemy.orm import aliased
 
-    Stable once the caller holds the arrival row ``FOR UPDATE``: the visit FK then blocks new anchors.
-    """
-    return list((await db.execute(
-        select(BabyLaborAssociation.record_id, BabyLaborAssociation.personal_space_id)
-        .where(BabyLaborAssociation.visit_id == visit_id)
-        .order_by(BabyLaborAssociation.record_id)
-    )).all())
+    from app.domains.baby.access import is_labor_record
+
+    link = BabyLaborAssociation
+    personal = aliased(BabySpaceMember)
+    rows = await db.scalars(
+        select(BabyRecord)
+        .join(link, link.record_id == BabyRecord.id)
+        .join(BabySpaceMember, (BabySpaceMember.space_id == link.child_space_id)
+              & (BabySpaceMember.app_user_id == link.app_user_id))
+        .join(personal, (personal.space_id == link.personal_space_id) & (personal.app_user_id == link.app_user_id))
+        .join(BabyMembership, BabyMembership.app_user_id == link.app_user_id)
+        .join(BabySpace, BabySpace.id == link.personal_space_id)
+        .where(
+            link.visit_id == arrival.id, link.child_id == arrival.child_id,
+            BabyRecord.child_id.is_(None) | ((link.personal_space_id == link.child_space_id)
+                                            & (BabyRecord.child_id == link.child_id)),
+            link.child_space_id == arrival.space_id, link.child_generation == arrival.generation,
+            BabySpaceMember.status == "active", BabySpaceMember.role == "parent",
+            personal.status == "active", personal.role == "parent",
+            BabyMembership.status == "active", BabyMembership.personal_space_id == link.personal_space_id,
+            BabyMembership.generation == link.personal_generation,
+            BabySpace.status == "active", BabySpace.kind == "personal", BabySpace.created_by == link.app_user_id,
+            BabySpace.generation == link.personal_generation,
+            BabyRecord.app_user_id == link.app_user_id, BabyRecord.space_id == link.personal_space_id,
+            BabyRecord.generation == link.personal_generation, BabyRecord.deleted_at.is_(None),
+        ).execution_options(populate_existing=True)
+    )
+    return [(row.id, row.space_id) for row in rows if is_labor_record(row)]
 
 
 async def clear_visit_anchor(db, *, visit_id: UUID) -> int:

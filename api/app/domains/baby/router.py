@@ -1927,8 +1927,8 @@ async def add_session_action(db, access, row, body):
 async def arrival_anchors(db, access, row):
     """Private labor entries anchored to this journal entry as their visit, read under the entry's row lock (#1114)."""
     if not access.enabled or row.kind != "journal" or not await labor_storage_available(db):
-        return []
-    return await visit_anchor_holders(db, visit_id=row.id)
+        return None
+    return await visit_anchor_holders(db, row)
 
 
 async def release_arrival_anchors(db, access, row, anchors):
@@ -1936,18 +1936,18 @@ async def release_arrival_anchors(db, access, row, anchors):
 
     Their personal spaces are locked in `access_for` order. The family's feed and access stay as they were.
     """
-    if not anchors:
+    if anchors is None:
         return
-    spaces = {grant.id: grant for grant in access.locked_spaces}
-    for original in await db.scalars(
-        select(BabyRecord).where(BabyRecord.id.in_([record_id for record_id, _ in anchors]))
-        .order_by(BabyRecord.id).with_for_update().execution_options(populate_existing=True)
-    ):
-        grant = spaces.get(original.space_id)
-        if original.deleted_at is None and grant is not None and grant.space.kind == "personal" \
-                and original.generation == grant.generation and original.app_user_id == grant.space.created_by:
+    if anchors:
+        spaces = {grant.id: grant for grant in access.locked_spaces}
+        for original in await db.scalars(
+            select(BabyRecord).where(BabyRecord.id.in_([record_id for record_id, _ in anchors]))
+            .order_by(BabyRecord.id).with_for_update().execution_options(populate_existing=True)
+        ):
+            grant = spaces[original.space_id]
             original.revision, original.updated_at = original.revision + 1, now()
             await touch(original, grant)
+    # Clear stale links too, without changing a former parent's personal feed.
     await clear_visit_anchor(db, visit_id=row.id)
 
 
@@ -1968,7 +1968,7 @@ async def delete_record(
             raise HTTPException(403, PARENTS_VISIT)
         revision_matches(row, revision)
         anchors = await arrival_anchors(db, access, row)
-        missing = {space_id for _, space_id in anchors} - {grant.id for grant in access.locked_spaces}
+        missing = {space_id for _, space_id in (anchors or ())} - {grant.id for grant in access.locked_spaces}
         if not missing:
             break
         if attempt:

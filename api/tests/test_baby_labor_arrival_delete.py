@@ -10,7 +10,6 @@ import pytest
 from sqlalchemy import select
 
 from app.domains.baby import router as baby_router
-from app.domains.baby.access import access_for
 from app.domains.baby.labor_projection import LABOR_ASSOCIATION_FIELD
 from app.domains.baby.labor_storage import LABOR_TABLES, BabyLaborAssociation
 from app.domains.baby.models import BabyRecord, BabySpace, BabySpaceMember
@@ -32,9 +31,9 @@ async def test_unit_arrival_anchors_skip_storage_when_family_off_or_not_journal(
 
     monkeypatch.setattr(baby_router, "labor_storage_available", unexpected)
     journal = SimpleNamespace(id=uuid4(), kind="journal")
-    assert await baby_router.arrival_anchors(None, SimpleNamespace(enabled=False), journal) == []
+    assert await baby_router.arrival_anchors(None, SimpleNamespace(enabled=False), journal) is None
     event = SimpleNamespace(id=uuid4(), kind="event")
-    assert await baby_router.arrival_anchors(None, SimpleNamespace(enabled=True), event) == []
+    assert await baby_router.arrival_anchors(None, SimpleNamespace(enabled=True), event) is None
 
 
 def _versions(page):
@@ -206,7 +205,7 @@ async def test_db_arrival_delete_waits_for_the_authors_personal_space_lock(baby_
     try:
         seeded = await _seed_family_and_checks(baby_api, with_074=True)
         async with baby_api.sessions() as holder:
-            await access_for(holder, "owner", client="3", space_id=seeded.personal_space_id, write=True)
+            await holder.scalar(select(BabySpace.id).where(BabySpace.id == seeded.personal_space_id).with_for_update())
             pending = asyncio.create_task(_delete(baby_api, seeded, seeded.arrival_a_id))
             await asyncio.sleep(0.5)
             assert not pending.done()
@@ -230,3 +229,38 @@ async def test_db_pre_074_arrival_delete_is_unchanged(baby_api):
         baby_api, actor="owner", cursors=author["cursor"], versions=_versions(author))
     assert _by_id(_space_page(author_next, seeded.personal_space_id)) == {}
     assert _by_id(_space_page(author_next, seeded.family_id))[str(seeded.arrival_a_id)]["removed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
+@pytest.mark.parametrize("change", ["removed", "left", "caregiver", "stale_generation", "inactive_personal"])
+async def test_db_invalid_anchor_is_cleared_without_touching_personal_history(baby_api, monkeypatch, change):
+    await _create_labor_tables(baby_api)
+    try:
+        seeded = await _seed_family_and_checks(baby_api, with_074=True)
+        async with baby_api.sessions() as db:
+            member = await db.get(BabySpaceMember, (seeded.family_id, "owner"))
+            if change == "caregiver":
+                member.role = change
+            elif change == "stale_generation":
+                (await db.get(BabyLaborAssociation, seeded.check_a_id)).child_generation += 1
+            elif change == "inactive_personal":
+                (await db.get(BabySpace, seeded.personal_space_id)).status = "deleted"
+            else:
+                member.status = change
+            await db.commit()
+
+        async def unexpected_relock(*args, **kwargs):
+            pytest.fail("An invalid link must not require the author's personal space")
+
+        monkeypatch.setattr(baby_router, "access_for", unexpected_relock)
+        before = await _state(baby_api, seeded)
+        response = await _delete(baby_api, seeded, seeded.arrival_a_id)
+        assert response.status_code == 204, response.text
+        after = await _state(baby_api, seeded)
+        assert after.associations[seeded.check_a_id].visit_id is None
+        assert after.spaces[seeded.personal_space_id] == before.spaces[seeded.personal_space_id]
+        old, new = before.records[seeded.check_a_id], after.records[seeded.check_a_id]
+        assert (new.revision, new.updated_at, new.change_seq) == (old.revision, old.updated_at, old.change_seq)
+    finally:
+        await _drop_labor_tables(baby_api)
