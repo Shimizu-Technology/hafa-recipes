@@ -449,6 +449,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         return;
       }
       const lease = api.lease(), access = readAccessKey(fresh);
+      const arrivalVersion = ref.current.laborArrivalVersion;
       const page = await api.records({ limit: 100 });
       const recent = page.items.filter((r) => r.kind !== "routine");
       await commit(
@@ -457,7 +458,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (!readStillFits(s, fresh, access)) return s;
           // The ordered feed may have advanced while the list was in flight.
           const cached = new Map(s.records.map((row) => [row.id, row]));
-          const merged = recent.map((row) => {
+          // A missing row has no revision to compare. Only the ordered feed
+          // can clear a removal, even when the same arrival ID is restored.
+          const merged = recent.filter((row) =>
+            row.kind !== "journal" || !row.data.birth_step ||
+            (arrivalVersion === s.laborArrivalVersion &&
+              !removedFrom(s, row.space_id ?? fresh.personal_space_id, row.id))
+          ).map((row) => {
             const prior = cached.get(row.id);
             cached.delete(row.id);
             return prior && prior.space_id === row.space_id && prior.generation === row.generation &&

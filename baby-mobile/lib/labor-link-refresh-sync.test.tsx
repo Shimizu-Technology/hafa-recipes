@@ -246,6 +246,39 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     };
   }
 
+  it("ignores a recent list spanning an arrival deletion until the ordered feed confirms a restore", async () => {
+    const boot = makeBootstrap(2);
+    mock.saved = { ...emptyState(), bootstrap: boot, records: [makeArrival()] };
+    mock.api = baseApi(() => boot);
+    await mount();
+
+    let release!: (page: RecordPage) => void;
+    const held = new Promise<RecordPage>((resolve) => { release = resolve; });
+    mock.api.records.mockReturnValueOnce(held);
+    let pending!: Promise<void>;
+    await act(async () => { pending = baby.refresh(); await settle(); });
+    expect(mock.api.records).toHaveLastReturnedWith(held);
+
+    const feed = (seq: number, item: object) => mock.api.changes.mockResolvedValueOnce({
+      spaces: [{ id: FAMILY_SPACE, generation: 2, access_version: 2, cursor: seq,
+        has_more: false, reset: false, items: [{ ...item, seq }] }],
+      cursor: { [FAMILY_SPACE]: seq }, has_more: false, removed_space_ids: [],
+    });
+    feed(6, { id: ARRIVAL_ID, removed: true });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
+    const stalePage = { ...emptyPage, total: 1, items: [makeArrival()] };
+    await act(async () => { release(stalePage); await pending; await settle(); });
+    expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
+
+    mock.api.records.mockResolvedValueOnce(stalePage);
+    await act(async () => { await baby.refresh(); await settle(); });
+    expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
+    feed(7, { ...makeArrival(), revision: 3, entity: "record" });
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.records.find((row) => row.id === ARRIVAL_ID)?.revision).toBe(3);
+  });
+
   it("keeps a newer synced revision when a late recent list returns an older check", async () => {
     const id = "chk-synth-late";
     const boot = makeBootstrap(2);
