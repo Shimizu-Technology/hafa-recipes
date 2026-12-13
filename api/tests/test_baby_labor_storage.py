@@ -528,6 +528,39 @@ async def test_upsert_rejects_stale_associations(state):
             Session(), record_id=record_id, app_user_id="synthetic",
             personal_space_id=uuid4(), personal_generation=1, child_id=uuid4(),
             child_space_id=uuid4(), child_generation=1, visit_id=uuid4(),
-            phase="unclassified", time_precision="exact", lifecycle_id=lifecycle,
+            phase="unclassified", time_precision="exact", expected_lifecycle_id=None if state == "duplicate_create" else lifecycle,
             expected_revision=None if state == "duplicate_create" else 7,
         )
+
+@pytest.mark.asyncio
+async def test_reattach_cannot_reuse_a_previous_link_lifecycle():
+    class Session:
+        row = None
+
+        async def get(self, *args, **kwargs):
+            return self.row
+
+        def add(self, row):
+            self.row = row
+
+        async def flush(self):
+            pass
+
+    db = Session()
+    args = dict(record_id=uuid4(), app_user_id="synthetic", personal_space_id=uuid4(),
+                personal_generation=1, child_id=uuid4(), child_space_id=uuid4(),
+                child_generation=1, visit_id=uuid4(), phase="delivery", time_precision="exact")
+    create = dict(expected_lifecycle_id=None, expected_revision=None)
+    original = await labor_storage.upsert_labor_association(db, **args, **create)
+    db.row = None
+    replacement = await labor_storage.upsert_labor_association(db, **args, **create)
+    assert original.revision == replacement.revision == 1
+    assert original.lifecycle_id != replacement.lifecycle_id
+    with pytest.raises(ValueError, match="stale revision"):
+        await labor_storage.upsert_labor_association(
+            db, **args, expected_lifecycle_id=original.lifecycle_id, expected_revision=1,
+        )
+    updated = await labor_storage.upsert_labor_association(
+        db, **args, expected_lifecycle_id=replacement.lifecycle_id, expected_revision=1,
+    )
+    assert updated.revision == 2

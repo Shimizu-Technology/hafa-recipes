@@ -549,10 +549,16 @@ async def upsert_labor_association(
     visit_id: UUID | None,
     phase: str,
     time_precision: str,
-    lifecycle_id: UUID,
+    expected_lifecycle_id: UUID | None,
     expected_revision: int | None,
 ) -> BabyLaborAssociation:
-    """None requests a new link. An edit must match the locked revision and lifecycle."""
+    """Allocate a fresh lifecycle on every attach, including after detachment.
+
+    Use the returned lifecycle for the receipt and revision log. Edits must
+    present both values captured before the edit, never a freshly read pair.
+    """
+    if (expected_revision is None) != (expected_lifecycle_id is None):
+        raise ValueError("Expected both lifecycle and revision for edits")
     if expected_revision is not None and expected_revision < 1:
         raise ValueError("Invalid association base revision")
     revision = 1 if expected_revision is None else expected_revision + 1
@@ -580,7 +586,7 @@ async def upsert_labor_association(
             visit_id=visit_id,
             phase=phase,
             time_precision=time_precision,
-            lifecycle_id=lifecycle_id,
+            lifecycle_id=uuid4(),
             revision=revision,
             created_at=timestamp,
             updated_at=timestamp,
@@ -588,7 +594,7 @@ async def upsert_labor_association(
         db.add(existing)
     else:
         if (existing.app_user_id != app_user_id or expected_revision != existing.revision
-                or existing.lifecycle_id != lifecycle_id):
+                or existing.lifecycle_id != expected_lifecycle_id):
             raise ValueError("Invalid association owner or stale revision")
         existing.personal_space_id = personal_space_id
         existing.personal_generation = personal_generation
