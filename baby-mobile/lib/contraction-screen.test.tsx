@@ -2952,7 +2952,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.copy).not.toHaveBeenCalled();
     expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
       ["Water broke", false],
-      ["Latest check", false],
+      ["Check", false],
       ["Maternal weight", false],
       ["Hospital visit 1", false],
       ["Discharge instructions", false],
@@ -2969,7 +2969,7 @@ describe("hospital call sheet preview (#1113)", () => {
 
     // Select own private water + check (without weight) -> exact preview updates and matches confirmed Copy
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const selectedPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
     expect(selectedPreview).toContain("Water broke: 11:00 AM, gush, clear or pale");
     expect(selectedPreview).toContain("Check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
@@ -2999,7 +2999,7 @@ describe("hospital call sheet preview (#1113)", () => {
 
     await openCopyPreview();
     await act(async () => previewChoices().find((c) => c.props.label === "Water broke")!.props.onPress());
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
 
     // 1) Content change while preview is open: invalidates preview, hides stale content, and disables Copy text
     b.state = {
@@ -3016,7 +3016,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(button("Copy text")[0].props.disabled).toBe(false);
     expect(previewChoices().map((c) => [c.props.label, c.props.selected])).toEqual([
       ["Water broke", true],
-      ["Latest check", false],
+      ["Check", false],
       ["Hospital visit 1", false],
     ]);
     expect(words()).toContain("4 cm");
@@ -3132,7 +3132,7 @@ describe("hospital call sheet preview (#1113)", () => {
     expect(scope.copy).not.toHaveBeenCalled();
     await act(async () => button("Update preview")[0].props.onPress());
     expect(button("Copy text")[0].props.disabled).toBe(false);
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const shown = previewSheet()!.findAll((n) => String(n.props.accessibilityLabel).startsWith("Outgoing text preview."))[0].props.accessibilityLabel;
     expect(shown).toContain("3 cm");
     await act(async () => { await button("Copy text")[0].props.onPress(); });
@@ -3166,7 +3166,7 @@ describe("hospital call sheet preview (#1113)", () => {
     await mount();
 
     await openCopyPreview();
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
 
     // 1) Content commits to b.latest() BEFORE React re-renders: confirm must refuse to copy stale text
     const updatedState: DeviceState = {
@@ -3186,7 +3186,7 @@ describe("hospital call sheet preview (#1113)", () => {
     // 2) Access revocation commits to b.latest() BEFORE React re-renders: confirm must refuse to share and hide revoked preview
     await act(async () => { button("Close")[0].props.onPress(); });
     await openSharePreview();
-    await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
+    await act(async () => previewChoices().find((c) => c.props.label === "Check")!.props.onPress());
     const revokedState: DeviceState = {
       ...b.state,
       bootstrap: {
@@ -3273,6 +3273,20 @@ describe("her private checks on the call sheet (#1114)", () => {
     labor_association: { access_version: 3, revision: 1, child_id: "baby", child_space_id: "fam-1", child_generation: 2, visit_id: visit, phase: "pre_delivery", time_precision: "exact" }, ...extra,
   });
 
+  it("keeps a selected shared reading when a private reading arrives", async () => {
+    const b = linkedSetup();
+    b.state = { ...b.state, records: [row("old", 3, "Check", { birth_step: "check", check: { dilation_cm: 2 } })] };
+    await mount();
+    await openCopyPreview();
+    await act(async () => previewChoices()[0].props.onPress());
+    b.state = { ...b.state, records: [...b.state.records, check("mine", 2, null)] };
+    await refresh();
+    expect(previewChoices()[0]?.props.selected).toBe(true);
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Check: 2 cm");
+    expect(scope.copy.mock.lastCall![0]).not.toContain("7 cm");
+  });
+
   it("keeps the latest private reading on screen only, without weight", async () => {
     const b = linkedSetup();
     b.state = { ...b.state, records: [
@@ -3284,7 +3298,7 @@ describe("her private checks on the call sheet (#1114)", () => {
     expect(words()).toContain("Last check: 7 cm at 10:00 AM · Only you");
     expect(words()).not.toMatch(/Last check: 2 cm|190 lb/);
     await openCopyPreview();
-    const earlier = previewChoices().find(c => c.props.label === "Earlier check");
+    const earlier = previewChoices().find(c => c.props.label === "Check");
     expect(earlier).toBeDefined();
     await act(async () => earlier!.props.onPress());
     await act(async () => { await button("Copy text")[0].props.onPress(); });

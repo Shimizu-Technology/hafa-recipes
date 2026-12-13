@@ -384,7 +384,7 @@ export function buildCallSheetModel(
     const baseOption = {
       key,
       kind: "check" as const,
-      label: privateLatest ? "Earlier check" : "Latest check",
+      label: "Check",
       detail: isPrivate ? `${checkDetail} · Private` : checkDetail,
       isPrivate,
     };

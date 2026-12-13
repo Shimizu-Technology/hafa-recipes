@@ -934,6 +934,16 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {
+    linked([{ ...arrival, revision: 2 }], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict: true,
+      arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
+    m.params.edit = arrival.id;
+    m.alert.mockClear();
+    await mount();
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+  });
+
   it("explains a pending delete when the saved arrival returns under a new grant", async () => {
     linked([arrival], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
     await mount();

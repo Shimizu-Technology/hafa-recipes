@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -156,6 +156,17 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
+/** Contractions opens the same reconciled row as a timeline tap, once. */
+function EditShortcut({ row, open }: { row?: BabyRecord; open: (row: BabyRecord) => void }) {
+  const handled = useRef(false);
+  useEffect(() => {
+    if (!row || handled.current) return;
+    handled.current = true;
+    open(row);
+  }, [row, open]);
+  return null;
+}
+
 /**
  * The birth day as it happens: big one-handed quick actions at the top, latest check prominent, grouped hospital visits
  * (Visit 1, Visit 2) and one-tap notes on every step. Logging always updates the timeline below the buttons so nothing
@@ -167,7 +178,7 @@ export default function BirthDay() {
   const actionCell = actionPair.flexDirection === "row" ? { flex: 1 } : undefined;
   const b = useBaby(), now = useMinuteClock(), { child: id, edit } = useLocalSearchParams<{ child?: string; edit?: string }>(), bootstrap = b.state.bootstrap!,
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
-    [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
+    [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(null),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
@@ -255,6 +266,7 @@ export default function BirthDay() {
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
 
   return <Screen title="Birth day" back lowToasts>
+    {!!edit && <EditShortcut key={edit} row={steps.find(row => row.id === edit)} open={openEditor} />}
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
 
     {/* Six big one-handed quick actions, always above the timeline so logging never moves them (UI-07). */}

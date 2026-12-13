@@ -5,6 +5,7 @@ import { laborDisplay, type LaborDisplay } from "./labor-display";
 import { effectiveLaborBootstrap } from "./labor-link-refresh";
 import type { BabyRecord, Child, DeviceState } from "./models";
 import { mutationRecordIds } from "./mutation-chain";
+import { askingAgain } from "./outbox";
 import { canChangeBaby } from "./spaces";
 
 export type LaborScreen = "birth_day" | "call_sheet";
@@ -19,7 +20,7 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
   if (!owner || !scope) return [];
   const pending: PendingLaborProjection[] = [], gone = new Set<string>();
   for (const change of state.outbox) {
-    if (change.left_space || (change.type !== "save" && change.type !== "delete")) continue;
+    if (askingAgain(change) || change.left_space || (change.type !== "save" && change.type !== "delete")) continue;
     // As `pendingRecords`: an edit the API answered 404 hides its row and whatever is queued after it.
     if (change.type === "save" && change.gone) gone.add(change.record.id);
     const revoked = mutationRecordIds(change).some((id) => gone.has(id));

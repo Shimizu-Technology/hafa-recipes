@@ -4,7 +4,7 @@ import type { LaborAssociation } from "./labor-association";
 import { laborSteps, type LaborDisplayVisit } from "./labor-display";
 import { laborPending, laborScreenDisplay } from "./labor-screen";
 import { emptyState, type BabyRecord, type Bootstrap, type Child, type DeviceState, type Mutation } from "./models";
-import { addMutation, pendingRecords } from "./outbox";
+import { addMutation, pendingRecords, withDeleteQuestion } from "./outbox";
 
 const ME = "user-synth-a", PARTNER = "user-synth-b", PERSONAL = "space-synth-me", FAMILY = "space-synth-fam", CHILD = "child-synth";
 const child: Child = { id: CHILD, name: "Synthetic Baby", due_date: "2026-12-20", revision: 1, space_id: FAMILY, generation: 7 };
@@ -82,6 +82,17 @@ describe("laborPending: the outbox as the labor selector reads it (#1114)", () =
 });
 
 describe("laborScreenDisplay: Birth day and the call sheet share one model (#1114)", () => {
+  it("shows a corrected solo check while Still delete is undecided", () => {
+    const solo = { ...child, space_id: PERSONAL, generation: 3 };
+    const original = shared("solo-check", "check", arrival.occurred_at, { space_id: PERSONAL, generation: 3, created_by: ME });
+    const corrected = { ...original, revision: 2, title: "Corrected" };
+    const del = { type: "delete" as const, id: "del", generation: 3, space_id: PERSONAL, record: original };
+    const s = withDeleteQuestion({ ...state([original], [del]), bootstrap: { ...bootstrap(), children: [solo] } }, del, corrected);
+    for (const screen of ["birth_day", "call_sheet"] as const) {
+      expect(laborSteps(show(s, screen, ME, solo).timeline)).toEqual([corrected]);
+    }
+  });
+
   it("puts her check under the visit it names, by record ID, and shows nobody else's", () => {
     const mine = check("chk-mine", "2026-12-13T04:30:00Z", arrival.id);
     const partners = check("chk-partner", "2026-12-12T21:30:00Z", arrival.id, { created_by: PARTNER });
