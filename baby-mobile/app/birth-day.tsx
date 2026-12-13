@@ -157,8 +157,11 @@ function timelineBlocks(items: readonly LaborDisplayItem[]): (LaborDisplayVisit 
   return blocks;
 }
 
-/** Keep the Undo toast available and avoid opening an editor behind a queued change. */
-function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () => void; note?: EditorDraft }) {
+/**
+ * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
+ * this baby's timeline while open, as when its create is acknowledged as hers alone (#1114).
+ */
+function BlockedEdit({ deleting, close, note, moved }: { deleting: boolean; close: () => void; note?: EditorDraft; moved?: { title: string; personal: boolean } }) {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
   const handled = useRef(false);
@@ -183,7 +186,10 @@ function BlockedEdit({ deleting, close, note }: { deleting: boolean; close: () =
       }
     }
     close();
-    if (deleting) {
+    if (moved) {
+      if (moved.personal) Alert.alert("Kept just for you", `${moved.title} is in your Journal, where only you see it.${kept ? " Your unsent text is in Unfinished drafts." : ""}`);
+      else if (kept) Alert.alert("Step removed", "Your unsent text is in Unfinished drafts.");
+    } else if (deleting) {
       Alert.alert("Deletion pending", (kept ? "Your unsent text is in Unfinished drafts. " : "") + "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
     } else {
       Alert.alert("Check pending changes", kept
@@ -239,6 +245,15 @@ export default function BirthDay() {
       draft.revision !== open.revision || draft.occurred_at !== open.occurred_at ||
       draft.title !== open.title || draft.body !== open.body || !same(draft.data, open.data) ||
       b.state.outbox.some(change => change.type === "save" && change.record.id === editing.id && change.conflict)),
+    // The open step left this baby's timeline, so its sheet can't stay: an acknowledged create kept as hers alone
+    // (#1114), an Undo or a delete. Her unsent words go to Unfinished drafts once, never into a save.
+    elsewhere = editing && !open && !draft ? b.records.find(row => row.id === editing.id) : undefined,
+    typed = editing && pendingText.current?.id === editing.id ? pendingText.current : undefined,
+    gone = !!editing && !open && !draft && (!!typed || !!elsewhere),
+    personal = !!elsewhere && (spacesLive(bootstrap) ? elsewhere.space_id === bootstrap.personal_space_id : !elsewhere.space_id),
+    // Recover beside where the entry now lives, so keeping it stays private and needs no family write.
+    held = typed && personal && elsewhere ? { ...typed, space_id: elsewhere.space_id,
+      generation: spacesLive(bootstrap) ? bootstrap.spaces?.find(space => space.id === elsewhere.space_id)?.generation : bootstrap.generation } : typed,
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
@@ -467,8 +482,9 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {blocked ? <BlockedEdit deleting={!draft}
-      note={pendingText.current?.id === editing?.id ? pendingText.current : undefined}
+    {blocked || gone ? <BlockedEdit deleting={!draft}
+      note={held}
+      moved={gone ? { title: elsewhere?.title ?? "This step", personal } : undefined}
       close={() => { pendingText.current = undefined; setEditing(null); }} /> : !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}

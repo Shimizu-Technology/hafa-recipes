@@ -1016,6 +1016,73 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  // A personal create acknowledgment (#1114) takes the step off this baby's timeline inside the 600ms debounce.
+  const typeThenAck = async (title: string, label: string, value?: string) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    linked([arrival]);
+    m.alert.mockClear();
+    await mount();
+    await press(button(title));
+    expect(all("DateField").length).toBeGreaterThan(0);
+    if (value !== undefined) await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
+    const created = saves()[0].record;
+    expect(saves()).toHaveLength(1);
+    await act(async () => {
+      m.baby.state.records = [arrival, { ...created, child_id: null, space_id: "me", generation: 4, revision: 1, created_by: "kami", created_at: NOW, updated_at: NOW }];
+      m.baby.state.outbox = [];
+      m.drawn();
+    });
+    return created.id as string;
+  };
+
+  it.each([
+    ["Sent home", "What they said to do", "Synthetic instructions", "What they said to do: Synthetic instructions"],
+    ["Check", "Note (optional)", "Synthetic words", "Synthetic words"],
+  ])("keeps %s text typed before a personal acknowledgment once, privately, with no save", async (title, label, value, expected) => {
+    const id = await typeThenAck(title, label, value);
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("Your unsent text is in Unfinished drafts."));
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, body: expected, space_id: "me", generation: 4, child_id: null, files: [] } }]);
+    await act(async () => { vi.advanceTimersByTime(5000); m.drawn(); m.drawn(); });
+    // The cancelled debounce never saves, to the family or the personal entry, and redraws hold no second copy.
+    expect(saves()).toHaveLength(0);
+    expect(m.baby.state.heldDrafts).toHaveLength(1);
+    expect(m.alert).toHaveBeenCalledTimes(1);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.heldDrafts).toHaveLength(0);
+    expect(kept.outbox).toHaveLength(1);
+    expect(kept.outbox[0]).toMatchObject({ type: "save", space_id: "me", record: { child_id: null, body: expected, data: { birth_step: "other" } } });
+  });
+
+  it("closes the sheet with a plain word and no draft when nothing was typed before the acknowledgment", async () => {
+    await typeThenAck("Sent home", "What they said to do");
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Kept just for you", "Sent home is in your Journal, where only you see it.");
+    expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+    expect(saves()).toHaveLength(0);
+  });
+
+  it("keeps the old family draft rules when the step is removed rather than kept as hers", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date(NOW));
+    linked([arrival]);
+    m.alert.mockClear();
+    await mount();
+    await press(button("Sent home"));
+    await act(async () => { all("Field").find(f => f.props.label === "What they said to do")!.props.onChange("Synthetic instructions"); });
+    await undo();
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Step removed", "Your unsent text is in Unfinished drafts.");
+    // Still in the family's space, so Sync offers copying the text, never keeping or sending it on its own.
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "What they said to do: Synthetic instructions", space_id: "fam", generation: 1 } }]);
+    expect(m.baby.state.heldDrafts[0].uncertain).toBeUndefined();
+    // Only the original create and Undo's delete: the typed words were never saved.
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0].record.data.sent_home).toEqual({});
+  });
+
   it("routes a conflicting Contractions shortcut through the same review as a timeline tap", async () => {
     linked([{ ...arrival, revision: 2 }], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict: true,
       arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
