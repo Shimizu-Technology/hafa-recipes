@@ -18,12 +18,14 @@ from app.domains.baby.access import (
     PARENTS_VISIT,
     VISIT_LINKS,
     VISIT_PRIVATE_FIELDS,
+    AccessChanged,
     access_for,
     an_appointment,
     caregiver_labor_attachments,
     family_enabled,
     family_open_to,
     has_non_labor_attachment,
+    is_labor_record,
     labor_linked_ids,
     labor_media_ids,
     labor_record_condition,
@@ -60,6 +62,11 @@ from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import instant, retimed, same_action
 from app.domains.baby.imports import router as imports_router
+from app.domains.baby.labor_projection import (
+    attach_labor_association,
+    can_resolve_labor_associations,
+    resolve_labor_associations,
+)
 from app.domains.baby.lifecycle import (
     digest,
     erase_product_data,
@@ -1424,13 +1431,68 @@ async def care_range_stats(
     return await own_log_stats(db, access, member.generation, zone, result, stats_range)
 
 
+async def _get_labor_record(
+    db,
+    identifier: UUID,
+    actor: str,
+    client: str | None,
+    headers,
+):
+    """Read a personal labor original under the membership lock so concurrent access loss fails closed."""
+    for attempt in range(2):
+        await db.rollback()
+        try:
+            locked_access = await access_for(
+                db,
+                actor,
+                client="3",
+                write=True,
+                bootstrap=True,
+                poll=True,
+            )
+            locked_row = await owned(
+                db,
+                BabyRecord,
+                locked_access,
+                locked_access.member.generation,
+                identifier,
+            )
+            locked_visible = visible_to(locked_row, client)
+            result = await record_reply(db, locked_visible, locked_access)
+            projections = await resolve_labor_associations(
+                db,
+                [locked_visible],
+                locked_access,
+                headers=headers,
+            )
+            return attach_labor_association(result, locked_visible, projections)
+        except AccessChanged:
+            if attempt == 1:
+                raise
+        finally:
+            await db.rollback()
+
+
 @router.get("/records/{identifier}")
 async def get_record(
-    identifier: UUID, user: User, db: Database, client: Client = None, access: Access = None
+    identifier: UUID,
+    user: User,
+    db: Database,
+    request: Request,
+    client: Client = None,
+    access: Access = None,
 ):
     member = access.member
     row = await owned(db, BabyRecord, access, member.generation, identifier)
-    return await record_reply(db, visible_to(row, client), access)
+    visible = visible_to(row, client)
+    if (
+        can_resolve_labor_associations(access, request.headers)
+        and visible.app_user_id == access.actor
+        and visible.space_id == access.personal_space_id
+        and is_labor_record(visible)
+    ):
+        return await _get_labor_record(db, identifier, access.actor, client, request.headers)
+    return await record_reply(db, visible, access)
 
 
 def pasted_replay(prior, body):
