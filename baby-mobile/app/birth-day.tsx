@@ -208,12 +208,16 @@ function stillHasChild(state: DeviceState, source: PendingText) {
  * Keep the Undo toast available and avoid opening an editor behind a queued change. `moved` is a step that left
  * this baby's timeline while open, as when its create is acknowledged as hers alone (#1114).
  */
-function BlockedEdit({ deleting, close, note, source, moved }: {
+type Recovery = {
   deleting: boolean;
-  close: () => void;
   note?: EditorDraft;
   source?: PendingText;
   moved?: { title: string; personal: boolean };
+};
+
+function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery & {
+  close: () => void;
+  retain: () => void;
 }) {
   const b = useBaby();
   const [failed, setFailed] = useState(false);
@@ -291,6 +295,7 @@ function BlockedEdit({ deleting, close, note, source, moved }: {
   useEffect(() => {
     if (handled.current) return;
     handled.current = true;
+    if (source) retain();
     void recover();
   });
   if (failed) return <>
@@ -313,11 +318,21 @@ export default function BirthDay() {
     timeZone = bootstrap.profile.timezone, child = bootstrap.children.find((one) => one.id === id) ?? null,
     [editing, setEditing] = useState<{ id: string; focusNote?: boolean } | null>(edit ? { id: edit } : null),
     pendingText = useRef<PendingText | undefined>(undefined),
+    [recoveries, setRecoveries] = useState<Recovery[]>([]),
     [justLogged, setJustLogged] = useState<string | null>(null),
     [addingNote, setAddingNote] = useState(false),
     log = useBirthDayLog(child);
 
   useEffect(() => {
+    for (const job of recoveries) {
+      if (!job.source || stillHasChild(b.state, job.source) || awaitingChild(b.state, job.source)) continue;
+      if (pendingText.current === job.source) {
+        pendingText.current = undefined;
+        setEditing(current => current?.id === job.source?.draft.id ? null : current);
+      }
+      removeUnsentText(job.source);
+      setRecoveries(jobs => jobs.filter(item => item !== job));
+    }
     const pending = pendingText.current;
     if (!pending || (child && canChangeBaby(bootstrap, child))) return;
     if (awaitingChild(b.state, pending)) {
@@ -411,6 +426,14 @@ export default function BirthDay() {
     members = parents ? parents.map((app_user_id) => ({ app_user_id, role: "parent" as const, status: "active" as const })) : null,
     voice = laborView(child, b.owner, bootstrap.people, { inFamily: family, members }).voice,
     week = child.due_date ? pregnancyProgress(child.due_date, profileToday(now, timeZone))?.week : undefined;
+
+  // Keep each recovery mounted until its own write succeeds or access is lost. Done and
+  // later edits belong to the new sheet and must not take away a failed write's retry.
+  const jobs = [...recoveries];
+  if ((blocked || gone || pending?.interrupted) && !jobs.some(job => job.source === pending)) {
+    jobs.push({ deleting: !draft, note: held, source: pending,
+      moved: gone || pending?.interrupted ? { title: elsewhere?.title ?? "This step", personal } : undefined });
+  }
 
   return <Screen title="Birth day" back lowToasts>
     <Copy tone="muted">{`Tap each one as it happens. It keeps the time now, and you can change it after.${family ? " Both parents see this; caregivers don’t." : ""}`}</Copy>
@@ -585,15 +608,14 @@ export default function BirthDay() {
       ))}
     </Section>
 
-    {(blocked || gone || pending?.interrupted) && <BlockedEdit key={pending?.recoveryId ?? editing?.id} deleting={!draft}
-      note={held} source={pending}
-      moved={gone || pending?.interrupted ? { title: elsewhere?.title ?? "This step", personal } : undefined}
+    {jobs.map(job => <BlockedEdit key={job.source?.recoveryId ?? editing?.id} {...job}
+      retain={() => setRecoveries(items => items.includes(job) ? items : [...items, job])}
       close={() => {
-        // A later sync page can reopen this same step while the previous draft is writing.
-        if (pendingText.current !== pending) return;
+        if (job.source) setRecoveries(items => items.filter(item => item !== job));
+        if (pendingText.current !== job.source || job.source !== pending) return;
         pendingText.current = undefined;
         if (!open || blocked) setEditing(current => current === editing ? null : current);
-      }} />}
+      }} />)}
     {!blocked && !!open && (
       <StepEditor
         key={`${open.id}:${editing?.focusNote ? "note" : "all"}`}

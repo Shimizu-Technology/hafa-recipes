@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
@@ -200,7 +200,7 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
       timerRef.current = null;
     }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -253,7 +253,10 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
         }
       }
       if (!noteChanged && !checkWeightChanged && !instructionsChanged) return true;
+      // A reset can replace the sheet during the display-unit write, even when the same row returns.
+      if (onDraftText && !mountedRef.current) return false;
       await amendCare(b, row.id, (record) => {
+        if (onDraftText && !mountedRef.current) throw Error("This editor has closed.");
         // A create acknowledgment can move the step while this autosave waits for the vault.
         // Birth day recovers the unsent text separately. Never also amend the moved copy.
         if (onDraftText && (record.space_id !== row.space_id || record.child_id !== row.child_id))
@@ -368,7 +371,7 @@ export function StepEditor({ row, onDone, onDraftText, week, voice = "mine", cal
   async function finish() {
     clearPendingSave();
     setProblem("");
-    if (await persistDraft(true)) onDone();
+    if (await persistDraft(true) && mountedRef.current) onDone();
   }
 
   // Dilation chips: single value 0–10 by halves, plus one-tap range chips right underneath (always same 1-row height, UI-07).

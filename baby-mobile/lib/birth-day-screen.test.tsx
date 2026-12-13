@@ -1157,30 +1157,59 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(saves()).toHaveLength(0);
   });
 
-  it.each(["untouched", "same page", "typing", "interrupted"])("keeps drafts separate across Check remounts (%s)", async scenario => {
+  it.each(["untouched", "same page", "typing", "interrupted", "unit change", "failed after Done", "revoked after Done"])("keeps drafts separate across Check remounts (%s)", async scenario => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(new Date(NOW));
     m.alert.mockClear();
-    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: {} } });
+    const shared = at(arrival.occurred_at, { id: "shared", title: "Check", data: { birth_step: "check", check: { weight: 145, weight_unit: "lb" } } });
     linked([shared]);
     await mount();
     await press(stepTarget("Check"));
     const note = () => all("Field").find(f => f.props.label === "Note (optional)")!;
     await act(async () => { note().props.onChange("First text"); });
+    const commit = m.baby.commit;
+    const fails = scenario.endsWith("after Done");
+    if (fails) commit.mockRejectedValueOnce(new Error("storage"));
     const resume = pauseWrites();
+    if (scenario === "unit change") {
+      await act(async () => { all("Chips").find(node => node.props.label === "Weight unit")!.props.onChange("kg"); });
+    }
     await act(async () => {
       m.baby.state.bootstrap.children = [];
       m.baby.state.records = [];
       m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
       m.drawn();
     });
-    if (scenario !== "same page") await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
+    if (!["same page", "unit change", "failed after Done", "revoked after Done"].includes(scenario)) await act(async () => { m.baby.state.bootstrap.children = [expecting]; m.drawn(); });
     await act(async () => {
       m.baby.state.bootstrap.children = [expecting];
       m.baby.state.records = [shared];
       delete m.baby.state.changes.resync;
       m.drawn();
     });
+    if (scenario === "unit change") {
+      await resume();
+      expect(m.baby.state.checkDisplayUnits.shared.unit).toBe("kg");
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
+    if (fails) {
+      await press(button("Done"));
+      await resume();
+      expect(button("Try again")(renderer!.root)).toBeDefined();
+      if (scenario === "revoked after Done") {
+        await act(async () => { m.baby.state.changes.access.fam = 3; m.drawn(); });
+        expect(button("Try again")(renderer!.root)).toBeUndefined();
+        expectAccessNotice();
+        expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
+        return;
+      }
+      await press(button("Try again"));
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { body: "First text" } }]);
+      expect(saves()).toHaveLength(0);
+      return;
+    }
     if (scenario === "untouched" || scenario === "same page") {
       await resume();
       expect(note()).toBeDefined();
