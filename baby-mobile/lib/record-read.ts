@@ -4,15 +4,22 @@ import { replaceRecord } from "./outbox";
 
 // The feed need not move during overlapping reads. A commit during a request
 // invalidates its snapshot regardless of which request started first.
-const calendars = new WeakMap<object, { list: number; detail: number }>();
+const calendars = new WeakMap<object, { list: number; detail: number; through: number; untimed: number }>();
 export function startCalendarRead(api: object) {
-  const clock = calendars.get(api) ?? { list: 0, detail: 0 };
+  const clock = calendars.get(api) ?? { list: 0, detail: 0, through: 0, untimed: 0 };
   calendars.set(api, clock);
-  const { list, detail } = clock;
+  const { list, detail, untimed } = clock;
   return {
     newerList: () => clock.list !== list,
     newerDetail: () => clock.detail !== detail,
-    keepList: () => { clock.list++; },
+    // Both timestamps come from the API clock. A later creation cannot
+    // have been deleted in a snapshot that predates it.
+    predatesCreation: (created: string) => clock.untimed === untimed && clock.through > 0 && Date.parse(created) > clock.through,
+    keepList: (through?: number) => {
+      clock.list++;
+      if (through && Number.isFinite(through)) clock.through = Math.max(clock.through, through);
+      else clock.untimed++;
+    },
     keepDetail: () => { clock.detail++; },
   };
 }
@@ -55,7 +62,8 @@ export async function readRecord(b: Reader, id: string, active: () => boolean = 
       const birth = row.kind === "event" && row.data.birth_record === true;
       const cached = s.records.find(item => item.id === id);
       const advances = birth && newerBirthRevision(row, cached);
-      if (birth && calendar.newerList() && !advances) return s;
+      if (birth && calendar.newerList() && !advances &&
+          (cached || row.cache_partial || !calendar.predatesCreation(row.created_at))) return s;
       // An unrelated removal advances the shared counter. Keep this read
       // only if the target itself is unchanged and its removal history is intact.
       const unrelated = start.removed !== s.removed && start.laborRestoreVersion === s.laborRestoreVersion &&

@@ -39,10 +39,12 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
   for (let attempt = 0; attempt < 2; attempt++) {
     const start = b.latest(), access = readAccessKey(start.bootstrap), lease = b.api.lease();
     const calendar = startCalendarRead(b.api);
-    let firstPage = true;
+    let firstPage = true, through = 0;
     try {
       const rows = await allPages(async (page) => {
         const answer = await b.api.records({ kinds: ["event"], ...page });
+        // Missing or invalid times make the entire snapshot inconclusive.
+        through = Math.max(through, Date.parse(answer.server_now ?? ""));
         firstPage = false;
         return answer;
       });
@@ -96,7 +98,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       });
       // A partial snapshot can still add a Birth record. Older reads
       // must recheck before treating its absence as authoritative.
-      if (applied) calendar.keepList();
+      if (applied) calendar.keepList(through);
       if (complete || childComplete) {
         pending.active.delete(token);
         for (const [id, prior] of failures) {
