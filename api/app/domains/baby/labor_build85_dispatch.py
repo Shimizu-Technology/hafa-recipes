@@ -1,9 +1,12 @@
 """Route a Build 85 family save of a private birth-day step through its author's personal original (#1114).
 
-With labor writes off (the default), unmapped saves go the generic way. Mapped IDs stay reserved. Once enabled, a missing or
-invalid key refuses private saves. For a client 3 parent writing to a family:
+With labor writes off (the default), unmapped saves without ``X-Baby-Labor: 1`` go the generic way. Mapped IDs stay
+reserved, and a private step sent with the capability is refused rather than shared. Once enabled, a missing or invalid
+key refuses private saves. For a client 3 parent writing to a family:
 - ``POST /records`` of a private-default step (``build85_private_step``) creates the author's personal
   original through ``create_build85_private_record``, fingerprinting the request body exactly as sent.
+  A new one needs the write's own ``X-Baby-Labor: 1``; without it Build 85 gets a recoverable 503 and keeps
+  the save for retry after upgrading. The header selects this path and never grants access.
   An ID already saved some other way, before the switch or by a newer phone, keeps the generic answer.
 - ``PATCH`` and ``DELETE /records/{id}`` go through the author's mapping when one exists for this family,
   generation and ID, live or retired, before generic handling could answer ``moved``.
@@ -32,7 +35,7 @@ from app.domains.baby.labor_build85_mapping import (
     is_mapping_tombstoned,
 )
 from app.domains.baby.labor_build85_normalize import Build85NormalizeRejected, build85_private_step
-from app.domains.baby.labor_storage import labor_storage_available
+from app.domains.baby.labor_storage import labor_capability_requested, labor_storage_available
 from app.domains.baby.labor_wire import labor_hmac_key_from_settings, labor_writes_enabled
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.schemas import RecordCreate, RecordPatch
@@ -44,6 +47,7 @@ BUILD85_TIME_PRECISION = "exact"
 REFUSED = {
     # Build 85 retains a failed Journal save for manual Retry after recovery.
     "storage_unavailable": (503, "Private birth-day steps aren't available yet. Retry later."),
+    "capability_required": (503, "Update Baby to save this private birth-day step, then retry."),
     "not_found": (404, "Item unavailable"),
     "tombstoned": (410, "This entry was removed; create a new entry"),
     "conflict": (409, "This save identity was already used with different content"),
@@ -103,23 +107,31 @@ async def build85_create(db, access, generation: int, body: RecordCreate, reques
     mapping = await _mapping(db, access, generation, body.id)
     if mapping is not None and is_mapping_tombstoned(mapping):
         raise HTTPException(*REFUSED["tombstoned"])
-    if getattr(get_settings(), "baby_labor_writes_enabled", False) is not True:
+    capable = labor_capability_requested(request.headers)
+    writes = getattr(get_settings(), "baby_labor_writes_enabled", False) is True
+    if not writes:
         if mapping is not None:
             raise HTTPException(*REFUSED["storage_unavailable"])
-        return None
+        if not capable:
+            return None
     if build85_private_step(body.kind, body.title, body.data, body=body.body) is None:
         if mapping is not None:
             raise HTTPException(*REFUSED["conflict"])
         return None
     if access.target.role != "parent":
         raise HTTPException(403, "Only a parent can log this birth-day step")
-    if not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
+    if not writes or not await labor_storage_available(db) or not await build85_mapping_storage_available(db):
+        # Asking for a private save never turns into a shared one.
         raise await _refused(db, Build85WriteRejected("storage_unavailable", "Private storage is not ready"))
     if mapping is None and await db.get(BabyRecord, body.id) is not None:
         # An older shared save may replay, but never insert if the ID disappears between reads.
         from app.domains.baby.router import save_record
 
         return await save_record(db, body, access.actor, generation, access.client, access, replay_only=True)
+    if mapping is None and not capable:
+        # Build 85 keeps a failed save for manual retry. A childless success would close its editor.
+        await db.rollback()
+        raise HTTPException(*REFUSED["capability_required"])
     if "id" not in body.model_fields_set:
         raise HTTPException(422, "A private birth-day step requires a stable record ID")
     key = _key()

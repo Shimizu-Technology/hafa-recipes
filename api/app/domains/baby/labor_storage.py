@@ -316,14 +316,13 @@ class ReplayDecision:
 def labor_capability_requested(headers: Mapping[str, str] | None) -> bool:
     """Return True when additive ``X-Baby-Labor: 1`` is sent.
 
-    Representation selector only; this header never grants access or bypasses authorization.
+    Representation selector only; this header never grants access or bypasses authorization. A repeated header
+    counts only when every copy agrees, so an ambiguous request gets the legacy answer.
     """
     if not headers:
         return False
-    for key, value in headers.items():
-        if key.lower() == LABOR_CAPABILITY_HEADER.lower():
-            return value.strip() == LABOR_CAPABILITY_VERSION
-    return False
+    values = [value for key, value in headers.items() if key.lower() == LABOR_CAPABILITY_HEADER.lower()]
+    return bool(values) and all(value.strip() == LABOR_CAPABILITY_VERSION for value in values)
 
 
 def canonical_digest(payload: Mapping[str, Any]) -> str:
