@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { friendlyTime } from "../lib/care-format";
@@ -179,7 +179,8 @@ export default function BirthDay() {
     labor = laborScreenDisplay(b.state, b.records, b.owner, child, "birth_day", born),
     steps = laborSteps(labor.timeline),
     visit = activeVisit(steps, born),
-    open = editing ? birthSteps(b.records, child.id).find((row) => row.id === editing.id) : undefined,
+    editable = birthSteps(b.records, child.id),
+    open = editing ? editable.find((row) => row.id === editing.id) : undefined,
     family = familySpaces(bootstrap).some((spaceItem) => spaceItem.id === child.space_id),
     privateLatest = latestPrivateCheck(labor, steps),
     lastCheck = latestCheck(steps),
@@ -196,6 +197,12 @@ export default function BirthDay() {
   const currentAdmitted = visit?.steps.find((row) => row.data.birth_step === "admitted");
 
   const openEditor = (row: BabyRecord, focusNote = false) => {
+    // A corrected arrival may be visible while its old delete still waits
+    // in the outbox. Preserve the Undo toast and avoid editing behind it.
+    if (!editable.some(step => step.id === row.id)) {
+      Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
+      return;
+    }
     setJustLogged(null);
     setEditing({ id: row.id, focusNote });
   };

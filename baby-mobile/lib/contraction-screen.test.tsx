@@ -3284,7 +3284,12 @@ describe("her private checks on the call sheet (#1114)", () => {
     expect(words()).toContain("Last check: 7 cm at 10:00 AM · Only you");
     expect(words()).not.toMatch(/Last check: 2 cm|190 lb/);
     await openCopyPreview();
-    expect(previewChoices().map(c => c.props.label)).not.toContain("Latest check");
+    const earlier = previewChoices().find(c => c.props.label === "Earlier check");
+    expect(earlier).toBeDefined();
+    await act(async () => earlier!.props.onPress());
+    await act(async () => { await button("Copy text")[0].props.onPress(); });
+    expect(scope.copy.mock.lastCall![0]).toContain("Check: 2 cm");
+    expect(scope.copy.mock.lastCall![0]).not.toMatch(/Last check|7 cm|190 lb|Only you/);
   });
 
   it("shows hers on screen under its visit, never the other parent's, and leaves both out of Copy and Share", async () => {

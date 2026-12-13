@@ -373,16 +373,17 @@ export function buildCallSheetModel(
   const hospitalLines = [privateLatest ? "" : onScreenSummary.latestCheck, ...onScreenSummary.visits].filter(Boolean);
 
   const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
-  if (latest && !privateLatest) {
-    const line = formatCheckLineWithoutWeight(latest, timeZone, now);
+  if (latest) {
+    const formatted = formatCheckLineWithoutWeight(latest, timeZone, now);
+    const line = privateLatest ? formatted.replace(/^Last check:/, "Check:") : formatted;
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
     const key = `check:${latest.id}`;
     exportParts.latestCheck = { key, line };
-    const checkDetail = line.replace(/^Last check:\s*/, "");
+    const checkDetail = formatted.replace(/^Last check:\s*/, "");
     const baseOption = {
       key,
       kind: "check" as const,
-      label: "Latest check",
+      label: privateLatest ? "Earlier check" : "Latest check",
       detail: isPrivate ? `${checkDetail} · Private` : checkDetail,
       isPrivate,
     };

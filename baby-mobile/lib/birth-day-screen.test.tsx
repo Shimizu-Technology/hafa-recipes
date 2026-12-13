@@ -6,8 +6,8 @@ import { addMutation, pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
-const m = vi.hoisted(() => ({ fontScale: 1, baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: m.fontScale, width: 402 }),
+const m = vi.hoisted(() => ({ alert: vi.fn(), fontScale: 1, baby: null as any, toast: vi.fn(), push: vi.fn(), params: {} as Record<string, string>, n: 0, drawn: () => undefined as void, reader: false }));
+vi.mock("react-native", () => ({ Alert: { alert: m.alert }, View: "View", Text: "Text", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView", ScrollView: "ScrollView", Platform: { OS: "ios" }, useWindowDimensions: () => ({ fontScale: m.fontScale, width: 402 }),
   AccessibilityInfo: { isScreenReaderEnabled: async () => m.reader } }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
@@ -906,6 +906,18 @@ describe("her private checks on Birth day (#1114)", () => {
     await mount();
     expect(privateRows()).toEqual([]);
     expect(all("Notice").map((node) => node.props.children)).toContain("Some of your private checks are hidden until this phone syncs with your family’s latest sharing.");
+  });
+
+  it("explains a pending delete when the saved arrival returns under a new grant", async () => {
+    linked([arrival], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
+    await mount();
+    await press(stepTarget("Checked in"));
+    expect(m.alert).toHaveBeenCalledWith("Deletion pending", expect.stringContaining("Undo"));
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.baby.state.outbox).toHaveLength(1);
+    await act(async () => { m.baby.state.outbox = []; m.drawn(); });
+    await press(stepTarget("Checked in"));
+    expect(all("DateField").length).toBeGreaterThan(0);
   });
 
   it("keeps a queued arrival edit on screen, with her check following it", async () => {
