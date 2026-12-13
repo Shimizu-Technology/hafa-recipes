@@ -43,11 +43,17 @@ describe("a delayed single-entry read (#1114)", () => {
     b.state = confirmedBirthRestore(b.state, b.state, restored);
     answers[0].resolve(arrival());
     await settle();
-    expect(b.state.records).toEqual([]);
+    expect(b.state.records).toEqual([restored]);
     expect(b.api.record).toHaveBeenCalledTimes(2);
     answers[1].resolve(restored);
     await expect(read).resolves.toBe(true);
     expect(b.state.records).toEqual([restored]);
+  });
+
+  it.each([false, true])("preserves a newer cached revision during restore (partial: %s)", cache_partial => {
+    const newer = { ...arrival(4), cache_partial };
+    const state = start([newer]);
+    expect(confirmedBirthRestore(state, state, arrival(3)).records).toEqual([newer]);
   });
 
   it.each(["remote", "local"])("keeps a Birth record hidden after %s deletion until the feed restores it", async (source) => {

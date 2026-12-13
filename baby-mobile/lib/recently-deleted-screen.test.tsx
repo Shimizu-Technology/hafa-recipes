@@ -124,6 +124,7 @@ describe("Recently Deleted", () => {
     expect(mock.toast).toHaveBeenCalledWith("Restored.");
     expect(mock.baby.sync).toHaveBeenCalled();
     const state = mock.baby.state;
+    expect(state.records).toEqual(outcome === "live" ? [note] : []);
     expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);
   });
   it("asks before Delete now, and erases only when she says so", async () => {

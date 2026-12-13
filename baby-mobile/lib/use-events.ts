@@ -12,7 +12,7 @@ import { useDeleted } from "./use-care-summary";
 
 const pageLimit = 100, keptFor = 30_000;
 // Reopening the screen offline must not turn an interrupted lookup into proof of absence.
-const interrupted = new WeakMap<object, Map<string, object>>();
+const interrupted = new WeakMap<object, { active: Map<object, string>; failed: Map<string, object> }>();
 const lastKept = new WeakMap<object, number>();
 
 /** Every page of a listing. A row that a new one shifts onto the next page still counts once. */
@@ -27,16 +27,15 @@ export async function allPages(read: (page: { limit: number; offset?: number }) 
 }
 /** Keeps every event on the phone, however old, so the calendar and the next event still work with no signal after a relaunch. */
 export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calendar" | "birth" = "calendar", childId = "") {
-  const pending = interrupted.get(b.api) ?? new Map<string, object>();
+  // A complete snapshot can settle older failures, never another lookup
+  // that is still reading pages. Keep one failed marker per child.
+  const pending = interrupted.get(b.api) ?? { active: new Map<object, string>(), failed: new Map<string, object>() };
   interrupted.set(b.api, pending);
-  const previous = pending.get(childId);
-  if (purpose === "birth") pending.set(childId, {});
-  const lookups = new Map(pending);
-  const clearLookup = (all: boolean) => {
-    for (const [id, token] of lookups) {
-      if ((all || id === childId) && pending.get(id) === token) pending.delete(id);
-    }
-  };
+  const failures = new Map(pending.failed);
+  const activeForChild = () => [...pending.active.values()].includes(childId);
+  const first = !failures.has(childId) && !activeForChild();
+  const token = {};
+  if (purpose === "birth") pending.active.set(token, childId);
   for (let attempt = 0; attempt < 2; attempt++) {
     const start = b.latest(), access = readAccessKey(start.bootstrap), lease = b.api.lease();
     const calendar = startCalendarRead(b.api);
@@ -47,7 +46,7 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         firstPage = false;
         return answer;
       });
-      if (!b.current()) return false;
+      if (!b.current()) break;
       let retry = false, complete = false, childComplete = false, applied = false;
       await b.commit((state) => {
         b.api.assertLease(lease);
@@ -81,7 +80,10 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       // must recheck before treating its absence as authoritative.
       if (applied) calendar.keepList();
       if (complete || childComplete) {
-        clearLookup(complete);
+        pending.active.delete(token);
+        for (const [id, prior] of failures) {
+          if ((complete || id === childId) && pending.failed.get(id) === prior) pending.failed.delete(id);
+        }
         return true;
       }
       if (!retry || !b.current()) break;
@@ -89,14 +91,17 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
       if (!b.current()) break;
       if (error instanceof ApiError && error.local && error.status === 410) continue;
       // Only a first network failure permits offline creation. A failed commit proves nothing about existing papers.
-      if (firstPage && !attempt && !previous && pending.get(childId) === lookups.get(childId) && error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
-        clearLookup(false);
+      pending.active.delete(token);
+      if (firstPage && !attempt && first && !pending.failed.has(childId) && !activeForChild() &&
+          error instanceof ApiError && error.status === 0 && !error.local && b.api.lease() === lease) {
         lastKept.delete(b.api);
         return "offline";
       }
       break;
     }
   }
+  pending.active.delete(token);
+  if (purpose === "birth") pending.failed.set(childId, token);
   lastKept.delete(b.api);
   return false;
 }

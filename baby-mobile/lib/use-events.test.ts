@@ -286,3 +286,21 @@ it("does not retry a newborn lookup after a background read filtered every sibli
   expect(await papers).toBe(true);
   expect(records).toHaveBeenCalledTimes(2);
 });
+
+it.each(["calendar", "birth"] as const)("a later %s read cannot release an in-flight paper lookup", async purpose => {
+  let state = emptyState(), release!: (page: RecordPage) => void;
+  const records = vi.fn().mockReturnValueOnce(new Promise<RecordPage>(resolve => { release = resolve; }))
+    .mockResolvedValueOnce({ items: [], total: 0, has_more: false }).mockRejectedValue(new ApiError("offline", 0));
+  const account = {
+    latest: () => state, current: () => true, api: { records, lease: () => 1, assertLease() {} },
+    commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
+  } as unknown as Parameters<typeof keepEvents>[0];
+  const papers = keepEvents(account, "birth", "baby");
+  expect(await keepEvents(account, purpose, "baby")).toBe(true);
+  release({ items: [{ ...row(1), child_id: "baby", data: { birth_record: true } }], total: 1, has_more: false });
+  expect(await papers).toBe(false);
+  expect(await keepEvents(account, "birth", "baby")).toBe(false);
+  records.mockResolvedValueOnce({ items: [], total: 0, has_more: false });
+  expect(await keepEvents(account)).toBe(true);
+  expect(await keepEvents(account, "birth", "baby")).toBe("offline");
+});

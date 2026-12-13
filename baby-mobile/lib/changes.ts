@@ -1,7 +1,7 @@
 import { isBirthStep } from "./hospital-visit";
 import { isLaborArrivalStep } from "./labor-association";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
-import { askingAgain, withoutFamily, retryVisitLinks } from "./outbox";
+import { askingAgain, replaceRecord, withoutFamily, retryVisitLinks } from "./outbox";
 import { spaceOf, spacesLive } from "./spaces";
 import { mergeChildToday, sharedToday, withToday } from "./child-today";
 
@@ -97,9 +97,15 @@ export function confirmedBirthRestore(start: DeviceState, state: DeviceState, ro
       start.laborArrivalVersion !== state.laborArrivalVersion ||
       !state.bootstrap?.spaces?.some(space => space.id === row.space_id && space.generation === row.generation) ||
       !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access)) return state;
+  // Confirmation can invalidate a feed page already in flight. Persist the
+  // confirmed copy now so it is available offline even if sync cannot retry.
+  const prior = state.records.find(item => item.id === row.id);
+  if (prior && (prior.space_id !== row.space_id || prior.generation !== row.generation)) return state;
   const key = removalKey(row.space_id, row.id);
   return {
     ...state, removed: state.removed?.filter(item => item !== key),
+    records: prior && (prior.revision > row.revision || (prior.revision === row.revision && !prior.cache_partial))
+      ? state.records : replaceRecord(state.records, row),
     laborRestoreVersion: (state.laborRestoreVersion ?? 0) + 1,
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
     ...(row.kind === "event" ? { calendarVersion: (state.calendarVersion ?? 0) + 1 } : {}),
