@@ -10,6 +10,11 @@ import { mergeChildToday, withToday } from "./child-today";
 
 type Baby = ReturnType<typeof useBaby>;
 
+function visibleChoices(state: DeviceState, choices: TodayPhoto[]) {
+  const hidden = laborAttachmentIds(pendingRecords(state), state.outbox);
+  return choices.filter(({ id }) => !hidden.has(id));
+}
+
 /** Each account's writes of her list, one after another, so two never race and the later one builds on the earlier's answer. */
 const queues = new WeakMap<object, Promise<unknown>>();
 function serial<T>(b: Baby, run: () => Promise<T>) {
@@ -124,7 +129,7 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
     await reconcile(b);
-    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(now, state);
+    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
     const result = await saved(b, saveChanged(b, now, next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
@@ -205,7 +210,7 @@ function settle(b: Baby) {
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, withLanded(now, ready, sharedToday(state.bootstrap)), state), state);
+      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap)), state), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.

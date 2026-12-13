@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isLaborRecord, isLaborRecordId, laborAttachmentIds } from "./labor-media";
-import { filterItems, galleryItems, mergeRows, sourceOf } from "./gallery";
+import { filterItems, galleryItems, galleryReadRevisions, mergeRows, sourceOf } from "./gallery";
 import { isMoment, shownToCaregivers } from "./moments";
 import { canShow, pendingShares, pendingStatus, roomOnToday, stripItems, waitingFor } from "./today-photos";
 import { queueNews, sendPending } from "./family-news";
@@ -136,7 +136,7 @@ describe("labor media classification and filtering (#1111)", () => {
 
   it("honors an empty gallery read when the only cached photo was withheld", () => {
     const cached = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["hidden"] }, { revision: 2 });
-    const options = { pending: new Set<string>(), cached: [cached], readRevisions: new Map([[cached.id, cached.revision]]) };
+    const options = { pending: new Set<string>(), cached: [cached], readRevisions: galleryReadRevisions([cached], "baby-1", false) };
     expect(mergeRows([], [cached], new Set(), options)).toEqual([]);
     expect(mergeRows([], [cached], new Set(), { ...options, readRevisions: undefined })).toEqual([cached]);
 
@@ -156,6 +156,11 @@ describe("labor media classification and filtering (#1111)", () => {
     // Caregiver has ONLY the shown moment in cache (cannot read labor rows); server files=true returned stripped attachment_ids at the same revision.
     const serverStripped = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["safe-photo"] }, { revision: 2 });
     const staleCached = row("m1", "journal", { moment: true, caregivers: true, attachment_ids: ["safe-photo", "labor-photo"] }, { revision: 2 });
+
+    const later = { ...staleCached, revision: 3, data: { ...staleCached.data, attachment_ids: ["safe-photo", "labor-photo", "new"] } };
+    const options = { readRevisions: galleryReadRevisions([staleCached], "baby-1", false), cached: [later] };
+    expect(mergeRows([serverStripped], [later], new Set(), options)[0].data.attachment_ids).toEqual(["safe-photo", "new"]);
+    expect(mergeRows([], [later], new Set(), options)[0].data.attachment_ids).toEqual(["new"]);
 
     // Direct 3-arg mergeRows also preserves server stripping at the same revision.
     const mergedDefault = mergeRows([serverStripped], [staleCached], new Set());
@@ -335,9 +340,11 @@ describe("mobile surfaces: Photos & papers, Photos for Today, and saved photo li
   });
 
   it("offers Try again next step on Photos for Today error state and preserves large-text/empty next steps", async () => {
+    m.todayPhotos.chosen = ["labor-img", "unknown"];
     m.fontScale = 2.0;
     m.gallery = { rows: undefined, failed: true, items: [], retry: vi.fn() };
     await act(async () => { renderer = create(<TodayPhotos />); });
+    expect(all("Copy").find((n) => n.props.numeric)?.props.children).toBe("1 of 12 chosen");
     const retryBtn = all("Button").find((b) => b.props.title === "Try again");
     expect(retryBtn).toBeTruthy();
     await act(async () => { retryBtn!.props.onPress(); });

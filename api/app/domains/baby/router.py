@@ -25,8 +25,10 @@ from app.domains.baby.access import (
     family_open_to,
     has_non_labor_attachment,
     labor_linked_ids,
+    labor_media_ids,
     labor_record_condition,
     parents_visit,
+    refresh_labor_media_access,
     touch,
 )
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
@@ -1548,6 +1550,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     )
     db.add(row)
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, row.child_id, changed=row.id)
     await db.commit()
@@ -1673,9 +1676,14 @@ async def patch_record(
     valid.data = await own_visit(db, access, valid.data, row.data.get("own_event_id"), kind=row.kind,
                                  child_id=valid.child_id, edited=True)
     # The parents' photos a caregiver keeps unseen were checked when a parent saved them, and aren't theirs to open.
-    checked = ({**valid.data, "attachment_ids": [value for value in valid.data.get("attachment_ids", [])
-                                                 if str(value) in access.own_assets]}
-               if caregiver_hidden_photos(row, access) else valid.data)
+    checked = valid.data
+    hidden = await caregiver_labor_attachments(db, [row], access)
+    only_own = caregiver_hidden_photos(row, access)
+    if hidden or only_own:
+        checked = {**valid.data, "attachment_ids": [
+            value for value in valid.data.get("attachment_ids", [])
+            if str(value) not in hidden and (not only_own or str(value) in access.own_assets)
+        ]}
     await validate_relations(db, access, generation, valid.child_id, checked,
                              record_id=row.id, kind=row.kind)
     if row.kind == "event":
@@ -1695,10 +1703,12 @@ async def patch_record(
         await db.execute(update(BabySpaceMember).where(
             BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active"
         ).values(access_version=BabySpaceMember.access_version + 1))
+    previous_media = labor_media_ids(row)
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
         # What's about another baby no longer fits this visit.
         await let_go_of_visit(db, access, row, generation,
@@ -1879,10 +1889,12 @@ async def delete_record(
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     removed_attachments = row.data.get("attachment_ids", [])
+    previous_media = labor_media_ids(row)
     child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
     if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
         await retire_unreferenced_attachments(db, access, generation, removed_attachments)

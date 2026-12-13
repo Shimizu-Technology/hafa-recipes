@@ -51,7 +51,7 @@ export function settledRecords(state: State) {
  */
 export function useGallery(childId?: string) {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap, unassigned = takesUnassigned(bootstrap), key = readKey(b.state, childId),
-    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: Map<string, number> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
+    [found, setFound] = useState<{ key: string; rows: BabyRecord[]; seen: ReadonlySet<string>; revisions: ReturnType<typeof galleryReadRevisions> }>(), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0),
     state = { ...b.state, records: b.records },
     rows = useMemo(() => found?.key === key ? stillThere(found.rows, found.seen, state) : undefined, [found, key, b.state.removed, bootstrap]);
   useEffect(() => {

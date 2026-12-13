@@ -68,12 +68,12 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
 /** Only an entry in the requested child's gallery can be withheld by that read. */
 export function galleryReadRevisions(rows: readonly BabyRecord[], childId: string, unassigned: boolean) {
   return new Map(rows.filter((row) => galleryKinds.includes(row.kind)
-    && (row.child_id === childId || (unassigned && !row.child_id))).map((row) => [row.id, row.revision]));
+    && (row.child_id === childId || (unassigned && !row.child_id))).map((row) => [row.id, { revision: row.revision, ids: [...(row.data.attachment_ids ?? [])] }]));
 }
 
 export interface MergeOptions {
   /** Settled revisions when a completed gallery request began. Later arrivals are outside its coverage. */
-  readRevisions?: ReadonlyMap<string, number>;
+  readRevisions?: ReturnType<typeof galleryReadRevisions>;
   /** Record IDs with a live queued save/edit in this phone's outbox. */
   pending?: ReadonlySet<string>;
   /** Pre-outbox cached copies (`state.records`), used to preserve server-stripped attachments on pending edits. */
@@ -103,11 +103,15 @@ export function mergeRows(
   const cachedById = new Map((options?.cached ?? []).map((row) => [row.id, row]));
   for (const row of local) {
     const existing = rows.get(row.id);
-    if (!existing) {
+    const start = options?.readRevisions?.get(row.id);
+    // A later save can add photos, but cannot undo exclusions from a completed read.
+    if (start && row.revision > (existing?.revision ?? start.revision) && !isLaborRecord(row)) {
+      rows.set(row.id, stripRemovedAttachments(row, new Set(existing?.data.attachment_ids ?? []), start.ids));
+    } else if (!existing) {
       // A files-only read omits the whole row when its last photo is withheld.
       // Keep labor rows as exclusion evidence and only new files on pending edits.
-      if (options?.readRevisions?.get(row.id) === row.revision && !isLaborRecord(row)) {
-        if (!options.pending?.has(row.id)) continue;
+      if (start?.revision === row.revision && !isLaborRecord(row)) {
+        if (!options?.pending?.has(row.id)) continue;
         const base = cachedById.get(row.id);
         if (!base && row.revision > 0) continue;
         rows.set(row.id, stripRemovedAttachments(row, new Set(), base?.data.attachment_ids ?? []));

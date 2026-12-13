@@ -33,7 +33,14 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 
-from app.domains.baby.access import CAREGIVER_KINDS, access_for, family_enabled, touch
+from app.domains.baby.access import (
+    CAREGIVER_KINDS,
+    access_for,
+    family_enabled,
+    labor_media_ids,
+    refresh_labor_media_access,
+    touch,
+)
 from app.domains.baby.attachments import (
     MAX_TOTAL_BYTES,
     acquire_asset_lock,
@@ -447,6 +454,7 @@ async def restore_entry(db, access, item, record, at):
     record.child_id = child_id
     record.deleted_at, record.revision, record.updated_at = None, record.revision + 1, at
     await touch(record, access.target)
+    await refresh_labor_media_access(db, record)
     for kept in absorbed:
         await db.delete(kept)
     return record, {kept.id for kept in absorbed}
@@ -487,7 +495,9 @@ async def restore_file(db, access, grant, item, record, at):
         kept = [str(value) for value in record.data.get("attachment_ids") or []]
         merged = kept + [value for value in files if value not in kept]
         if len(merged) <= MAX_FILES.get(record.kind, 20):
+            previous_media = labor_media_ids(record)
             record.data = {**record.data, "attachment_ids": merged}
+            await refresh_labor_media_access(db, record, previous_media)
             record.revision, record.updated_at = record.revision + 1, at
             await touch(record, access.target)
             await db.delete(item)

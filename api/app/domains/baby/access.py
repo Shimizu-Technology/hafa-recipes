@@ -51,6 +51,20 @@ def is_labor_record(row) -> bool:
     return isinstance(data, dict) and any(_has_labor_value(data.get(key)) for key in LABOR_JOURNAL_KEYS)
 
 
+def labor_media_ids(row):
+    return set(map(str, row.data.get("attachment_ids") or [])) if is_labor_record(row) else set()
+
+
+async def refresh_labor_media_access(db, row, previous=frozenset()):
+    # A caregiver cannot see the journal change that hides (or releases) a file on another entry.
+    if row.space_id and labor_media_ids(row) != previous:
+        await db.execute(update(BabySpaceMember).where(
+            BabySpaceMember.space_id == row.space_id,
+            BabySpaceMember.role == "caregiver",
+            BabySpaceMember.status == "active",
+        ).values(access_version=BabySpaceMember.access_version + 1))
+
+
 def _labor_key_condition(data_column, key: str):
     return and_(
         data_column[key].astext.is_not(None),

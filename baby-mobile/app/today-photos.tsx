@@ -37,10 +37,10 @@ export default function TodayPhotos() {
   const photos = useMemo(() => items.filter(canShow), [items, known]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
-    keep = (list: string[]) => settled ? list.filter((id) => ids.has(id)) : list, kept = keep(picked),
+    hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
+    keep = (list: string[]) => list.filter((id) => !hidden.has(id) && (!settled || ids.has(id))), kept = keep(picked),
     // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
     // way, is what this one can't have.
-    hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
     room = sharedToday(bootstrap) ? maxTodayPhotos
       : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;

@@ -1,4 +1,5 @@
 """#1111: Keep labor media out of Photos & papers, Today, and caregiver access (original + thumbnail)."""
+import json
 from uuid import uuid4
 
 import pytest
@@ -242,3 +243,36 @@ async def test_authorized_parents_view_labor_original_and_thumb_while_caregivers
         assert (await fam.c.get(f"{API}/attachments/{asset}", headers=fam.ho)).status_code == 404
         assert (await fam.c.get(f"{API}/attachments/{asset}?size=thumb", headers=fam.ho)).status_code == 404
         assert (await fam.c.get(f"{API}/attachments/{asset}/metadata", headers=fam.ho)).status_code == 404
+
+@pytest.mark.parametrize("via_patch", [False, True])
+async def test_link_resets_caregiver_cache_and_preserves_hidden_milestone_photo(fam, via_patch):
+    child = await _create_child(fam)
+    photo = await _upload_photo(fam)
+    milestone = await _create_record(fam, "milestone", {"attachment_ids": [photo], "caregivers": True},
+                                     child_id=child["id"])
+
+    async def changes(**params):
+        response = await fam.c.get(f"{API}/changes", headers=fam.hc, params=params)
+        assert response.status_code == 200, response.text
+        return next(page for page in response.json()["spaces"] if page["id"] == str(fam.family))
+
+    before = await changes()
+    data = {"birth_step": "check", "check": {}, "attachment_ids": [photo]}
+    if via_patch:
+        step = await _create_record(fam, "journal", {**data, "attachment_ids": []}, child_id=child["id"])
+        linked = await fam.c.patch(f"{API}/records/{step['id']}", headers=fam.h,
+                                   json={"revision": step["revision"], "data": data})
+        assert linked.status_code == 200, linked.text
+    else:
+        await _create_record(fam, "journal", data, child_id=child["id"])
+    after = await changes(cursor=json.dumps({before["id"]: before["cursor"]}),
+                          access_version=json.dumps({before["id"]: before["access_version"]}))
+    assert after["reset"] and after["access_version"] > before["access_version"]
+
+    url = f"{API}/records/{milestone['id']}"
+    for edit in ({"title": "Updated"}, {"data": {"attachment_ids": []}}):
+        result = await fam.c.patch(url, headers=fam.hc, json={"revision": milestone["revision"], **edit})
+        assert result.status_code == 200, result.text
+        assert photo not in result.text
+        milestone = (await fam.c.get(url, headers=fam.h)).json()
+        assert milestone["data"]["attachment_ids"] == [photo]
