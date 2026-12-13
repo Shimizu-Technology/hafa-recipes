@@ -613,8 +613,8 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     const caregiverState = { ...emptyState(), bootstrap: familyBootstrap("caregiver"), records: all };
     expect(localEntries(caregiverState, "baby", "2026-11-03", "2026-11-05", "Pacific/Guam").hospitalSteps).toEqual([]);
 
-    // Explicit empty hospitalLines omits the section completely even if hospitalSteps is supplied.
-    const withoutOptIn = summaryHtml(page({ hospitalLines: [], hospitalSteps: all, notes: [sharedCheck, ordinaryNote] }));
+    // Without explicit selections no hospital section can appear.
+    const withoutOptIn = summaryHtml(page({ notes: [sharedCheck, ordinaryNote] }));
     expect(withoutOptIn).not.toContain("Hospital visits &amp; checks");
     expect(withoutOptIn).not.toContain("3–4 cm");
     expect(withoutOptIn).not.toContain("Exam note");
@@ -622,7 +622,7 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     expect(withoutOptIn).toContain("Baby slept well after walk");
 
     // Selecting only one hospital line renders only that line and never maternal weight.
-    const oneLine = summaryHtml(page({ hospitalLines: [parentLines[0]], hospitalSteps: all }));
+    const oneLine = summaryHtml(page({ hospitalLines: [parentLines[0]] }));
     expect(oneLine).toContain("<h2>Hospital visits &amp; checks</h2>");
     expect(oneLine).toContain("Last check: 3–4 cm at 11:05 PM");
     expect(oneLine).not.toContain("Return at 5-1-1");

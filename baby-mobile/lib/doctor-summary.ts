@@ -269,8 +269,6 @@ export interface SummaryPage {
   her?: BabyRecord[];
   /** Explicitly selected legacy shared hospital lines. When provided, only these appear (never unselected ones). */
   hospitalLines?: readonly HospitalSummaryLine[];
-  /** Legacy caller support: non-private birth-day checks and hospital visit steps, used only when `hospitalLines` is omitted. */
-  hospitalSteps?: BabyRecord[];
   /** True when built from local phone cache only (offline or failed fetch). */
   partial?: boolean;
 }
@@ -427,12 +425,9 @@ export function selectableHospitalLines(
 /** Latest check and hospital visit history for the doctor summary. Shows dilation and outcomes only (no maternal weight). */
 function hospitalSectionData(
   selectedLines: readonly HospitalSummaryLine[] | undefined,
-  steps: BabyRecord[],
-  child: SummaryPage["child"],
-  timezone: string,
   letters: number,
 ): BuiltSection | null {
-  const chosen = selectedLines ?? selectableHospitalLines(steps, child, timezone, { active: true });
+  const chosen = selectedLines ?? [];
   return listSectionData("Hospital visits & checks", chosen, chosen.length, (line) =>
     line.kind === "latest_check"
       ? `<li><b>${escape(clipped(line.text, letters))}</b></li>`
@@ -486,7 +481,7 @@ const stripHtml = (fragment: string) =>
 
 /** Single source of truth for both HTML and plain-text preview at every truncation level (#1112). */
 function buildSummaryDocument(page: SummaryPage, level = 0) {
-  const { stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalLines: selectedHospitalLines, hospitalSteps = [], partial = false } = page;
+  const { stats, child, timezone, prepared, visitTitle, children, questions, notes, concerns = [], logs = [], her = [], atBirth, birth = [], waiting = {}, hospitalLines: selectedHospitalLines, partial = false } = page;
   const safeNotes = notes.filter((row) => !isBirthEntry(row));
   const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
@@ -533,7 +528,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
 
   const optionalSections: (BuiltSection | null)[] = [
     atBirth && child?.birth_date ? birthSectionData(child.details?.hospital, logs, limit.letters) : null,
-    hospitalSectionData(selectedHospitalLines, hospitalSteps, child, timezone, limit.letters),
+    hospitalSectionData(selectedHospitalLines, limit.letters),
     ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : []),
     listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters)),
     listSectionData("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`),

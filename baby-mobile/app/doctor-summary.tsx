@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Switch, View, useWindowDimensions } from "react-native";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { Stack, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
@@ -183,19 +184,17 @@ export default function DoctorSummary() {
       return Object.keys(kept).length === Object.keys(prior).length ? prior : kept;
     });
   }, [availableHospitalKey]);
-  // Intercept header Back, swipe-back, and hardware Back while preview is open so drafts/filters stay intact (#1112).
-  useEffect(() => {
-    if (!preview || !navigation?.addListener) return;
-    return navigation.addListener("beforeRemove", (event) => {
-      const type = event.data?.action?.type;
-      if (type && type !== "GO_BACK" && type !== "POP") return;
-      event.preventDefault();
-      if (!busy) {
-        setError("");
-        setPreview(null);
-      }
-    });
-  }, [navigation, preview, busy]);
+  // Native-stack needs the removal guard before a swipe begins. On a cold link
+  // the header replaces the route with Today instead of popping the stack.
+  usePreventRemove(!!preview, ({ data }) => {
+    const type = data.action.type;
+    const fallbackBack = type === "REPLACE" && !navigation.canGoBack();
+    if (type !== "GO_BACK" && type !== "POP" && !fallbackBack) return navigation.dispatch(data.action);
+    if (!busy) {
+      setError("");
+      setPreview(null);
+    }
+  });
   // If access or any summary input changes while the preview is open, close it without silently replacing it.
   useEffect(() => {
     if (!preview || busy) return;

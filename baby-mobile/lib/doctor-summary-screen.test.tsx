@@ -5,18 +5,16 @@ import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], fitWait: null as Promise<void> | null, exportWait: null as Promise<void> | null, result: { level: 0, fits: true }, shareFits: true, beforeRemove: new Set<(event: { preventDefault: () => void; data?: { action?: { type?: string } } }) => void>() }));
+const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn(), params: {} as Record<string, string>, stats: undefined as any, error: undefined as string | undefined, refresh: vi.fn(), readChoice: null as StatsChoice | null, shared: [] as string[], fitWait: null as Promise<void> | null, exportWait: null as Promise<void> | null, result: { level: 0, fits: true }, shareFits: true, dispatch: vi.fn(), guard: null as null | ((event: { data: { action: { type: string } } }) => void) }));
 vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({
   Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null },
   router: { push: mock.push },
   useLocalSearchParams: () => mock.params,
-  useNavigation: () => ({
-    addListener: (name: string, fn: (event: { preventDefault: () => void; data?: { action?: { type?: string } } }) => void) => {
-      if (name === "beforeRemove") mock.beforeRemove.add(fn);
-      return () => { if (name === "beforeRemove") mock.beforeRemove.delete(fn); };
-    },
-  }),
+  useNavigation: () => ({ dispatch: mock.dispatch, canGoBack: () => false }),
+}));
+vi.mock("expo-router/react-navigation", () => ({
+  usePreventRemove: (enabled: boolean, handler: typeof mock.guard) => { mock.guard = enabled ? handler : null; },
 }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -84,7 +82,7 @@ const update = () => act(async () => { renderer!.update(<DoctorSummary />); awai
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.params = {}; mock.shared = []; mock.fitWait = null; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.shareFits = true; mock.beforeRemove.clear(); mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
+  mock.params = {}; mock.shared = []; mock.fitWait = null; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.shareFits = true; mock.guard = null; mock.dispatch.mockClear(); mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
   mock.baby = { owner: "owner", latest: () => mock.baby.state, sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
     api: { records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
@@ -945,7 +943,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     expect(notices().join()).toContain("Nothing was shared");
   });
 
-  it("intercepts header Back and swipe-back while preview is open so drafts and filters return intact", async () => {
+  it.each(["GO_BACK", "POP", "REPLACE"])("keeps selections when leaving the preview with %s", async (type) => {
     serveAll();
     await mount();
 
@@ -957,14 +955,10 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
 
     await act(async () => { await footerButton().props.onPress(); });
     expect(confirmButton()).toBeDefined();
-    expect(mock.beforeRemove.size).toBe(1);
-
-    // Simulate header Back / swipe-back (`beforeRemove` with GO_BACK).
-    const preventDefault = vi.fn();
-    await act(async () => {
-      for (const listener of mock.beforeRemove) listener({ preventDefault, data: { action: { type: "GO_BACK" } } });
-    });
-    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(mock.guard).toBeTypeOf("function");
+    await act(async () => { mock.guard!({ data: { action: { type } } }); });
+    expect(mock.dispatch).not.toHaveBeenCalled();
+    expect(mock.guard).toBeNull();
     expect(confirmButton()).toBeUndefined();
     expect(parkChoice().props.selected).toBe(true);
     expect(mock.shared).toEqual([]);
