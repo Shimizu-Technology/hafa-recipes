@@ -10,7 +10,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
-import { caregiverPhotoView, filterCheckUnits } from "./family-access";
+import { caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -178,7 +178,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
     (state.bootstrap && state.bootstrap.generation !== generation) ||
     (state.routine_sync && state.routine_sync.generation !== generation)
   ) {
-    const { routine_sync: _, feedTimer, laborAlerts, feedNotices: ___, settled, birthSynced: _birth, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
+    const { routine_sync: _, feedTimer, laborAlerts, feedNotices: ___, settled, birthSynced: _birth, callSheetSymptoms, childDrafts, contactDraft: _contacts, peopleDraft: _people, doctorDrafts: _doctors, changes, dueReminders: ____, dismissing: _____, upcomingReminders: ______, heldDrafts: _______, organizeRun: _run, ...rest } = state,
       kept = (id?: string) => !!id && surviving.has(id),
       familyBaby = (id?: string | null) => kept(state.bootstrap?.children?.find((child) => child.id === id)?.space_id),
       outbox = state.outbox.filter((m) => kept(m.space_id)),
@@ -208,6 +208,11 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...(laborAlerts && Object.entries(laborAlerts).some(keptAlert) ? { laborAlerts: Object.fromEntries(Object.entries(laborAlerts).filter(keptAlert)) } : {}),
       ...(settled && surviving.size ? { settled } : {}),
       ...birthSyncedFor(state, familyBaby),
+      ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) =>
+        !!draft.space_id && kept(draft.space_id) &&
+        spaces?.some((space) => space.id === draft.space_id && space.role === "parent") === true &&
+        (familyBaby(draft.child_id) || (midReset(draft.child_id) && (!!changes?.more || !!changes?.resync?.includes(draft.space_id)))) &&
+        (draft.generation === undefined || spaces?.find((now) => now.id === draft.space_id)?.generation === draft.generation)),
       ...(babyDrafts.length ? { childDrafts: Object.fromEntries(babyDrafts) } : {}),
       ...(changes && surviving.size ? { changes: { cursor: Object.fromEntries(Object.entries(changes.cursor).filter(([id]) => kept(id))), access: Object.fromEntries(Object.entries(changes.access).filter(([id]) => kept(id))),
         ...(changes.more ? { more: true, ...(changes.moreSpaces ? { moreSpaces: changes.moreSpaces.filter(kept) } : {}) } : {}), ...(changes.resync?.some(kept) ? { resync: changes.resync.filter(kept) } : {}) } } : {}),
@@ -215,13 +220,14 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
   }
   if (retired.size) {
     // A family erased and begun again under the same id is another family: none of its contacts stay either.
-    const { heldDrafts, birthSynced: _birth, ...rest } = [...retired].reduce(purgeFamilyContacts, state);
+    const { heldDrafts, birthSynced: _birth, callSheetSymptoms, ...rest } = [...retired].reduce(purgeFamilyContacts, state);
     const gone = (id?: string) => !!id && retired.has(id),
       goneBaby = (id: string) => gone(state.bootstrap?.children?.find((child) => child.id === id)?.space_id);
     return {
       ...rest,
       ...(rest.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(rest.laborAlerts).filter(([id, alert]) => alert.space_id ? !gone(alert.space_id) : !goneBaby(id))) } : {}),
       ...birthSyncedFor(state, (id) => !goneBaby(id)),
+      ...filterCallSheetSymptoms({ callSheetSymptoms }, (draft) => !gone(draft.space_id) && !goneBaby(draft.child_id)),
       ...filterCheckUnits(state, (_, scope) => !gone(scope.space_id ?? undefined)),
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
@@ -476,8 +482,8 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
   // (`leftFamilies`), so if it comes back as another generation, what's queued for this one still retires.
   const was = generationOf(state.bootstrap, space);
   state = { ...purgeFamilyContacts(state, space), ...(was !== undefined ? { leftFamilies: { ...state.leftFamilies, [space]: was } } : {}) };
-  const { birthSynced: _birth, ...kept } = state;
-  return withNotice({ ...kept, ...birthSyncedFor(state, (id) => !lost.has(id)), version: deviceVersion, drafts, heldDrafts,
+  const { birthSynced: _birth, callSheetSymptoms: _symptoms, ...kept } = state;
+  return withNotice({ ...kept, ...birthSyncedFor(state, (id) => !lost.has(id)), ...filterCallSheetSymptoms(state, (draft) => draft.space_id !== space && !lost.has(draft.child_id)), version: deviceVersion, drafts, heldDrafts,
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
     ...filterCheckUnits(state, (_, scope) => scope.space_id !== space),

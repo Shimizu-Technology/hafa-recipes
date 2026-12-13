@@ -715,6 +715,87 @@ it("takes for_member off a caregiver's copy of any event, as the API hides it fr
   expect((result.outbox.find((m) => m.id === "party") as Extract<Mutation, { type: "save" }>).record.data).toEqual({ category: "celebration", location: "Home" });
 });
 
+describe("call sheet symptoms local drafts (#1113)", () => {
+  const caregiver = { ...family, role: "caregiver" } as const;
+  const withDrafts = (spaces: Bootstrap["spaces"] = [personal, family]): DeviceState => ({
+    ...phone(spaces),
+    callSheetSymptoms: {
+      "parent-a:mine": { text: "Personal symptoms", owner: "parent-a", child_id: "mine", space_id: "p", generation: 1 },
+      "parent-a:family-child": { text: "Family symptoms", owner: "parent-a", child_id: "family-child", space_id: "f", generation: 2 },
+      _default: "Unscoped legacy draft" as never,
+    },
+  });
+
+  it("keeps a scoped draft through unknown access and reset pages until loss is confirmed", () => {
+    const before = withDrafts();
+    const bootstrap = { ...before.bootstrap!, children: [ownChild] };
+    const key = "parent-a:family-child";
+    const unknown = sanitizeFamilyAccess({ ...before, bootstrap: { ...bootstrap, spaces: undefined } });
+    expect(unknown.callSheetSymptoms?.[key]).toEqual(before.callSheetSymptoms![key]);
+    const page = { ...before, bootstrap, changes: { cursor: {}, access: {}, resync: ["f"], more: true } };
+    const reset = sanitizeFamilyAccess(page, { previous: before });
+    expect(reset.callSheetSymptoms?.[key]).toEqual(before.callSheetSymptoms![key]);
+    expect(sanitizeFamilyAccess({ ...reset, changes: undefined }).callSheetSymptoms?.[key]).toBeUndefined();
+    expect(sanitizeFamilyAccess({ ...page, bootstrap: { ...bootstrap, spaces: [personal, caregiver] } }).callSheetSymptoms?.[key]).toBeUndefined();
+  });
+
+  it("clears both local check units and symptom drafts for a departed family", () => {
+    const before = { ...withDrafts(), checkDisplayUnits: { check: { unit: "kg" as const, space_id: "f", generation: 2 } } };
+    const after = withoutFamily(before, "f", () => "id");
+    expect(after.checkDisplayUnits).toBeUndefined();
+    expect(Object.keys(after.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+  });
+
+  it("excludes callSheetSymptoms from backupState", () => {
+    expect(backupState(withDrafts())).not.toHaveProperty("callSheetSymptoms");
+  });
+
+  it("retains authorized unborn-child drafts and purges unscoped entries, demotion, removal, child lost or born, and generation resets", () => {
+    const before = withDrafts();
+    // Authorized parent keeps both scoped drafts and drops malformed unscoped fallback
+    const clean = sanitizeFamilyAccess(before, { previous: before });
+    expect(Object.keys(clean.callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:family-child", "parent-a:mine"]);
+
+    // Demotion to caregiver purges family symptoms draft
+    const demoted = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+    expect(Object.keys(demoted.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+
+    // Removal from family purges family symptoms draft
+    const removed = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal] } }, { previous: before });
+    expect(Object.keys(removed.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+
+    // Child lost purges that child's draft
+    const childLost = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, children: [ownChild] } }, { previous: before });
+    expect(Object.keys(childLost.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+
+    // Child born purges that child's draft
+    const childBorn = sanitizeFamilyAccess({
+      ...before,
+      bootstrap: { ...before.bootstrap!, children: [ownChild, { ...familyChild, birth_date: "2026-12-13" }] },
+    }, { previous: before });
+    expect(Object.keys(childBorn.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+
+    // Family generation reset purges family draft
+    const famGenReset = sanitizeFamilyAccess({
+      ...before,
+      bootstrap: { ...before.bootstrap!, spaces: [personal, { ...family, generation: 3 }] },
+    }, { previous: before });
+    expect(Object.keys(famGenReset.callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+
+    // Personal generation reset purges personal draft
+    const persGenReset = sanitizeFamilyAccess({
+      ...before,
+      bootstrap: { ...before.bootstrap!, generation: 2, spaces: [{ ...personal, generation: 2 }, family] },
+    }, { previous: before });
+    expect(Object.keys(persGenReset.callSheetSymptoms ?? {})).toEqual(["parent-a:family-child"]);
+
+    // Leave family (`withoutFamily`) and `fencedState` purge affected drafts
+    expect(Object.keys(withoutFamily(before, "f", () => "id").callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+    expect(Object.keys(fencedState(before, { generation: 1, spaces: [personal, { ...family, generation: 9 }] }).callSheetSymptoms ?? {})).toEqual(["parent-a:mine"]);
+    expect(Object.keys(fencedState(before, { generation: 5, spaces: [personal, family] }).callSheetSymptoms ?? {})).toEqual(["parent-a:family-child"]);
+  });
+});
+
 it("keeps local units for pending checks and drops them on deletion or loss of access", () => {
   const base = phone([personal, family]);
   const check = { ...theirs, data: { birth_step: "check" as const } };
