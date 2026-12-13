@@ -236,14 +236,20 @@ async def test_expiry_holding_the_item_wins_over_a_restore(baby_api, monkeypatch
         await go.wait()
 
     monkeypatch.setattr(trash, "purge_record_labor_state", paused)
-    expiry = asyncio.create_task(_expire(baby_api))
-    await purged.wait()
-    restore = asyncio.create_task(baby_api.client.post(f"{API}/trash/{item_id}/restore", headers=_headers(personal)))
-    await asyncio.sleep(0.3)
-    assert not restore.done()
-    go.set()
-    assert await expiry == 1
-    assert (await restore).status_code == 404
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        expiry = tasks.create_task(_expire(baby_api))
+        ready = tasks.create_task(purged.wait())
+        try:
+            await asyncio.wait((expiry, ready), return_when=asyncio.FIRST_COMPLETED)
+            assert not expiry.done(), "Expiry finished without pausing at the purge"
+            restore = tasks.create_task(baby_api.client.post(
+                f"{API}/trash/{item_id}/restore", headers=_headers(personal)))
+            await asyncio.sleep(0.3)
+            assert not restore.done()
+        finally:
+            go.set()
+        assert await expiry == 1
+        assert (await restore).status_code == 404
     await _assert_purged(baby_api, family_id, record_id, patch, deleted)
 
 
