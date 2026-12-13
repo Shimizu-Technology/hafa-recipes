@@ -31,7 +31,10 @@ export function useHistoryPage(filter: string, q: string) {
     let snapshot = account.state;
     // A newly synced arrival can change even an empty search or sort above
     // the requested offset. Retry from the top once with the same filters.
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // Reset and snapshot are separate feed responses. If the first retry
+    // starts between them, allow one final read after the snapshot changes.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const replaying = !!snapshot.changes?.resync?.length;
       const { bootstrap, laborArrivalVersion } = snapshot;
       const access = readAccessKey(bootstrap);
       const response = await account.api.records(attempt ? { ...filters, offset: 0 } : filters);
@@ -52,6 +55,7 @@ export function useHistoryPage(filter: string, q: string) {
       });
       if (!retry || !current() || !account.current() || capturedKey !== viewKey.current) return response;
       restart();
+      if (attempt === 1 && !replaying) break;
     }
     throw new Error("Entries changed while loading. Try again.");
   }));

@@ -304,8 +304,9 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     expect(baby.state.records.some((row) => row.id === ARRIVAL_ID)).toBe(false);
   });
 
-  it.each(["empty search", "older page"])("restarts a delayed %s when a new arrival sorts first", async (scenario) => {
-    const older = scenario === "older page";
+  it.each(["empty search", "older page", "split reset"])("restarts a delayed %s when a new arrival sorts first", async (scenario) => {
+    const older = scenario !== "empty search";
+    const split = scenario === "split reset";
     const boot = makeBootstrap(2);
     mock.saved = { ...emptyState(), bootstrap: boot };
     mock.api = baseApi(() => boot);
@@ -327,22 +328,30 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     if (older) await act(async () => { journal.loadMore(); await settle(); });
     expect(mock.api.records).toHaveLastReturnedWith(held);
     expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(older ? 30 : 0);
-    await act(async () => {
-      await baby.commit(state => {
-        const page = { id: FAMILY_SPACE, generation: 2, access_version: older ? 3 : 2, cursor: 6 };
-        const reset = older ? applyChanges(state, {
-          spaces: [{ ...page, reset: true, has_more: true, items: [] }],
-          cursor: { [FAMILY_SPACE]: 0 }, has_more: true, removed_space_ids: [],
-        }, () => "uuid-synth").state : state;
-        return applyChanges(reset, {
-          spaces: [{ ...page, reset: false, has_more: false, items: [{ ...makeArrival(), entity: "record", seq: 6 }] }],
-          cursor: { [FAMILY_SPACE]: 6 }, has_more: false, removed_space_ids: [],
-        }, () => "uuid-synth").state;
+    const page = { id: FAMILY_SPACE, generation: 2, access_version: older ? 3 : 2 };
+    async function feed(reset: boolean) {
+      const cursor = reset ? 0 : 6;
+      await act(async () => {
+        await baby.commit(state => applyChanges(state, {
+          spaces: [{ ...page, reset, cursor, has_more: reset, items: reset ? [] : [
+            { ...makeArrival(), entity: "record", seq: 6 },
+          ] }],
+          cursor: { [FAMILY_SPACE]: cursor }, has_more: reset, removed_space_ids: [],
+        }, () => "uuid-synth").state);
       });
-    });
-    mock.api.records.mockImplementation(async ({ offset }: { offset: number }) =>
-      offset === 0 ? { items: [makeArrival()], total: older ? 2 : 1, has_more: older } : emptyPage);
+    }
+    if (older) await feed(true);
+    if (!split) await feed(false);
+    const fresh = { items: [makeArrival()], total: older ? 2 : 1, has_more: older };
+    let finishRetry!: (page: RecordPage) => void;
+    if (split) mock.api.records.mockReturnValueOnce(new Promise<RecordPage>(resolve => { finishRetry = resolve; }));
+    mock.api.records.mockImplementation(async ({ offset }: { offset: number }) => offset === 0 ? fresh : emptyPage);
     await act(async () => { release(emptyPage); await settle(); });
+    if (split) {
+      expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(0);
+      await feed(false);
+      await act(async () => { finishRetry(fresh); await settle(); });
+    }
     expect(journal.historyError).toBe("");
     expect(journal.records.map(row => row.id)).toContain(ARRIVAL_ID);
     expect(mock.api.records.mock.calls.at(-1)[0].offset).toBe(0);
