@@ -133,6 +133,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     // Which families have pages still to come, one by one: a stalled pass in one family says nothing about another's rows.
     if (page.has_more) moreSpaces.add(page.id); else moreSpaces.delete(page.id);
     if (page.reset) {
+      // A reset evicts records without individual removal markers.
+      arrivalChanged = true;
       for (const [id, row] of rows) if (spaceOf(row, personal) === page.id) rows.delete(id);
       children = children.filter((child) => spaceOf(child, personal) !== page.id);
       changed = more = true;

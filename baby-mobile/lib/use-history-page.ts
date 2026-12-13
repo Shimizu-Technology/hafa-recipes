@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useFocusEffect } from "expo-router";
-import { currentListRows } from "./changes";
+import { currentListRows, readAccessKey, readStillFits } from "./changes";
 import { useBaby } from "@/lib/context";
 import { messageFor } from "@/lib/models";
 import { replaceRecord } from "@/lib/outbox";
@@ -28,16 +28,30 @@ export function useHistoryPage(filter: string, q: string) {
   const pager = useRef(createHistoryPager(async (filters, current) => {
     const account = latest.current, lease = account.api.lease(),
       generation = account.state.bootstrap?.generation, capturedKey = viewKey.current;
-    const arrivalVersion = account.state.laborArrivalVersion;
-    const response = await account.api.records(filters);
-    if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
-    account.api.assertLease(lease);
-    await account.commit((state) => {
+    let snapshot = account.state;
+    // Retry the same offset once. A superseded page must not advance the pager.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { bootstrap, laborArrivalVersion } = snapshot;
+      const access = readAccessKey(bootstrap);
+      const response = await account.api.records(filters);
+      if (!current() || !account.current() || capturedKey !== viewKey.current) return response;
       account.api.assertLease(lease);
-      if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
-      return { ...state, records: currentListRows(state, response.items, arrivalVersion).reduce(replaceRecord, state.records) };
-    });
-    return response;
+      let retry = false;
+      await account.commit((state) => {
+        account.api.assertLease(lease);
+        if (!current() || capturedKey !== viewKey.current || state.bootstrap?.generation !== generation) return state;
+        if (!readStillFits(state, bootstrap ?? {}, access) ||
+            (state.laborArrivalVersion !== laborArrivalVersion && response.items.some(row => row.kind === "journal" && row.data.birth_step))) {
+          snapshot = state;
+          retry = true;
+          return state;
+        }
+        const rows = currentListRows(state, response.items, laborArrivalVersion);
+        return { ...state, records: rows.reduce(replaceRecord, state.records) };
+      });
+      if (!retry || !current() || !account.current() || capturedKey !== viewKey.current) return response;
+    }
+    throw new Error("Entries changed while loading. Try again.");
   }));
   async function loadHistory(ticket: number, capturedKey: string) {
     if (!pager.current.current(ticket) || capturedKey !== viewKey.current || pager.current.snapshot().busy) return;
