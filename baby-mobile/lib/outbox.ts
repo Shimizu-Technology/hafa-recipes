@@ -592,6 +592,27 @@ export function holdEditor(state: DeviceState, slot: string, draft: EditorDraft,
   const held = state.heldDrafts ?? [], at = held.findIndex((one) => one.editor && one.slot === slot);
   return queueRemovedUploads(state, { ...state, drafts, heldDrafts: at < 0 ? [...held, { id: uuid(), slot, editor: true, draft }] : held.map((one, index) => index === at ? { ...one, draft } : one) });
 }
+/** A reset can recover text before the create returns, even if Birth day has since closed. */
+export function acknowledgedBirthDrafts(state: DeviceState, sent: Mutation, result: BabyRecord): Partial<DeviceState> {
+  if (sent.type !== "save" || sent.record.revision || sent.record.kind !== "journal" ||
+      sent.record.id !== result.id || result.kind !== "journal" || result.child_id != null ||
+      !state.heldDrafts?.some(held => held.birthCreate?.mutationId === sent.id)) return {};
+  const boot = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor);
+  const family = boot?.spaces?.find(space => space.id === sent.space_id);
+  const personal = boot?.spaces?.find(space => space.id === boot.personal_space_id);
+  if (!boot || boot.active === false || family?.kind !== "family" || family.role !== "parent" ||
+      family.generation !== sent.generation || personal?.kind !== "personal" || personal.role !== "parent" ||
+      result.space_id !== personal.id || result.generation !== personal.generation ||
+      !boot.children.some(child => child.id === sent.record.child_id && child.space_id === family.id)) return {};
+  return { heldDrafts: state.heldDrafts.map(held => {
+    const { birthCreate, draft } = held;
+    if (birthCreate?.mutationId !== sent.id || birthCreate.accessVersion !== family.access_version ||
+        draft.id !== result.id || draft.space_id !== family.id || draft.generation !== family.generation ||
+        draft.files.length || draft.child_id != null || held.uncertain || held.followups?.length) return held;
+    return { id: held.id, draft: { ...draft, space_id: personal.id, generation: personal.generation } };
+  }) };
+}
+
 /** Keep exactly the row shown, never a later draft of that entry. Other drafts remain separately recoverable. */
 export function keepHeldDraft(state: DeviceState, id: string, uuid: () => string, latest = false): DeviceState {
   const held = state.heldDrafts?.find((one) => one.id === id);

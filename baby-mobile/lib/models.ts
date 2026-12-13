@@ -609,6 +609,8 @@ export type LogFormDraft = import("./more-logs").LogForm;
 export const deviceVersion = 4;
 /** Unfinished editor work is recovery content, never an outbox mutation. */
 export interface HeldDraft {
+  /** A Birth day note recovered before this family create was acknowledged. */
+  birthCreate?: { mutationId: string; accessVersion: number };
   id: string;
   slot?: string;
   /** Only late autosaves replace this row; departure snapshots stay separate. */

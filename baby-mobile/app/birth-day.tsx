@@ -267,8 +267,13 @@ function BlockedEdit({ deleting, close, note, source, moved, retain }: Recovery 
             if (!allowed(draft)) return state;
             destination = { title: current.title, personal: true };
           }
+          const create = draft.space_id !== boot.personal_space_id && state.outbox.find(change =>
+            change.type === "save" && !change.record.revision && change.record.id === draft.id &&
+            change.space_id === draft.space_id && change.generation === draft.generation);
+          const birthCreate = create && source.accessVersion != null
+            ? { mutationId: create.id, accessVersion: source.accessVersion } : undefined;
           kept = true;
-          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft }] };
+          return { ...state, heldDrafts: [...(state.heldDrafts ?? []), { id, draft, birthCreate }] };
         });
       } catch {
         setFailed(true);

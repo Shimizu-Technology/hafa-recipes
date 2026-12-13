@@ -2,7 +2,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, type BabyRecord, type Child, type DeviceState } from "./models";
-import { addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
+import { acknowledgedBirthDrafts, addMutation, keepHeldDraft, pendingRecords, withoutHeldDraft } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const NOW = "2026-12-09T12:30:00.000Z"; // 10:30 PM in Guam
@@ -1028,11 +1028,12 @@ describe("her private checks on Birth day (#1114)", () => {
     await press(button(title));
     expect(all("DateField").length).toBeGreaterThan(0);
     if (value !== undefined) await act(async () => { all("Field").find(f => f.props.label === label)!.props.onChange(value); });
-    const created = saves()[0].record;
+    const sent = saves()[0], created = sent.record;
     expect(saves()).toHaveLength(1);
     await beforeAck?.();
     await act(async () => {
       m.baby.state.records = [arrival, { ...created, child_id: null, space_id: "me", generation: 4, revision: 1, created_by: "kami", created_at: NOW, updated_at: NOW }];
+      Object.assign(m.baby.state, acknowledgedBirthDrafts(m.baby.state, sent, m.baby.state.records[1]));
       m.baby.state.outbox = [];
       m.drawn();
     });
@@ -1326,6 +1327,34 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.alert).toHaveBeenCalledWith("Kept just for you", expect.stringContaining("is in your Journal"));
     expect(m.baby.state.heldDrafts ?? []).toHaveLength(0);
     expect(saves()).toHaveLength(0);
+  });
+
+  it.each(["Check", "Sent home"])("keeps %s privately when recovery finishes before acknowledgment", async title => {
+    const id = await typeThenAck(title, title === "Check" ? "Note (optional)" : "What they said to do", "Early words", async () => {
+      await act(async () => {
+        m.baby.state.bootstrap.children = [];
+        m.baby.state.changes = { cursor: {}, access: { fam: 2 }, resync: ["fam"] };
+        m.drawn();
+      });
+      await act(async () => {
+        m.baby.state.bootstrap.children = [expecting];
+        delete m.baby.state.changes.resync;
+        m.drawn();
+      });
+      expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { space_id: "fam" } }]);
+      const sent = saves()[0], state: DeviceState = m.baby.state;
+      const result = at(sent.record.occurred_at, { ...sent.record, space_id: "me", generation: 4, child_id: null });
+      expect(acknowledgedBirthDrafts(state, { ...sent, id: "another" }, result)).toEqual({});
+      expect(acknowledgedBirthDrafts(state, sent, { ...result, space_id: "fam" })).toEqual({});
+      expect(acknowledgedBirthDrafts({ ...state, changes: { cursor: {}, access: { fam: 3 } } }, sent, result).heldDrafts)
+        .toEqual(state.heldDrafts);
+      expect(acknowledgedBirthDrafts(withoutHeldDraft(state, state.heldDrafts![0].id), sent, result)).toEqual({});
+      await press(button("Done"));
+    });
+    expect(m.baby.state.heldDrafts).toMatchObject([{ draft: { id, space_id: "me", generation: 4, child_id: null } }]);
+    expect(saves()).toHaveLength(0);
+    const kept = keepHeldDraft(m.baby.state, m.baby.state.heldDrafts[0].id, () => "copy");
+    expect(kept.outbox).toMatchObject([{ type: "save", space_id: "me", record: { child_id: null, body: expect.stringContaining("Early words") } }]);
   });
 
   it.each(["queued", "retry"])("uses the personal acknowledgment at recovery write time (%s)", async mode => {
