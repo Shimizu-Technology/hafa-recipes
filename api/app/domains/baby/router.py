@@ -64,6 +64,7 @@ from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_
 from app.domains.baby.events import router as events_router
 from app.domains.baby.feeds import instant, retimed, same_action
 from app.domains.baby.imports import router as imports_router
+from app.domains.baby.labor_build85_dispatch import build85_create, build85_delete, build85_edit
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
 from app.domains.baby.labor_projection import (
     attach_labor_association,
@@ -1618,12 +1619,16 @@ async def visit_defaults(user: User, db: Database, generation: Generation, acces
 @router.post("/records")
 async def create_record(
     body: RecordCreate,
+    request: Request,
     user: User,
     db: Database,
     generation: Generation,
     client: Client = None,
     access: Access = None,
 ):
+    # A private birth-day step from Build 85 becomes its author's own, once labor writes are on (#1114).
+    if (replied := await build85_create(db, access, generation, body, request)) is not None:
+        return replied
     return await save_record(db, body, user.id, generation, client, access)
 
 
@@ -1721,6 +1726,9 @@ async def patch_record(
     client: Client = None,
     access: Access = None,
 ):
+    # Before generic handling, which would answer that the author's mapped step moved (#1114).
+    if (replied := await build85_edit(db, access, generation, identifier, body)) is not None:
+        return replied
     return await edit_record(db, access, generation, client, identifier, body)
 
 
@@ -2078,6 +2086,8 @@ async def delete_record(
     client: Client = None,
     access: Access = None,
 ):
+    if await build85_delete(db, access, generation, identifier, revision):
+        return Response(status_code=204)
     for attempt in range(2):
         access.check_generation(generation)
         row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
