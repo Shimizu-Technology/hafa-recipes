@@ -50,7 +50,7 @@ def _make_settings(**overrides) -> Settings:
     return Settings(_env_file=None, **base)
 
 
-def _sample_create(**overrides) -> RecordCreate:
+def _sample_create(**overrides) -> dict:
     payload = {
         "id": SYNTHETIC_RECORD,
         "kind": "journal",
@@ -70,7 +70,7 @@ def _sample_create(**overrides) -> RecordCreate:
         },
     }
     payload.update(overrides)
-    return RecordCreate.model_validate(payload)
+    return payload
 
 
 def test_create_envelope_preserves_pre_normalization_wire_meaning():
@@ -107,6 +107,24 @@ def test_create_envelope_preserves_pre_normalization_wire_meaning():
     )
     assert personal_envelope != envelope
     assert canonical_envelope_json(personal_envelope) != canonical_envelope_json(envelope)
+
+
+def test_create_fingerprint_preserves_nested_nulls_and_false_without_server_defaults():
+    def envelope(payload):
+        return build_create_request_envelope(
+            payload, actor_id=SYNTHETIC_ACTOR, space_id=SYNTHETIC_FAMILY_SPACE, generation=4,
+        )
+
+    omitted = _sample_create(data={"birth_step": "check", "check": {}})
+    explicit = _sample_create(data={"birth_step": "check", "check": {"effacement_pct": None}})
+    assert RecordCreate.model_validate(omitted).data == RecordCreate.model_validate(explicit).data
+    assert envelope(omitted) != envelope(explicit)
+    raw = _sample_create(data={"birth_step": "check", "just_me": False})
+    assert envelope(raw)["fields"]["data"] == {"birth_step": "check", "just_me": False}
+    assert envelope(raw) == envelope(dict(reversed(list(raw.items()))))
+    del raw["id"]
+    with pytest.raises(ValueError, match="stable id"):
+        envelope(raw)
 
 
 def test_patch_envelope_distinguishes_omitted_vs_explicit_null_top_level_and_nested():
@@ -461,7 +479,9 @@ def test_writes_flag_alone_cannot_enable_writes(key):
     assert labor_writes_enabled(settings) is False
 
 
-def test_settings_writes_flag_off_by_default_and_secret_is_hidden_without_startup_failure():
+def test_settings_writes_flag_off_by_default_and_secret_is_hidden_without_startup_failure(monkeypatch):
+    monkeypatch.delenv("BABY_LABOR_WRITES_ENABLED", raising=False)
+    monkeypatch.delenv("BABY_LABOR_RECEIPT_HMAC_KEY", raising=False)
     # Default settings boot cleanly with writes off and no HMAC key configured.
     default_settings = _make_settings()
     assert default_settings.baby_labor_writes_enabled is False

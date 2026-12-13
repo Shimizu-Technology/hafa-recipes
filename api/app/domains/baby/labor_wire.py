@@ -176,25 +176,25 @@ def _canonicalize_value(value: Any) -> Any:
 
 
 def build_create_request_envelope(
-    body: RecordCreate,
+    submitted: Mapping[str, Any],
     *,
     actor_id: str,
     space_id: UUID,
     generation: int,
 ) -> dict[str, Any]:
     """Build the canonical pre-normalization envelope for ``POST /records``."""
-    if not isinstance(body, RecordCreate):
-        raise TypeError("body must be a RecordCreate instance")
+    if not isinstance(submitted, Mapping) or "id" not in submitted:
+        raise ValueError("A legacy create requires the original request with a stable id")
+    # RecordCreate replaces nested data with defaults and drops explicit nulls.
+    # Snapshot the submitted values first, then validate independently.
+    fields = _canonicalize_value({
+        name: value for name, value in submitted.items() if name not in ("id", "kind")
+    })
+    body = RecordCreate.model_validate(dict(submitted))
     return {
         "actor_id": _validate_actor_id(actor_id),
         "expected_revision": None,
-        "fields": {
-            "body": body.body,
-            "child_id": str(body.child_id) if body.child_id is not None else None,
-            "data": _canonicalize_value(body.data),
-            "occurred_at": _canonicalize_datetime(body.occurred_at),
-            "title": body.title,
-        },
+        "fields": fields,
         "generation": _validate_positive_int(generation, field_name="generation"),
         "kind": _validate_kind(body.kind, required=True),
         "operation": "create",
