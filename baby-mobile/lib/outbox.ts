@@ -10,7 +10,7 @@ import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMes
 import { purgeFamilyContacts } from "./contacts";
 import type { BabyRecord, BabySpace, BirthDetails, Bootstrap, Child, ChildDetails, DeviceState, HospitalDelta, HospitalDetails, EditorDraft, ImportJob, Kind, Mutation, RecordData, RecordWrite, SaveBase, SettledChange } from "./models";
 import { withHospital } from "./birth";
-import { caregiverPhotoView } from "./family-access";
+import { caregiverPhotoView, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
     b.occurred_at.localeCompare(a.occurred_at)
@@ -194,6 +194,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
         : familyBaby(id) || midReset(id);
     return {
       ...rest,
+      ...filterCheckUnits(state, (_, scope) => kept(scope.space_id ?? undefined)),
       records: state.records.filter((row) => kept(row.space_id)),
       fileUploads: Object.fromEntries(Object.entries(state.fileUploads).filter(([id]) => fileIds.has(id))),
       fileReleases: [],
@@ -221,6 +222,7 @@ export function fencedState(state: DeviceState, next: number | Pick<Bootstrap, "
       ...rest,
       ...(rest.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(rest.laborAlerts).filter(([id, alert]) => alert.space_id ? !gone(alert.space_id) : !goneBaby(id))) } : {}),
       ...birthSyncedFor(state, (id) => !goneBaby(id)),
+      ...filterCheckUnits(state, (_, scope) => !gone(scope.space_id ?? undefined)),
       records: state.records.filter((row) => !gone(row.space_id)),
       ...(heldDrafts ? { heldDrafts: heldDrafts.filter((held) => !gone(held.draft.space_id)) } : {}),
       drafts: Object.fromEntries(Object.entries(state.drafts).filter(([, draft]) => !gone(draft.space_id))),
@@ -478,6 +480,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
   return withNotice({ ...kept, ...birthSyncedFor(state, (id) => !lost.has(id)), version: deviceVersion, drafts, heldDrafts,
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
+    ...filterCheckUnits(state, (_, scope) => scope.space_id !== space),
     records: state.records.filter((row) => row.space_id !== space),
     imports: state.imports.filter((job) => job.space_id !== space),
     ...(state.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(state.laborAlerts).filter(([id, alert]) => alert.space_id ? alert.space_id !== space : !lost.has(id))) } : {}),

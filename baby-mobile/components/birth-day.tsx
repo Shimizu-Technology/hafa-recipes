@@ -168,7 +168,7 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     initialWeightInput = row.data.check?.weight != null ? String(row.data.check.weight) : "",
     initialWeightUnit: WeightUnit = row.data.check?.weight_unit ?? defaultWeightUnit,
     initialWeightDraft = switchWeightDraftUnit(initWeightDraft(initialWeightInput, initialWeightUnit),
-      initialWeightInput ? b.state.checkDisplayUnits?.[row.id] ?? initialWeightUnit : initialWeightUnit),
+      initialWeightInput ? b.state.checkDisplayUnits?.[row.id]?.unit ?? initialWeightUnit : initialWeightUnit),
     initialInstructions = row.data.sent_home?.instructions ?? "",
     [note, setNote] = useState(row.body),
     [weightDraft, setWeightDraft] = useState(initialWeightDraft),
@@ -242,10 +242,10 @@ export function StepEditor({ row, onDone, week, voice = "mine", call = true, log
     try {
       if (isCheck) {
         const display = parsedWeight !== null && draft.weight.unit !== targetWeightUnit ? draft.weight.unit : undefined;
-        if (b.latest().checkDisplayUnits?.[row.id] !== display) {
+        if (b.latest().checkDisplayUnits?.[row.id]?.unit !== display) {
           await b.commit((state) => {
             const units = { ...state.checkDisplayUnits };
-            if (display) units[row.id] = display;
+            if (display) units[row.id] = { unit: display, space_id: row.space_id, generation: row.generation };
             else delete units[row.id];
             return { ...state, checkDisplayUnits: units };
           });
