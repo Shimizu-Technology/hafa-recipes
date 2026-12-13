@@ -104,9 +104,9 @@ import { clearFiles, removeLocal, uploadFile } from "./files";
 import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
+import { isLaborArrivalStep } from "./labor-association";
 import { heldRoutines } from "./routine-report";
 import { applyChanges, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
-import { isLaborArrivalStep } from "./labor-association";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
