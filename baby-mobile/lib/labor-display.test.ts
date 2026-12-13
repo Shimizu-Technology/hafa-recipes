@@ -253,6 +253,25 @@ describe("laborDisplay: one read model for Birth day and the call sheet (#1114)"
     expect(result.ungrouped).toEqual([]);
   });
 
+  it.each([PERSONAL_CHILD, FAMILY_CHILD])("keeps Undo in effect after a lost arrival edit reply for %s", childId => {
+    const solo = childId === PERSONAL_CHILD;
+    const scope = solo ? { child_id: childId, child_space_id: PERSONAL_SPACE, child_generation: 3, access_version: 1 } : {};
+    const edit = { ...in1, child_id: childId, ...(solo ? { space_id: PERSONAL_SPACE, generation: 3 } : {}),
+      occurred_at: "2026-12-12T21:30:00Z" };
+    const saved = { ...edit, revision: 2, occurred_at: "2026-12-12T21:30:00+00:00" };
+    const check = privateCheck("check", in1.occurred_at, edit.id, {
+      child_id: solo ? childId : null, labor_association: link(edit.id, scope),
+    });
+    const show = (reply: BabyRecord, save = pending(edit, scope)) => display({
+      childId, records: [reply, check], legacySteps: [],
+      pending: [save, pending(edit, { ...scope, deleted: true })],
+    });
+    expect(show(saved).timeline).toEqual([]);
+    expect(show(saved).ungrouped.map(item => item.id)).toEqual(["check"]);
+    expect(visits(show({ ...saved, body: "Separate correction" }).timeline)[0].steps[0].body).toBe("Separate correction");
+    expect(visits(show(saved, pending(edit, { ...scope, access_version: 9 })).timeline)[0].steps).toEqual([saved]);
+  });
+
   it("uses the queued arrival time at the same base revision", () => {
     const edit = { ...in1, occurred_at: "2026-12-12T20:45:00Z" };
     const result = display({ records: [in1], pending: [pending(edit)] });

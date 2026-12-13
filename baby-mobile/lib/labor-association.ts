@@ -1,3 +1,4 @@
+import { same } from "./same";
 import { byInstant, isBirthStep } from "./hospital-visit";
 import type { BabyRecord, Bootstrap, LaborAssociation, LaborPhase, LaborTimePrecision } from "./models";
 import { spacesLive } from "./spaces";
@@ -296,6 +297,7 @@ export function selectAuthorizedLaborAssociations({
 
   // Process pending entries oldest-first so the latest local intent per record ID wins,
   // while never reviving a record marked deleted or revoked.
+  const echoedEdits = new Map<string, number>();
   const outdatedDeleteIds = new Set<string>();
   let pendingRecheck = false;
   const latestPendingById = new Map<string, PendingLaborProjection>();
@@ -313,6 +315,21 @@ export function selectAuthorizedLaborAssociations({
     if (saved && saved.space_id !== row.space_id) continue;
     const staleGrant = entry.access_version !== scope.childAccessVersion;
     const staleRevision = saved && saved.revision > row.revision;
+    // A local edit can reach the feed before its save reply. Only count
+    // the exact next revision with matching content, in this grant, and
+    // only for a delete queued after that edit on the same base.
+    if (!staleGrant && saved && saved.revision === row.revision + 1 &&
+        isVisibleLaborArrival(saved, scope) && isVisibleLaborArrival(row, scope)) {
+      if (entry.deleted && echoedEdits.get(row.id) === row.revision) {
+        deletedIds.add(row.id);
+        continue;
+      }
+      if (!entry.deleted && !entry.revoked && saved.created_by === row.created_by &&
+          saved.title === row.title && saved.body === row.body &&
+          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(saved.data, row.data)) {
+        echoedEdits.set(row.id, row.revision);
+      }
+    }
     // A solo parent's ordinary arrival is in the personal space too. A
     // conflicting delete awaiting confirmation must keep the corrected step.
     if (personal && entry.deleted && !entry.revoked && staleRevision && saved &&

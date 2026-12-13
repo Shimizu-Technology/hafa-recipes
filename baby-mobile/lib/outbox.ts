@@ -1,3 +1,5 @@
+import { same } from "./same";
+export { same } from "./same";
 import { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
 export { mutationRecordId, mutationRecordIds, queuedChain } from "./mutation-chain";
 import { importFinished } from "./import-status";
@@ -999,13 +1001,6 @@ const processingFields = new Set([
   "url", "source_text", "topics", "attachment_ids", "summary", "key_points", "steps", "evidence",
   "creator", "platform", "thumbnail_url", "coverage_notes", "status",
 ]);
-export function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
-  const keys = Object.keys(a), other = Object.keys(b);
-  return keys.length === other.length && keys.every(key => Object.hasOwn(b, key) &&
-    same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
-}
 /** Admission increments once; the worker increments once only when its baseline
  * still matches. A later remote
  * write increments again; a write during processing makes the job incomplete with
