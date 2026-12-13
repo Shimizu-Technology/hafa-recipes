@@ -13,6 +13,8 @@ export interface LaborDisplayInput extends SelectLaborAssociationsInput {
    * grouping into visits stays exactly what `groupBirthTimeline` gives them.
    */
   legacySteps: readonly BabyRecord[];
+  /** Entire screen eligibility, distinct from a visit missing on an otherwise eligible screen. */
+  eligible: boolean;
   /** Reapply the screen's filter after reconciling queued arrivals, including stale deletes. */
   visibleSteps: (rows: readonly BabyRecord[]) => readonly BabyRecord[];
   born?: Date | null;
@@ -39,7 +41,8 @@ export interface LaborDisplay {
  * the same record, a known deleted record drops out, and a newer queued arrival edit or a queued new arrival replaces
  * or joins the legacy steps.
  */
-export function laborDisplay({ legacySteps, visibleSteps, born, ...input }: LaborDisplayInput): LaborDisplay {
+export function laborDisplay({ eligible, legacySteps, visibleSteps, born, ...input }: LaborDisplayInput): LaborDisplay {
+  if (!eligible) return { timeline: [], ungrouped: [], pendingRecheck: false };
   const selection = selectAuthorizedLaborAssociations(input);
   const projected = new Set(selection.items.map((item) => item.id));
   // A denied association must not reappear through the legacy time-based path,

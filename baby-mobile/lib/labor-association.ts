@@ -313,6 +313,10 @@ export function selectAuthorizedLaborAssociations({
     if (saved && saved.space_id !== row.space_id) continue;
     const staleGrant = entry.access_version !== scope.childAccessVersion;
     const staleRevision = saved && saved.revision > row.revision;
+    // A solo parent's ordinary arrival is in the personal space too. A
+    // conflicting delete awaiting confirmation must keep the corrected step.
+    if (personal && entry.deleted && !entry.revoked && staleRevision && saved &&
+        !saved.labor_association && isVisibleLaborArrival(saved, scope)) continue;
     // A refreshed grant or a lost edit reply cannot cancel the author's
     // deletion of their personal original. This never authorizes a write.
     const hideOriginal = personal && (entry.deleted || entry.revoked) &&
