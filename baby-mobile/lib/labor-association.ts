@@ -45,6 +45,8 @@ export interface PendingLaborProjection {
    * A conflict on the first attempt clears it. A replay can still conflict
    * with the original save. This only preserves Undo while the save settles. */
   awaitingSaveReply?: boolean;
+  /** For comparison only. Never attach these files to the displayed draft. */
+  dispatchedAttachments?: string[];
   /** True when the pending operation deletes this record and must hide any saved copy. */
   deleted?: boolean;
   /** True when the pending projection was revoked or marked gone and must be hidden. */
@@ -345,9 +347,11 @@ export function selectAuthorizedLaborAssociations({
       // original creator, who may be the other parent.
       const creatorFits = (row.created_by === undefined || saved.created_by === row.created_by) &&
         (row.revision > 0 || saved.created_by === currentUserId);
+      const sentData = entry.dispatchedAttachments
+        ? { ...row.data, attachment_ids: entry.dispatchedAttachments } : row.data;
       if (entry.awaitingSaveReply && !entry.deleted && !entry.revoked && creatorFits &&
           saved.title === row.title && saved.body === row.body &&
-          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(row.data))) {
+          Date.parse(saved.occurred_at) === Date.parse(row.occurred_at) && same(arrivalData(saved.data), arrivalData(sentData))) {
         possibleEchoes.set(row.id, row.revision);
       }
     }

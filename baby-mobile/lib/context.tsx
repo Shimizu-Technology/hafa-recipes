@@ -918,7 +918,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   // reply without ever reaching the transport error handler.
                   const arrival = value.kind === "journal" && isLaborArrivalStep(value.data.birth_step);
                   return { ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save"
-                    ? { ...m, sent: true, ...(arrival ? { uncertainArrivalRevision: value.revision ?? 0 } : {}) }
+                    ? { ...m, sent: true, ...(arrival ? {
+                        uncertainArrivalRevision: value.revision ?? 0,
+                        uncertainArrivalAttachments: value.data.attachment_ids,
+                      } : {}) }
                     : m) };
                 });
                 if (!taken) continue;
@@ -1088,7 +1091,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
-                    ? { uncertainArrivalRevision: next.uncertainArrivalRevision } : {}),
+                    ? { uncertainArrivalRevision: next.uncertainArrivalRevision,
+                        uncertainArrivalAttachments: next.uncertainArrivalAttachments } : {}),
                   ...(goneRecordId ? { gone: true } : {}) } : m
               ),
             };

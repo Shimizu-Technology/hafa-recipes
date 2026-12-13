@@ -277,7 +277,7 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
   });
 
   it("retains dispatch evidence after a restart before the save reply", async () => {
-    const boot = makeBootstrap(), record = makeArrival();
+    const boot = makeBootstrap(), record = { ...makeArrival(), data: { ...makeArrival().data, attachment_ids: ["old"] } };
     mock.saved = { ...emptyState(), bootstrap: boot, records: [record] };
     let persisted: DeviceState;
     const save = vi.fn().mockImplementationOnce(async () => {
@@ -287,11 +287,13 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     mock.api = baseApi(() => boot, { save });
     await mount();
     await act(async () => {
-      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [] });
+      await baby.queue({ type: "save", id: "arrival-edit", generation: 2, space_id: FAMILY_SPACE, record, files: [
+        { id: "local", uri: "file:///photo.jpg", name: "photo.jpg", mime_type: "image/jpeg", uploaded_id: "uploaded" },
+      ] });
       await settle();
       await settle();
     });
-    expect(persisted!.outbox[0]).toMatchObject({ sent: true, uncertainArrivalRevision: record.revision });
+    expect(persisted!.outbox[0]).toMatchObject({ sent: true, uncertainArrivalRevision: record.revision, uncertainArrivalAttachments: ["old", "uploaded"] });
     await act(async () => {
       await baby.commit(() => persisted!);
       await baby.sync();
@@ -299,7 +301,7 @@ describe("BabyProvider bounded labor link refresh sync integration (#1114)", () 
     });
     expect(save).toHaveBeenCalledTimes(2);
     expect(baby.latest().outbox[0]).toMatchObject({ conflict: true });
-    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0].awaitingSaveReply).toBe(true);
+    expect(laborPending(baby.latest(), OWNER, CHILD_ID)[0]).toMatchObject({ awaitingSaveReply: true, dispatchedAttachments: ["old", "uploaded"] });
   });
 
   it.each([0, 502])("keeps the uncertain first attempt (%s) when Retry gets a revision conflict", async status => {

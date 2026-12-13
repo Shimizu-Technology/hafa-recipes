@@ -195,6 +195,12 @@ it.each(["birth_day", "call_sheet"] as const)("keeps a pending delete after a ga
   expect(show(state([saved], replay), screen).timeline).toEqual([]);
   const beforeRefresh = replay.map(change => ({ ...change, arrivalAccessVersion: 1 }));
   expect(show(state([saved], beforeRefresh), screen).timeline).toEqual([]);
+  const withPhoto = [save(edit, { sent: true, conflict: true, error: "Changed", arrivalAccessVersion: 1,
+    uncertainArrivalRevision: edit.revision, uncertainArrivalAttachments: ["uploaded"] }), beforeRefresh[1]];
+  const photo = { ...saved, data: { ...saved.data, attachment_ids: ["uploaded"] } };
+  expect(show(state([photo], withPhoto), screen).timeline).toEqual([]);
+  const different = { ...saved, data: { ...saved.data, attachment_ids: ["different"] } };
+  expect(laborSteps(show(state([different], withPhoto), screen).timeline)).toEqual([different]);
   const firstConflict = [save(edit, { sent: true, conflict: true, error: "Changed" }), queue[1]];
   expect(laborSteps(show(state([saved], firstConflict), screen).timeline)).toEqual([saved]);
   const corrected = { ...saved, occurred_at: "2026-12-12T21:45:00Z" };

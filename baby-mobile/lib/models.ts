@@ -689,6 +689,8 @@ export type Mutation = {
       sent?: boolean;
       /** Base revision of a dispatched arrival save whose reply was lost. */
       uncertainArrivalRevision?: number;
+      /** Actual attachment list on that request, including newly uploaded photos. */
+      uncertainArrivalAttachments?: string[];
       /** How many times an End has gone again on a version the other phone changed. Past the first, it backs off. */
       rebased?: number;
       /** An edit the API answered 404: its log was deleted, or this account can't see it now. It waits in Sync, and its copy isn't shown (`pendingRecords`). */

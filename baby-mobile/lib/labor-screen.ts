@@ -62,7 +62,8 @@ export function laborPending(state: Pick<DeviceState, "bootstrap" | "changes" | 
       ...(change.type === "save" && change.sent && !change.gone &&
         (change.uncertainArrivalRevision === record.revision ||
           (!change.conflict && (!change.error || (record.revision === 0 && isLaborArrivalStep(record.data.birth_step)))))
-        ? { awaitingSaveReply: true } : {}),
+        ? { awaitingSaveReply: true, ...(change.uncertainArrivalRevision === record.revision && change.uncertainArrivalAttachments
+          ? { dispatchedAttachments: change.uncertainArrivalAttachments } : {}) } : {}),
       ...(change.type === "delete" ? { deleted: true } : {}),
       ...(revoked ? { revoked: true } : {}),
     });
