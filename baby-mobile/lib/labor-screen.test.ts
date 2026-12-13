@@ -175,7 +175,10 @@ it.each(["birth_day", "call_sheet"] as const)("keeps Undo after the first save r
     { id: "undo", type: "delete", generation: 7, space_id: FAMILY, record: local, arrivalAccessVersion: 1 },
   ];
   expect(show(state([synced], queue), screen).timeline).toEqual([]);
+  const gatewayError = [save(local, { sent: true, arrivalAccessVersion: 1, error: "Bad gateway" }), queue[1]];
+  expect(show(state([synced], gatewayError), screen).timeline).toEqual([]);
   const corrected = { ...synced, revision: 2 };
+  expect(laborSteps(show(state([corrected], gatewayError), screen).timeline)).toEqual([corrected]);
   expect(laborSteps(show(state([corrected], queue), screen).timeline)).toEqual([corrected]);
   expect(laborSteps(show(state([arrival], queue), screen).timeline)).toEqual([arrival]);
 });
