@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app.domains.baby import router as baby_router
 from app.domains.baby.access import AccessChanged, access_for, touch
@@ -584,7 +584,7 @@ async def test_db_get_record_without_migration_074_is_safe(baby_api):
 @pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 @pytest.mark.parametrize("baby_api", [74], indirect=True)
 async def test_db_get_record_with_migration_074_covers_author_legacy_ordinary_roles_stale_demotion_and_race(
-    baby_api,
+    baby_api, monkeypatch,
 ):
     baby_api.settings.baby_family_enabled = True
     async with baby_api.sessions() as db:
@@ -831,6 +831,14 @@ async def test_db_get_record_with_migration_074_covers_author_legacy_ordinary_ro
     assert restored.status_code == 200, restored.text
     assert restored.json()["labor_association"]["access_version"] == 5
 
+    reader_pid = asyncio.get_running_loop().create_future()
+
+    async def observe_reader(session, *args, **kwargs):
+        if kwargs.get("poll") and not reader_pid.done():
+            reader_pid.set_result(await session.scalar(text("SELECT pg_backend_pid()")))
+        return await access_for(session, *args, **kwargs)
+
+    monkeypatch.setattr(baby_router, "access_for", observe_reader)
     async with baby_api.sessions() as blocker:
         await blocker.scalar(select(BabySpace.id).where(BabySpace.id == family.id).with_for_update())
         in_flight = asyncio.create_task(
@@ -839,15 +847,26 @@ async def test_db_get_record_with_migration_074_covers_author_legacy_ordinary_ro
                 headers=LABOR_HEADERS,
             )
         )
-        await asyncio.sleep(0.1)
-        assert not in_flight.done()
-        await blocker.execute(
-            update(BabySpaceMember)
-            .where(BabySpaceMember.space_id == family.id, BabySpaceMember.app_user_id == "owner")
-            .values(role="caregiver", access_version=6)
-        )
-        await blocker.commit()
-        raced = await asyncio.wait_for(in_flight, timeout=5)
+        try:
+            # The blocker holds only the family row. Verify this GET is waiting for it.
+            async with asyncio.timeout(5):
+                pid = await reader_pid
+                while not await blocker.scalar(
+                    text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:reader))"), {"reader": pid}
+                ):
+                    assert not in_flight.done(), "GET finished before acquiring the family lock"
+                    await asyncio.sleep(0.01)
+            await blocker.execute(
+                update(BabySpaceMember)
+                .where(BabySpaceMember.space_id == family.id, BabySpaceMember.app_user_id == "owner")
+                .values(role="caregiver", access_version=6)
+            )
+            await blocker.commit()
+            raced = await asyncio.wait_for(in_flight, timeout=5)
+        finally:
+            if not in_flight.done():
+                in_flight.cancel()
+            await asyncio.gather(in_flight, return_exceptions=True)
 
     assert raced.status_code == 200, raced.text
     assert "labor_association" not in raced.json()
