@@ -56,7 +56,7 @@ it.each(["removal", "restore", "access change"])("discards a calendar snapshot a
   expect(records).toHaveBeenCalledTimes(2);
 });
 
-it.each(["newer", "access changed", "older"])("reconciles a calendar overlapping a paper restore before an offline retry (%s)", async scenario => {
+it.each(["newer", "remote", "access changed", "older"])("reconciles a calendar overlapping a paper restore before an offline retry (%s)", async scenario => {
   const restored = { ...row(1), space_id: "family", generation: 1, revision: 3, data: { birth_record: true, attachment_ids: ["paper"] } };
   const response = { ...restored, revision: scenario === "older" ? 2 : 4, data: { birth_record: true, attachment_ids: [] } };
   let state: DeviceState = { ...emptyState(), bootstrap: {
@@ -70,10 +70,14 @@ it.each(["newer", "access changed", "older"])("reconciles a calendar overlapping
     commit: async (change: (s: DeviceState) => DeviceState) => { state = change(state); },
   } as unknown as Parameters<typeof keepEvents>[0];
   const delayed = keepEvents(account);
-  state = confirmedBirthRestore(state, state, restored);
+  state = scenario === "remote" ? applyChanges(state, {
+    spaces: [{ id: "family", generation: 1, access_version: 1, cursor: 3, reset: false, has_more: false,
+      items: [{ ...restored, entity: "record", seq: 3 }] }],
+    cursor: { family: 3 }, has_more: false, removed_space_ids: [],
+  }, () => "id").state : confirmedBirthRestore(state, state, restored);
   if (scenario === "access changed") state = { ...state, changes: { cursor: {}, access: { family: 2 } } };
   await delayed;
-  expect(state.records).toEqual([scenario === "newer" ? response : restored]);
+  expect(state.records).toEqual([scenario === "newer" || scenario === "remote" ? response : restored]);
   expect(records).toHaveBeenCalledTimes(2);
 });
 

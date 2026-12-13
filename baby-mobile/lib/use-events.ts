@@ -59,10 +59,9 @@ export async function keepEvents(b: ReturnType<typeof useBaby>, purpose: "calend
         }
         if (calendar.newerList() || calendar.newerDetail() || calendarReadOutdated(start, state)) {
           retry = true;
-          // A restore can commit first even though the calendar saw a later
+          // A feed update or local restore can commit before a newer calendar
           // revision. Only advance existing Birth records in the same grant.
           // Never infer additions or removals from this interrupted snapshot.
-          if (start.laborRestoreVersion === state.laborRestoreVersion) return state;
           const byId = new Map(state.records.map(row => [row.id, row]));
           const updates = currentListRows(state, rows, state.laborArrivalVersion).filter(row => {
             const prior = byId.get(row.id);
