@@ -38,6 +38,8 @@ from app.domains.baby.schemas import RecordCreate, RecordPatch
 
 Path = tuple[str, ...]
 # Free text a parent typed. A standard milestone title isn't anyone's words.
+STANDARD_TITLES = {**LOGISTICS_TITLES, "check": "Check", "sent_home": "Sent home", "labor": "Labor started"}
+OTHER_SUGGESTIONS = {"Water broke", "Epidural", "Pushing started"}
 TEXT_PATHS = {("title",), ("body",), ("data", "sent_home", "instructions")}
 # The step itself, its audience and its links change only through an updated client.
 STRUCTURAL = {
@@ -127,15 +129,22 @@ def _applied(acknowledged: RecordCreate, patch: RecordPatch) -> RecordCreate:
     return _validated(values)
 
 
-def _diff(before, after, path: Path, out: list[tuple[Path, Any, Any]]) -> None:
+def _diff(shared, before, after, path: Path, out: list[tuple[Path, Any, Any]]) -> None:
     """Changed leaves from ``before`` to ``after``. A container that goes is one change; one that appears, its leaves too."""
-    if isinstance(after, Mapping) and path not in LIST_PATHS:
+    if path in LIST_PATHS:
+        before = sorted(set(before)) if isinstance(before, list) else []
+        after = sorted(set(after)) if isinstance(after, list) else []
+    if isinstance(after, Mapping):
         if not isinstance(before, Mapping):
             if path:
                 out.append((path, before, {}))
-            before = {}
+            # Reverting a hidden container brings back its shared children. Explicitly
+            # hide omitted leaves and subtract any shared list items absent from this edit.
+            base = _get(shared, path)
+            before = {key: value for key, value in base.items()
+                      if key not in after or (*path, key) in LIST_PATHS} if isinstance(base, Mapping) else {}
         for key in sorted(set(before) | set(after)):
-            _diff(before.get(key, MISSING), after.get(key, MISSING), (*path, key), out)
+            _diff(shared, before.get(key, MISSING), after.get(key, MISSING), (*path, key), out)
     elif before != after:
         out.append((path, before, after))
 
@@ -144,8 +153,10 @@ def _shared_text(shared: dict[str, Any], path: Path) -> str:
     value = _get(shared, path)
     if not isinstance(value, str):
         return ""
-    if path == ("title",) and value == LOGISTICS_TITLES.get(shared["data"].get("birth_step")):
-        return ""
+    if path == ("title",):
+        step = shared["data"].get("birth_step")
+        if value == STANDARD_TITLES.get(step) or (step == "other" and value in OTHER_SUGGESTIONS):
+            return ""
     return value.strip()
 
 
@@ -187,7 +198,7 @@ def classify_build85_shared_step_edit(
     if not all(isinstance(value, RecordCreate) for value in (shared, acknowledged)) or not isinstance(patch, RecordPatch):
         raise TypeError("shared and acknowledged must be RecordCreate, patch a RecordPatch")
     shared_view, acknowledged_view = _view(shared), _view(acknowledged)
-    if shared.kind != "journal" or not shared.data.get("birth_step"):
+    if shared.kind != "journal" or not shared.data.get("birth_step") or shared.data.get("just_me"):
         raise Build85DeltaRejected("not_shared_step", "Only a shared birth-day step is split here")
     if shared.id != acknowledged.id:
         raise Build85DeltaRejected("baseline_mismatch", "The acknowledged view belongs to another step")
@@ -198,7 +209,7 @@ def classify_build85_shared_step_edit(
 
     edited_view = _view(_applied(acknowledged, patch))
     changed: list[tuple[Path, Any, Any]] = []
-    _diff(acknowledged_view, edited_view, (), changed)
+    _diff(shared_view, acknowledged_view, edited_view, (), changed)
     if not changed:
         return Build85SharedStepDelta("unchanged", {}, ())
     for path, _before, _after in changed:
@@ -208,10 +219,11 @@ def classify_build85_shared_step_edit(
 
     paths = {path for path, _before, _after in changed}
     # A time the writer already keeps privately stays private, so the shared row's time moves only from its own.
-    shared_time = _bare(shared_view) and shared_view["occurred_at"] == acknowledged_view["occurred_at"]
+    shared_time = (_bare(shared_view) and _bare(acknowledged_view)
+                   and shared_view["occurred_at"] == acknowledged_view["occurred_at"])
     if ("data", "birth_step") in paths:
         # Moving between bare milestones is logistics. Anything else would turn a shared step into another one.
-        if not (shared_time and _bare(edited_view) and _bare(acknowledged_view)
+        if not (shared_time and _bare(edited_view)
                 and paths <= {("data", "birth_step"), ("title",), ("occurred_at",)}):
             raise Build85DeltaRejected("step_changed", "Update Baby to change what this birth-day step is")
     elif not (shared_time and paths == {("occurred_at",)}):

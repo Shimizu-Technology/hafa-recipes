@@ -248,3 +248,51 @@ def test_canonical_is_stable_and_content_free_for_reverts():
     first, second = split(shared, patch, acknowledged), split(shared, patch, acknowledged)
     assert first.canonical() == second.canonical() == [[["body"], "revert", None],
                                                        [["data", "check", "station"], "revert", None]]
+
+
+def test_restoring_part_of_a_hidden_check_does_not_restore_omitted_readings():
+    shared = step("check", "Check", check={"dilation_cm": 3, "station": -1})
+    hidden = step("check", "Check")
+    delta = split(shared, full_form(hidden, data={"check": {"dilation_cm": 3}}), hidden)
+    assert delta.outcome == "private"
+    assert Build85DeltaChange(("data", "check", "station"), "clear") in delta.changes
+
+
+@pytest.mark.parametrize(("kind", "label"), [
+    ("check", "Check"), ("sent_home", "Sent home"), ("labor", "Labor started"),
+    ("other", "Water broke"), ("other", "Epidural"), ("other", "Pushing started"),
+])
+def test_custom_replacement_of_standard_step_label_is_private(kind, label):
+    shared = step(kind, label)
+    delta = split(shared, full_form(shared, title="Synthetic update"))
+    assert delta.outcome == "private"
+    assert delta.changes == (Build85DeltaChange(("title",), "set", "Synthetic update"),)
+
+
+def test_restoring_a_hidden_sent_home_does_not_restore_shared_reasons():
+    shared = step("sent_home", "Sent home", sent_home={"reasons": ["not_dilated_enough"]})
+    hidden = step("sent_home", "Sent home")
+    delta = split(shared, full_form(hidden, data={"sent_home": {"reasons": ["contractions_slowed"]}}), hidden)
+    assert Build85DeltaChange(("data", "sent_home", "reasons"), "remove", "not_dilated_enough") in delta.changes
+    assert Build85DeltaChange(("data", "sent_home", "reasons"), "add", "contractions_slowed") in delta.changes
+
+
+def test_later_time_edit_on_a_private_addition_never_changes_shared_time():
+    shared = step()
+    view = step(body="Synthetic note")
+    delta = split(shared, full_form(view, occurred_at="2026-12-14T13:00:00Z"), view)
+    assert delta.outcome == "private" and not delta.logistics
+    assert [change.path for change in delta.changes] == [("occurred_at",)]
+
+
+def test_file_order_and_duplicates_cannot_create_empty_or_duplicate_private_changes():
+    shared = step(attachment_ids=[FILE_A, FILE_B])
+    assert split(shared, full_form(shared, data={"attachment_ids": [FILE_B, FILE_A, FILE_A]})).outcome == "unchanged"
+    bare = step()
+    assert split(bare, full_form(bare, data={"attachment_ids": [FILE_B, FILE_B]})).changes == (
+        Build85DeltaChange(("data", "attachment_ids"), "add", FILE_B),)
+
+
+def test_a_personal_original_is_not_a_shared_baseline():
+    personal = step(just_me=True)
+    refused("not_shared_step", personal, full_form(personal))
