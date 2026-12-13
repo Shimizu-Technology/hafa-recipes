@@ -62,6 +62,14 @@ export function seededAccess(changes: DeviceState["changes"], bootstrap: Pick<Bo
   return { ...changes, cursor: { ...changes?.cursor }, access };
 }
 const removedKept = 300;
+/** A successful delete can precede its /changes removal by a full sync pass. */
+export function confirmedLaborRemoval(state: DeviceState, record: BabyRecord, space = record.space_id) {
+  if (!space || record.kind !== "journal" || !record.data.birth_step) return {};
+  return {
+    removed: [...(state.removed ?? []), removalKey(space, record.id)].slice(-removedKept),
+    laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
+  };
+}
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
@@ -95,6 +103,8 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     resync.delete(space);
     moreSpaces.delete(space);
   }
+  const restored = new Set<string>();
+  let arrivalChanged = false;
   const rows = new Map(next.records.map((row) => [row.id, row]));
   let children = next.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
@@ -111,9 +121,16 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changed = more = true;
       continue;
     }
+    if (page.id === personal && !page.has_more && next.laborLinkRefresh?.awaitingPersonalPage) {
+      const { awaitingPersonalPage: _, ...laborLinkRefresh } = next.laborLinkRefresh;
+      next = { ...next, laborLinkRefresh };
+      changed = true;
+    }
     for (const item of page.items) {
       if (item.removed) {
-        removed.push(removalKey(page.id, item.id));
+        const key = removalKey(page.id, item.id);
+        restored.delete(key);
+        removed.push(key);
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
           changed = true;
@@ -126,6 +143,16 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         // Routines come from their own snapshot, which also sets their reminders.
         if (item.kind === "routine") continue;
         const { seq: _, entity: __, ...row } = item, prior = rows.get(row.id);
+        // A delete and restore between pulls appear as just the current row.
+        // Even a cached copy at this revision may have come from a later read.
+        if ((row.kind === "journal" && row.data.birth_step) ||
+            (prior?.kind === "journal" && prior.data.birth_step)) arrivalChanged = true;
+        // A paginated record read may predate the delete. Only the ordered
+        // change feed can confirm that a previously removed arrival is back.
+        if (row.kind === "journal" && row.data.birth_step && !row.cache_partial &&
+            row.space_id === page.id && row.generation === page.generation) {
+          restored.add(removalKey(page.id, row.id));
+        }
         if (prior && prior.revision > row.revision) continue;
         rows.set(row.id, row);
         changed = true;
@@ -150,7 +177,11 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       // `more` is only a mark with spaces listed (`sanitizeFamilyAccess` strips it otherwise, and an answer that says more without moving on must read as unchanged).
       // The pull loop compares these field by field (`sameChanges`), so the order they're written in means nothing.
       changes: { cursor, access, ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
-      ...(removed.length ? { removed: [...(next.removed ?? []), ...removed].slice(-removedKept) } : {}),
+      // A move out and back can share one page. The last event in that space wins.
+      ...(removed.length || (restored.size && next.removed?.length) ? {
+        removed: everRemoved.filter(key => !restored.has(key)).slice(-removedKept),
+      } : {}),
+      ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
       records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };

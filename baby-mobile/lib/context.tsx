@@ -105,7 +105,7 @@ import { inTurns } from "./upload-turns";
 import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileReminders, scheduledNotifications } from "./reminders";
 import { medicineRemindersFor } from "./medicine-checks";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, confirmedLaborRemoval, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import { withUploads } from "./moments";
 import { forgetInvite } from "./family";
 import { nativePushDevice } from "./push-native";
@@ -505,6 +505,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       for (let page = 0; page < changePagesPerPass; page++) {
         // A long first snapshot doesn't carry on once she's left, or under another account.
         if (!current() || closing.current || deleting.current || AppState.currentState === "background") return;
+        const arrivalVersion = ref.current.laborArrivalVersion;
         const held = ref.current.changes, answer = await api.changes(held?.cursor ?? {}, held?.access ?? {});
         // An answer that names a family this phone's bootstrap doesn't list (one just made or joined, mid-pass) is held back whole (`applyChanges`): nothing of it is taken in, and
         // nothing is committed. Read the bootstrap again, once, and ask again from the same place. If it still doesn't list it, this pull ends, never taking in half an answer, and the
@@ -524,6 +525,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined;
         await commit((s) => {
+          // Retry from the same cursor if this page predates a confirmed deletion.
+          if (s.laborArrivalVersion !== arrivalVersion) return s;
           result = applyChanges(s, answer, Crypto.randomUUID);
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
@@ -917,6 +920,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
             ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? { settled: withSettled(s, next.id, { made: producedRevision(next, result) }).settled } : {}),
+            ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
             records: result
               ? replaceRecord(s.records, result)
               : next.type === "delete"
