@@ -375,7 +375,8 @@ export function buildCallSheetModel(
   const latest = steps.filter((row) => isCheckStep(row) && checkWordsWithoutWeight(row.data.check)).at(-1);
   if (latest) {
     const formatted = formatCheckLineWithoutWeight(latest, timeZone, now);
-    const line = privateLatest ? formatted.replace(/^Last check:/, "Check:") : formatted;
+    // Export the same wording regardless of later private readings.
+    const line = formatted.replace(/^Last check:/, "Check:");
     const isPrivate = isPrivateBirthStep(latest, bootstrap);
     const key = `check:${latest.id}`;
     exportParts.latestCheck = { key, line };

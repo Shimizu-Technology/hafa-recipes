@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
+import { same } from "../lib/same";
 import { friendlyTime } from "../lib/care-format";
 import { photoWords, waitingFiles } from "../lib/concerns";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
@@ -199,8 +200,19 @@ export default function BirthDay() {
   const openEditor = (row: BabyRecord, focusNote = false) => {
     // A corrected arrival may be visible while its old delete still waits
     // in the outbox. Preserve the Undo toast and avoid editing behind it.
-    if (!editable.some(step => step.id === row.id)) {
+    const draft = editable.find(step => step.id === row.id);
+    if (!draft) {
       Alert.alert("Deletion pending", "Use Undo if it’s still available, or wait for this phone to sync before editing this step.");
+      return;
+    }
+    // Never put another edit behind a conflicting or superseded draft.
+    if (draft.revision !== row.revision || draft.occurred_at !== row.occurred_at ||
+        draft.title !== row.title || draft.body !== row.body || !same(draft.data, row.data) ||
+        b.state.outbox.some(change => change.type === "save" && change.record.id === row.id && change.conflict)) {
+      Alert.alert("Check pending changes", "This phone has a different edit waiting to sync. Review it before changing this step.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Review changes", onPress: () => router.push("/sync") },
+      ]);
       return;
     }
     setJustLogged(null);

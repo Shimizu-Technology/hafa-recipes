@@ -241,7 +241,7 @@ describe("call-sheet opt-in export text", () => {
     expect(base).toContain("Pregnancy: 39 weeks");
     expect(base).toContain("Other symptoms: Mild cramping");
     expect(base).not.toContain("Water broke");
-    expect(base).not.toContain("Last check");
+    expect(base).not.toContain("Check:");
     expect(base).not.toContain("185 lb");
     expect(base).not.toContain("Hospital visit");
     expect(base).not.toContain("Walk and rest");
@@ -254,17 +254,17 @@ describe("call-sheet opt-in export text", () => {
     // Water only
     const waterOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("water")]));
     expect(waterOnly).toContain("Water broke: 1:00 PM, gush, clear or pale");
-    expect(waterOnly).not.toContain("Last check");
+    expect(waterOnly).not.toContain("Check:");
     expect(waterOnly).not.toContain("Hospital visit");
 
     // Check only: excludes maternal weight
     const checkOnly = callSheetExportText(blankSheet(), "", model, new Set([byKind("check")]));
-    expect(checkOnly).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
+    expect(checkOnly).toContain("Check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
     expect(checkOnly).not.toContain("185 lb");
 
     // Check + weight: check line omits weight; weight exports as standalone chosen line
     const checkAndWeight = callSheetExportText(blankSheet(), "", model, new Set([byKind("check"), byKind("weight")]));
-    expect(checkAndWeight).toContain("Last check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
+    expect(checkAndWeight).toContain("Check: 2–3 cm at 10:00 AM (60% effaced, -1 station)");
     expect(checkAndWeight).not.toContain("2–3 cm at 10:00 AM (60% effaced, -1 station, 185 lb)");
     expect(checkAndWeight).toContain("Maternal weight: 185 lb (10:00 AM)");
 

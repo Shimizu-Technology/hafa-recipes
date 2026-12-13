@@ -922,6 +922,18 @@ describe("her private checks on Birth day (#1114)", () => {
     expect(m.alert).toHaveBeenCalledWith("Waiting to sync", expect.any(String));
   });
 
+  it.each([false, true])("keeps a superseded time out of the editor while the save waits (conflict %s)", async conflict => {
+    const corrected = { ...arrival, revision: 2, occurred_at: "2026-12-09T09:30:00Z" };
+    linked([corrected], [{ id: "edit", type: "save", generation: 1, space_id: "fam", files: [], conflict,
+      arrivalAccessVersion: 1, record: { ...arrival, occurred_at: "2026-12-09T09:15:00Z" } }]);
+    await mount();
+    expect(stepTarget("Checked in")(renderer!.root)!.props.accessibilityLabel).toContain("7:30 PM");
+    await press(stepTarget("Checked in"));
+    expect(all("DateField")).toHaveLength(0);
+    expect(m.alert).toHaveBeenCalledWith("Check pending changes", expect.any(String), expect.any(Array));
+    expect(saves()).toHaveLength(1);
+  });
+
   it("explains a pending delete when the saved arrival returns under a new grant", async () => {
     linked([arrival], [{ id: "del", type: "delete", generation: 1, space_id: "fam", record: arrival, arrivalAccessVersion: 1 }]);
     await mount();

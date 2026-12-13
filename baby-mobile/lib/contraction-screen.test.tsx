@@ -2972,7 +2972,7 @@ describe("hospital call sheet preview (#1113)", () => {
     await act(async () => previewChoices().find((c) => c.props.label === "Latest check")!.props.onPress());
     const selectedPreview = String(previewBox().props.accessibilityLabel).replace(/^Outgoing text preview\. /, "");
     expect(selectedPreview).toContain("Water broke: 11:00 AM, gush, clear or pale");
-    expect(selectedPreview).toContain("Last check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
+    expect(selectedPreview).toContain("Check: 2–3 cm at 9:00 AM (60% effaced, -1 station)");
     expect(selectedPreview).not.toContain("185 lb");
 
     await act(async () => { await button("Copy text")[0].props.onPress(); });
