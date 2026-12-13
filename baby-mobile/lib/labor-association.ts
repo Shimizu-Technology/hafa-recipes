@@ -275,8 +275,10 @@ export function selectAuthorizedLaborAssociations({
       // Rank the association separately from the completeness of cached data.
       const complete = row.cache_partial && !existing.cache_partial ? existing : row;
       const other = complete === row ? existing : row;
-      const newer = linkRank(other) > linkRank(complete) ? other : complete;
-      savedById.set(row.id, newer);
+      const preferLink = linkRank(other) > linkRank(complete);
+      savedById.set(row.id, preferLink && linkRank(complete) > 0
+        ? { ...complete, labor_association: other.labor_association }
+        : preferLink ? other : complete);
     } else {
       savedById.set(row.id, row);
     }
@@ -301,6 +303,8 @@ export function selectAuthorizedLaborAssociations({
       deletedIds.add(entry.record.id);
     }
     const prior = latestPendingById.get(entry.record.id);
+    if (row.cache_partial && prior && !prior.record.cache_partial &&
+        prior.record.revision === row.revision && isVisibleLaborArrival(prior.record, scope)) continue;
     // Generic edits omit this read-only field. Keep an earlier explicit change
     // (including null) only within the same queued revision and actor scope.
     const inherit = entry.labor_association === undefined && entry.record.labor_association === undefined &&

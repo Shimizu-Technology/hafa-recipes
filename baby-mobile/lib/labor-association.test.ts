@@ -325,6 +325,34 @@ describe("labor-association pure read-side selector (#1114)", () => {
     expect(result.items[0].visitId).toBe(arrival.id);
   });
 
+  it("keeps the complete journal body and the newer unlink in either page order", () => {
+    const check = makePrivateCheck();
+    const partial = makePrivateCheck({ cache_partial: true, body: "", data: { birth_step: "check" },
+      labor_association: makeAssociation({ revision: 2, visit_id: null }) });
+    for (const records of [[partial, check], [check, partial]]) {
+      const result = selectAuthorizedLaborAssociations({
+        bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD, records,
+      });
+      expect(result.items[0].record.body).toBe(check.body);
+      expect(result.items[0].record.data).toEqual(check.data);
+      expect(result.items[0].association).toEqual(partial.labor_association);
+      expect(check.labor_association?.visit_id).toBe("arr-synth-1");
+    }
+  });
+
+  it("retains a queued-only complete arrival across a partial copy until deletion", () => {
+    const arrival = makeSharedArrival({ revision: 0 });
+    const full = { ...fence, generation: 7, record: arrival };
+    const partial = { ...full, record: { ...arrival, cache_partial: true } };
+    const select = (...pending: PendingLaborProjection[]) => selectAuthorizedLaborAssociations({
+      bootstrap: makeBootstrap(), currentUserId: AUTHOR_A, childId: FAMILY_CHILD,
+      records: [makePrivateCheck()], pending,
+    });
+    expect(select(full, partial).items[0].visitId).toBe(arrival.id);
+    expect(select(partial, full).items[0].visitId).toBe(arrival.id);
+    expect(select(full, { ...partial, deleted: true }).items[0].visitStatus).toBe("anchor_missing");
+  });
+
   it("prefers a complete arrival on overlapping pages in either order", () => {
     const arrival = makeSharedArrival();
     const partial = { ...arrival, cache_partial: true };
