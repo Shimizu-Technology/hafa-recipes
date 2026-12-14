@@ -1324,12 +1324,12 @@ it("falls back to the space generation on follow-up when the visit row omits gen
   expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
 
-it.each([false, true])("hides postpartum weeks on an unattached shared visit and clears its old snapshot (%s)", async (stored) => {
-  const row = { ...event({ category: "appointment", recurrence: null, clinician_age: "Clinic words", ...(stored ? { due_date_snapshot: "2026-12-10" } : {}) }, "postpartum"), child_id: null, space_id: "fam", occurred_at: "2026-12-17T00:00:00Z" };
+it.each([[false, ""], [true, ""], [false, "1"], [true, "1"]] as const)("hides postpartum weeks and clears old snapshot (stored %s, history %s)", async (stored, history) => {
+  const row = { ...event({ category: "appointment", recurrence: null, for_member: "o", clinician_age: "Clinic words", ...(stored ? { due_date_snapshot: "2026-12-10" } : {}) }, "postpartum"), child_id: null, space_id: "fam", occurred_at: "2026-12-17T00:00:00Z" };
   const b = setup([row]);b.state.bootstrap.personal_space_id = "me";
   b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", space_id: "fam", due_date: "2026-12-10", birth_date: "2026-12-10", revision: 1 }];
-  mock.params = { id: row.id };await mount(EventDetail);
+  mock.params = { id: row.id, history };await mount(EventDetail);
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Estimated from due date");
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Clinic’s stated week");
   await act(async () => renderer!.unmount());mock.params = { kind: "event", id: row.id };await mount(Edit);
@@ -1756,6 +1756,75 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     const page = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join("\n");
     return { estimate: page.includes("Estimated from due date"), stated: page.includes("Clinic’s stated week"), field: renderer!.root.findAll((n) => String(n.type) === "Field" && n.props.label === "Clinic’s stated week (optional)").length > 0 };
   };
+  it("does not switch to a sibling when a linked visit loses its child during sync", async () => {
+    const row = visit("kami", "mia");
+    const b = family(row, false, true);
+    mock.params = { id: row.id, history: "1" };
+    await mount(EventDetail);
+    b.state.bootstrap.children = b.state.bootstrap.children.slice(1);
+    row.child_id = null;
+    mock.upcoming = { items: [{ event_id: "sibling-visit", category: "appointment", child_id: "bump", occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await act(async () => { renderer!.update(<EventDetail />); });
+    expect(found("Row", p => p.title === "Next visit")).toBeUndefined();
+    expect(found("VisitSections", () => true).props.detached).toBe(true);
+    mock.upcoming = { items: [] };
+    expect(weeks().estimate).toBe(false);
+  });
+  it.each([undefined, "o"])("finds the same parent’s next personal appointment without a member field (%s)", async (member) => {
+    const row = { ...visit("o"), space_id: "me", data: { ...visit("o").data, for_member: member } };
+    const b = family(row);
+    b.state.records.push({ ...row, id: "later", data: { ...row.data, for_member: undefined } });
+    mock.params = { id: row.id };
+    mock.upcoming = { items: [{ event_id: "later", category: "appointment", child_id: null, occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await mount(EventDetail);
+    expect(found("Row", p => p.title === "Next visit")).toBeDefined();
+    mock.upcoming = { items: [] };
+  });
+  it("keeps the clinic week without borrowing the only remaining child’s birth date", async () => {
+    const row = { ...visit("", "mia"), child_id: null };
+    const b = family(row, false, true);
+    b.state.bootstrap.children = [{ ...b.state.bootstrap.children[0], due_date: null }];
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(weeks()).toMatchObject({ estimate: false, stated: true });
+  });
+  it("keeps the visit tools on an explicitly assigned parent appointment", async () => {
+    const row = visit("kami");
+    family(row);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(found("VisitSections", () => true).props.detached).toBe(false);
+  });
+  it("keeps a detached appointment’s saved estimate when a sibling with the same due date is born", async () => {
+    const row = { ...visit("", "mia"), child_id: null, data: { category: "appointment" as const, timezone: guam, due_date_snapshot: "2027-01-20", clinician_age: "28w" } };
+    const b = family(row, false);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(weeks().estimate).toBe(true);
+    b.state.bootstrap.children[0].birth_date = "2026-11-01";
+    await act(async () => { renderer!.update(<EventDetail />); });
+    expect(weeks().estimate).toBe(true);
+  });
+  it("keeps a detached visit separate when reopened from a note or Calendar", async () => {
+    const row = { ...visit("", "mia"), child_id: null };
+    family(row, false);
+    mock.params = { id: row.id };
+    mock.upcoming = { items: [{ event_id: "personal", category: "appointment", child_id: null, occurrence_start: "2026-11-15T00:00:00Z" }, { event_id: "sibling", category: "appointment", child_id: "bump", occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await mount(EventDetail);
+    expect(weeks().estimate).toBe(false);
+    expect(found("Row", p => p.title === "Next visit")).toBeUndefined();
+    expect(found("VisitSections", () => true).props.detached).toBe(true);
+    mock.upcoming = { items: [] };
+    await editor(row);
+    expect(weeks().estimate).toBe(false);
+  });
+  it("does not infer a sibling’s pregnancy from an unlinked history row", async () => {
+    const row = visit("kami");
+    family(row);
+    mock.params = { id: row.id, history: "1" };
+    await mount(EventDetail);
+    expect(weeks().estimate).toBe(false);
+  });
   it("leaves them off the other parent's Me visit, on its page and in its editor", async () => {
     const row = visit("o");
     family(row);
@@ -1809,14 +1878,14 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     await editor(kept);
     expect(weeks().field).toBe(true);
   });
-  it("treats a visit whose maker has left as its page does, with nobody to tell apart (review)", async () => {
+  it("does not infer a pregnancy on an unlinked visit whose maker has left", async () => {
     const left = { ...visit("o"), data: { ...visit("o").data, for_member: undefined }, created_by: null } as unknown as BabyRecord;
     family(left);
     mock.params = { id: left.id };
     await mount(EventDetail);
     const page = weeks().estimate;
     await editor(left);
-    expect([page, weeks().estimate]).toEqual([true, true]);
+    expect([page, weeks().estimate]).toEqual([false, false]);
   });
   it("keeps them on the expecting parent's visit and on the baby's", async () => {
     for (const row of [visit("kami"), visit("", "bump")]) {

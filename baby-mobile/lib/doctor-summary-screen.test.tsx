@@ -48,7 +48,7 @@ vi.mock("@/lib/files", () => ({
 }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
+vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "QuietRow", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
 import DoctorSummary, { mineLabel } from "../app/doctor-summary";
@@ -92,6 +92,19 @@ afterEach(async () => { await act(async () => renderer?.unmount()); renderer = u
 it("has Help in its header, once", async () => {
   await mount();
   expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(1);
+});
+
+it("opens the care logs and this baby's visits it's made from, and keeps them off the preview", async () => {
+  mock.push.mockClear();
+  await mount();
+  const link = (title: string) => renderer!.root.findAll((n) => String(n.type) === "QuietRow").find((n) => n.props.title === title);
+  await act(async () => link("Care logs")!.props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/care-logs", params: { filter: "care", child: "baby" } });
+  await act(async () => link("Well visits & shots")!.props.onPress());
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: "baby" } });
+  await act(async () => { await footerButton().props.onPress(); });
+  expect(confirmButton()).toBeDefined();
+  expect(renderer!.root.findAll((n) => String(n.type) === "QuietRow")).toHaveLength(0);
 });
 
 it("leaves a private journal entry off the page unless she ticks it", async () => {

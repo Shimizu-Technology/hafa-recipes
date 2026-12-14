@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { babyVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { babyVisits, pregnancyVisits, unlinkedVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -102,5 +102,83 @@ describe("babyVisits (#909 Q4)", () => {
     const monthly = visits.booked.filter((item) => item.event_id === "monthly");
     expect(monthly.length).toBeGreaterThanOrEqual(13);
     expect(monthly.length).toBeLessThanOrEqual(14);
+  });
+});
+
+describe("pregnancyVisits", () => {
+  const event = (id: string, occurred_at: string, data: object = {}, child_id: string | null = "kid", created_by = "mom") => ({ id, kind: "event", title: id, body: "", child_id, created_by, occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
+  const born = { id: "kid", name: "A", revision: 1, due_date: "2027-01-25", birth_date: "2027-01-20", details: {} };
+  const ids = (items: ReturnType<typeof pregnancyVisits>) => items.map((item) => item.event_id);
+
+  it("never assigns a detached or ambiguous appointment to another baby", () => {
+    const rows = [event("scan", "2027-01-10T01:00:00Z", { due_date_snapshot: born.due_date }, null)];
+    for (const due_date of [born.due_date, "2027-02-03"]) {
+      const other = { ...born, id: "other", due_date };
+      expect(pregnancyVisits(rows, other, "2027-03-10")).toEqual([]);
+      expect(ids(unlinkedVisits(rows, other, "2027-03-10"))).toEqual(["scan"]);
+      expect(unlinkedVisits(rows, { ...other, space_id: "family" }, "2027-03-10", null, "personal")).toEqual([]);
+    }
+  });
+  it("keeps an ultrasound without a due date separate after its profile is deleted", () => {
+    const scan = { ...event("scan", "2027-01-10T01:00:00Z"), space_id: "family" };
+    const child = { ...born, space_id: "family", due_date: null };
+    expect(ids(pregnancyVisits([scan], child, "2027-03-10"))).toEqual(["scan"]);
+    const rows = [{ ...scan, child_id: null }, { ...scan, id: "private", child_id: null, space_id: "personal" },
+      { ...scan, id: "future", child_id: null, occurred_at: "2027-03-11T01:00:00Z" }];
+    const sibling = { ...child, id: "sibling" };
+    expect(pregnancyVisits(rows, sibling, "2027-03-10")).toEqual([]);
+    expect(ids(unlinkedVisits(rows, sibling, "2027-03-10", null, "personal"))).toEqual(["scan"]);
+  });
+  it("keeps linked appointments visible even after the birth date is cleared", () => {
+    const rows = [event("checkup", "2027-01-23T01:00:00Z")];
+    for (const due_date of [null, "2027-02-03"])
+      expect(ids(pregnancyVisits(rows, { ...born, birth_date: null, due_date }, "2027-03-10"))).toEqual(["checkup"]);
+  });
+  it("does not age out a linked ultrasound while a birth date is missing", () => {
+    const rows = [event("scan", "2026-07-10T01:00:00Z", { due_date_snapshot: born.due_date })];
+    expect(ids(pregnancyVisits(rows, { ...born, birth_date: null }, "2027-05-27"))).toEqual(["scan"]);
+  });
+  it("includes only the appointment exception in a long series of reminders", () => {
+    const row = event("scan", "2021-01-10T01:00:00Z", { category: "family", recurrence: { frequency: "daily" },
+      exceptions: [{ original_start: "2027-01-10T01:00:00Z", cancelled: false, overrides: { category: "appointment" } }] });
+    expect(ids(unlinkedVisits([{ ...row, child_id: null }], born, "2027-01-20", "Pacific/Guam"))).toEqual(["scan"]);
+  });
+  it("uses the viewer day for a timed exception to an all-day Guam appointment", () => {
+    const start = "2027-01-19T14:00:00.000Z";
+    const row = event("scan", start, { all_day: true, recurrence: { frequency: "weekly" },
+      exceptions: [{ original_start: start, cancelled: false, overrides: { start: "2027-01-19T23:00:00.000Z", all_day: false } }] });
+    expect(ids(pregnancyVisits([row], { ...born, birth_date: null }, "2027-01-20", "America/Los_Angeles"))).toEqual(["scan"]);
+  });
+  it("counts an overnight appointment only on the side of birth where it started", () => {
+    const rows = [event("night", "2027-01-19T13:00:00Z", { end: "2027-01-19T18:00:00Z" })];
+    expect(ids(pregnancyVisits(rows, born, "2027-03-10", "Pacific/Guam"))).toEqual(["night"]);
+    expect(babyVisits(rows, born.id, born.birth_date, "2027-03-10", "Pacific/Guam").done).toEqual([]);
+  });
+  it("keeps the visits from before the birth after it, newest first, and leaves the baby's own checkups to Past visits", () => {
+    const rows = [event("twelve-week", "2026-07-10T23:00:00Z"), event("thirty-six-week", "2027-01-02T23:00:00Z"), event("twenty-week", "2026-09-04T23:00:00Z"),
+      event("newborn", "2027-01-23T23:00:00Z"), event("shower", "2026-12-10T23:00:00Z", { category: "family" }), event("twin", "2026-11-10T23:00:00Z", {}, "other")];
+    expect(ids(pregnancyVisits(rows, born, "2027-03-10", "Pacific/Guam"))).toEqual(["thirty-six-week", "twenty-week", "twelve-week"]);
+  });
+
+  it("keeps unlinked calendar history independent of the selected expecting parent", () => {
+    const mine = event("mine", "2026-12-01T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "mom"),
+      his = event("his", "2026-12-02T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "dad"),
+      dentist = event("dentist", "2026-12-03T23:00:00Z", {}, null, "mom"),
+      older = event("older", "2026-12-04T23:00:00Z", { due_date_snapshot: "2024-05-01" }, null, "mom");
+    expect(ids(unlinkedVisits([mine, his, dentist, older], born, "2027-03-10", "Pacific/Guam"))).toEqual(["older", "dentist", "his", "mine"]);
+    const stated = { ...born, details: { expecting_member: "mom", expecting_confirmed: true } };
+    expect(ids(unlinkedVisits([mine, his, dentist, older], stated, "2027-03-10", "Pacific/Guam"))).toEqual(["older", "dentist", "his", "mine"]);
+  });
+
+  it("lists the ones already past while she's still expecting, and none from today on", () => {
+    const expecting = { id: "kid", name: "B", revision: 1, due_date: "2027-04-01", birth_date: null, details: {} };
+    const rows = [event("done", "2027-02-01T23:00:00Z", { due_date_snapshot: expecting.due_date }), event("today", "2027-03-10T01:00:00Z"), event("next", "2027-03-20T23:00:00Z")];
+    expect(ids(pregnancyVisits(rows, expecting, "2027-03-10", "Pacific/Guam"))).toEqual(["done"]);
+  });
+
+  it("counts each date of a repeating visit before the birth, and none after it", () => {
+    const monthly = event("monthly", "2026-10-05T23:00:00Z", { recurrence: { frequency: "monthly" } });
+    const days = pregnancyVisits([monthly], born, "2027-03-10", "Pacific/Guam").map((item) => item.occurrence_start.slice(0, 10));
+    expect(days).toEqual(["2027-01-05", "2026-12-05", "2026-11-05", "2026-10-05"]);
   });
 });

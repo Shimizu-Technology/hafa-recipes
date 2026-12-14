@@ -20,7 +20,7 @@ vi.mock("@/lib/files", () => ({ fitOnePagePdf: vi.fn(async (html: (level: number
 vi.mock("@/lib/family-access", () => ({ accessFence: vi.fn(() => () => {}) }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
-vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section", useColors: () => ({}),
+vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "QuietRow", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section", useColors: () => ({}),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => { mock.footer = footer; return [children, footer]; } }));
 import DoctorSummary from "../app/doctor-summary";
 
