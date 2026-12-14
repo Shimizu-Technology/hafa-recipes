@@ -1097,3 +1097,21 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     expect(section("Hospital visits & checks")).toBeUndefined();
   });
 });
+
+it.each([404, 410, 503])("keeps a detached shot exportable only after a terminal checkup lookup (%s)", async status => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-15T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-09", to: "2027-03-09", visit: "visit", visitTitle: "Old checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const shot = { ...row("shot", "custom", "", "Unlinked shot"), occurred_at: mock.params.at, data: { label: "Shot" } };
+  mock.baby.api.record = vi.fn().mockRejectedValue({ status });
+  mock.baby.api.records = vi.fn(async (f: any) => ({
+    items: !f.event_id && f.kinds.includes("custom") ? [shot] : [], total: 1, has_more: false,
+  }));
+  await mount();
+  expect(footerButton().props.disabled).toBe(status === 503);
+  if (status === 503) return;
+  await share();
+  expect(mock.shared[0]).toContain("Unlinked shot</b> March 9, 2027");
+  expect(mock.shared[0]).not.toContain("Old checkup");
+});

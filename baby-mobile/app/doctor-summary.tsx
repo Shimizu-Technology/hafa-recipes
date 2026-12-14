@@ -24,7 +24,7 @@ import { careLogs } from "../lib/use-open-journal";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
-type Entries = ReturnType<typeof localEntries>;
+type Entries = ReturnType<typeof localEntries> & { visitGone?: boolean };
 type Dates = { from: string; to: string };
 /** What "my own logs" adds to a baby's page: her vitamins and medicine, weight, blood pressure and how she's feeling. */
 export const mineLabel = "Add my own vitamins and medicine, weight, blood pressure and how I’m feeling";
@@ -67,6 +67,7 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
   if (!rows) return "";
   return JSON.stringify({
     server,
+    visitGone: rows.visitGone,
     questions: rows.questions.map(rowStamp),
     logNotes: rows.logNotes.map(rowStamp),
     concerns: rows.concerns.map(rowStamp),
@@ -284,7 +285,7 @@ export default function DoctorSummary() {
     return {
       stats: numbers,
       children,
-      visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
+      visitTitle: params.visit && !rows?.visitGone ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
       child,
       timezone,
       prepared,
@@ -550,7 +551,8 @@ export default function DoctorSummary() {
       </Section>
     </> : <>
       <Copy kind="small" tone="muted">One page with daily totals, your questions, health concerns and the notes you choose.</Copy>
-      {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
+      {rows?.visitGone && <Notice>This checkup is no longer available. The summary uses your selected dates.</Notice>}
+      {!!params.visit && !rows?.visitGone && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
       {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
       <View>
         <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />

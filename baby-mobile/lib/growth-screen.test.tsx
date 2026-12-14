@@ -305,3 +305,18 @@ it.each(["2027-03-08", "2027-03-10"])("plots a completed Guam measurement before
     expect(detail).not.toContain("Outside this chart");
   } finally { m.now = previous; }
 });
+
+it("refreshes an uncached checkup after a successful lookup when the clinician date changes", async () => {
+  setup("girl");
+  m.account.records = [];
+  m.account.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  const visit = { id: "visit", kind: "event", title: "Checkup", child_id: "kid", occurred_at: "2026-12-19T22:00:00Z",
+    data: { completed_test: true, timezone: "Pacific/Kiritimati" } };
+  m.account.api = { record: vi.fn().mockResolvedValueOnce(visit).mockResolvedValue({ ...visit, occurred_at: "2026-12-20T22:00:00Z" }) };
+  m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, visit.occurred_at)];
+  await mount();
+  expect(rows()[0].detail).toContain("Dec 20, 2026");
+  m.seq++;
+  await act(async () => renderer!.update(<Growth />));
+  expect(rows()[0].detail).toContain("Dec 19, 2026");
+});

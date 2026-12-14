@@ -174,14 +174,23 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
     "There are more notes on this visit than a summary can hold. Choose fewer notes on the visit, then try again.");
   // A corrected checkup can move outside the window read above. Resolve
   // its current day before requesting private notes for that date.
+  let visitGone = false;
   if (visitId && checkupZone) {
-    const visit = state.outbox.some(change => mutationRecordId(change) === visitId)
-      ? pendingRecords(state).find(row => row.id === visitId)
-      : rows.find(row => row.kind === "event" && row.id === visitId) ?? await api.record?.(visitId);
+    const pending = state.outbox.some(change => mutationRecordId(change) === visitId);
+    const visit = pending ? pendingRecords(state).find(row => row.id === visitId)
+      : rows.find(row => row.kind === "event" && row.id === visitId) ?? await api.record?.(visitId).catch(error => {
+        if (error?.status === 404 || error?.status === 410) return undefined;
+        throw error;
+      });
     if (visit) {
       rows.push(visit);
       checkupZone = visit.data.timezone;
       visitDay = recordDay(visit.occurred_at, checkupZone ?? timezone);
+    } else if (pending || api.record) {
+      // A deleted visit leaves the entries themselves on the profile calendar.
+      visitGone = true;
+      checkupZone = undefined;
+      visitDay = undefined;
     }
   }
   if (visitDay) {
@@ -195,7 +204,8 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
   }
   const changed = new Set(state.outbox.map(mutationRecordId)),
     queued = pendingRecords(state).filter((row) => changed.has(row.id));
-  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
+  const entries = entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
+  return { ...entries, ...(visitGone ? { visitGone } : {}) };
 }
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]!);

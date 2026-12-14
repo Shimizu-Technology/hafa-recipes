@@ -6,17 +6,17 @@ type VisitInfo = Pick<BabyRecord, "title" | "child_id" | "occurred_at"> & { data
 type Reader = { records: readonly BabyRecord[]; api: { record: (id: string) => Promise<BabyRecord> } };
 /**
  * The titles of the visits entries were measured at. Ones this phone no longer holds (they fall out of what it keeps)
- * are read once by id; one that can't be read, gone or with no signal, has none, and the screen says "At a visit".
+ * are read by id on each care refresh; one that can't be read, gone or with no signal, has none, and the screen says "At a visit".
  */
 export function useVisitInfo(b: Reader, ids: readonly (string | null | undefined)[], refresh?: number) {
   const held = (id: string) => b.records.find((row) => row.id === id && row.kind === "event"),
     [read, setRead] = useState<Record<string, VisitInfo | null>>({}),
     uncached = [...new Set(ids.filter((id): id is string => !!id))].filter(id => !held(id)).sort(),
-    key = uncached.join(), missing = uncached.filter(id => !(id in read));
+    key = uncached.join();
   useEffect(() => {
-    if (!missing.length) return;
+    if (!uncached.length) return;
     let active = true;
-    void Promise.all(missing.map((id) => b.api.record(id).then((row) => [id, row.kind === "event" ? {
+    void Promise.all(uncached.map((id) => b.api.record(id).then((row) => [id, row.kind === "event" ? {
       title: row.title, child_id: row.child_id, occurred_at: row.occurred_at,
       data: { completed_test: row.data.completed_test, timezone: row.data.timezone },
     } : null] as const, (error) => [id, error?.status === 404 || error?.status === 410 ? null : undefined] as const)))
