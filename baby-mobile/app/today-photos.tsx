@@ -33,6 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
+    attempted = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
@@ -80,17 +81,20 @@ export default function TodayPhotos() {
         const now = one.child === childId && pendingStatus(shown, one);
         return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
       }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
-        off = new Set(ever.filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
+        off = new Set([...ever, ...attempted.current].filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
       await changeTodayPhotos(b, (list) => {
         // Before shared Today the list is hers alone: it's what she ticked, in her order.
         if (!shared) return listWith(list, childId, kept);
         // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
         const mine = list.filter((one) => one.child === childId).map((one) => one.id),
-          on = kept.filter((id) => !mine.includes(id) && (!ever.includes(id) || arrived.has(id)));
-        return listWith(list, childId, [...on, ...mine.filter((id) => !off.has(id))]);
-      }, (one) => decided.has(one.record));
+          on = kept.filter(id => !ever.includes(id) || arrived.has(id) || (attempted.current.has(id) && mine.includes(id)));
+        for (const id of on) attempted.current.add(id);
+        const prefix = new Set(on);
+        return listWith(list, childId, [...on, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
+      }, (one) => decided.has(one.record), retrySave.current ? childId : undefined);
       router.back();
     } catch (e) {
+      retrySave.current = true;
       toast(messageFor(e));
     } finally {
       working.current = false;

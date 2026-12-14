@@ -49,8 +49,9 @@ const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) 
  * changed, and nothing is sent. If what she adds no longer fits, the API keeps none of it (422) and she's told Today is
  * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
-async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState): Promise<Saved | null> {
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string): Promise<Saved | null> {
   const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
+  if (refresh && sharedToday(state.bootstrap)) changed[refresh] = from.filter(one => one.child === refresh).map(one => one.id);
   if (!Object.keys(changed).length) return null;
   if (!sharedToday(state.bootstrap)) {
     const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
@@ -74,18 +75,32 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id),
         old = new Set(had), desired = new Set(ids),
         add = ids.filter((id) => !old.has(id)), remove = had.filter((id) => !desired.has(id));
-      // Only the order differs: the API keeps its own (newest first), so there's nothing to send.
-      if (!child || (!add.length && !remove.length)) continue;
+      if (!child || (!refresh && !add.length && !remove.length)) continue;
       try {
-        // The server prepends each group. Send the tail first so a retry can
-        // prepend the missing prefix without disturbing already saved choices.
-        const slot = children.length, count = Math.ceil(Math.max(add.length, remove.length) / batch);
-        for (let i = count - 1; i >= 0; i--) {
+        // Each run of new choices follows the previous kept photo. Send a
+        // long run tail first, so retries can insert its missing prefix.
+        const slot = children.length, runs: { after?: string; add: string[] }[] = [];
+        let after: string | undefined;
+        for (const id of ids) {
+          if (old.has(id)) { after = id; continue; }
+          if (!runs.length || runs[runs.length - 1].after !== after) runs.push({ after, add: [] });
+          runs[runs.length - 1].add.push(id);
+        }
+        const requests: { add: string[]; remove: string[]; after?: string }[] = [];
+        for (const run of runs) {
+          for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [],
+              ...(run.after && child.today_more !== undefined ? { after: run.after } : {}) });
+          }
+        }
+        for (let i = 0; i < remove.length; i += batch) {
+          const request = requests[i / batch] ??= { add: [], remove: [] };
+          request.remove = remove.slice(i, i + batch);
+        }
+        if (refresh) requests.push({ add: [], remove: [] });
+        for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403);
-          const start = i * batch;
-          children[slot] = await b.api.todayPhotos(child, {
-            add: add.slice(start, start + batch), remove: remove.slice(start, start + batch),
-          }, generation);
+          children[slot] = await b.api.todayPhotos(child, request, generation);
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403);
         }
       } catch (e) {
@@ -156,11 +171,21 @@ function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): Devi
  * the moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write
  * of Today's photos goes through here.
  */
-export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean) {
+export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean, refresh?: string) {
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
     await reconcile(b);
-    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
+    let state = b.latest();
+    if (refresh && sharedToday(state.bootstrap)) {
+      // A missing reply can mean either a committed change or no change.
+      // Read the authoritative list before calculating the new selection.
+      const before = chosenPhotos(state.bootstrap);
+      const read = await saveChanged(b, before, before, state, refresh);
+      if (!read || !("children" in read) || !read.children.length) throw new ApiError(onlyParent, 403);
+      await keep(b, read, state.bootstrap!.profile, s => s);
+      state = b.latest();
+    }
+    const now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
     const result = await saved(b, saveChanged(b, now, next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.

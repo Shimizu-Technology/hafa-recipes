@@ -223,7 +223,7 @@ async def keep(db, access, child, photos, current):
     return Today(photos, revision)
 
 
-async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=True):
+async def change_today(db, access, child, *, add=(), remove=(), after=None, refuse_hidden=True):
     """Takes `remove` off and puts `add` first, in its order, so two parents changing it at once keep each other's
     changes. Every caller is a write, which holds the locks on the spaces it can reach (access_for) until commit, so a
     second change to this baby's list waits and starts from this one's. A photo the other parent can't see is refused,
@@ -243,7 +243,10 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
                 raise HTTPException(422, LABOR_PHOTO)
             raise HTTPException(422, NOT_SHARED)
         fresh = allowed
-    photos = fresh + kept
+    # Resume a paused pick beside its previous batch without re-adding a
+    # photo removed by another parent. Older clients still prepend.
+    offset = kept.index(after) + 1 if after in existing else 0
+    photos = kept[:offset] + fresh + kept[offset:]
     return await keep(db, access, child, photos, (await stored(db, [child]))[child.id])
 
 
@@ -345,8 +348,11 @@ async def older_save(db, access, member, body):
         had, ids = held.get(str(child.id), []), sent[str(child.id)]
         overflowed = ((member.profile.get("today_legacy_overflow") or {}).get(str(child.id))
                       or len(lists[child.id].photos) > len(visible.get(str(child.id), [])))
+        removed = [i for i in had if i not in ids]
+        if overflowed and removed:
+            raise HTTPException(409, "Update Håfa Baby to change these Today photos. Your choices haven’t changed.")
         await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
-                           remove=[i for i in had if not overflowed and i not in ids], refuse_hidden=False)
+                           remove=removed, refuse_hidden=False)
 
 
 async def carried(db, access, children, before, file_map):
@@ -378,6 +384,7 @@ def without_space(profile, babies):
 
 
 class TodayPhotosChange(DomainModel):
+    after: TodayPhotoKey | None = None
     add: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
 
@@ -395,6 +402,6 @@ async def change_today_photos(identifier: UUID, body: TodayPhotosChange, user: U
     child = await owned(db, BabyChild, access, generation, identifier)
     if not is_parent(access, child):
         raise HTTPException(403, "Only a parent can change Today’s photos")
-    today = await change_today(db, access, child, add=body.add, remove=body.remove)
+    today = await change_today(db, access, child, add=body.add, remove=body.remove, after=body.after)
     await db.commit()
     return child_response(child, access, {child.id: today})

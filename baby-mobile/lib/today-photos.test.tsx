@@ -1983,11 +1983,13 @@ describe("More than twelve on Today (Dec 14)", () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, today_revision: 1,
         today_photos: more ? ids.slice(0, 12) : ids, ...more ? { today_more: ids.slice(12) } : {} }] } };
-    account.api.todayPhotos = vi.fn(async (child: any, { add, remove }: { add: string[]; remove: string[] }) => {
-      const now = account.state.bootstrap.children.find((one: any) => one.id === child.id);
-      const kept = [...now.today_photos, ...now.today_more ?? []].filter((one: string) => !remove.includes(one)),
-        list = [...add.filter((one) => !kept.includes(one)), ...kept];
-      return { ...now, today_photos: list.slice(0, 12), today_more: list.slice(12), today_revision: now.today_revision + 1 };
+    let server = account.state.bootstrap.children[0];
+    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
+      const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
+      const index = after ? kept.indexOf(after) + 1 : 0;
+      kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
+      server = { ...server, today_photos: kept.slice(0, 12), today_more: kept.slice(12), today_revision: server.today_revision + 1 };
+      return server;
     });
     return account;
   }
@@ -2066,10 +2068,11 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(mia().today_photos ?? []).toEqual([]);
     expect(mia().today_more ?? []).toEqual([]);
   });
-  it("removes even the committed tail when she clears an interrupted pick", async () => {
-    const account = many(103, []);
-    const send = account.api.todayPhotos;
-    send.mockImplementationOnce(send.getMockImplementation()).mockRejectedValueOnce(new Error("offline"));
+  it.each(["confirmed", "lost", "extend"])("reconciles the committed tail after an interrupted pick (%s)", async mode => {
+    const account = many(104, []);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    if (mode === "lost") send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
+    else send.mockImplementationOnce(apply).mockRejectedValueOnce(new Error("offline"));
     await mount(<ChooseTodayPhotos />);
     await flush();
     for (let page = 0; page < 4; page++) await act(async () => {
@@ -2085,11 +2088,16 @@ describe("More than twelve on Today (Dec 14)", () => {
     };
     await toggleAll();
     await save();
-    expect(mia().today_photos).toHaveLength(3);
-    await toggleAll();
+    expect(mia().today_photos).toHaveLength(mode === "lost" ? 0 : 3);
+    if (mode === "extend") await act(async () => renderer!.root.findAll(one =>
+      one.props.id === id(103) + "-file" && typeof one.props.onPress === "function")[0].props.onPress());
+    else await toggleAll();
     await save();
-    expect(send.mock.calls[2][1].remove).toHaveLength(3);
-    expect(mia().today_photos).toEqual([]);
+    if (mode === "extend") expect([...mia().today_photos, ...mia().today_more]).toEqual(Array.from({ length: 104 }, (_, n) => id(n) + "-file"));
+    else {
+      expect(send.mock.calls.at(-1)[1].remove).toHaveLength(3);
+      expect(mia().today_photos).toEqual([]);
+    }
   });
   it("keeps a committed tail on interruption and retries only the missing prefix", async () => {
     const account = many(103, []);

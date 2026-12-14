@@ -511,6 +511,17 @@ async def test_an_older_build_may_spell_a_baby_in_capitals(fam):
     assert await listed(fam, child, fam.ho) == [two]
 
 
+async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fam):
+    child = await baby(fam)
+    a, b, c, d = [(await moment(fam, child))[0] for _ in range(4)]
+    assert (await change(fam, child, add=[a, b])).status_code == 200
+    assert (await change(fam, child, add=[c], after=a)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [a, c, b]
+    assert (await change(fam, child, fam.ho, remove=[c])).status_code == 200
+    assert (await change(fam, child, add=[d], after=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [d, a, b]
+
+
 async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
     """103 on one baby's Today, in the order she chose them. A build before 32+ reads the first 12 where it always did, so
     what it takes off is only ever one it showed, and the rest stay."""
@@ -527,7 +538,7 @@ async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(
     # Builds 61 to 76 read 12 as hers; after overflow, omissions are ambiguous.
     assert [photo["id"] for photo in (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]] == chosen[:12]
     older = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: chosen[1:12]}})
-    assert older.status_code == 200, older.text
+    assert older.status_code == 409 and "Update Håfa Baby" in older.text
     assert await listed(fam, child, fam.ho) == chosen
     # A build of 77 on takes one off by name, and nothing past what it showed moves.
     assert (await change(fam, child, fam.ho, remove=[chosen[5]])).status_code == 200
@@ -543,8 +554,8 @@ async def test_legacy_save_checks_live_overflow_before_next_mirror(fam):
     assert (await change(fam, child, fam.ho, add=ids[1:2])).status_code == 200
     assert (await fam.c.get(API + "/bootstrap", headers=fam.h)).status_code == 200
     stale = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
-    assert stale.status_code == 200
-    assert await listed(fam, child, fam.ho) == ids
+    assert stale.status_code == 409
+    assert await listed(fam, child, fam.ho) == ids[1:]
 
 
 async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
@@ -554,8 +565,8 @@ async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
     assert (await change(fam, child, add=ids[1:])).status_code == 200
     assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
     saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
-    assert saved.status_code == 200
-    assert await listed(fam, child, fam.ho) == ids
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == ids[1:]
 
 
 async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam):
@@ -570,7 +581,7 @@ async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam)
             assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
     stale = [ids[0], *ids[2:12]]
     saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
-    assert saved.status_code == 200
+    assert saved.status_code == 409
     assert await listed(fam, child, fam.ho) == ids[1:]
     assert without_space({"today_legacy_overflow": {child: True}}, [child]) == {"today_legacy_overflow": {}}
 
