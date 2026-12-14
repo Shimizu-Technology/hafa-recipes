@@ -36,7 +36,7 @@ export function VisitNumbers({ visit, at, adding = false, arrived = true, onSave
     series = visitIsSeries(visit, b.records),
     rows = visitNumbers(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay), mine = visitMember(visit, b.owner) === b.owner,
     // A visit on another day saves on that day, at the visit's time, as the baby's numbers do.
-    pastDay = visitDay < today ? { key: visitDay, timezone: timeZone } : undefined,
+    pastDay = visitDay < today ? { key: visitDay, timezone: checkupZone(visit.data, timeZone) } : undefined,
     // What's still to log opens first, so her second number is as quick as her first. Settled once, so nothing switches under her.
     [which, setWhich] = useState<Which>(() => rows.some((row) => row.data.label === "My weight") && !rows.some((row) => row.data.label === "Blood pressure") ? "blood_pressure" : "my_weight"),
     flow = useLogFlow<string>(pastDay, (saved, current) => {

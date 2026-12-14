@@ -39,6 +39,20 @@ export default function EventDetail() {
       .catch((e) => { if (active) setError(messageFor(e)); });
     return () => { active = false; };
   }, [id, retry, !!row]);
+  // An occurrence alone cannot identify the parent or calendar. Read
+  // missing appointments before matching them to a childless visit.
+  const candidates = row && !row.child_id && row.space_id && !history ? [...new Set(upcoming.items
+    .filter(item => !item.child_id && item.category === "appointment" && !item.completed_test && item.event_id !== id).map(item => item.event_id))] : [];
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      for (const next of candidates) {
+        if (!active) return;
+        if (!b.records.some(record => record.id === next)) await readRecord(b, next, () => active).catch(() => undefined);
+      }
+    })();
+    return () => { active = false; };
+  }, [id, candidates.join()]);
   if (!row) return (
     <Screen title={error ? "Event unavailable" : "Opening this event"} back>
       {error ? <>

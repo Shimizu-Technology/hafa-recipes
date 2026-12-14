@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 import { emptyState, type BabyRecord, type ChildDetails, type DeviceState } from "./models";
 
-const m = vi.hoisted(() => ({ focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z") }));
+const m = vi.hoisted(() => ({ seq: 0, focus: [] as (() => void)[], account: null as any, rows: [] as unknown[], push: vi.fn(), params: {} as { child?: string }, now: new Date("2027-02-10T02:00:00.000Z") }));
 vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Line: "Line", Path: "Path", Text: "SvgText" }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: vi.fn() }, useLocalSearchParams: () => m.params, useFocusEffect: (effect: () => void) => { m.focus.push(effect); } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.account }));
-vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => ({ all: m.rows, rows: [], error: "", options }) }));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => ({ all: m.rows, answer: { seq: m.seq }, rows: [], error: "", options }) }));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/growth-chart", () => import("./growth-chart"));
@@ -233,6 +233,20 @@ it("reads the birth and every checkup as one timeline, by age, naming the visit 
     ["Dec 25, 2026", "2 weeks old", "2-week checkup"],
     ["Dec 10, 2026", "At birth", "64th percentile"],
   ]);
+});
+
+it("retries a transient visit lookup on the next care refresh", async () => {
+  setup("girl");
+  m.account.records = [];
+  m.account.api = { record: vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue({
+    id: "visit", kind: "event", title: "Recovered checkup", data: {},
+  }) };
+  m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, "2026-12-10T16:00:00Z")];
+  await mount();
+  expect(m.account.api.record).toHaveBeenCalledOnce();
+  m.seq++;
+  await act(async () => renderer!.update(<Growth />));
+  expect(rows()[0].detail).toContain("Recovered checkup");
 });
 
 it("sends a caregiver to the baby's page from setup's At birth row, since they can't edit it (D7)", async () => {

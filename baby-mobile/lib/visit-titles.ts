@@ -7,20 +7,21 @@ type Reader = { records: readonly BabyRecord[]; api: { record: (id: string) => P
  * The titles of the visits entries were measured at. Ones this phone no longer holds (they fall out of what it keeps)
  * are read once by id; one that can't be read, gone or with no signal, has none, and the screen says "At a visit".
  */
-export function useVisitInfo(b: Reader, ids: readonly (string | null | undefined)[]) {
+export function useVisitInfo(b: Reader, ids: readonly (string | null | undefined)[], refresh?: number) {
   const held = (id: string) => b.records.find((row) => row.id === id && row.kind === "event"),
     [read, setRead] = useState<Record<string, VisitInfo | null>>({}),
-    missing = [...new Set(ids.filter((id): id is string => !!id))].filter((id) => !held(id) && !(id in read)).sort(), key = missing.join();
+    uncached = [...new Set(ids.filter((id): id is string => !!id))].filter(id => !held(id)).sort(),
+    key = uncached.join(), missing = uncached.filter(id => !(id in read));
   useEffect(() => {
     if (!missing.length) return;
     let active = true;
     void Promise.all(missing.map((id) => b.api.record(id).then((row) => [id, row.kind === "event" ? {
       title: row.title, child_id: row.child_id, occurred_at: row.occurred_at,
       data: { completed_test: row.data.completed_test, timezone: row.data.timezone },
-    } : null] as const, () => [id, null] as const)))
-      .then((pairs) => { if (active) setRead((prior) => ({ ...prior, ...Object.fromEntries(pairs) })); });
+    } : null] as const, (error) => [id, error?.status === 404 || error?.status === 410 ? null : undefined] as const)))
+      .then((pairs) => { if (active) setRead((prior) => ({ ...prior, ...Object.fromEntries(pairs.flatMap(([id, value]) => value === undefined ? [] : [[id, value] as const])) })); });
     return () => { active = false; };
-  }, [key]);
+  }, [key, refresh]);
   return (id: string) => held(id) ?? read[id] ?? undefined;
 }
 

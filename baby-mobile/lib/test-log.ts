@@ -36,7 +36,7 @@ export function testDraft(draft: EditorDraft, child: string, now = new Date()): 
 
 /** What she's typed beyond a name still keeps the draft: a doctor, the results, what's next. */
 export const testWords = (draft: EditorDraft) =>
-  !!((draft.data.result_status && draft.data.result_status !== "unknown") || draft.data.doctor?.trim() || draft.data.results?.trim() || draft.data.follow_up?.trim() || draft.data.location?.trim() || draft.body.trim());
+  !!(draft.data.clinician_age?.trim() || draft.data.attendees?.length || (draft.data.result_status && draft.data.result_status !== "unknown") || draft.data.doctor?.trim() || draft.data.results?.trim() || draft.data.follow_up?.trim() || draft.data.location?.trim() || draft.body.trim());
 
 /** Done means it's happened: today a minute ahead is fine, anything later isn't. */
 export const testTimeProblem = (draft: EditorDraft, now = Date.now()) =>

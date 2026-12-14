@@ -1,3 +1,4 @@
+import { testWords } from "./test-log";
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,6 +101,7 @@ it.each([true, false])("confirms the recorded checkup date on edit from Los Ange
   await mount(Edit);
   await press("Button", "Save changes");
   expect(mock.toast.mock.calls[0][0]).toMatch(/saved for .*Mar 10/);
+  expect(account.state.outbox[0].record.data.timezone).toBe("Pacific/Guam");
   expect(new Date(account.state.outbox[0].record.occurred_at).getTime()).toBe(Date.parse(row.occurred_at));
 });
 
@@ -1795,6 +1797,20 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     mock.upcoming = { items: [] };
     expect(weeks().estimate).toBe(false);
   });
+  it("reads the next appointment before matching an uncached personal visit", async () => {
+    const row = { ...visit("o"), space_id: "me" };
+    const b = family(row);
+    for (const space of b.state.bootstrap.spaces) space.access_version = 1;
+    b.api.record.mockResolvedValue({ ...row, generation: 1, id: "later", occurred_at: "2026-11-16T00:00:00Z" });
+    mock.params = { id: row.id };
+    mock.upcoming = { items: [{ event_id: "later", category: "appointment", child_id: null, occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await mount(EventDetail);
+    expect(b.api.record).toHaveBeenCalledWith("later");
+    expect(b.state.records.map((r: BabyRecord) => r.id)).toContain("later");
+    await act(async () => renderer!.update(<EventDetail />));
+    expect(found("Row", p => p.title === "Next visit")).toBeDefined();
+    mock.upcoming = { items: [] };
+  });
   it.each([undefined, "o"])("finds the same parent’s next personal appointment without a member field (%s)", async (member) => {
     const row = { ...visit("o"), space_id: "me", data: { ...visit("o").data, for_member: member } };
     const b = family(row);
@@ -2028,13 +2044,14 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     await act(async () => when().props.onChange("2026-10-20T22:15:00.000Z"));
     await act(async () => field("Test or checkup").props.onChange("Hearing check"));
     await act(async () => field("Doctor (optional)").props.onChange("Dr. Example"));
+    await act(async () => field("Follow up (optional)").props.onChange("Call clinic"));
     await act(async () => field("Results (optional)").props.onChange("Passed both ears"));
     await act(async () => chips("Result status").props.onChange("received"));
     await press("Button", "Save test");
     const saved = b.state.outbox.find((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>;
     expect(saved.space_id).toBe("fam");
     expect(saved.record).toMatchObject({ kind: "event", title: "Hearing check", child_id: "baby", occurred_at: "2026-10-20T22:15:00.000Z",
-      data: { completed_test: true, category: "appointment", all_day: false, reminder_minutes: [], doctor: "Dr. Example", results: "Passed both ears", result_status: "received" } });
+      data: { completed_test: true, category: "appointment", all_day: false, reminder_minutes: [], doctor: "Dr. Example", results: "Passed both ears", follow_up: "Call clinic", result_status: "received" } });
     expect(saved.record.data.recurrence ?? null).toBeNull();
     expect(saved.record.data.for_member ?? null).toBeNull();
     expect(b.state.drafts["new:test:baby"]).toBeUndefined();
@@ -2119,4 +2136,8 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     expect(chips("Who is it for?")).toBeDefined();
     expect(field("Results (optional)").props.value).toBe("Fine");
   });
+});
+
+it.each([{ clinician_age: "12w6d" }, { attendees: ["Aunt"] }])("keeps an unnamed test draft with only visit details %j", data => {
+  expect(testWords({ ...event(data), title: "", body: "", files: [] } as EditorDraft)).toBe(true);
 });

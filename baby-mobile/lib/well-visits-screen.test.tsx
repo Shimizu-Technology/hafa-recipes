@@ -481,3 +481,17 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(m.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: "kid" } });
   });
 });
+
+it("keeps two same-name shots on separate clinic and profile dates across the date line", async () => {
+  m.zone = "Pacific/Honolulu";
+  const shot = { kind: "custom", title: "Example shot", child_id: "kid", body: "", data: { label: "Shot" } };
+  m.rows = [
+    { id: "clinic", kind: "event", child_id: "kid", title: "Checkup", occurred_at: "2027-03-09T11:00:00Z",
+      data: { category: "appointment", completed_test: true, timezone: "Pacific/Kiritimati" } },
+    { ...shot, id: "first", occurred_at: "2027-03-09T11:30:00Z" },
+    { ...shot, id: "second", occurred_at: "2027-03-09T22:00:00Z", data: { ...shot.data, event_id: "clinic" } },
+  ];
+  await mount();
+  expect(renderer!.root.findAll(n => String(n.type) === "Row" && n.props.icon === "medkit-outline").map(n => n.props.detail))
+    .toEqual(["March 10, 2027 · Checkup", "March 9, 2027"]);
+});

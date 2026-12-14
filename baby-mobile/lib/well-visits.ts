@@ -142,8 +142,8 @@ export const datedOnly = (row: Pick<BabyRecord, "kind" | "data"> & Partial<Pick<
  * same day counts once, the newest kept, whichever phones made it: the Birth record's Hep B and one typed on another
  * phone before it synced. Nothing is deleted.
  */
-export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null) =>
-  onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone);
+export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null, zoneFor?: (row: BabyRecord) => string) =>
+  onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone, zoneFor);
 /** Shots newest first, each name once a day for each baby. */
 export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null, zoneFor?: (row: BabyRecord) => string) {
   const seen = new Set<string>();

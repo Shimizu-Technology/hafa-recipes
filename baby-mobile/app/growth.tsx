@@ -36,7 +36,7 @@ export default function Growth() {
     sex = (picked?.childId === childId ? picked.sex : null) ?? profileSex,
     open = useOpenOnce(),
     tracker = trackerById("growth")!,
-    visitInfo = useVisitInfo(b, care.all.map(row => row.data.event_id as string | undefined)),
+    visitInfo = useVisitInfo(b, care.all.map(row => row.data.event_id as string | undefined), care.answer?.seq),
     // A recorded birth can already have happened at the clinic while this
     // profile is a day behind. Keep the chart available across measure tabs.
     born = child && (todayStage(child, today) === "baby" || care.all.some(row => {

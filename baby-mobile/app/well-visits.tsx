@@ -15,7 +15,7 @@ import { keepEvents } from "@/lib/use-events";
 import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
-import { useVisitTitles } from "@/lib/visit-titles";
+import { useVisitInfo } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
@@ -51,7 +51,6 @@ function VisitHistory() {
     // Notes and other custom logs share this kind, so every page is read: a shot must not fall off behind months of them.
     // Growth too, for the measurements each done visit shows.
     care = useTodayCare({ kinds: ["custom", "growth"], pages: 50, limit: 5000, poll: false, child: childId }),
-    shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
     [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false),
     /** Set while a shot is on its way, so a double tap can't log it twice. */
@@ -107,7 +106,15 @@ function VisitHistory() {
     } catch (e) { toast(messageFor(e)); }
   }
   // The visit each shot was given at, named beside its date.
-  const visitTitle = useVisitTitles({ records: pendingRecords(b.state), api: b.api }, shots.map((row) => row.data.event_id as string | undefined));
+  const visitInfo = useVisitInfo({ records: pendingRecords(b.state), api: b.api },
+    care.all.filter(row => row.data.label === shotLabel && row.child_id === childId).map(row => row.data.event_id as string | undefined), care.answer?.seq);
+  const shotZone = (row: BabyRecord) => {
+    const visit = typeof row.data.event_id === "string" && visitInfo(row.data.event_id);
+    if (!visit || visit.child_id !== childId || !visit.data.completed_test || row.data.visit_time_edited) return timeZone;
+    const zone = visit.data.timezone ?? timeZone;
+    return recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone) ? zone : timeZone;
+  };
+  const shots = recordedShots(care.all, childId, timeZone, shotZone);
   const notBorn = !child || todayStage(child, today) !== "baby",
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
@@ -191,7 +198,7 @@ function VisitHistory() {
         </Sheet>
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
-            detail={[dayName(dayOfRecord(row, timeZone)), row.data.event_id ? visitTitle(row.data.event_id as string) : undefined].filter(Boolean).join(" · ")}
+            detail={[dayName(dayOfRecord(row, shotZone(row))), row.data.event_id ? visitInfo(row.data.event_id as string)?.title : undefined].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
         </Grouped> : <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>
