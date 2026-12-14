@@ -242,6 +242,12 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
   const section = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === title)!;
   const rows = (title: string) => section(title).findAll((n) => String(n.type) === "Row").map((n) => [n.props.title, n.props.detail]);
 
+  it("labels a completed test Done on the day of the test even after unlinking", async () => {
+    m.rows = [{ ...visit("screen", "Screening", "2027-03-09T14:00:00Z", { completed_test: true, all_day: true }), child_id: null }];
+    await mount();
+    expect(rows("Unlinked visits")).toEqual([["Screening", expect.stringMatching(/^Done · Mar 10/)]]);
+  });
+
   it("lists booked visits soonest first and past ones newest first, each past one with its measurements", async () => {
     m.rows = [
       visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z"),

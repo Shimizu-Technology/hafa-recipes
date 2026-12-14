@@ -1674,9 +1674,12 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     if body.kind == "event" and body.data.get("completed_test"):
         if caregiving:
             raise HTTPException(403, "Only a parent can log a completed test")
-        if (not body.child_id or body.data.get("category") != "appointment" or body.data.get("birth_record")
+        # A private copy recovered after a calendar move can no longer
+        # reference the child. Its completed status still belongs to the test.
+        personal = access.enabled and access.target.id == access.personal_space_id
+        if ((not body.child_id and not personal) or body.data.get("category") != "appointment" or body.data.get("birth_record")
                 or body.data.get("recurrence") or body.data.get("reminder_minutes")):
-            raise HTTPException(422, "A completed test needs a child and a single appointment without reminders")
+            raise HTTPException(422, "A completed test needs a single appointment without reminders and a child if shared")
     if caregiving and body.kind == "event" and body.data.get("birth_record"):
         raise HTTPException(403, "Only a parent can add the birth record")
     if body.kind == "event" and body.data.get("birth_record") and body.data.get("recurrence"):

@@ -208,7 +208,7 @@ function VisitHistory() {
       </Section>}
       {calendar && looked && <Section title="Past visits">
         {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={[eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          detail={[item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
           : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
       </Section>}
     </>}
@@ -218,12 +218,12 @@ function VisitHistory() {
       return items.length ? <Section key={label} title={label}>
         <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
         <Grouped>{items.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
       </Section> : null;
     })}
     {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+        detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
     {visitError && <>
       <Notice error>Couldn’t refresh visits. Only appointments saved on this device are shown.</Notice>

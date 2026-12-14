@@ -148,6 +148,20 @@ async def test_the_birth_record_stays_with_its_baby(baby_api, family, upload):  
     assert omitted.status_code == 200 and omitted.json()["child_id"] == first and omitted.json()["data"]["attachment_ids"] == [paper]
 
 
+async def test_private_recovered_test_keeps_its_status_without_a_child(baby_api, family):
+    c = baby_api.client
+    boot = (await c.get(f"{API}/bootstrap", headers=records.headers(family))).json()
+    mine = records.headers(boot["personal_space_id"], generation=boot["generation"])
+    body = shared.payload("event", title="Hearing check", child_id=None, occurred_at="2026-11-07T00:00:00+10:00",
+                          data={"category": "appointment", "timezone": "Pacific/Guam", "completed_test": True,
+                                "all_day": True, "results": "Pending"})
+    saved = await c.post(f"{API}/records", headers=mine, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["completed_test"] is True and saved.json()["child_id"] is None
+    assert saved.json()["data"]["results"] == "Pending"
+    assert (await c.get(f"{API}/records/{body['id']}", headers=records.headers(family, "other"))).status_code == 404
+
+
 async def test_completed_test_stays_on_child_calendar_and_requires_a_parent(baby_api, family):
     c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
     child = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia"})).json()["id"]

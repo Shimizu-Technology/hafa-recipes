@@ -26,12 +26,12 @@ describe("#989: private writing whose baby moved to the family", () => {
       record: { child_id: null, data: { category: "appointment", results: "Pending" } } });
     const stopped = result.outbox[0];
     if (stopped.type !== "save") throw new Error();
-    expect(stopped.record.data.completed_test).toBeUndefined();
+    expect(stopped.record.data.completed_test).toBe(true);
     const copy = keepInPersonal(state({ outbox: [save] }), save, uuid).outbox[0];
     if (copy.type !== "save") throw new Error();
     expect(copy.record.child_id).toBeNull();
     expect(copy.record.data).toMatchObject({ category: "appointment", results: "Pending" });
-    expect(copy.record.data.completed_test).toBeUndefined();
+    expect(copy.record.data.completed_test).toBe(true);
   });
   const retryWords = (what: string) => `This baby is no longer available. Tap Retry to keep this ${what} just for you, without the baby link.`;
   // Only a journal entry has a Journal copy to offer in Sync; the others go on by Retry, and say so (#1001).
