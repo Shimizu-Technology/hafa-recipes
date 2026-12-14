@@ -53,7 +53,7 @@ export default function EventDetail() {
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
-  const detached = !child;
+  const detached = !child && (!!row.child_id || !row.data.for_member);
   // Calendar and links from notes can reopen the same detached appointment.
   // Only an explicit parent visit may borrow a due date without a linked child.
   const pregnancy = pregnancyForVisit({ child_id: row.child_id, existing: true,
@@ -62,8 +62,13 @@ export default function EventDetail() {
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
     medical = !theirs && (!medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver");
-  const appointment = shown.category === "appointment", booked = appointment && (child || (!history && !row.child_id))
-      ? visitAfter(upcoming.items.filter(item => item.child_id === row.child_id), shown) : undefined,
+  const appointment = shown.category === "appointment", booked = appointment && (!detached || (!history && !row.space_id && !b.state.bootstrap!.spaces))
+      ? visitAfter(upcoming.items.filter(item => {
+        if (item.child_id !== row.child_id) return false;
+        if (child || (!row.space_id && !b.state.bootstrap!.spaces)) return true;
+        const next = b.records.find(record => record.id === item.event_id);
+        return next && next.space_id === row.space_id && next.data.for_member === row.data.for_member;
+      }), shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
     whose = visitMember(row, b.owner),

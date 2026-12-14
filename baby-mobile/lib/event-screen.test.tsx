@@ -1770,11 +1770,28 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     mock.upcoming = { items: [] };
     expect(weeks().estimate).toBe(false);
   });
+  it("keeps the visit tools on an explicitly assigned parent appointment", async () => {
+    const row = visit("kami");
+    family(row);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(found("VisitSections", () => true).props.detached).toBe(false);
+  });
+  it("keeps a detached appointment’s saved estimate when a sibling with the same due date is born", async () => {
+    const row = { ...visit("", "mia"), child_id: null, data: { category: "appointment" as const, timezone: guam, due_date_snapshot: "2027-01-20" } };
+    const b = family(row, false);
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(weeks().estimate).toBe(true);
+    b.state.bootstrap.children[0].birth_date = "2026-11-01";
+    await act(async () => { renderer!.update(<EventDetail />); });
+    expect(weeks().estimate).toBe(true);
+  });
   it("keeps a detached visit separate when reopened from a note or Calendar", async () => {
     const row = { ...visit("", "mia"), child_id: null };
     family(row, false);
     mock.params = { id: row.id };
-    mock.upcoming = { items: [{ event_id: "sibling", category: "appointment", child_id: "bump", occurrence_start: "2026-11-16T00:00:00Z" }] };
+    mock.upcoming = { items: [{ event_id: "personal", category: "appointment", child_id: null, occurrence_start: "2026-11-15T00:00:00Z" }, { event_id: "sibling", category: "appointment", child_id: "bump", occurrence_start: "2026-11-16T00:00:00Z" }] };
     await mount(EventDetail);
     expect(weeks().estimate).toBe(false);
     expect(found("Row", p => p.title === "Next visit")).toBeUndefined();

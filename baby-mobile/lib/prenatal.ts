@@ -35,6 +35,8 @@ export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data" |
   const linked = children.find((child) => child.id === visit.child_id);
   if (linked) return linked;
   if (visit.child_id) return undefined;
+  // A snapshot alone records a date, not a link to a child with that date.
+  if (visit.existing && !visit.data.for_member && !visit.data.clinician_age) return undefined;
   const scoped = space ? children.filter((child) => child.space_id === space) : children;
   const samePregnancy = (matches: Child[]) => matches.length && matches.every((child) => child.birth_date === matches[0].birth_date) ? matches[0] : undefined;
   if (visit.data.due_date_snapshot) {
