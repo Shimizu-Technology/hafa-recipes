@@ -1,3 +1,4 @@
+import { readAccessKey } from "./changes";
 import { Alert } from "react-native";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { isLaborRecord } from "./labor-media";
@@ -49,7 +50,8 @@ export function assignChoices(bootstrap: Bootstrap, row: Pick<BabyRecord, "space
 export function assignStillFits(before: DeviceState, now: DeviceState, row: Pick<BabyRecord, "id" | "space_id" | "revision">, child: string) {
   const boot = now.bootstrap, current = pendingRecords(now).find((one) => one.id === row.id);
   const prior = before.bootstrap?.children.find(one => one.id === child);
-  return !!boot && !!prior && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
+  return !!boot && !!prior && boot.personal_space_id === before.bootstrap?.personal_space_id
+    && readAccessKey(boot) === readAccessKey(before.bootstrap) && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
     && (current.space_id ?? null) === (row.space_id ?? null) && assignChoices(boot, row).some((one) => one.id === child && one.revision === prior.revision);
 }
 

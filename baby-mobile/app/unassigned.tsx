@@ -1,3 +1,4 @@
+import { isCaregiver } from "../lib/spaces";
 import { router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
@@ -21,6 +22,7 @@ export default function Unassigned() {
     bootstrap = b.state.bootstrap,
     { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(unassignedView, "", null);
   if (!bootstrap) return <Screen title="No child assigned" back><Loading /></Screen>;
+  if (isCaregiver(bootstrap)) return <Screen title="No child assigned" back><Notice>Only a parent can assign these entries.</Notice></Screen>;
   const entries = unassignedEntries(bootstrap, records),
     open = (row: BabyRecord) => router.push({ pathname: "/edit", params: { id: row.id, kind: row.kind, assign: "1" } }),
     list = (title: string, rows: BabyRecord[]) => !!rows.length && <Section title={title}>

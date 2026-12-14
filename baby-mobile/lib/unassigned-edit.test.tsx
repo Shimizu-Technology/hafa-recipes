@@ -211,3 +211,46 @@ it("does not guess when both the name and birthday match", async () => {
   expect(vi.mocked(Alert.alert).mock.calls[0][1]).toContain("nickname");
   expect(b.state.outbox).toEqual([]);
 });
+
+it("reopens an older entry outside the cache and assigns its server revision", async () => {
+  const b = setup();
+  b.state.records = [];
+  b.api.record.mockResolvedValue(older);
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect(b.state.outbox[0]).toMatchObject({ assignment: true, record: { id: older.id, revision: 4, child_id: "older" } });
+});
+
+it("keeps family choices off an uncached personal photo on reload", async () => {
+  const b = setup();
+  mock.params = { id: photo.id, kind: photo.kind, assign: "1" };
+  b.api.record.mockResolvedValue(photo);
+  await mount();
+  expect(offered()).toEqual([]);
+});
+
+it("a new family generation ahead of the queued save stops attribution", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  b.commit.mockImplementationOnce(async (change: (s: DeviceState) => DeviceState) => {
+    const boot = b.state.bootstrap;
+    b.state = change({ ...b.state, bootstrap: { ...boot, spaces: [boot.spaces[0], { ...boot.spaces[1], generation: 8 }] } });
+  });
+  await save(1);
+  expect(b.state.outbox).toEqual([]);
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it("keeps an ordinary family calendar edit when a caregiver picks a child", async () => {
+  const b = setup();
+  b.state.bootstrap.spaces[1].role = "caregiver";
+  b.state.records = [{ ...older, kind: "event", title: "Park", data: { category: "reminder", timezone: "Pacific/Guam" } }];
+  mock.params = { id: older.id, kind: "event" };
+  await mount();
+  await act(async () => all("EventFields")[0].props.change({ child_id: "older" }));
+  await save(1);
+  const { sanitizeFamilyAccess } = await import("./family-access");
+  expect(sanitizeFamilyAccess(b.state, { strict: true }).outbox[0]).toMatchObject({ record: { kind: "event", child_id: "older" } });
+});

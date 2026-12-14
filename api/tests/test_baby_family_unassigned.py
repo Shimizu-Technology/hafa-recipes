@@ -145,3 +145,22 @@ async def test_queued_assignment_requires_parent_at_write_time(baby_api, family)
     assert response.status_code == 403, response.text
     assert (await c.get(path, headers=h)).json()["child_id"] is None
     assert (await c.patch(path, headers=h, json={"revision": 1, "body": "Nap"})).status_code == 200
+
+
+async def test_unassigned_visit_papers_count_only_for_readers_who_can_open_them(baby_api, family):
+    papers, plain = uuid4(), uuid4()
+    async with baby_api.sessions() as db:
+        member = await db.get(BabySpaceMember, (family, "other"))
+        member.role = "caregiver"
+        member.access_version += 1
+        for key in (papers, plain):
+            db.add(BabyRecord(id=key, app_user_id="owner", space_id=family, generation=7, kind="event",
+                              title="Synthetic visit", body="", child_id=None, occurred_at=datetime.now(timezone.utc),
+                              data={"category": "appointment", "attachment_ids": [str(uuid4())] if key == papers else []},
+                              creation_hash=key.hex.ljust(64, "0")))
+        await db.commit()
+    for actor, expected in (("owner", [str(papers)]), ("other", [])):
+        page = await baby_api.client.get(f"{API}/records?unassigned=true&kinds=event", headers=records.headers(family, actor))
+        assert page.status_code == 200, page.text
+        assert [item["id"] for item in page.json()["items"]] == expected
+        assert not page.json()["has_more"]

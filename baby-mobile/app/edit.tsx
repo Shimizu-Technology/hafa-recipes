@@ -8,7 +8,8 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { currentListRows, readAccessKey, readStillFits, removedFrom } from "../lib/changes";
+import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -46,7 +47,7 @@ import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit
 import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { canChangeBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
@@ -199,11 +200,33 @@ export default function Edit() {
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
         restored.current = !!d;
-        if (!d && params.id) {
+        if ((!d || params.assign) && params.id) {
           let row = b.records.find((r) => r.id === params.id);
-          if (!row || row.cache_partial) row = await b.api.record(params.id);
+          if (!row || row.cache_partial) {
+            const start = b.state, fresh = await b.api.record(params.id);
+            if (!active || !b.current()) return;
+            if (params.assign) {
+              // A direct link may predate the cache. Keep the original for the same
+              // revision check as a paged entry, even when restoring a draft.
+              await b.commit(state => {
+                const boot = state.bootstrap;
+                if (!active || !b.current() || !boot || fresh.id !== params.id || fresh.child_id ||
+                    boot.personal_space_id !== start.bootstrap?.personal_space_id || boot.generation !== start.bootstrap?.generation ||
+                    !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access) ||
+                    !canChangeBaby(boot, fresh) || generationOf(boot, fresh.space_id) !== fresh.generation ||
+                    state.removalHistoryVersion !== start.removalHistoryVersion || removedFrom(state, fresh.space_id, fresh.id) ||
+                    currentListRows(state, [fresh], start.laborArrivalVersion)[0] !== fresh ||
+                    state.outbox.some(m => (m.type === "delete" || m.type === "save") && m.record.id === fresh.id))
+                  throw Error("This entry or your access changed. Reopen No child assigned.");
+                return { ...state, records: replaceRecord(state.records, fresh) };
+              });
+            }
+            row = fresh;
+          }
+          if (params.assign && (row.child_id || (d && (d.id !== row.id || d.revision !== row.revision))))
+            throw Error("This entry changed. Reopen No child assigned.");
           openedEntry.current = row;
-          d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
+          d ??= { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
             ...(params.scope && params.at ? occurrenceDraft(row, params.at, params.scope) : {}) };
         }
         if (d?.existing && !openedEntry.current) openedEntry.current = d;
@@ -730,6 +753,9 @@ export default function Edit() {
       // An entry saved on no baby is given one only when she says so, here, for the baby she chose (#1207). From No child
       // assigned, only a baby in its own space, and asked again once she's confirmed, of the phone as it is by then.
       const attribution = d.existing && assigning(saved, about.child_id);
+      const parentAssignment = attribution && d.kind !== "event";
+      if (params.assign && saved?.child_id)
+        throw Error("This entry has already been assigned. Reopen No child assigned.");
       if (attribution) {
         const assignOnly = !!params.assign, before = b.latest ? b.latest() : b.state;
         if (assignOnly && !assignChoices(b.state.bootstrap!, saved!).some((one) => one.id === about.child_id))
@@ -797,6 +823,8 @@ export default function Edit() {
             throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
         }
         if (!from) return null;
+        if (parentAssignment && (!saved || !canChangeBaby(boot, saved) || from.child_id !== about.child_id))
+          throw Error("Only a parent can assign this entry. Check the baby and try again.");
         if (attribution && params.assign && (!saved || from.child_id !== about.child_id ||
             !assignStillFits(b.state, state, saved as BabyRecord, about.child_id!)))
           throw Error("The entry or your access changed. Open it again from No child assigned.");
@@ -813,7 +841,7 @@ export default function Edit() {
           ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
-          ...(attribution ? { assignment: true } : {}),
+          ...(parentAssignment ? { assignment: true } : {}),
           id: mutationId, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
           // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
@@ -1137,8 +1165,8 @@ export default function Edit() {
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
   /** From No child assigned, an entry on no baby is offered only its own space's babies, and only to a parent there (#1207). */
-  const choicesFor = (boot: Bootstrap, d: EditorDraft, saved?: BabyRecord) =>
-    params.assign && d.existing && saved && !saved.child_id ? assignChoices(boot, saved) : babiesFor(boot, d, saved);
+  const choicesFor = (boot: Bootstrap, d: EditorDraft) =>
+    params.assign ? (d.existing && stored && !stored.child_id ? assignChoices(boot, stored) : []) : babiesFor(boot, d, stored);
   if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
     return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
@@ -1162,7 +1190,7 @@ export default function Edit() {
       ...((isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
         ? []
         : [{ label: "For me / general", value: "" }]),
-      ...choicesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: assignmentLabel(c, b.state.bootstrap!), value: c.id })),
+      ...choicesFor(b.state.bootstrap!, draft).map((c) => ({ label: assignmentLabel(c, b.state.bootstrap!), value: c.id })),
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
@@ -1200,7 +1228,7 @@ export default function Edit() {
       rows = mode && <>
         {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
         {/* A first was the other baby's, so choosing someone else takes First off: chooseBaby does, only once she's moved. */}
-        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft, row).map((baby) => ({ label: assignmentLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft).map((baby) => ({ label: assignmentLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
