@@ -1288,6 +1288,7 @@ describe("The album (Leon, Dec 9)", () => {
       expect(leftBtn().props.title).toBe("Take off Today");
       const [removed, ...remaining] = mock.baby.state.bootstrap.children[0].today_photos;
       let current = remaining;
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [{ ...server, today_photos: current, today_revision: 3 }] }));
       mock.baby.api.todayPhotos.mockImplementation(async (_: unknown, { add }: { add: string[] }) => {
         current = [...add, ...current];
         return { ...server, today_photos: current.slice(0, 12), today_more: current.slice(12), today_revision: 4 };
@@ -1304,11 +1305,12 @@ describe("The album (Leon, Dec 9)", () => {
       let photos = adding ? [] : items.map(item => item.id + "-file");
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: 1 });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       let sent = 0;
       mock.baby.api.todayPhotos = vi.fn(async (_, { add, remove }) => {
         if (++sent === 2) throw new Error("No signal.");
         photos = [...add, ...photos.filter(id => !remove.includes(id))];
-        if (sent === 4) throw new Error("Lost reply.");
+        if (sent === 3) throw new Error("Lost reply.");
         return { ...server(), today_revision: sent + 1 };
       });
       await mount();
@@ -1333,6 +1335,7 @@ describe("The album (Leon, Dec 9)", () => {
       let photos = ids.slice(0, 101), revision = 1;
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       mock.baby.api.todayPhotos = vi.fn(async (_, { remove }) => {
         if (++revision === 3) throw Error("offline");
         photos = photos.filter(id => !remove.includes(id));
@@ -1356,6 +1359,7 @@ describe("The album (Leon, Dec 9)", () => {
       let photos = [...ids], revision = 1;
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       mock.baby.api.todayPhotos = vi.fn(async (_, { remove }) => {
         if (++revision === 3) photos.unshift(ids[0]);
         if (revision === 4) throw Error("offline");
@@ -1382,6 +1386,7 @@ describe("The album (Leon, Dec 9)", () => {
       let photos: string[] = [], revision = 1;
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       mock.baby.api.todayPhotos = vi.fn(async (_, { add, after }) => {
         revision++;
         photos.splice(after ? photos.indexOf(after) + 1 : 0, 0, ...add);
@@ -1406,6 +1411,7 @@ describe("The album (Leon, Dec 9)", () => {
       let photos: string[] = mixed ? [ids[target]] : [], revision = 1;
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       mock.baby.api.todayPhotos = vi.fn(async (_, { add, after }) => {
         if (++revision === 3) photos = photos.filter(id => id !== ids[target]);
         if (revision === 4) throw Error("offline");
@@ -1432,6 +1438,7 @@ describe("The album (Leon, Dec 9)", () => {
       let photos = adding ? [] : ids.slice(0, 101), revision = 1;
       const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
       mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.readBootstrap = vi.fn(async () => ({ ...mock.baby.state.bootstrap, children: [server()] }));
       mock.baby.api.todayPhotos = vi.fn(async (_, { add, remove, after }) => {
         photos = photos.filter(id => !remove.includes(id));
         photos.splice(after ? photos.indexOf(after) + 1 : 0, 0, ...add.filter((id: string) => !photos.includes(id)));
@@ -1445,7 +1452,7 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { grid(renderer!.root).props.onPick(adding ? ids : ids.slice(1, 101)); });
       if (!adding) expect(leftBtn().props.title).toBe("Take off Today");
       await act(async () => { await leftBtn().props.onPress(); });
-      expect(mock.baby.api.todayPhotos.mock.calls[1][1]).toEqual({ add: [], remove: [] });
+      expect(mock.baby.api.readBootstrap).toHaveBeenCalledOnce();
       expect(photos).toEqual(adding ? ids : []);
     });
 

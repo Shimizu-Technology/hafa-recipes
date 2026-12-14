@@ -214,6 +214,13 @@ describe("Baby wire boundaries", () => {
     );
     await expect(api.save(row, 1)).rejects.toThrow("local version is safe");
   });
+  it("refreshes Today through GET without initializing any other baby’s list", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ active: true, generation: 2, children: [] }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.readBootstrap();
+    expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/bootstrap");
+    expect(transport.mock.calls[0][1]?.method).toBe("GET");
+  });
   it("does not silently reactivate a tombstoned account", async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ active: false, generation: 2 }));
     const api = createBabyApi(
