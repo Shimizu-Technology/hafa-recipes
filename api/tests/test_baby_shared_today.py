@@ -511,6 +511,13 @@ async def test_an_older_build_may_spell_a_baby_in_capitals(fam):
     assert await listed(fam, child, fam.ho) == [two]
 
 
+async def test_conflicting_today_change_is_rejected_before_writing(fam):
+    child = await baby(fam)
+    a, b = [(await moment(fam, child))[0] for _ in range(2)]
+    assert (await change(fam, child, add=[a, b], remove=[a], after=b)).status_code == 422
+    assert await listed(fam, child, fam.ho) == []
+
+
 async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fam):
     child = await baby(fam)
     a, b, c, d = [(await moment(fam, child))[0] for _ in range(4)]
