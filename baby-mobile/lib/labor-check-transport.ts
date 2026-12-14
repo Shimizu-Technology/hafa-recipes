@@ -146,11 +146,12 @@ export async function sendLaborCheck(
   const currentLease = () => deps.current() && deps.lease() === leased;
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
   const gate = (reply?: BabyRecord): LaborCheckSendResult | undefined => {
-    if (!currentLease()) return retry("access_changed");
+    if (!deps.current()) return retry("access_changed");
     const { child_space_id: space, child_generation: generation, child_id, visit_id } = body.association;
     // A verified reply advances the floor even if a bootstrap is still replacing the live grant.
     const version = reply?.labor_association?.access_version;
     const floor = deps.versionFloor(space, generation, version);
+    if (!currentLease()) return retry("access_changed");
     if (deps.rejectedGrants.has(personalGrant) || deps.rejectedGrants.has(operation) ||
         (familyGrant && deps.rejectedGrants.has(familyGrant))) return held("stale");
     if (refusals() !== startedAt) return retry("access_changed");
@@ -227,21 +228,23 @@ export async function sendLaborCheck(
     } catch {
       reply = undefined;
     }
-    // An answer for an earlier account or space is never applied. A resend replays it under a fresh recheck.
-    if (!currentLease()) return retry("access_changed");
+    // A bootstrap can drop an unrelated space. Keep evidence for the captured grant
+    // within this account, but never settle an earlier lease with that response.
+    if (!deps.current()) return retry("access_changed");
+    const refused = (result: LaborCheckSendResult) => currentLease() ? result : retry("access_changed");
     // A confirmed change of membership or library invalidates the captured grant.
     // A payload conflict or a transient access race says nothing about their grants.
     if (response.status === 409 && isObject(reply)) {
       if (reply.detail === "Baby data changed; refresh before saving" ||
           (familyGrant && reply.detail === "Family membership changed after this check was queued")) {
         deps.rejectedGrants.add(targetGrant);
-        return held("conflict");
+        return refused(held("conflict"));
       }
       if (reply.detail === "Baby data was reset after this check was queued" ||
           reply.detail === "Open Baby and deliberately start a new library before saving" ||
           reply.detail === "Open Baby to initialize your personal space") {
         deps.rejectedGrants.add(personalGrant);
-        return held("conflict");
+        return refused(held("conflict"));
       }
     }
     // The route hides which space, child or arrival became unavailable. Settle this operation
@@ -250,7 +253,7 @@ export async function sendLaborCheck(
         (response.status === 409 && reply.detail === "This check changed since it was saved"))) {
       deps.rejectedGrants.add(operation);
       deps.refusals.set(targetGrant, refusals() + 1);
-      return refusalOutcome(response.status, reply.detail);
+      return refused(refusalOutcome(response.status, reply.detail));
     }
     const saved = response.ok && expectedReply(reply, body, author) ? reply : undefined;
     const changed = gate(saved);

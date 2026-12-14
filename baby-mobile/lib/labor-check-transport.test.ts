@@ -427,6 +427,25 @@ describe("sendLaborCheck (#1114)", () => {
       expect(phone.sends()).toHaveLength(2);
     });
 
+  it("keeps an erase refusal across a bootstrap removing an unrelated family", async () => {
+    const phone = await ready();
+    const own = { childId: ownChildId, visitId: null };
+    const first = queue(phone.state, draft(own));
+    const second = queue(phone.state, draft({ ...own, recordId: operationId, operationId: recordId }));
+    let refuse!: (value: Response) => void, accept!: (value: Response) => void;
+    phone.answer(() => new Promise(resolve => { refuse = resolve; }), () => new Promise(resolve => { accept = resolve; }));
+    const before = phone.send(first);
+    await vi.waitFor(() => expect(phone.sends()).toHaveLength(1));
+    phone.set({ ...phone.state, bootstrap: boot({ spaces: [personal] }) });
+    await phone.api.bootstrap();
+    const after = phone.send(second);
+    await vi.waitFor(() => expect(phone.sends()).toHaveLength(2));
+    refuse(Response.json({ detail: "Open Baby and deliberately start a new library before saving" }, { status: 409 }));
+    expect(await before).toMatchObject({ status: "retry", reason: "access_changed" });
+    accept(Response.json(reply(second)));
+    expect(await after).toMatchObject({ status: "held", reason: "stale" });
+  });
+
   it("rechecks other in-flight saves for the same family after an unavailable arrival", async () => {
     const phone = await ready();
     const queued = queue(phone.state);
