@@ -606,6 +606,22 @@ it("shows saved profile measurements in both units without a Growth entry", asyn
   savedLines();
 });
 
+it("keeps synced profile summaries below the editable fields while typing", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { length_at_birth_cm: 51 } })];
+  await open();
+  const ounces = field("and oz");
+  await type("and oz", "9");
+  f.children = [saved({ birth_date: "2026-11-01", revision: 5, details: { weight_at_birth_g: 3402 } })];
+  await act(async () => { view.update(<ChildEditor />); });
+  expect(field("and oz")).toBe(ounces);
+  expect(ounces.props.value).toBe("9");
+  const rendered = JSON.stringify(view.toJSON());
+  expect(rendered).toContain("3,402 g");
+  expect(rendered).not.toContain("20.1 in · 51 cm");
+  expect(rendered.indexOf("3,402 g")).toBeGreaterThan(rendered.indexOf("Weeks pregnant at birth"));
+});
+
 it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {
   f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } })];
