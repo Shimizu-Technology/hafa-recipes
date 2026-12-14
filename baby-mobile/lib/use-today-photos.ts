@@ -103,6 +103,16 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
           const request = requests[i / batch] ??= { add: [], remove: [] };
           request.remove = remove.slice(i, i + batch);
         }
+        // Older servers treat even an empty change as a write. Reading
+        // through bootstrap preserves temporarily trashed choices on restore.
+        if (refresh && child.today_more === undefined) {
+          if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
+          const boot = await b.api.bootstrap(), current = boot.children.find(one => one.id === childId);
+          if (!current || !valid(b.latest(), current) || todayGrant({ ...state, bootstrap: boot }, current) !== grants.get(childId))
+            throw new ApiError("Access changed. Open Today again.", 403, true);
+          children[slot] = current;
+          continue;
+        }
         if (refresh) requests.push({ add: [], remove: [] });
         // Keep every acknowledgment even if a later reply for this child
         // no longer contains a photo removed by the other parent.
