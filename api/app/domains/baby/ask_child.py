@@ -18,8 +18,6 @@ GENERAL_KINDS = ("source", "collection", "routine", "question", "journal", "even
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
 CHILD_SCOPE_KEY = "child_scope"
 NO_CHILD = "none"
-CHOOSE_CHILD = "choose_child"
-CHILD_READS_OFF = "child_reads_off"
 READS = {"logs", "journal"}
 
 
@@ -28,7 +26,6 @@ class Focus(NamedTuple):
 
     child_id: UUID | None
     scoped: bool
-    children: tuple[str, ...] = ()  # Names to offer when she has to choose.
     reply: str | None = None  # A local answer instead of any model call.
 
     @property
@@ -92,25 +89,21 @@ OFF_MESSAGE = ("Ask can't read your children's records right now. Saved posts an
 
 
 async def settle(db, readable, generation, body):
-    """The child this question may read about. A focused entry is already one child's or nobody's."""
+    """The child this question may read about. A focused entry is asked about as it is, so it never needs a choice."""
     children = list(await db.scalars(select(BabyChild).where(
         row_scope(BabyChild, readable, generation), BabyChild.deleted_at.is_(None)).order_by(BabyChild.name)))
     if body.child_id and body.child_id not in {child.id for child in children}:
         # Gone, or no longer this person's to read: say nothing about it.
         raise HTTPException(404, "Item unavailable")
-    if body.record_id:
-        return Focus(body.child_id, True) if body.child_id else UNSCOPED
-    siblings = len(children) > 1
-    if not child_reads_on() and siblings:
-        return Focus(None, True, reply=OFF_MESSAGE if needs_child(body.message, [c.name for c in children]) else None)
+    names = tuple(child.name for child in children)
+    asks = not body.record_id and needs_child(body.message, names)
+    if len(children) > 1 and not child_reads_on():
+        return Focus(None, True, OFF_MESSAGE if asks else None)
     if body.child_id:
         return Focus(body.child_id, True)
-    if not siblings:
+    if len(children) < 2:
         return UNSCOPED
-    names = tuple(child.name for child in children)
-    if needs_child(body.message, names):
-        return Focus(None, True, names, choose_message(list(names)))
-    return Focus(None, True, names)
+    return Focus(None, True, choose_message(list(names)) if asks else None)
 
 
 def scoped_history(rows, focus, answer_id):

@@ -239,3 +239,15 @@ async def test_turning_child_reads_off_never_widens_what_ask_reads(baby_api, fam
     pack = json.loads(stub.sent[0]["input"][0]["content"])["context_pack"]
     assert "ANA_LOG" not in sent and "today_totals" not in json.dumps(pack) and "care_with_no_child" not in pack
     assert not [secret for secret in SECRETS if secret in sent]
+
+
+async def test_asking_about_one_entry_among_siblings_reads_no_childs_logs(baby_api, family, stub):  # noqa: F811
+    home = await a_family(baby_api, family)
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": home.post})),
+                    tool_call("day_log", json.dumps({"date": DAY, "child_id": home.bea}), "call_2"), answered("It says to swaddle.")]
+    response = await ask(baby_api.client, home.headers, "How was today, per this post?", ask_v2=True, record_id=home.post)
+    assert response.status_code == 200, response.text
+    assert tool_outputs(stub)[-1] == {"error": NOT_THIS_CHILD}
+    sent = provider_saw(stub)
+    assert "GENERAL_POST" in sent and "ANA_LOG" not in sent
+    assert not [secret for secret in SECRETS if secret in sent]
