@@ -49,7 +49,7 @@ vi.mock("../lib/use-today-photos", () => ({
   changeTodayPhotos: vi.fn(async () => true),
   useAddPhotos: () => vi.fn(),
   useSettleTodayPhotos: () => undefined,
-  useTodayPhotos: () => m.todayPhotos,
+  useTodayPhotos: () => ({ ...m.todayPhotos, deferred: new Set() }),
 }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
 vi.mock("@/components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
