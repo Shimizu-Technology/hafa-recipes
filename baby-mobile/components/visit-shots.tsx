@@ -7,7 +7,7 @@ import { messageFor } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday } from "@/lib/timing";
 import { dayKey } from "@/lib/tracker";
-import { heldDrafts, holdDraft, measuredBaby, visitDayOf, type Visit } from "@/lib/visits";
+import { heldDrafts, holdDraft, measuredBaby, checkupZone, visitDayOf, type Visit } from "@/lib/visits";
 import { shotLabel, shotNames, visitShots } from "@/lib/well-visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
 
@@ -17,7 +17,7 @@ import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
  * On the page it lists them; `adding` is the Shots sheet, which saves one and calls `onSaved`. `arrived` says the sheet is still.
  */
 export function VisitShots({ visit, at, adding = false, arrived = true, onSaved }: { visit: Visit; at?: string; adding?: boolean; arrived?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // A shot is given to a born baby, from the birth date to today, as Well visits & shots has it.

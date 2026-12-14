@@ -50,6 +50,17 @@ it("the first time, offers no names, only the box, focused once the sheet is sti
   await act(async () => { renderer!.update(<VisitShots visit={event} at={event.occurred_at} adding arrived onSaved={m.saved} />); });
   expect(m.focus).toHaveBeenCalledTimes(1);
 });
+it.each(["2027-03-10T00:00:00Z", "2027-03-12T00:00:00Z"])("keeps a Guam birth-day shot on the checkup date from Los Angeles at %s", async now => {
+  vi.setSystemTime(new Date(now));
+  setup([], "2027-03-10");
+  m.baby.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  const visit = { ...event, occurred_at: "2027-03-09T16:00:00Z", data: { ...event.data, completed_test: true } };
+  await mount(undefined, visit);
+  await act(async () => { all("Field")[0].props.onChange("Example shot"); });
+  await act(async () => { await button("Add shot").props.onPress(); });
+  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" }, occurred_at: "2027-03-10T20:00:00.000Z" });
+});
+
 it("adds a shot typed in, linked to the visit and dated its day, and closes", async () => {
   setup([]);
   await mount();

@@ -172,7 +172,7 @@ export function VisitSections({ visit, detached = false }: { visit: Visit; detac
   useVisitRecords(visit.id, true);
   const [choosing, setChoosing] = useState(false);
   const children = b.state.bootstrap?.children ?? [];
-  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } });
+  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
   return <>
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>

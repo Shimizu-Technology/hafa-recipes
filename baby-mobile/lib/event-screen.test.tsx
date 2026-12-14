@@ -90,6 +90,19 @@ it.each([true, false])("keeps the recorded Guam checkup date in Los Angeles deta
   expect(when?.props.children).toContain(all_day ? "All day · Pacific/Guam" : "2:00 AM · Pacific/Guam");
 });
 
+it.each([true, false])("confirms the recorded checkup date on edit from Los Angeles (all day %s)", async all_day => {
+  vi.setSystemTime(new Date("2027-03-10T00:00:00Z"));
+  const row = { ...event({ category: "appointment", completed_test: true, all_day, recurrence: null, reminder_minutes: [] }),
+    child_id: "baby", occurred_at: all_day ? "2027-03-09T14:00:00Z" : "2027-03-09T16:00:00Z" };
+  const account = setup([row]);
+  account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  mock.params = { kind: "event", id: row.id };
+  await mount(Edit);
+  await press("Button", "Save changes");
+  expect(mock.toast.mock.calls[0][0]).toMatch(/saved for .*Mar 10/);
+  expect(new Date(account.state.outbox[0].record.occurred_at).getTime()).toBe(Date.parse(row.occurred_at));
+});
+
 it("lets her retry opening an event after both reads cross an access change", async () => {
   const account = setup([]);
   mock.params = { id: "class" };

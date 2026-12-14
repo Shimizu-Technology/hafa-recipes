@@ -9,7 +9,7 @@ import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
 import { profileToday } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
-import { measuredAt, measuredBaby, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
+import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
 
@@ -23,7 +23,7 @@ const heldForms = new Map<string, { form: LogForm; note: string }>();
  * On a series, each date shows its own. On the page it lists them; `adding` is the Numbers sheet, which saves and calls `onSaved`.
  */
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,

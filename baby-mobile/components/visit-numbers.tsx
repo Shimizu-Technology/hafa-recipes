@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord } from "@/lib/models";
 import { profileToday, timingChild } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
-import { measuredAt, numbersLink, visitDayOf, visitIsSeries, visitMember, visitNumbers, type Visit } from "@/lib/visits";
+import { measuredAt, numbersLink, checkupZone, visitDayOf, visitIsSeries, visitMember, visitNumbers, type Visit } from "@/lib/visits";
 import { trackerById } from "../lib/trackers";
 import { useMinuteClock } from "./care-glance";
 import { useLogFlow } from "./quick-log";
@@ -29,7 +29,7 @@ function reading(row: BabyRecord) {
  * On the page it lists them; `adding` is the Numbers sheet, which saves one and calls `onSaved`, with Undo in the toast.
  */
 export function VisitNumbers({ visit, at, adding = false, arrived = true, onSaved }: { visit: Visit; at?: string; adding?: boolean; arrived?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), now = useMinuteClock(), boot = b.state.bootstrap!, timeZone = boot.profile.timezone, today = dayKey(profileToday(now, timeZone)),
+  const b = useBaby(), toast = useToast(), now = useMinuteClock(), boot = b.state.bootstrap!, timeZone = boot.profile.timezone, today = dayKey(profileToday(now, checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // On a series, each date shows its own, as a baby's measurements do.

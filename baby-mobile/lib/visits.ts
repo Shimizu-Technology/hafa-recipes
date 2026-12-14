@@ -271,8 +271,10 @@ export function privateVisitAt(at: string, data: RecordData | undefined, profile
   return data?.all_day && data.timezone ? zonedInstant(recordDay(at, data.timezone), 12, 0, profileZone).toISOString() : at;
 }
 
-/** The day a visit is on: an all-day one's own day on its calendar, otherwise the family's. */
-export const visitDayOf = (at: string, data: RecordData | undefined, profileZone: string) => recordDay(at, data?.all_day && data.timezone ? data.timezone : profileZone);
+/** All-day visits and completed tests keep their recorded calendar day. */
+export const checkupZone = (data: RecordData | undefined, profileZone: string) =>
+  data?.completed_test && data.timezone ? data.timezone : profileZone;
+export const visitDayOf = (at: string, data: RecordData | undefined, profileZone: string) => recordDay(at, data?.all_day && data.timezone ? data.timezone : checkupZone(data, profileZone));
 /** When a visit's measurements were taken: at the visit, or an all-day visit's midday as a private note is dated, and never ahead of now. */
 export function measuredAt(at: string, data: RecordData | undefined, profileZone: string, now = new Date()) {
   const when = new Date(privateVisitAt(at, data, profileZone));

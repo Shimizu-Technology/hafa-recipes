@@ -18,7 +18,7 @@ import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, parentsVisit, parentsVisitLine, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, parentsVisit, parentsVisitLine, visitDayOf, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -783,7 +783,7 @@ export default function Edit() {
       if (d.kind === "event") {
         const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone));
         toast(d.event_edit?.scope === "future" ? "Saved. This date and later ones changed."
-          : `${d.title.trim()} saved for ${dayName(recordDay(d.occurred_at, d.data.all_day ? d.data.timezone : timezone), today)}.`);
+          : `${d.title.trim()} saved for ${dayName(visitDayOf(d.occurred_at, d.data, timezone), today, !d.data.completed_test)}.`);
         void b.sync();
         // A split leaves the screen behind this one showing a date its series no longer has.
         if (splitEvent(d, splitId)) router.dismissTo("/(tabs)/tracker");

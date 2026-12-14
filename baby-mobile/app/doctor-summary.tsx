@@ -98,13 +98,14 @@ interface FrozenPreview {
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
   const b = useBaby(), c = useColors(), navigation = useNavigation(),
-    params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; eventZone?: string }>(),
+    params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
-    linked = visitSummaryRange(params.at, today, timezone, params.eventZone, params.allDay === "1"),
+    recordedDay = params.allDay === "1" || params.completedTest === "1",
+    linked = visitSummaryRange(params.at, today, timezone, params.eventZone, recordedDay),
     linkedDates = { from: isDay(params.from) ? params.from! : linked.from, to: isDay(params.to) ? params.to! : linked.to },
-    visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, params.allDay === "1" ? params.eventZone ?? timezone : timezone) : undefined,
+    visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, recordedDay ? params.eventZone ?? timezone : timezone) : undefined,
     [otherQuestions, setOtherQuestions] = useState(false), eventId = otherQuestions ? undefined : params.visit,
     [childId, setChild] = useState<string | null>(params.child || (timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
     child = children.find((one) => one.id === childId) ?? null,
