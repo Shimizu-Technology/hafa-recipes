@@ -2,11 +2,6 @@ import type { EditorDraft } from "./models";
 import { photoLimit } from "./entry-shape";
 import { recordDay } from "./tracker";
 
-/**
- * As many photos as Add's Photo takes in one go. The picker's own limit is lower on Android (the system's, often 100), and
- * iOS has none, so this keeps the phone's storage and her wait bounded. Saved, they're entries of `photoLimit` each.
- */
-export const photoBatchLimit = 100;
 /** Made ready this many at a time, then kept on the draft, so leaving or a closed app loses at most these. */
 export const preparedTogether = 5;
 /** Space left on the phone below which no more photos are made ready: the rest of the app needs room too. */

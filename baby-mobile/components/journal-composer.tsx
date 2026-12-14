@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, FlatList, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { Image } from "expo-image";
@@ -216,15 +216,21 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     const date = new Date(draft.occurred_at);
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
-  const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
-    {localFiles.map((file) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
+  const localTile = (file: typeof localFiles[number]) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
       {file.mime_type.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
           <Icon name="document-outline" color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
         </View>}
-    </Tile>)}
+    </Tile>;
+  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+            style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
+            <Icon name="add" size={26} />
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
+          </PressTarget> : null;
+  const tiles = () => <>
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
+    {localFiles.map(localTile)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
   // Under offline mode's banner, which has taken the top inset.
@@ -241,14 +247,16 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         onLayout={(event) => { page.current.height = event.nativeEvent.layout.height; }} onScroll={(event) => { page.current.offset = event.nativeEvent.contentOffset.y; }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
         contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
         {!mode && (concern || moment) && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concern ? concernLabel : momentLabel}</Copy></View>}
-        {photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
+        {photo && localFiles.length > photoLimit && !savedIds.length ? (
+          <FlatList horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+            style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
+            contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}
+            data={localFiles} keyExtractor={(file) => file.id} renderItem={({ item }) => localTile(item)}
+            initialNumToRender={6} windowSize={3} maxToRenderPerBatch={6} ListFooterComponent={addTile} />
+        ) : photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
           contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}>
           {tiles()}
-          {count < photoMax && <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
-            style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
-            <Icon name="add" size={26} />
-            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
-          </PressTarget>}
+          {addTile}
         </ScrollView>}
         {mode === "note" && <View style={{ paddingBottom: 12 }}>{rows}</View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}

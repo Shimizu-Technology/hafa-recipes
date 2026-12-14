@@ -50,7 +50,7 @@ import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, ch
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
-import { photoBatchLimit, preparedTogether, roomOnPhone, splitPhotoDraft } from "../lib/photo-batch";
+import { preparedTogether, roomOnPhone, splitPhotoDraft } from "../lib/photo-batch";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
@@ -122,8 +122,8 @@ export default function Edit() {
     // The page has gone, so a big pick stops making photos ready: what's on the draft by then stays.
     gone = useRef(false);
   useEffect(() => () => { gone.current = true; }, []);
-  // Add's Photo takes a big pick and saves it as entries of `photoLimit` each. One from Today keeps Today's limit.
-  const batching = entryMode === "photo" && !params.today;
+  // Every new Photo can span entries, including one opened from Photos & papers.
+  const batching = entryMode === "photo";
   /**
    * Who can see a new entry, settled once and kept on the draft (#989), so what the page shows is what Save sends, whatever
    * a later bootstrap says about where her entries start. It's read the way Save reads it: a place the draft was already
@@ -353,7 +353,7 @@ export default function Edit() {
   }
   /** As many photos as this Photo takes: a first is one entry, so it holds one entry's worth. */
   function photoCap(d: EditorDraft) {
-    return batching && !d.existing && !firstHeld(b.state.bootstrap, d) ? photoBatchLimit : photoLimit;
+    return batching && !d.existing && !firstHeld(b.state.bootstrap, d) ? Infinity : photoLimit;
   }
   /** How many more photos a Photo has room for: its new files and the saved ones its uploads aren't already counted as. */
   function photoRoom(d: EditorDraft) {
@@ -366,7 +366,7 @@ export default function Edit() {
    */
   async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
     const photoMode = entryMode === "photo", room = photoMode ? photoRoom(latest.current!) : Infinity;
-    // A Photo holds up to ten, or a hundred from Add, from the library or the camera alike, counting what's already saved on it.
+    // Edits and single milestones still have to fit one entry.
     if (room <= 0) return;
     await run(async () => {
       const files: EditorDraft["files"] = [];
@@ -393,7 +393,7 @@ export default function Edit() {
                 mediaTypes: first || photoMode || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
                 allowsMultipleSelection: first?.limit !== 1,
                 quality: 0.8,
-                selectionLimit: Math.min(first?.limit ?? (photoMode ? room : 4), room),
+                selectionLimit: photoMode && room === Infinity ? 0 : Math.min(first?.limit ?? (photoMode ? room : 4), room),
               });
         if (result.canceled) return;
         // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
@@ -670,7 +670,7 @@ export default function Edit() {
       const batched = batching && !d.existing && !firstHeld(b.state.bootstrap, d);
       if (batching && !d.existing && !batched && photoRoom(d) < 0)
         throw Error(`A first holds up to ${photoLimit} photos. Take some off, or turn off First to keep them all.`);
-      const parts = batched ? splitPhotoDraft(d, d.files.map(() => Crypto.randomUUID()), timezone) : [d],
+      const parts = batched ? splitPhotoDraft(d, Array.from({ length: Math.ceil(d.files.length / photoLimit) }, () => Crypto.randomUUID()), timezone) : [d],
         partIds = parts.slice(1).map(() => Crypto.randomUUID());
       const generation = b.state.bootstrap!.generation;
       if (process && !consented && !b.state.bootstrap!.profile.ai_consent)
@@ -811,7 +811,7 @@ export default function Edit() {
             && canChangeToday(s.bootstrap, s.bootstrap?.children.find((one) => one.id === child))
             ? !sharesToday(s.bootstrap, child, prepared.space_id) ? "mine" : roomOnToday(s, child) ? "on" : "full" : undefined;
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts,
-            ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), { record: d.id, child: child! }] } : {}) });
+            ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child! }))] } : {}) });
         });
       } catch (failure) {
         retired.current = false;
@@ -878,7 +878,7 @@ export default function Edit() {
         // A big Photo's Undo takes back every entry it was saved as.
         const undos = [mutation, ...more].map((one) => undoSaved(b, one!.record)), album = entryMode === "photo" && mutation.record.child_id,
           undo = async () => { for (const one of undos) await one(); };
-        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
+        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
           : parts.length > 1 ? `Saved as ${parts.length} entries. Their photos upload while Håfa Baby is open.` : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },

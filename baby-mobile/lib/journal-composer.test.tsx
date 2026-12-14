@@ -11,7 +11,7 @@ const scope = vi.hoisted(() => ({
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", Modal: "Modal",
+  Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", FlatList: "FlatList", TextInput: "TextInput", Modal: "Modal",
   ActivityIndicator: "ActivityIndicator", KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => ({ fontScale: scope.fontScale }), useColorScheme: () => "dark",
   ActionSheetIOS: { showActionSheetWithOptions: scope.sheet },
@@ -1552,13 +1552,13 @@ describe("D1: one Photo editor and one Note editor", () => {
     }
     forgetUploadDigests();
   });
-  it("Photo: her library opens for up to 100 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
+  it("Photo: her library opens for the system photo limit and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);
     photoMode();
     picks("a", "b", "c");
     await open();
     await settle();
-    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 100 });
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 0 });
     const strip = renderer!.root.findAll((node) => node.props.testID === "photo-strip" && String(node.type) === "ScrollView")[0];
     expect(strip.props.horizontal).toBe(true);
     expect(strip.props.style.height).toBe(stripHeight);
@@ -1576,10 +1576,10 @@ describe("D1: one Photo editor and one Note editor", () => {
     // More from the dock: photos or the camera, never a file.
     await act(async () => control("Add photos. 3 added.").props.onPress());
     expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo"]);
-    // The next pick asks for only as many as are left.
+    // The next pick also uses the system limit.
     picks("d");
     await act(async () => { await control("Add photos").props.onPress(); });
-    expect(scope.pickPhotos.mock.calls[1][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 97 });
+    expect(scope.pickPhotos.mock.calls[1][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 0 });
   });
   it("Photo: closing her library leaves the editor with its Add photos tile, and no blank draft", async () => {
     family([mia]);
@@ -1941,13 +1941,13 @@ describe("D1: one Photo editor and one Note editor", () => {
     beforeEach(() => { scope.pickPhotos.mockReset(); });
     const held = (data: EditorDraft["data"]): EditorDraft => ({ id: "kept", kind: "journal", title: "Beach day", body: "Beach day with Mia", child_id: "mia",
       occurred_at: "2026-12-09T09:30:00.000Z", data, files: [] });
-    it("Today's strip and Photos & papers' Add photos open Photo, on Today, for up to 10", async () => {
+    it("Today's strip and Photos & papers' Add photos open Photo, on Today, with the system picker limit", async () => {
       const account = family([mia]);
       scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
       picks("a");
       await open();
       await settle();
-      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 10 });
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 0 });
       expect(isOn("Show on Today")).toBe(true);
       expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
       expect(account.state.drafts["new:moment:photos"]).toBeUndefined();
@@ -2181,13 +2181,25 @@ describe("D1: one Photo editor and one Note editor", () => {
     beforeEach(() => { scope.pickPhotos.mockReset(); files.preserveFile.mockReset(); });
     afterEach(() => { files.preserveFile.mockReset(); files.freeBytes.mockReset(); forgetUploadDigests(); });
 
+    it("queues every batch from Photos & papers on Today beyond 100 photos", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
+      picks(...many(103));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(103));
+      expect(renderer!.root.findByType("FlatList" as React.ElementType).props.data).toHaveLength(103);
+      await saveAs("Save photo");
+      const saves = account.state.outbox.filter((m: { type: string }) => m.type === "save");
+      expect(saves).toHaveLength(11);
+      expect(account.state.todayPending).toEqual(saves.map((m: { record: BabyRecord }) => ({ record: m.record.id, child: "mia" })));
+    });
     it("takes 32 at once, keeps them a few at a time, and saves them in order as entries of ten in one write", async () => {
       const account = family([mia]);
       photoMode();
       picks(...many(32));
       await open();
       await settle();
-      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 100 });
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 0 });
       expect(draftIds(account)).toEqual(many(32));
       // Kept on the draft five at a time, with the phone's space looked at before each five.
       const kept = account.saveDraft.mock.calls.filter(([key, draft]: [string, EditorDraft | null]) => key === "new:photo-mode" && draft).map(([, draft]: [string, EditorDraft]) => draft.files.length);
