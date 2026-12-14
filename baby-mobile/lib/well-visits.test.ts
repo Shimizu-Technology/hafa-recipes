@@ -122,6 +122,24 @@ describe("pregnancyVisits", () => {
     expect(list(first)).toEqual(["check"]);
     expect(list(next)).toEqual([]);
   });
+  it("checks the expecting parent before ranking corrections and prefers a local tie", () => {
+    const visit = { ...event("scan", "2027-01-10T01:00:00Z", { due_date_snapshot: born.due_date }, null), space_id: "p" };
+    const me = { ...born, space_id: "f", due_date: "2027-02-02" };
+    const other = { ...me, id: "other", space_id: "g", due_date: "2027-01-26", details: { expecting_member: "dad", expecting_confirmed: true } };
+    const local = { ...me, id: "local", space_id: "p" };
+    const list = (one: typeof me, children: typeof me[]) => ids(pregnancyVisits([visit], one, "2027-03-10", "mom", "Pacific/Guam", children, "p"));
+    expect(list(me, [me, other])).toEqual(["scan"]);
+    expect(list(other, [me, other])).toEqual([]);
+    expect(list(local, [local, me])).toEqual(["scan"]);
+    expect(list(me, [local, me])).toEqual([]);
+  });
+  it("keeps backdated and detached earlier visits off a new pregnancy", () => {
+    const next = { ...born, birth_date: null, due_date: "2027-11-30" };
+    const rows = [event("old", "2027-01-10T01:00:00Z", { due_date_snapshot: born.due_date }, null),
+      event("backdated", "2026-12-01T01:00:00Z", { due_date_snapshot: next.due_date }, null),
+      event("linked", "2026-12-01T01:00:00Z"), event("different", "2027-04-15T01:00:00Z", { due_date_snapshot: "2027-06-01" }, null)];
+    expect(pregnancyVisits(rows, next, "2027-05-01", "mom", "Pacific/Guam")).toEqual([]);
+  });
   it("keeps a family visit off a personal pregnancy with the same due date", () => {
     const personal = { ...born, space_id: "p" }, family = { ...born, id: "other", space_id: "f" };
     const visit = { ...event("check", "2026-12-03T01:00:00Z", { due_date_snapshot: born.due_date }, null), space_id: "f" };

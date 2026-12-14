@@ -5,7 +5,7 @@ import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
-import { visitHasWeeks } from "./prenatal";
+import { estimatedAge, visitHasWeeks } from "./prenatal";
 import { visitMember } from "./visits";
 
 export { shotLabel };
@@ -69,30 +69,28 @@ export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, today
   timeZone?: string | null, children: Child[] = [child], personalSpaceId?: string) {
   const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey,
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
-  function ours(row: BabyRecord) {
-    if (row.child_id) return row.child_id === child.id;
+  function ours(row: BabyRecord, day: string) {
+    if (row.child_id) return row.child_id === child.id &&
+      (!child.due_date || estimatedAge(day, child.due_date, child.birth_date) !== null);
     const snapshot = row.data.due_date_snapshot;
-    if (!snapshot || !child.due_date || !visitHasWeeks(row, visitMember(row, owner), child)) return false;
-    // A personal note can borrow a family due date. A family appointment stays in its own space.
-    const space = row.space_id ?? personalSpaceId;
-    const candidates = space === personalSpaceId ? children : children.filter(one => one.space_id === space);
-    const exact = candidates.filter(one => one.due_date === snapshot);
-    const local = exact.filter(one => one.space_id === space);
-    if (exact.length) return (local.length ? local : exact).some(one => one.id === child.id);
-    // A corrected date may belong to a family pregnancy even for a personal appointment.
-    // Never prefer a later sibling just because that is the current pregnancy.
-    const date = Date.parse(snapshot);
-    const distance = (one: Child) => one.due_date ? Math.abs(Date.parse(one.due_date) - date) : Infinity;
+    if (!snapshot || !child.due_date) return false;
+    const space = row.space_id ?? personalSpaceId, member = visitMember(row, owner);
+    const candidates = children.filter(one => (space === personalSpaceId || one.space_id === space) &&
+      visitHasWeeks(row, member, one) && estimatedAge(day, one.due_date, one.birth_date) !== null);
+    // A small correction can change the due date on the profile. Leave larger
+    // differences in Calendar instead of assigning them to another pregnancy.
+    const distance = (one: Child) => Math.abs(Date.parse(one.due_date!) - Date.parse(snapshot));
     const nearest = Math.min(...candidates.map(distance));
-    if (nearest > 320 * 86400000) return false;
+    if (nearest > 14 * 86400000) return false;
     const matches = candidates.filter(one => distance(one) === nearest);
-    return matches.some(one => one.id === child.id) && matches.every(one =>
+    const local = matches.filter(one => one.space_id === space);
+    const preferred = local.length ? local : matches;
+    return preferred.some(one => one.id === child.id) && preferred.every(one =>
       one.space_id === child.space_id && one.birth_date === child.birth_date && one.due_date === child.due_date);
   }
-  // A pregnancy is never this long, so a repeating visit is worked out over these days only.
-  return rows.filter((row) => row.kind === "event" && ours(row))
-    .flatMap((row) => eventOccurrences(row, addDays(end, -320), addDays(end, -1), timeZone))
-    .filter((item) => item.category === "appointment" && starts(item) < end)
+  return rows.filter(row => row.kind === "event" && (!row.child_id || row.child_id === child.id))
+    .flatMap(row => eventOccurrences(row, addDays(end, -320), addDays(end, -1), timeZone)
+      .filter(item => item.category === "appointment" && starts(item) < end && ours(row, starts(item))))
     .sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start));
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */

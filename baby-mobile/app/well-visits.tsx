@@ -98,7 +98,7 @@ export default function WellVisits() {
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
-    pregnancy = child && canChangeBaby(b.state.bootstrap, child) ? pregnancyVisits(pendingRecords(b.state), child, todayKey, b.owner, timeZone, b.state.bootstrap!.children, b.state.bootstrap!.personal_space_id) : [],
+    pregnancy = child && canChangeBaby(b.state.bootstrap, child) ? pregnancyVisits(pendingRecords(b.state), child, todayKey, b.owner, timeZone, b.state.bootstrap!.children.filter(one => canChangeBaby(b.state.bootstrap, one)), b.state.bootstrap!.personal_space_id) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
