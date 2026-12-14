@@ -277,6 +277,9 @@ class Settings(BaseSettings):
     # Refuse a new family child without proof of the roster a parent reviewed (#1203). Turned on only after updated
     # builds are installed and every process that doesn't enforce it has drained; see app/domains/baby/roster.py.
     baby_child_roster_review_enforced: bool = False
+    # Opens the updated phones' reviewed family-child add (#1204). Phones offer it only while this and enforcement are
+    # both on, so either can stay off independently; it changes nothing on the server's checks.
+    baby_child_roster_review_ui_enabled: bool = False
     # Rehearsal gate: comma-separated application user ids. While set, only these accounts can make or take an invite.
     baby_family_test_users: str = ""
     baby_worker_enabled: bool = False

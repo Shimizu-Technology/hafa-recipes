@@ -32,6 +32,14 @@ def roster_review_enforced():
     return getattr(get_settings(), "baby_child_roster_review_enforced", False)
 
 
+def roster_create_enabled():
+    """Whether updated phones may offer the reviewed family add (#1204): only once enforcement and its own switch are on.
+
+    A phone that doesn't see this as true, including from an API before it, adds no family child: closed by default.
+    """
+    return roster_review_enforced() and getattr(get_settings(), "baby_child_roster_review_ui_enabled", False)
+
+
 async def roster_snapshot(db, access):
     """The target's active children and their proof, read in one statement so both come from the same snapshot."""
     target = access.target
