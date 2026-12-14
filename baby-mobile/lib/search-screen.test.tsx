@@ -106,6 +106,22 @@ describe("Search everything (D6)", () => {
     expect(all("Copy").filter((n) => n.props.kind === "small" && n.props.limit === 1.5)).toHaveLength(2);
   });
 
+  it("opens hospital screening and visit results for the selected child, even offline", async () => {
+    m.baby.online = false;
+    m.baby.state.bootstrap.children = [{ id: "first", name: "A", birth_date: "2021-04-01" }, { id: "second", name: "B", birth_date: "2026-10-01" }];
+    m.baby.state.selectedChild = "second";
+    await act(async () => { renderer = create(<Search />); });
+    await type("hearing test");
+    expect(all("Row").map(n => n.props.title)).toEqual(["Birth record", "Well visits & shots"]);
+    await act(async () => all("Row")[0].props.onPress());
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/birth-record", params: { id: "second" } });
+    m.baby.state.selectedChild = "first";
+    await rerender();
+    await type("dentist");
+    await act(async () => all("Row")[0].props.onPress());
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: "first" } });
+  });
+
   it("keeps reading while pages come back short, then offers Load more", async () => {
     const flags = (from: number) => Array.from({ length: 30 }, (_, n) => row(`f${from + n}`, "journal", "Photo", { moment: true }));
     m.baby.api.search = vi.fn(async (_q: string, _k: unknown, _c: unknown, { offset }: { offset: number }) =>
