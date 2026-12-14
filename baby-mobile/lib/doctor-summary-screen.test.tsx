@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyChanges } from "./changes";
 import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
@@ -327,13 +328,17 @@ it.each([true, false])("exports only completed clinic records before the profile
   expect(mock.baby.api.careStats).not.toHaveBeenCalled();
 });
 
-it.each(["fit", "handoff"])("stops a clinic PDF after a synced correction during %s", async stage => {
+it.each(["fit", "handoff"].flatMap(stage => ["cached", "delete", "unlink", "delete visit"].map(change => [stage, change])))(
+  "stops a clinic PDF during %s after a synced change (%s)", async (stage, change) => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
   mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
   mock.params = { child: "baby", from: "2027-03-10", to: "2027-03-10" };
   const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Kiritimati" } };
   const shot = { ...row("shot", "custom", "", "Clinic shot"), data: { label: "Shot", event_id: "visit" } };
-  mock.baby.state.records = [visit, shot];
+  const space = "mine";
+  mock.baby.state.bootstrap.personal_space_id = space;
+  mock.baby.state.bootstrap.spaces = [{ id: space, kind: "personal", role: "parent", generation: 1, access_version: 1 }];
+  mock.baby.state.records = change === "cached" ? [visit, shot] : [];
   mock.baby.api.records = vi.fn(async (filters: any) => {
     const items = [visit, shot].filter(item => filters.kinds.includes(item.kind));
     return { items, total: items.length, has_more: false };
@@ -349,9 +354,18 @@ it.each(["fit", "handoff"])("stops a clinic PDF after a synced correction during
   await act(async () => {
     const sharing = (stage === "fit" ? footerButton() : confirmButton()!).props.onPress();
     await started.promise;
-    mock.baby.state = { ...mock.baby.state, records: stage === "fit"
+    if (change === "cached") mock.baby.state = { ...mock.baby.state, records: stage === "fit"
       ? [visit, { ...shot, revision: 2, occurred_at: "2027-03-09T20:00:00Z", data: { ...shot.data, visit_time_edited: true } }]
       : [{ ...visit, revision: 2, data: { ...visit.data, timezone: "Pacific/Honolulu" } }, shot] };
+    else {
+      const unlinked = { ...shot, data: { label: "Shot" }, revision: 2, space_id: space, seq: 2, entity: "record" as const };
+      const removed = { id: change === "delete" ? "shot" : "visit", removed: true as const, seq: 1 };
+      mock.baby.state = applyChanges(mock.baby.state, {
+        spaces: [{ id: space, generation: 1, access_version: 1, cursor: 2, has_more: false, reset: false,
+          items: change === "delete" ? [removed] : change === "unlink" ? [unlinked] : [removed, unlinked] }],
+        cursor: { [space]: 2 }, has_more: false, removed_space_ids: [],
+      }, () => "new-id").state;
+    }
     pause.resolve();
     await sharing;
   });

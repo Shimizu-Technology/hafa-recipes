@@ -40,9 +40,13 @@ function rowStamp(row: Pick<BabyRecord, "id" | "occurred_at" | "kind" | "space_i
 // phone's queue. Invalidate the fetched rows and any PDF built from them.
 function checkupFingerprint(state: DeviceState, childId: string | null) {
   if (!childId) return "";
-  return JSON.stringify(state.records.filter(row => row.child_id === childId &&
+  // Summary reads can include rows never cached on this phone. A deletion
+  // or unlink can advance the feed without leaving any linked row to compare.
+  const space = state.bootstrap?.children.find(child => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id;
+  const cursor = space ? state.changes?.cursor[space] : state.changes?.cursor;
+  return JSON.stringify([cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
     (row.kind === "event" ? row.data.completed_test : (row.kind === "growth" || row.kind === "custom") && row.data.event_id))
-    .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited]));
+    .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited])]);
 }
 
 function pendingFingerprint(state: Pick<DeviceState, "outbox" | "fileUploads">) {
@@ -149,7 +153,7 @@ export default function DoctorSummary() {
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
-    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, childId]),
+    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId]),
     key = JSON.stringify([b.owner, generation, timezone, childId, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
