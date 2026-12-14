@@ -1840,6 +1840,23 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await flush();
     expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
   });
+  it("inserts the middle part before a later upload when the first part has been removed", async () => {
+    const account = shared(["p-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("c"));
+    account.state.todayPending = ["b", "c"].map(record => ({ record, child: "mia", batch: "a", after: "a-file" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      attempts: 1, hold_until: new Date(Date.now() + 60000).toISOString(),
+      files: [{ id: "middle", uri: "file:///middle.jpg", name: "middle.jpg", mime_type: "image/jpeg" }] }];
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["p-file", "c-file"]);
+    expect(account.state.todayPending[0].before).toBe("c-file");
+    account.state = { ...account.state, records: [landedRow("b"), landedRow("c")], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["p-file", "b-file", "c-file"]);
+  });
   it("adds all parts of a pick in their original order", async () => {
     const account = shared([], [landedRow("a"), landedRow("b")]);
     asked(account, landedRow("a"), landedRow("b"));

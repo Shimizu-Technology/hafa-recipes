@@ -137,17 +137,31 @@ const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, b
 // Remember the last visible photo when only part of a pick could upload.
 function finishPending(s: DeviceState, decided: (one: PendingToday, state: DeviceState) => boolean) {
   const anchors = new Map<string, string>();
+  // A later part can finish first. Remember its first photo on earlier
+  // pending parts, even if the preceding photo is removed by another parent.
+  const earlier = new Map<string, PendingToday[]>();
   const todayPending = (s.todayPending ?? []).flatMap(one => {
     const key = JSON.stringify([one.child, one.batch]);
     if (!decided(one, s)) {
       const after = anchors.get(key);
-      return [after ? { ...one, after } : one];
+      const waiting = after ? { ...one, after } : { ...one };
+      if (one.batch) {
+        const parts = earlier.get(key) ?? [];
+        parts.push(waiting);
+        earlier.set(key, parts);
+      }
+      return [waiting];
     }
     if (one.batch && pendingShares(s, one)) {
       const now = pendingStatus(s, one);
       const chosen = new Set(chosenFor(s.bootstrap, one.child));
       if (now !== "drop" && "landed" in now) {
-        for (const id of now.landed) if (chosen.has(id)) anchors.set(key, id);
+        const visible = now.landed.filter(id => chosen.has(id));
+        if (visible.length) {
+          for (const part of earlier.get(key) ?? []) part.before = visible[0];
+          earlier.delete(key);
+          anchors.set(key, visible[visible.length - 1]);
+        }
       }
     }
     return [];
@@ -156,23 +170,25 @@ function finishPending(s: DeviceState, decided: (one: PendingToday, state: Devic
 }
 
 function positionResumed(state: DeviceState, list: TodayPhoto[]) {
-  if (!state.todayPending?.some(one => one.after)) return list;
-  const groups = new Map<string, { child: string; after: string; ids: Set<string> }>();
+  if (!state.todayPending?.some(one => one.after || one.before)) return list;
+  const groups = new Map<string, { child: string; after?: string; before?: string; ids: Set<string> }>();
   for (const { one, now } of pendingGroups(state).ready) {
-    if (!one.after || now === "drop" || !("landed" in now)) continue;
-    const key = JSON.stringify([one.child, one.after]);
-    const group = groups.get(key) ?? { child: one.child, after: one.after, ids: new Set<string>() };
+    if ((!one.after && !one.before) || now === "drop" || !("landed" in now)) continue;
+    const key = JSON.stringify([one.child, one.after, one.before]);
+    const group = groups.get(key) ?? { child: one.child, after: one.after, before: one.before, ids: new Set<string>() };
     for (const id of now.landed) group.ids.add(id);
     groups.set(key, group);
   }
-  for (const { child, after, ids } of groups.values()) {
+  for (const { child, after, before, ids } of groups.values()) {
     for (const id of chosenFor(state.bootstrap, child)) ids.delete(id);
     const move = (photo: TodayPhoto) => photo.child === child && ids.has(photo.id);
     const rest = list.filter(photo => !move(photo));
     const index = rest.findIndex(photo => photo.child === child && photo.id === after);
     // A co-parent may have removed the preceding photo. Append after the
     // surviving choices without restoring it or jumping ahead of earlier parts.
-    rest.splice(index < 0 ? rest.length : index + 1, 0, ...list.filter(move));
+    const next = rest.findIndex(photo => photo.child === child && photo.id === before);
+    const slot = index >= 0 ? index + 1 : next >= 0 ? next : after ? rest.length : 0;
+    rest.splice(slot, 0, ...list.filter(move));
     list = rest;
   }
   return list;
@@ -276,7 +292,7 @@ export function useTodayPhotos(childId: string) {
       })
       : state.bootstrap?.profile === held.over);
   const ids = [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter(id => !hidden.has(id));
-  const chosen = landed.length && ready.some(({ one }) => one.child === childId && one.after)
+  const chosen = landed.length && ready.some(({ one }) => one.child === childId && (one.after || one.before))
     ? positionResumed(state, ids.map(id => ({ id, child: childId }))).map(photo => photo.id)
     : ids;
   return { deferred, chosen, waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
