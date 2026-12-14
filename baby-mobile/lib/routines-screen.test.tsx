@@ -27,6 +27,7 @@ beforeEach(() => {
   const b: any = {
     get records() { return records; },
     state: { ...emptyState(), bootstrap: { generation: 1, children: [] } } as unknown as DeviceState,
+    commit: async (write: (state: DeviceState) => DeviceState) => { b.state = write({ ...b.state, records }); },
     queue: vi.fn(async (mutation: Mutation) => { b.state = { ...b.state, outbox: [...b.state.outbox, mutation] }; }), sync: vi.fn(async () => {}),
   };
   m.baby = b;
@@ -75,6 +76,13 @@ it("shows a started list's progress, and its card ticks like any routine", async
   const visitors = view.root.findAll((n) => String(n.type) === "Choice" && n.props.label === "Visitors")[0];
   await act(async () => { await visitors.props.onPress(); });
   expect(m.baby.state.outbox.at(-1).record.data.items[1].done).toBe(true);
+  // Recovery wins the commit race while the old control is still visible.
+  records = [];
+  const recovery = { ...m.baby.state.outbox[0], error: "Review", record: { ...week, id: "copy", child_id: null } };
+  m.baby.state.outbox = [recovery];
+  await act(async () => { await visitors.props.onPress(); });
+  expect(m.baby.state.outbox).toEqual([recovery]);
+  expect(view.root.findAll(n => String(n.type) === "Notice" && n.props.error)).toHaveLength(1);
 });
 
 it("gives a caregiver no starter, only a list a parent started", async () => {
