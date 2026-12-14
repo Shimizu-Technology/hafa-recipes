@@ -135,6 +135,16 @@ describe("pregnancyVisits", () => {
     expect(pregnancyVisits(rows, sibling, "2027-03-10")).toEqual([]);
     expect(ids(unlinkedVisits(rows, sibling, "2027-03-10", null, "personal"))).toEqual(["scan"]);
   });
+  it("keeps timed birth-day tests on the hospital date across time zones", () => {
+    const test = event("test", "2027-01-19T16:00:00Z", { completed_test: true });
+    const zone = "America/Los_Angeles";
+    for (const today of ["2027-01-19", "2027-01-20", "2027-01-21"]) {
+      const visits = babyVisits([test], "kid", "2027-01-20", today, zone);
+      expect(ids(visits.done)).toEqual(["test"]);
+      expect(bookedWords(visits.done[0], today, zone)).toMatch(/^Done · Jan 20/);
+      expect(pregnancyVisits([test], born, today, zone)).toEqual([]);
+    }
+  });
   it("keeps a completed all-day checkup on its calendar day, even when detached", () => {
     const check = event("check", "2027-01-19T14:00:00Z", { completed_test: true, all_day: true });
     const zone = "America/Los_Angeles", today = "2027-01-19";

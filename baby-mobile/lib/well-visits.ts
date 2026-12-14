@@ -46,16 +46,21 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
 const hasAppointments = (row: BabyRecord) => row.data.category === "appointment" ||
   row.data.exceptions?.some(change => change.overrides?.category === "appointment");
 
+// A test belongs to the hospital’s calendar day even when viewed from another zone.
+function appointmentDay(item: EventOccurrence, timeZone?: string | null) {
+  return occurrenceDays(item, item.completed_test ? item.timezone : timeZone)[0];
+}
+
 export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
   // A repeating visit is worked out over the next 400 days. One that doesn't repeat counts on its own date, however far
   // off, so a 5-year checkup booked today still shows as booked.
   const until = (row: BabyRecord) => {
-      const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day ? row.data.timezone ?? timeZone : timeZone), 1);
+      const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day || row.data.completed_test ? row.data.timezone ?? timeZone : timeZone), 1);
       return row.data.recurrence || own < year ? year : own;
     },
     items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
-      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone, true)),
-    starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
+      .flatMap((row) => eventOccurrences(row, birthDate, until(row), row.data.completed_test ? row.data.timezone ?? timeZone : timeZone, true)),
+    starts = (item: EventOccurrence) => appointmentDay(item, timeZone);
   return {
     booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
     done: items.filter((item) => starts(item) >= birthDate && (item.completed_test || starts(item) < todayKey)).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
@@ -65,19 +70,20 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
 function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string, includeTestsToday = false) {
   return rows.flatMap(row => {
     if (!hasAppointments(row)) return [];
-    const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
+    const zone = row.data.all_day || row.data.completed_test ? row.data.timezone ?? timeZone : timeZone;
     const first = since ?? [recordDay(row.occurred_at, zone),
       ...(row.data.exceptions ?? []).flatMap(change => change.overrides
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
-    if (includeTestsToday && row.data.completed_test) {
+    if (row.data.completed_test) {
       // A completed test already happened even if its all-day date is tomorrow in the viewer’s zone.
       const day = recordDay(row.occurred_at, zone);
-      return eventOccurrences(row, day, day, timeZone, true);
+      if (!includeTestsToday && (day >= end || (since && day < since))) return [];
+      return eventOccurrences(row, day, day, zone, true);
     }
     if (first >= end) return [];
     return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
-      .filter(item => occurrenceDays(item, timeZone)[0] < end);
+      .filter(item => appointmentDay(item, timeZone) < end);
   }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
 }
 
@@ -121,7 +127,7 @@ export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<W
   visits.booked.find((item) => sameCheckup(item.title, visit)) ?? visits.done.find((item) => sameCheckup(item.title, visit));
 /** "Booked · Jan 18", or "Done · Jan 18" once the day has passed, with the year only when it isn't this one. */
 export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {
-  const key = occurrenceDays(item, timeZone)[0];
+  const key = appointmentDay(item, timeZone);
   return `${item.completed_test || key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
 }
 
