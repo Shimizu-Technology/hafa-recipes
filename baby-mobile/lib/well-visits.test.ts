@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { babyVisits, pregnancyVisits, unlinkedVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { babyVisits, bookedWords, pregnancyVisits, unlinkedVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -134,6 +134,14 @@ describe("pregnancyVisits", () => {
     const sibling = { ...child, id: "sibling" };
     expect(pregnancyVisits(rows, sibling, "2027-03-10")).toEqual([]);
     expect(ids(unlinkedVisits(rows, sibling, "2027-03-10", null, "personal"))).toEqual(["scan"]);
+  });
+  it("keeps a completed all-day checkup on its calendar day, even when detached", () => {
+    const check = event("check", "2027-01-19T14:00:00Z", { completed_test: true, all_day: true });
+    const zone = "America/Los_Angeles", today = "2027-01-20";
+    const linked = pregnancyVisits([check], { ...born, birth_date: null }, today, zone);
+    expect(ids(linked)).toEqual(["check"]);
+    expect(bookedWords(linked[0], today, zone)).toMatch(/^Done/);
+    expect(ids(unlinkedVisits([{ ...check, child_id: null }], born, today, zone))).toEqual(["check"]);
   });
   it("includes today's completed test immediately without duplicating it on the birth date", () => {
     const rows = [event("test", "2027-01-20T01:00:00Z", { completed_test: true }), event("visit", "2027-01-20T02:00:00Z")];

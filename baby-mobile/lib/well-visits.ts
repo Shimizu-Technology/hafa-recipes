@@ -70,7 +70,7 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
       ...(row.data.exceptions ?? []).flatMap(change => change.overrides
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
-    if (includeTestsToday && row.data.completed_test && recordDay(row.occurred_at, timeZone) === end)
+    if (includeTestsToday && row.data.completed_test && recordDay(row.occurred_at, zone) === end)
       return eventOccurrences(row, end, end, timeZone, true);
     if (first >= end) return [];
     return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
@@ -91,7 +91,7 @@ export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { spa
   timeZone?: string | null, personalSpaceId?: string) {
   const space = child.space_id ?? personalSpaceId;
   return pastAppointments(rows.filter(row => row.kind === "event" && !row.child_id &&
-    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone);
+    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone, undefined, true);
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
 const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();
@@ -119,7 +119,7 @@ export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<W
 /** "Booked · Jan 18", or "Done · Jan 18" once the day has passed, with the year only when it isn't this one. */
 export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {
   const key = occurrenceDays(item, timeZone)[0];
-  return `${key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
+  return `${item.completed_test || key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
 }
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */
