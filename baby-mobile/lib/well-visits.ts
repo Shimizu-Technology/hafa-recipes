@@ -145,10 +145,10 @@ export const datedOnly = (row: Pick<BabyRecord, "kind" | "data"> & Partial<Pick<
 export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null) =>
   onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone);
 /** Shots newest first, each name once a day for each baby. */
-export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null) {
+export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null, zoneFor?: (row: BabyRecord) => string) {
   const seen = new Set<string>();
   return [...shots].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.created_at.localeCompare(a.created_at))
-    .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, timeZone)}`; return !seen.has(key) && !!seen.add(key); });
+    .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, zoneFor?.(row) ?? timeZone)}`; return !seen.has(key) && !!seen.add(key); });
 }
 /** Shots given at one visit, oldest first, as she added them. */
 /** Shot names already recorded for this baby, newest first and each once, for one-tap chips. Only what the family typed: there's no schedule. */

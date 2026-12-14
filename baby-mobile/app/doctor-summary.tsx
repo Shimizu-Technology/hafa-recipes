@@ -254,6 +254,7 @@ export default function DoctorSummary() {
       visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
       child,
       timezone,
+      checkup: checkupZone && params.visit && visitDay ? { id: params.visit, zone: checkupZone, day: visitDay } : undefined,
       prepared,
       questions: picked!.questions,
       concerns: picked!.concerns,

@@ -266,9 +266,9 @@ export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "
   return { ...record, data: { ...rest, event_id: on ? link : null, ...(!on && fits ? { own_event_id: link } : own ? { own_event_id: null } : {}) } };
 }
 
-/** All-day dates belong to the event zone; noon in the profile zone puts the private journal on that same day. */
+/** All-day dates belong to the event zone; completed tests also group private notes by the clinic day. */
 export function privateVisitAt(at: string, data: RecordData | undefined, profileZone: string) {
-  return data?.all_day && data.timezone ? zonedInstant(recordDay(at, data.timezone), 12, 0, profileZone).toISOString() : at;
+  return data?.all_day && data.timezone ? zonedInstant(recordDay(at, data.timezone), 12, 0, checkupZone(data, profileZone)).toISOString() : at;
 }
 
 /** All-day visits and completed tests keep their recorded calendar day. */

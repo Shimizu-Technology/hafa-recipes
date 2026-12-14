@@ -264,7 +264,9 @@ it.each([true, false])("charts a Guam birth-day checkup in Los Angeles with a ca
   m.account.records = cached ? [visit] : [];
   m.account.api = { record: vi.fn(async () => visit) };
   m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, visit.occurred_at)];
+  m.rows.push({ ...row({ weight: 8.25, weight_unit: "lb", event_id: "visit" }, "2026-12-15T20:00:00Z"), id: "corrected" });
   await mount();
+  expect(rows().find(one => one.title === "8 lb 4 oz")!.detail).toContain("Dec 15, 2026");
   const detail = rows().find(one => one.title === "7 lb 4 oz")!.detail;
   expect(detail).toContain("Dec 10, 2026");
   expect(detail).toContain("Newborn checkup");

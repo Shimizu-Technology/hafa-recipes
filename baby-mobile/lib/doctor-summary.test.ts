@@ -263,6 +263,15 @@ describe("the extra logs on the page", () => {
     expect(html).toContain("<h2>Pumping</h2>");
     expect(html).toMatch(/Tue, Nov 3[^<]*<\/b> 3 sessions, 5\.5 oz, 90 mL/);
   });
+  it("prints a linked shot on the clinic day and unrelated shots on the profile day", () => {
+    const shot = row("shot", "custom", "2027-03-10T02:00:00Z", "", { title: "First", data: { label: "Shot", event_id: "visit" } });
+    const other = { ...shot, id: "other", title: "Second", data: { ...shot.data, event_id: "another" } };
+    const weight = row("weight", "growth", "2027-03-09T16:30:00Z", "", { data: { event_id: "visit", weight: 8, weight_unit: "lb" } });
+    const html = summaryHtml(page({ timezone: "America/Los_Angeles", checkup: { id: "visit", zone: "Pacific/Guam", day: "2027-03-10" }, logs: [shot, other, weight] }));
+    expect(html).toContain("Mar 10, 2:30 AM Pacific/Guam");
+    expect(html).toContain("First</b> March 10, 2027");
+    expect(html).toContain("Second</b> March 9, 2027");
+  });
   it("says a shot by name and date alone, and a custom log by its own label, never Entry", () => {
     const html = summaryHtml(page({ logs: found().logs, notes: found().logNotes }));
     expect(html).toContain("<h2>Shots</h2>");

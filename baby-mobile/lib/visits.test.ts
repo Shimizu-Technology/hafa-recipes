@@ -146,6 +146,10 @@ it("keeps an all-day visit's day in its event zone when the profile is elsewhere
   const event = { ...row("v", "event", { all_day: true, timezone: "Pacific/Guam" }), space_id: "f", occurred_at: "2026-11-14T14:00:00Z" }, state = { ...emptyState(), records: [event], bootstrap: { generation: 1, personal_space_id: "p", profile: { timezone: "America/Los_Angeles" }, spaces: [{ id: "p", kind: "personal" }, { id: "f", kind: "family", role: "parent" }] } } as DeviceState;
   const kept = visitCapture(state, "n", "journal", "words", event, false);
   expect(kept.occurred_at).toBe("2026-11-15T20:00:00.000Z");
+  const test = { ...event, data: { ...event.data, completed_test: true } };
+  const question = visitCapture({ ...state, records: [test] }, "q", "question", "Ask", test, false);
+  expect(question.occurred_at).toBe("2026-11-15T02:00:00.000Z");
+  expect(question.data.event_id).toBeNull();
 });
 
 it.each([true, false])("keeps the effective occurrence all-day value over the base (%s)", (allDay) => {
