@@ -274,3 +274,23 @@ it("discards only the stale draft and reopens the other parent's newer time", as
   await save(1);
   expect(b.state.outbox[0].record).toMatchObject({ revision: 5, child_id: "older", occurred_at: revised.occurred_at });
 });
+
+it.each([false, true])("only accepts an unstamped uncached record without family spaces (spaces %s)", async spaces => {
+  const b = setup();
+  b.state.records = [];
+  if (!spaces) {
+    delete b.state.bootstrap.spaces;
+    delete b.state.bootstrap.personal_space_id;
+    b.state.bootstrap.children = b.state.bootstrap.children.map((child: object) => ({ ...child, space_id: undefined }));
+  }
+  b.api.record.mockResolvedValue({ ...older, space_id: undefined, generation: undefined, created_by: undefined });
+  await mount();
+  if (spaces) {
+    expect(b.state.records).toEqual([]);
+    expect(who()).toBeUndefined();
+    return;
+  }
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect(b.state.outbox[0]).toMatchObject({ generation: 1, record: { id: older.id, revision: 4, child_id: "older" } });
+});

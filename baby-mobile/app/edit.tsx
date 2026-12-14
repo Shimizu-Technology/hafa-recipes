@@ -47,7 +47,7 @@ import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit
 import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { canChangeBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { canChangeBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spaceOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
@@ -212,11 +212,14 @@ export default function Edit() {
               // revision check as a paged entry, even when restoring a draft.
               await b.commit(state => {
                 const boot = state.bootstrap;
+                // Solo responses omit both space fields. Never infer a missing
+                // stamp when the account has spaces.
+                const solo = !spacesLive(boot) && fresh.space_id == null && fresh.generation == null;
                 if (!active || !b.current() || !boot || fresh.id !== params.id || fresh.child_id ||
                     boot.personal_space_id !== start.bootstrap?.personal_space_id || boot.generation !== start.bootstrap?.generation ||
                     !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access) ||
-                    !canChangeBaby(boot, fresh) || generationOf(boot, fresh.space_id) !== fresh.generation ||
-                    state.removalHistoryVersion !== start.removalHistoryVersion || removedFrom(state, fresh.space_id, fresh.id) ||
+                    !canChangeBaby(boot, fresh) || (!solo && (!fresh.space_id || generationOf(boot, fresh.space_id) !== fresh.generation)) ||
+                    state.removalHistoryVersion !== start.removalHistoryVersion || removedFrom(state, spaceOf(fresh, boot.personal_space_id), fresh.id) ||
                     currentListRows(state, [fresh], start.laborArrivalVersion)[0] !== fresh ||
                     state.outbox.some(m => (m.type === "delete" || m.type === "save") && m.record.id === fresh.id))
                   throw Error("This entry or your access changed. Reopen No child assigned.");
