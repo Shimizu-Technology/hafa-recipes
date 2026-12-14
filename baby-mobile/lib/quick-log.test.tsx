@@ -843,6 +843,22 @@ describe("logging another day", () => {
     expect(target("Done")).toBeUndefined();
     expect(runningFeed(pendingRecords(b.state), "baby", new Date("2026-11-01T02:30:00.000Z"))).toBeUndefined();
   });
+  it("checks the next day for an overnight Tracker overlap and removes keyboard Save", async () => {
+    setup();
+    await mountPast();
+    await tapPast("Breastfeed");
+    await tapPast("11 PM");
+    await tapPast("Left");
+    const field = renderer!.root.findAll(n => String(n.type) === "DateField")[0];
+    await act(async () => field.props.onChange("2026-11-01T13:50:00.000Z"));
+    const input = renderer!.root.findAll(n => n.props.accessibilityLabel === "Minutes, exact")[0];
+    historyRead.mockReturnValueOnce({ all: [breast("next", "left", "2026-11-01T14:05:00.000Z")], loading: false, error: "", incomplete: false });
+    await act(async () => input.props.onChangeText("30"));
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: false, occurred_to: "2026-11-02T14:00:00.000Z" }));
+    expect(renderer!.root.findByProps({ id: "feed-length-done" }).props.save).toBeNull();
+    expect(renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Save anyway")).toHaveLength(1);
+  });
+
   it("warns about a feed on the selected day outside the recent care window", async () => {
     setup();
     await mountPast();
@@ -2169,6 +2185,30 @@ describe("a finished breastfeed", () => {
     expect(words("Copy")).toContain("Both · 2:30 AM to now · 30 min total");
     await tapButton("Save feed");
     expect(lastSave().data).toEqual({ method: "breast", side: "both", duration_minutes: 30 });
+  });
+
+  it.each(["loading", "offline", "incomplete"])("lets her save across midnight with %s history", async status => {
+    vi.setSystemTime(new Date("2026-11-04T14:10:00.000Z"));
+    setup();
+    await open();
+    await press("Left");
+    historyRead.mockReturnValueOnce({ all: [], loading: status === "loading", error: status === "offline" ? "offline" : "", incomplete: status === "incomplete" });
+    await act(async () => target("30 minutes")!.props.onPress());
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: false }));
+    expect(button("Save feed").props.disabled).toBe(false);
+    if (status !== "loading") expect(words("Notice").join(" ")).toContain("Some feeds may be missing");
+    await tapButton("Save feed");
+    expect(lastSave().occurred_at).toBe("2026-11-04T13:40:00.000Z");
+  });
+
+  it("skips history for a future date", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    await pick("2027-01-01T02:00:00.000Z");
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: true }));
+    expect(button("Save feed").props.disabled).toBe(true);
   });
 
   it("across midnight, a feed that just ended starts yesterday", async () => {

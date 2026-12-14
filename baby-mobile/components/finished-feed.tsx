@@ -88,7 +88,7 @@ export function sameFeed(start: string, minutes: number | undefined, logged: rea
  * A feed that's already over, logged in one save: the side, how long, and when it started (any day), which is just now
  * minus the length unless she says otherwise. It never starts a timer. What it will save is shown before Save.
  */
-export function FinishedFeed({ side: firstSide, start: firstStart = null, now, timeZone, next, running, childId, rows, dayRows, trackerDay, pastDay, detail, onSave, onCancel }: {
+export function FinishedFeed({ side: firstSide, start: firstStart = null, now, timeZone, next, running, childId, rows, dayRows, pastDay, detail, onSave, onCancel }: {
   side?: FeedSide | "both";
   /** A start she already chose. Without one it ended just now. */
   start?: string | null; now: Date; timeZone?: string | null;
@@ -99,7 +99,6 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
   childId: string;
   rows: readonly BabyRecord[];
   dayRows?: readonly BabyRecord[];
-  trackerDay?: string;
   /** Another day: the start is the time she chose there, and "just now" means nothing. */
   pastDay?: boolean;
   detail?: string;
@@ -112,16 +111,16 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
     entered = typedMinutes(typed), length = typed.trim() ? entered.minutes : minutes,
     start = finishedStart(chosen, length, now),
     problem = entered.problem ?? finishedProblem(start, length, now, running, timeZone),
-    // Tracker already loaded its day. A date picked in the form may be outside that window.
-    day = start && recordDay(start, timeZone),
-    lookup = day && day !== (trackerDay ?? recordDay(now.toISOString(), timeZone)) ? day : undefined,
+    // Tracker only covers one day. Check both sides of midnight, without making offline saves wait.
+    day = !problem && start && recordDay(start, timeZone),
+    lookup = day && day !== recordDay(now.toISOString(), timeZone) ? day : undefined,
     history = useTodayCare({ child: childId, kinds: ["feeding"], skip: !lookup, poll: false, pages: 5, limit: 500,
       occurred_from: lookup ? dayRange(addDays(lookup, -1), timeZone).from : undefined,
       occurred_to: lookup ? dayRange(addDays(lookup, 1), timeZone).to : undefined }),
-    logged = loggedFeeds(rows, childId, now, running, lookup ? history.all : dayRows),
+    logged = loggedFeeds(rows, childId, now, running, lookup ? [...(dayRows ?? []), ...history.all] : dayRows),
     checking = !!lookup && history.loading,
     twice = start && !problem ? sameFeed(start, length, logged) : undefined,
-    ready = !!side && !problem && !busy && !checking,
+    ready = !!side && !problem && !busy,
     end = start && length ? new Date(Date.parse(start) + length * minute).toISOString() : undefined,
     // With a start chosen, a length that runs past now is greyed, with why. Ending now, every length fits.
     fits = (value: number) => !chosen || Date.parse(chosen) + value * minute <= now.getTime(),
@@ -162,7 +161,7 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
     <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed} editable={!busy} onChangeText={(value) => { setMinutes(undefined); setTyped(value); }} placeholder="Or type minutes" placeholderTextColor={c.muted}
       keyboardType="number-pad" maxLength={4} returnKeyType="done" inputAccessoryViewID={lengthDone} selectionColor={c.accentText} maxFontSizeMultiplier={2}
       style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
-    <KeyboardDone id={lengthDone} save={ready ? { label: twice ? "Save anyway" : "Save feed", onPress: save } : null} />
+    <KeyboardDone id={lengthDone} save={ready && !twice ? { label: "Save feed", onPress: save } : null} />
     {chosen
       ? <>
         <DateField disabled={busy} label="Started" value={chosen} timeZone={timeZone} onChange={setChosen} />
@@ -175,8 +174,8 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
     {!!start && !length && !problem && <Copy kind="small">Length not known: it's saved with its start only, never as zero.</Copy>}
     <Copy kind="label" numeric>{preview}</Copy>
     {!!problem && (!!start || !!entered.problem) && <Notice error>{problem}</Notice>}
-    {checking && <Copy kind="small">Checking earlier feeds…</Copy>}
-    {!!lookup && !checking && !!(history.error || history.incomplete) && <Notice>Some feeds may be missing. Check for a duplicate before saving.</Notice>}
+    {checking && <Copy kind="small">Checking earlier feeds… You can save now.</Copy>}
+    {!!lookup && !checking && !!(history.error || history.incomplete || history.stale) && <Notice>Some feeds may be missing. Check for a duplicate before saving.</Notice>}
     {!!twice && <Notice>{`Already logged: ${twice.label}, ${when(twice.start)}. Save only if this is a different feed.`}</Notice>}
     <Button title={twice ? "Save anyway" : "Save feed"} busy={busy} disabled={!ready} onPress={save} />
     <SheetProblem>{saveError}</SheetProblem>

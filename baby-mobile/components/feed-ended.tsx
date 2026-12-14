@@ -6,9 +6,9 @@ import { duration, friendlyTime } from "@/lib/care-format";
 import { feedLengthAt, instant, suggestedFeedEnd, validFeedEnd } from "@/lib/feed-reducer";
 import { endFeedAt, undoGrace, undoShown } from "../lib/running-feed";
 import { holdLonger } from "../lib/quick-care";
-import { Sheet } from "./sheet";
+import { Sheet, SheetProblem } from "./sheet";
 import { DateField } from "./date-field";
-import { Button, Copy, Notice, useToast } from "./ui";
+import { Button, Copy, useToast } from "./ui";
 
 /** Said instead of saving a feed whose end is its start. */
 export const noLength = "That ends it where it started, with no length. If the timer was started by mistake, open it and delete it. To log an earlier feed, use Log a finished feed in Breastfeed.";
@@ -59,13 +59,13 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
     finally { saving.current = false; setBusy(false); }
   }
   if (!at) return <Button secondary={!strong && !quiet} variant={quiet ? "ghost" : undefined} title={label} onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
-  const cancel = () => { setError(""); setAt(null); };
+  const cancel = () => { if (saving.current) return; setError(""); setAt(null); };
   return <Sheet visible title="When did the feed end?" busy={busy} onClose={cancel}>
-    <Copy kind="small">{`${since} Choose an end time after the start and no later than now. Only steps that fit are available.`}</Copy>
-    <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switchAtBound ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
+    <Copy kind="small">{`${since} Choose an end time ${switchAtBound ? "at or after the last switch" : "after the start"} and no later than now. Only steps that fit are available.`}</Copy>
+    <DateField disabled={busy} label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switchAtBound ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
     {length != null && <Copy kind="label" numeric>{empty ? noLength : `Feed length: ${duration(length)}`}</Copy>}
-    {!!error && <Notice error>{error}</Notice>}
     <Button title="Save end time" busy={busy} disabled={empty} onPress={() => void save()} />
+    <SheetProblem>{error}</SheetProblem>
     <Button secondary title="Still feeding / Cancel" disabled={busy} onPress={cancel} />
   </Sheet>;
 }

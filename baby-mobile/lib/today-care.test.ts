@@ -54,6 +54,17 @@ it("restores real older care behind100newer sources using the scoped latest3API 
   expect(result.rows.map((row) => row.id)).toEqual([saved.id]);
   expect(account.state.records).toContainEqual(saved);
 });
+it("clears loading when a quiet sync replaces the initial read and ignores the late reply", async () => {
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  setup(vi.fn(async () => page([care("latest")])).mockImplementationOnce(() => pending));
+  await mount();
+  expect(result.loading).toBe(true);
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.loading).toBe(false);
+  await act(async () => finish(page([care("late")])));
+  expect(result.rows.map(row => row.id)).toEqual(["latest"]);
+});
 it("switches child scope and refuses an older child's late response", async () => {
   let release!: (response: Response) => void;
   const transport = vi.fn(async (url: string) => new URL(url).searchParams.get("child_id") === "first"

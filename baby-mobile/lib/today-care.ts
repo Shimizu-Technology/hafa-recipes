@@ -171,7 +171,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         setError(messageFor(failure));
       }
     } finally {
-      if (valid() && !quiet) setLoading(false);
+      // A quiet sync can supersede the initial read. Only the newest request can clear its spinner.
+      if (valid()) setLoading(false);
     }
   }
   useEffect(() => {

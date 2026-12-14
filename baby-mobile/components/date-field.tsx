@@ -100,9 +100,9 @@ export function DateField({
           const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
           // One that can't move the time, or would make it one she can't save, isn't offered.
           return <View key={minutes} style={{ flexGrow: 1, minWidth: "46%", maxWidth: "100%" }}>
-            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={!nudgeWorks(value, minutes, bounds())}
+            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={disabled || !nudgeWorks(value, minutes, bounds())}
               accessibilityLabel={`${Math.abs(minutes)} minutes ${minutes < 0 ? "earlier" : "later"}`}
-              onPress={() => { const now = bounds(); if (nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
+              onPress={() => { const now = bounds(); if (!disabled && nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
           </View>;
         })}
       </View>}

@@ -3,10 +3,10 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
-const scope = vi.hoisted(() => ({ account: null as any, toast: vi.fn() }));
+const scope = vi.hoisted(() => ({ account: null as any, toast: vi.fn(), announce: vi.fn() }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", Modal: "Modal", Platform: { OS: "ios" }, useColorScheme: () => "light", Alert: { alert: vi.fn() },
-  AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+  AccessibilityInfo: { announceForAccessibility: scope.announce, isScreenReaderEnabled: async () => false } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
@@ -69,6 +69,7 @@ it("on a 69-second timer, greys every fix, and won't save an end at its start", 
   expect(button("Save end time").props.disabled).toBe(true);
   expect(view!.root.findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children))).toContain(noLength);
   await act(async () => button("Save end time").props.onPress());
+  expect(scope.announce).toHaveBeenCalledWith(noLength);
   expect(scope.account.state.outbox).toEqual([]);
 });
 

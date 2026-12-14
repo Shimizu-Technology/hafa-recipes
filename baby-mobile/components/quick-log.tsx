@@ -802,7 +802,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
     {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
-      childId={child.id} rows={rows} dayRows={quick.dayRows} trackerDay={pastDay?.key} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
+      childId={child.id} rows={rows} dayRows={quick.dayRows} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
     {panel === "breast" && !finishing && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => {
