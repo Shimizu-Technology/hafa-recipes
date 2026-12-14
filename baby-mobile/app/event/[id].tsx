@@ -57,7 +57,7 @@ export default function EventDetail() {
   // Calendar and links from notes can reopen the same detached appointment.
   // Only an explicit parent visit may borrow a due date without a linked child.
   const pregnancy = pregnancyForVisit({ child_id: row.child_id, existing: true,
-    data: history && !child ? { ...row.data, for_member: null } : row.data }, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
+    data: row.data }, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
   // A parent's own visit, which a caregiver sees with nothing to change, its visit buttons too: even a date of a series
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
@@ -74,7 +74,8 @@ export default function EventDetail() {
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
     whose = visitMember(row, b.owner),
     // The pregnancy's weeks are for the expecting parent's own visit, or the baby's, not the other parent's (P3).
-    weeks = visitHasWeeks(row, whose, pregnancy);
+    weeks = visitHasWeeks(row, whose, pregnancy),
+    due = row.data.due_date_snapshot ?? (history && !child ? undefined : pregnancy?.due_date);
   const edit = (scope?: "one" | "future") => router.push({ pathname: "/edit", params: { kind: "event", id: row.id, ...(scope ? { scope, at: original } : {}) } });
   async function addToPhone() {
     const result = await addToPhoneCalendar(phoneEvent(row!, shown));
@@ -139,7 +140,7 @@ export default function EventDetail() {
       {!!shown.location && <Copy>{shown.location}</Copy>}
       {shown.attendees.length > 0 && <Copy>With {shown.attendees.join(", ")}</Copy>}
       <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (whose === b.owner ? "For you" : `For ${b.state.bootstrap!.people?.[whose ?? ""]?.trim() || "a parent"}`) : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
-      {medical && appointment && weeks && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
+      {medical && appointment && weeks && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), due, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), due, pregnancy?.birth_date)}</Copy>}
       {medical && weeks && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
       {medical && !!row.data.doctor && <Copy>Doctor: {row.data.doctor}</Copy>}
       {/* A visit's old Results, Follow up and Note have their own places on the page below (D3b). */}

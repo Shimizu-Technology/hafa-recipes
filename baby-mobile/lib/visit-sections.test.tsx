@@ -101,6 +101,12 @@ it("keeps the doctor summary off a detached history page", async () => {
   await mount(<VisitSections detached visit={{ id: "visit", child_id: null }} />);
   expect(row("Doctor summary")).toBeUndefined();
 });
+it("offers only matching saved questions on a personal appointment without a child", async () => {
+  setup([record("ask", "question"), { ...record("other", "question"), space_id: "family" }]);
+  await mount(<VisitSections detached visit={{ id: "visit", child_id: null }} />);
+  expect(row("ask")).toBeDefined();
+  expect(row("other")).toBeUndefined();
+});
 it("asks which child to include before opening a summary without a child link", async () => {
   setup([]);
   mock.baby.state.bootstrap.children = [{ id: "mia", name: "Mia" }];
