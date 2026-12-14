@@ -86,6 +86,11 @@ type SummaryLog = BabyRecord & { summaryZone?: string };
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null,
   queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: AccessBootstrap, checkupZone?: string) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
+  const current = checkupZone && visitId ? all.find(row => row.kind === "event" && row.id === visitId) : undefined;
+  if (current) {
+    checkupZone = current.data.completed_test ? current.data.timezone : undefined;
+    visitDay = recordDay(current.occurred_at, checkupZone ?? timezone);
+  }
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone),
     // A checkup can be a day ahead of the profile. Its own linked
     // records belong on the selected clinic date even across the date line.
@@ -110,8 +115,10 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     if (visit && zone && visit.space_id === row.space_id && recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone)) {
       const day = recordDay(row.occurred_at, zone);
       if ((first <= day && day <= last) || (includesCheckup && visit.id === visitId)) logs.push({ ...row, summaryZone: zone });
-    } else if (inRange(row) || (linked && includesCheckup && visitId && row.data.event_id === visitId &&
-        recordDay(row.occurred_at, checkupZone) === visitDay)) logs.push(row);
+    } else if (!current && !visit && linked && includesCheckup && visitId && row.data.event_id === visitId &&
+        recordDay(row.occurred_at, checkupZone) === visitDay) {
+      logs.push({ ...row, summaryZone: checkupZone });
+    } else if (inRange(row)) logs.push(row);
   }
   return {
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)).sort(newest),
@@ -142,7 +149,7 @@ export const localEntries = (state: DeviceState, childId: string | null, first: 
 export class SummaryTooLong extends Error {}
 
 /** All of it, from the API. Queued changes count, as they do on the Day view. */
-export async function summaryEntries(api: Pick<BabyApi, "records">, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) {
+export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), rows: BabyRecord[] = [];
   const read = async (filters: Parameters<BabyApi["records"]>[0], tooLong: string) => {
     for (let page = 0; page < pagesLimit; page++) {
@@ -165,6 +172,18 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
     "There are more visits and measurements than a summary can hold. Choose fewer days.");
   if (visitId) await read({ kinds: checkupZone ? ["journal", "custom", "growth"] : ["journal"], event_id: visitId },
     "There are more notes on this visit than a summary can hold. Choose fewer notes on the visit, then try again.");
+  // A corrected checkup can move outside the window read above. Resolve
+  // its current day before requesting private notes for that date.
+  if (visitId && checkupZone) {
+    const visit = state.outbox.some(change => mutationRecordId(change) === visitId)
+      ? pendingRecords(state).find(row => row.id === visitId)
+      : rows.find(row => row.kind === "event" && row.id === visitId) ?? await api.record?.(visitId);
+    if (visit) {
+      rows.push(visit);
+      checkupZone = visit.data.timezone;
+      visitDay = recordDay(visit.occurred_at, checkupZone ?? timezone);
+    }
+  }
   if (visitDay) {
     const day = dayRange(visitDay, checkupZone ?? timezone);
     await read({ kinds: ["journal", "question"], child_id: childId, include_general: true, occurred_from: day.from, occurred_to: day.to },
@@ -279,7 +298,6 @@ export interface SummaryPage {
   /** The birth's Growth entry, read for the birth day, which says those measurements before the details do. */
   birth?: BabyRecord[];
   timezone: string;
-  checkup?: { id: string; zone: string; day: string };
   prepared: Date;
   questions: BabyRecord[];
   /** Journal entries the writer picked, then notes on care logs. A page short of room loses from the end. Nothing private gets here without a tick. */
@@ -397,11 +415,11 @@ function pumpingDays(rows: BabyRecord[], timezone: string) {
   }
   return [...days].map(([key, day]) => ({ key, ...day }));
 }
-function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = [], checkup?: SummaryPage["checkup"]): BuiltSection[] {
+function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: number; letters: number }, birth: string[] = []): BuiltSection[] {
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
-    zoneFor = (row: SummaryLog) => row.summaryZone ?? (checkup && !row.data.visit_time_edited && row.data.event_id === checkup.id && recordDay(row.occurred_at, checkup.zone) === checkup.day ? checkup.zone : timezone),
+    zoneFor = (row: SummaryLog) => row.summaryZone ?? timezone,
     shots = onceEachShot(recorded, timezone, zoneFor);
   return [
     listSectionData("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
@@ -518,7 +536,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
 
   const heading = child?.name ? `${child.name}: ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`;
   const bornOrDue = [child?.birth_date && `Born ${longDay(child.birth_date)}`, !child?.birth_date && child?.due_date && `Due ${longDay(child.due_date)}`].filter(Boolean).join("");
-  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}${(page.checkup && page.checkup.zone !== timezone) || logs.some((row: SummaryLog) => row.summaryZone && row.summaryZone !== timezone) ? " unless marked" : ""}.`;
+  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}${logs.some((row: SummaryLog) => row.summaryZone && row.summaryZone !== timezone) ? " unless marked" : ""}.`;
 
   const sections: BuiltSection[] = [];
   if (stats) {
@@ -555,7 +573,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
   const optionalSections: (BuiltSection | null)[] = [
     atBirth && child?.birth_date ? birthSectionData(child.details?.hospital, logs, limit.letters) : null,
     hospitalSectionData(selectedHospitalLines, limit.letters),
-    ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : [], page.checkup),
+    ...logSectionsData(logs, timezone, limit, atBirth && child ? birthWords(child, logs, timezone, birth) : []),
     listSectionData(child?.birth_date ? "Mom" : "Her own logs", her, limit.notes, (row) => herLine(row, timezone, limit.letters)),
     listSectionData("Questions for the doctor", questions, limit.questions, (row) => `<li>${escape(questionLine(row, limit.letters, labelChildren))}</li>`),
     listSectionData("Health concerns", safeConcerns, limit.notes, (row) => concernLine(row, timezone, limit.letters, waiting[row.id])),

@@ -267,7 +267,9 @@ describe("the extra logs on the page", () => {
     const shot = row("shot", "custom", "2027-03-10T02:00:00Z", "", { title: "First", data: { label: "Shot", event_id: "visit" } });
     const other = { ...shot, id: "other", title: "Second", data: { ...shot.data, event_id: "another" } };
     const weight = row("weight", "growth", "2027-03-09T16:30:00Z", "", { data: { event_id: "visit", weight: 8, weight_unit: "lb" } });
-    const html = summaryHtml(page({ timezone: "America/Los_Angeles", checkup: { id: "visit", zone: "Pacific/Guam", day: "2027-03-10" }, logs: [shot, other, weight] }));
+    const { logs } = localEntries({ ...emptyState(), records: [shot, other, weight] }, "baby", "2027-03-09", "2027-03-10",
+      "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam");
+    const html = summaryHtml(page({ timezone: "America/Los_Angeles", logs }));
     expect(html).toContain("Mar 10, 2:30 AM Pacific/Guam");
     expect(html).toContain("First</b> March 10, 2027");
     expect(html).toContain("Second</b> March 9, 2027");
@@ -855,6 +857,23 @@ it.each([
       const html = summaryHtml(page({ timezone: profile, logs }));
       expect(html).toContain("Example</b> March 10, 2027");
       if (!narrow) expect(html).toContain("Example</b> " + adjacent + ", 2027");
+    }
+  }
+});
+
+it.each(["2027-03-10T22:00:00Z", "2027-03-23T22:00:00Z"])("ignores the old clinic date after the checkup moves to %s", async at => {
+  const visit = row("visit", "event", at, "", { data: { completed_test: true, timezone: "Pacific/Kiritimati" } });
+  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { title: "Example", data: { label: "Shot", event_id: "visit" } });
+  const api = { record: vi.fn(async () => visit), records: vi.fn(async (f: any) => ({
+    items: f.kinds.includes("event") && at < f.occurred_to ? [visit, shot] : f.kinds.includes("custom") ? [shot] : [],
+    has_more: false, total: 2,
+  })) };
+  const timezone = "Pacific/Honolulu";
+  for (const day of ["2027-03-09", "2027-03-10"]) {
+    const args = ["baby", day, day, timezone, "visit", "visit", "2027-03-10", null, "Pacific/Kiritimati"] as const;
+    for (const { logs } of [localEntries({ ...emptyState(), records: [visit, shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(logs).toHaveLength(day === "2027-03-09" ? 1 : 0);
+      if (logs.length) expect(summaryHtml(page({ timezone, logs }))).toContain("Example</b> March 9, 2027");
     }
   }
 });
