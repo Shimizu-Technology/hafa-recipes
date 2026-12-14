@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 from uuid import UUID
@@ -1674,6 +1674,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     if body.kind == "event" and body.data.get("completed_test"):
         if caregiving:
             raise HTTPException(403, "Only a parent can log a completed test")
+        if body.occurred_at > now() + timedelta(minutes=1):
+            raise HTTPException(422, "A completed test cannot be in the future")
         # A private copy recovered after a calendar move can no longer
         # reference the child. Its completed status still belongs to the test.
         personal = access.enabled and access.target.id == access.personal_space_id
@@ -1780,6 +1782,8 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     if completed_test:
         if access.enabled and access.grant(row).role == "caregiver":
             raise HTTPException(403, "Only a parent can edit a completed test")
+        if values["occurred_at"] is None or values["occurred_at"] > now() + timedelta(minutes=1):
+            raise HTTPException(422, "A completed test cannot be in the future")
         if ("child_id" in body.model_fields_set and body.child_id != row.child_id) or (
                 isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("reminder_minutes")
                                                 or body.data.get("category") != "appointment")):

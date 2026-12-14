@@ -67,7 +67,7 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
   };
 }
 /** Include a moved occurrence even if its local day precedes the start of the series. */
-function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string, includeTestsToday = false) {
+function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string, birthDate?: string | null) {
   return rows.flatMap(row => {
     if (!hasAppointments(row)) return [];
     const zone = row.data.all_day || row.data.completed_test ? row.data.timezone ?? timeZone : timeZone;
@@ -76,9 +76,9 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
     if (row.data.completed_test) {
-      // A completed test already happened even if its all-day date is tomorrow in the viewer’s zone.
+      // Completed tests use the recorded birth boundary, even when the viewer’s calendar is a day behind.
       const day = recordDay(row.occurred_at, zone);
-      if (!includeTestsToday && (day >= end || (since && day < since))) return [];
+      if (birthDate && day >= birthDate) return [];
       return eventOccurrences(row, day, day, zone, true);
     }
     if (first >= end) return [];
@@ -91,7 +91,7 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
 export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
   const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
   return pastAppointments(rows.filter(row => row.kind === "event" && row.child_id === child.id),
-    end, timeZone, child.birth_date ? addDays(end, -320) : undefined, !child.birth_date);
+    end, timeZone, child.birth_date ? addDays(end, -320) : undefined, child.birth_date);
 }
 
 /** Deleting a profile clears child_id. A due date may never have been recorded.
@@ -100,7 +100,7 @@ export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { spa
   timeZone?: string | null, personalSpaceId?: string) {
   const space = child.space_id ?? personalSpaceId;
   return pastAppointments(rows.filter(row => row.kind === "event" && !row.child_id &&
-    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone, undefined, true);
+    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone);
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
 const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();

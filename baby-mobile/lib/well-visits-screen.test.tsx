@@ -242,6 +242,15 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
   const section = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === title)!;
   const rows = (title: string) => section(title).findAll((n) => String(n.type) === "Row").map((n) => [n.props.title, n.props.detail]);
 
+  it.each([true, false])("keeps the completed prenatal test before the birth boundary (all day %s)", async all_day => {
+    m.zone = "America/Los_Angeles";
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-03-10" };
+    m.rows = [visit("screen", "Screening", all_day ? "2027-03-08T14:00:00Z" : "2027-03-09T01:00:00Z", { completed_test: true, all_day })];
+    await mount();
+    expect(rows("Pregnancy visits")).toEqual([["Screening", expect.stringMatching(/^Done · Mar 9/)]]);
+    expect(section("Past visits")).toBeUndefined();
+  });
+
   it.each([true, false])("shows a completed birth-day checkup before the viewer’s calendar reaches that date (all day %s)", async all_day => {
     m.zone = "America/Los_Angeles";
     m.child = { id: "kid", name: "Isla", birth_date: "2027-03-10" };

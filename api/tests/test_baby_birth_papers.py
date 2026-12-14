@@ -1,4 +1,6 @@
 """#986: the hospital papers on the baby's birth record. Both parents see them, a caregiver never does, and older builds keep them."""
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.domains.baby.models import BabyAttachment
@@ -182,3 +184,19 @@ async def test_completed_test_stays_on_child_calendar_and_requires_a_parent(baby
     assert (await c.patch(url, headers=mine, json={"revision": 1, "data": missing})).status_code == 422
     updated = await c.patch(url, headers=mine, json={"revision": 1, "data": {"category": "appointment", "timezone": "Pacific/Guam"}})
     assert updated.status_code == 200 and updated.json()["data"]["completed_test"] is True
+
+
+@pytest.mark.parametrize("all_day", [False, True])
+async def test_completed_test_rejects_future_create_and_reschedule(baby_api, family, all_day):
+    c, mine = baby_api.client, records.headers(family)
+    child = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia"})).json()["id"]
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    future = (today + timedelta(days=14)).isoformat()
+    past = (today - timedelta(days=1)).isoformat()
+    body = shared.payload("event", title="Checkup", child_id=child, occurred_at=future,
+                          data={"category": "appointment", "timezone": "UTC", "completed_test": True, "all_day": all_day})
+    assert (await c.post(f"{API}/records", headers=mine, json=body)).status_code == 422
+    assert (await c.post(f"{API}/records", headers=mine, json={**body, "occurred_at": past})).status_code == 200
+    url = f"{API}/records/{body['id']}"
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "occurred_at": future})).status_code == 422
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "title": "Updated"})).status_code == 200
