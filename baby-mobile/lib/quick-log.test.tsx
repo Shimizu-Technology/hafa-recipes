@@ -6,6 +6,8 @@ import { pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
+const historyRead = vi.hoisted(() => vi.fn((_options: any) => ({ all: [] as BabyRecord[], loading: false, error: "", incomplete: false })));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: historyRead }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, KeyboardAvoidingView: "KeyboardAvoidingView", Modal: "Modal",
@@ -841,6 +843,18 @@ describe("logging another day", () => {
     expect(target("Done")).toBeUndefined();
     expect(runningFeed(pendingRecords(b.state), "baby", new Date("2026-11-01T02:30:00.000Z"))).toBeUndefined();
   });
+  it("warns about a feed on the selected day outside the recent care window", async () => {
+    setup();
+    await mountPast();
+    await tapPast("Breastfeed");
+    await tapPast("12 PM");
+    await tapPast("Left");
+    expect(saveButton()).toBeDefined();
+    await act(async () => renderer!.update(React.cloneElement(past(), { dayRows: [breast("older", "left", noon)] })));
+    expect(saveButton()).toBeUndefined();
+    expect(renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Save anyway")).toHaveLength(1);
+  });
+
   it("saves a 30-minute right feed on that day, from the time she chose, never ending now", async () => {
     setup();
     await mountPast();
@@ -2094,6 +2108,19 @@ describe("a finished breastfeed", () => {
     expect(lastSave().data.duration_minutes).toBeUndefined();
   });
 
+  it("checks the day picked inside the form, including an old feed outside recent care", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    const at = "2026-11-01T02:00:00.000Z";
+    historyRead.mockReturnValueOnce({ all: [breast("older", "left", at)], loading: false, error: "", incomplete: false });
+    await act(async () => picker().props.onChange(at));
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ child: "baby", skip: false,
+      occurred_from: "2026-10-30T14:00:00.000Z", occurred_to: "2026-11-02T14:00:00.000Z" }));
+    expect(button("Save anyway")).toBeDefined();
+  });
+
   it("from a start she chose, greys a length that would end after now, and takes an exact one typed", async () => {
     setup();
     await open();
@@ -2208,6 +2235,26 @@ describe("a finished breastfeed", () => {
     expect(saves()).toHaveLength(1);
     await press("Undo Breastfeeding · Left side · 10 min");
     expect(pendingRecords(b.state)).toEqual([]);
+  });
+
+  it("cannot cancel, edit or replace a finished feed while storage is busy", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await press("10 minutes");
+    let release!: () => void;
+    b.commit.mockImplementationOnce(async change => {
+      await new Promise<void>(resolve => { release = resolve; });
+      b.state = change(b.state);
+    });
+    await act(async () => { void button("Save feed").props.onPress(); });
+    expect(button("Save feed").props.busy).toBe(true);
+    expect(target("Right")?.props.disabled).toBe(true);
+    expect(button("Cancel").props.disabled).toBe(true);
+    await act(async () => { button("Cancel").props.onPress(); });
+    expect(button("Save feed").props.busy).toBe(true);
+    await act(async () => { release(); });
+    expect(saves()).toHaveLength(1);
   });
 
   it("checks again in the write: a feed another phone started since won't be ended by it", async () => {

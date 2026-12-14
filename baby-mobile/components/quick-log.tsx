@@ -1,5 +1,5 @@
 import { FeedEnded } from "./feed-ended";
-import { FinishedFeed, type FinishedChoice, type LoggedFeed } from "./finished-feed";
+import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
 import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
@@ -25,15 +25,6 @@ export { sleepsChanged };
 
 const quickTiles = trackers.filter((tracker) => tracker.opens === "quick-log");
 const word = { left: "Left", right: "Right", both: "Both" } as const;
-/** This baby's breastfeeds as a finished feed checks them for the same feed twice: the running one runs until now. */
-export function loggedFeeds(rows: readonly BabyRecord[], childId: string, now: Date, running?: RunningFeed): LoggedFeed[] {
-  return rows.filter((row) => row.kind === "feeding" && row.child_id === childId && row.data.method === "breast").map((row) => {
-    const start = Date.parse(row.occurred_at),
-      end = row.data.end_at ?? (row.data.duration_minutes ? new Date(start + row.data.duration_minutes * 60_000).toISOString()
-        : running?.record.id === row.id ? now.toISOString() : undefined);
-    return { start: row.occurred_at, end, label: careSummary("feeding", row.data, row.occurred_at) };
-  });
-}
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
 export const quickTarget = 56;
@@ -632,6 +623,8 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
 type QuickProps = {
   child: Child;
   rows: BabyRecord[];
+  /** Tracker can see older feeds outside the recent timer window. */
+  dayRows?: BabyRecord[];
   now: Date;
   /** Logging a day that isn't today: entries get that day's time, and nothing runs. */
   pastDay?: PastDay;
@@ -642,7 +635,7 @@ type QuickProps = {
 type QuickPanelName = "breast" | "bottle" | "diaper" | "sleep";
 
 /** What the breast, bottle, diaper and sleep panels know and do, so anywhere that shows `QuickPanels` logs the same way. */
-export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: QuickProps) {
+export function useQuickLog({ child, rows, dayRows, now, pastDay, who, afterSave }: QuickProps) {
   const b = useBaby(), toast = useToast(),
     flow = useLogFlow<QuickPanelName>(pastDay, afterSave),
     { when } = flow,
@@ -749,7 +742,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
       return undo;
     }, { recordId, undoLeft }, () => ({ until, held }));
   }
-  return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
+  return { child, rows, dayRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
 type Quick = ReturnType<typeof useQuickLog>;
 
@@ -806,7 +799,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
     {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
-      logged={loggedFeeds(rows, child.id, now, running)} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={(choice) => void finished(choice)} />}
+      childId={child.id} rows={rows} dayRows={quick.dayRows} trackerDay={pastDay?.key} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
     {panel === "breast" && !finishing && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {(["left", "right", "both"] as const).map((choice) => {

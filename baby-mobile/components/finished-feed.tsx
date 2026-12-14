@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, TextInput, View, useWindowDimensions } from "react-native";
-import { duration, friendlyTime } from "@/lib/care-format";
+import { useTodayCare } from "@/lib/today-care";
+import { addDays, dayRange, recordDay } from "@/lib/tracker";
+import type { BabyRecord } from "@/lib/models";
+import type { RunningFeed } from "@/lib/feed-reducer";
+import { careSummary, duration, friendlyTime } from "@/lib/care-format";
 import type { FeedSide } from "@/lib/feed-timer";
 import { Sheet } from "./sheet";
 import { DateField } from "./date-field";
@@ -20,6 +24,22 @@ export type FinishedChoice = { side: FeedSide | "both"; start: string; minutes?:
 /** A feed already logged for this baby, for spotting the same one twice. `end` is missing when its length isn't known. */
 export type LoggedFeed = { start: string; end?: string; label: string };
 
+/** This baby's breastfeeds as a finished feed checks them for the same feed twice: the running one runs until now. */
+export function loggedFeeds(rows: readonly BabyRecord[], childId: string, now: Date, running?: RunningFeed, dayRows: readonly BabyRecord[] = []): LoggedFeed[] {
+  // The two reads overlap. A corrected time in either one supersedes the older version.
+  const feeds = new Map<string, BabyRecord>();
+  for (const source of [rows, dayRows]) for (const row of source) {
+    if (row.kind !== "feeding" || row.child_id !== childId) continue;
+    const previous = feeds.get(row.id);
+    if (!previous || row.revision > previous.revision) feeds.set(row.id, row);
+  }
+  return [...feeds.values()].filter(row => row.data.method === "breast").map((row) => {
+    const start = Date.parse(row.occurred_at),
+      end = row.data.end_at ?? (row.data.duration_minutes ? new Date(start + row.data.duration_minutes * 60_000).toISOString()
+        : running?.record.id === row.id ? now.toISOString() : undefined);
+    return { start: row.occurred_at, end, label: careSummary("feeding", row.data, row.occurred_at) };
+  });
+}
 /** Whole minutes typed, or why they can't be saved. Blank is fine: the length is optional, and never guessed. */
 export function typedMinutes(text: string): { minutes?: number; problem?: string } {
   const typed = text.trim();
@@ -68,27 +88,39 @@ export function sameFeed(start: string, minutes: number | undefined, logged: rea
  * A feed that's already over, logged in one save: the side, how long, and when it started (any day), which is just now
  * minus the length unless she says otherwise. It never starts a timer. What it will save is shown before Save.
  */
-export function FinishedFeed({ side: firstSide, start: firstStart = null, now, timeZone, next, running, logged = [], pastDay, detail, onSave, onCancel }: {
+export function FinishedFeed({ side: firstSide, start: firstStart = null, now, timeZone, next, running, childId, rows, dayRows, trackerDay, pastDay, detail, onSave, onCancel }: {
   side?: FeedSide | "both";
   /** A start she already chose. Without one it ended just now. */
   start?: string | null; now: Date; timeZone?: string | null;
   /** The side to suggest, marked in words. Never chosen for her. */
   next?: FeedSide;
-  running?: { started_at: string };
+  running?: RunningFeed;
   /** This baby's feeds around then, to warn about logging one twice. */
-  logged?: readonly LoggedFeed[];
+  childId: string;
+  rows: readonly BabyRecord[];
+  dayRows?: readonly BabyRecord[];
+  trackerDay?: string;
   /** Another day: the start is the time she chose there, and "just now" means nothing. */
   pastDay?: boolean;
   detail?: string;
-  onSave: (choice: FinishedChoice) => void; onCancel: () => void }) {
+  onSave: (choice: FinishedChoice) => Promise<void>; onCancel: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
+    saving = useRef(false), [busy, setBusy] = useState(false),
     [side, setSide] = useState(firstSide), [chosen, setChosen] = useState<string | null>(firstStart),
     [minutes, setMinutes] = useState<number | undefined>(), [typed, setTyped] = useState(""),
     entered = typedMinutes(typed), length = typed.trim() ? entered.minutes : minutes,
     start = finishedStart(chosen, length, now),
     problem = entered.problem ?? finishedProblem(start, length, now, running, timeZone),
+    // Tracker already loaded its day. A date picked in the form may be outside that window.
+    day = start && recordDay(start, timeZone),
+    lookup = day && day !== (trackerDay ?? recordDay(now.toISOString(), timeZone)) ? day : undefined,
+    history = useTodayCare({ child: childId, kinds: ["feeding"], skip: !lookup, poll: false, pages: 5, limit: 500,
+      occurred_from: lookup ? dayRange(addDays(lookup, -1), timeZone).from : undefined,
+      occurred_to: lookup ? dayRange(addDays(lookup, 1), timeZone).to : undefined }),
+    logged = loggedFeeds(rows, childId, now, running, lookup ? history.all : dayRows),
+    checking = !!lookup && history.loading,
     twice = start && !problem ? sameFeed(start, length, logged) : undefined,
-    ready = !!side && !problem,
+    ready = !!side && !problem && !busy && !checking,
     end = start && length ? new Date(Date.parse(start) + length * minute).toISOString() : undefined,
     // With a start chosen, a length that runs past now is greyed, with why. Ending now, every length fits.
     fits = (value: number) => !chosen || Date.parse(chosen) + value * minute <= now.getTime(),
@@ -98,17 +130,22 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
       : end ? `${word[side]} · ${when(start)} to ${chosen ? when(end) : "now"} · ${duration(length!)}${side === "both" ? " total" : ""}`
       : `${word[side]} · started ${when(start)} · length not known`,
     // Saved as now minus the length at the moment she taps, so a slow tap doesn't leave a gap.
-    save = () => {
+    save = async () => {
       const at = finishedStart(chosen, length, new Date());
-      if (ready && at) onSave({ side: side!, start: at, ...(length ? { minutes: length } : {}) });
+      if (!ready || !at || saving.current) return;
+      saving.current = true;
+      setBusy(true);
+      try { await onSave({ side, start: at, ...(length ? { minutes: length } : {}) }); }
+      finally { saving.current = false; setBusy(false); }
     },
+    cancel = () => { if (!saving.current) onCancel(); },
     chip = (label: string, on: boolean, disabled: boolean, spoken: string, onPress: () => void) => <PressTarget key={label} accessibilityRole="radio" accessibilityLabel={spoken}
-      accessibilityState={{ selected: on, checked: on, disabled }} disabled={disabled} onPress={() => { tap(); onPress(); }}
+      accessibilityState={{ selected: on, checked: on, disabled: busy || disabled }} disabled={busy || disabled} onPress={() => { tap(); onPress(); }}
       style={{ flexGrow: 1, flexBasis: fontScale >= 1.5 ? "45%" : "30%", minWidth: 0, minHeight: 56, borderRadius: 16, paddingHorizontal: 8,
         alignItems: "center", justifyContent: "center", backgroundColor: on ? c.action : c.tile, opacity: disabled ? 0.45 : 1 }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, textAlign: "center", color: on ? c.onAction : c.text }}>{label}</Text>
     </PressTarget>;
-  return <Sheet visible title="Log a finished feed" onClose={onCancel}>
+  return <Sheet visible title="Log a finished feed" busy={busy} onClose={cancel}>
     {detail && <Copy kind="label">{detail}</Copy>}
     <View accessibilityRole="radiogroup" accessibilityLabel="Side" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((choice) => chip(choice === next ? `${word[choice]} · Next` : word[choice], side === choice, false,
@@ -120,24 +157,26 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
         fits(value) ? `${value} minutes` : `${value} minutes, would end after now`,
         () => { setTyped(""); setMinutes(minutes === value ? undefined : value); }))}
     </View>
-    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed} onChangeText={(value) => { setMinutes(undefined); setTyped(value); }} placeholder="Or type minutes" placeholderTextColor={c.muted}
+    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed} editable={!busy} onChangeText={(value) => { setMinutes(undefined); setTyped(value); }} placeholder="Or type minutes" placeholderTextColor={c.muted}
       keyboardType="number-pad" maxLength={4} returnKeyType="done" inputAccessoryViewID={lengthDone} selectionColor={c.accentText} maxFontSizeMultiplier={2}
       style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
     <KeyboardDone id={lengthDone} save={ready ? { label: twice ? "Save anyway" : "Save feed", onPress: save } : null} />
     {chosen
       ? <>
-        <DateField label="Started" value={chosen} timeZone={timeZone} onChange={setChosen} />
-        {!pastDay && <Button variant="ghost" title="It just ended" accessibilityLabel="It just ended: work out the start from the length" onPress={() => { tap(); setChosen(null); }} />}
+        <DateField disabled={busy} label="Started" value={chosen} timeZone={timeZone} onChange={setChosen} />
+        {!pastDay && <Button disabled={busy} variant="ghost" title="It just ended" accessibilityLabel="It just ended: work out the start from the length" onPress={() => { tap(); setChosen(null); }} />}
       </>
       : <>
         <Copy kind="small">{length ? "Ended just now. It started that long ago." : "Ended just now? Choose how long. Otherwise set when it started."}</Copy>
-        <Button secondary title="Set when it started" onPress={() => { tap(); setChosen(start ?? new Date(Math.floor((now.getTime() - 20 * minute) / minute) * minute).toISOString()); }} />
+        <Button disabled={busy} secondary title="Set when it started" onPress={() => { tap(); setChosen(start ?? new Date(Math.floor((now.getTime() - 20 * minute) / minute) * minute).toISOString()); }} />
       </>}
     {!!start && !length && !problem && <Copy kind="small">Length not known: it's saved with its start only, never as zero.</Copy>}
     <Copy kind="label" numeric>{preview}</Copy>
     {!!problem && (!!start || !!entered.problem) && <Notice error>{problem}</Notice>}
+    {checking && <Copy kind="small">Checking earlier feeds…</Copy>}
+    {!!lookup && !checking && !!(history.error || history.incomplete) && <Notice>Some feeds may be missing. Check for a duplicate before saving.</Notice>}
     {!!twice && <Notice>{`Already logged: ${twice.label}, ${when(twice.start)}. Save only if this is a different feed.`}</Notice>}
-    <Button title={twice ? "Save anyway" : "Save feed"} disabled={!ready} onPress={save} />
-    <Button secondary title="Cancel" onPress={onCancel} />
+    <Button title={twice ? "Save anyway" : "Save feed"} busy={busy} disabled={!ready} onPress={save} />
+    <Button secondary disabled={busy} title="Cancel" onPress={cancel} />
   </Sheet>;
 }

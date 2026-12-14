@@ -6,6 +6,7 @@ import { emptyState, type BabyRecord, type DeviceState, type Mutation } from "./
 import { pendingRecords } from "./outbox";
 
 const scope = vi.hoisted(() => ({ effects: new Set<() => (() => void) | void>(), focus: (() => () => undefined) as () => unknown, account: null as any, toast: vi.fn(), push: vi.fn(), rows: [] as unknown[], care: {} as Record<string, unknown>, options: [] as any[] }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, Alert: { alert() {} },

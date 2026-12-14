@@ -93,3 +93,13 @@ it("on a 20-minute timer, −30 is greyed and −15 moves exactly 15", async () 
   await act(async () => button("5 minutes later").props.onPress());
   expect(picker().props.value).toBe(new Date(start.getTime() + 10 * 60_000).toISOString());
 });
+
+it("shows the corrected start when it is later than the last switch", async () => {
+  const at = "2026-11-04T17:25:00.000Z";
+  const record = { ...feed, occurred_at: at, data: { ...feed.data, side: "both" as const,
+    actions: feed.data.actions!.map(action => action.action === "start" ? { ...action, at } : action) } };
+  vi.setSystemTime(Date.parse(at) + 600_000);
+  await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
+  await act(async () => button("It ended at…").props.onPress());
+  expect(view!.root.findAll(n => String(n.type) === "Copy").map(n => n.props.children).join(" ")).toContain("Started Left: 5:25 PM.");
+});

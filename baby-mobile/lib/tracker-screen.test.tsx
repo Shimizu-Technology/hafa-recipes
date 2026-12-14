@@ -317,6 +317,7 @@ it("logs into the day on screen: past days ask for the time, future days have no
   expect(lastQuick().pastDay).toBeUndefined();
   await press("Day before");
   expect(lastQuick().pastDay).toEqual({ key: "2026-11-03", timezone: "Pacific/Guam" });
+  expect(lastQuick().dayRows).toBe(mock.care);
   await act(async () => renderer!.root.findAll((n) => String(n.type) === "HeaderPill")[0].props.onPress());
   await press("Day after");
   expect(screen().props.footer).toBeFalsy();

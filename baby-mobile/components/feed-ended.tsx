@@ -32,8 +32,9 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
     lastTap = new Date(Math.max(new Date(record.occurred_at).getTime(), ...taps.map((action) => new Date(action.at).getTime()))),
     // What the end can't go before, said: the start, or the last switch.
     switched = taps.filter((action) => action.action === "switch").sort((x, y) => instant(y.at) - instant(x.at))[0],
-    since = switched ? `Last switch, to ${switched.side === "left" ? "Left" : "Right"}: ${friendlyTime(switched.at, new Date(), timeZone)}.`
-      : `Started ${record.data.side === "right" ? "Right" : "Left"}: ${friendlyTime(record.occurred_at, new Date(), timeZone)}.`,
+    switchAtBound = switched && instant(switched.at) >= instant(record.occurred_at) && Date.parse(switched.at) === lastTap.getTime(),
+    since = switchAtBound ? `Last switch, to ${switched.side === "left" ? "Left" : "Right"}: ${friendlyTime(switched.at, new Date(), timeZone)}.`
+      : `Started ${(taps.find(action => action.action === "start")?.side ?? record.data.side) === "right" ? "Right" : "Left"}: ${friendlyTime(record.occurred_at, new Date(), timeZone)}.`,
     // Ending where it started would save a feed with no length.
     empty = length === 0,
     // A fix that stops at the last side tap keeps that tap's own text: the API's microseconds are what `validFeedEnd` compares.
@@ -61,7 +62,7 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
   const cancel = () => { setError(""); setAt(null); };
   return <Sheet visible title="When did the feed end?" busy={busy} onClose={cancel}>
     <Copy kind="small">{`${since} Choose an end time after the start and no later than now. Only steps that fit are available.`}</Copy>
-    <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switched ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
+    <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switchAtBound ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
     {length != null && <Copy kind="label" numeric>{empty ? noLength : `Feed length: ${duration(length)}`}</Copy>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Save end time" busy={busy} disabled={empty} onPress={() => void save()} />
