@@ -121,7 +121,16 @@ export default function Edit() {
     changed = useRef(false),
     // The page has gone, so a big pick stops making photos ready: what's on the draft by then stays.
     gone = useRef(false);
-  useEffect(() => () => { gone.current = true; }, []);
+  const closePicker = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      // An iCloud export may still be waiting when another editor opens.
+      void closePicker.current?.().catch(() => undefined);
+      closePicker.current = null;
+    };
+  }, []);
   // Every new Photo can span entries, including one opened from Photos & papers.
   const batching = entryMode === "photo";
   /**
@@ -389,7 +398,9 @@ export default function Edit() {
         if (largeLibrary && roomOnPhone(await freeBytes()) < 1)
           throw Error("Free up some space on your phone before choosing photos. Your draft is still here.");
         const selection = largeLibrary ? await (await import("../lib/photo-selection")).openSelection(Crypto.randomUUID()) : null;
+        if (selection) closePicker.current = selection.close;
         try {
+          if (gone.current || retired.current || !b.current()) return;
           const result = selection ?? (type === "camera"
               ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
               : await ImagePicker.launchImageLibraryAsync({
@@ -487,7 +498,12 @@ export default function Edit() {
           }
           if (unready || missed) toast([unready && `Your phone is almost out of space, so ${unready === 1 ? "1 photo wasn’t" : `${unready} photos weren’t`} added. Free up some space, then add ${unready === 1 ? "it" : "them"} again.`,
             missed && `${missed === 1 ? "1 photo" : `${missed} photos`} couldn’t be added. Add ${missed === 1 ? "it" : "them"} again to try once more.`].filter(Boolean).join(" "));
-        } finally { await selection?.close(); }
+        } finally {
+          if (selection && closePicker.current === selection.close) {
+            closePicker.current = null;
+            await selection.close();
+          }
+        }
       }
       if (gone.current || retired.current || !b.current() || !latest.current) {
         await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
@@ -789,7 +805,7 @@ export default function Edit() {
       const newEnd = d.kind === "contraction" && d.existing ? chosenEnd(d) : undefined, endId = Crypto.randomUUID(),
         reader = newEnd || parts.length > 1 ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
       const batchIds = new Set([id, ...partIds]);
-      let batchUntil = 0, batchStamp = "";
+      let batchUntil = 0, batchStamp = "", todayRoom = Infinity;
       let armBatch: ((until: number) => void) | undefined;
       let ended = false,
         // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
@@ -857,6 +873,7 @@ export default function Edit() {
           today = entryMode === "photo" && targetMutation.type === "save" && !!child && d.on_today !== false && d.files.some((file) => file.mime_type.startsWith("image/"))
             && canChangeToday(s.bootstrap, s.bootstrap?.children.find((one) => one.id === child))
             ? !sharesToday(s.bootstrap, child, prepared.space_id) ? "mine" : roomOnToday(s, child) ? "on" : "full" : undefined;
+          if (today === "on" && child) todayRoom = roomOnToday(s, child);
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts,
             ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child!, ...(parts.length > 1 ? { batch: d.id } : {}) }))] } : {}) });
         });
@@ -946,7 +963,9 @@ export default function Edit() {
             void b.sync();
           }
         };
-        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
+        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (todayRoom < d.files.length
+          ? `Saved to the album. Only ${todayRoom} more ${todayRoom === 1 ? "photo fits" : "photos fit"} on Today.`
+          : parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
           : parts.length > 1 ? `Saved as ${parts.length} entries. Their photos upload while Håfa Baby is open.` : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", ...(batchUntil ? { held: true, until: batchUntil } : {}), onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },

@@ -2240,6 +2240,27 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => { await undo.onPress(); await scope.account.drain(); });
       expect(account.state.outbox).toEqual([]);
     });
+    it("releases the native picker before a stalled export finishes", async () => {
+      const account = family([mia]);
+      photoMode();
+      const close = vi.fn(async () => undefined);
+      let resume!: () => void;
+      openSelection.mockResolvedValueOnce({
+        assets: many(12).map(assetId => ({ assetId, type: "image" })), close,
+        prepare: async (index: number) => {
+          if (index === 5) await new Promise<void>(done => { resume = done; });
+          return { uri: "file:///" + many(12)[index] + ".jpg", temporary: true };
+        },
+      });
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(5));
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      expect(close).toHaveBeenCalledOnce();
+      await act(async () => { resume(); await account.drain(); });
+      expect(close).toHaveBeenCalledOnce();
+    });
     it("drops a late native file move after reopening the same draft", async () => {
       const account = family([mia]);
       photoMode();
