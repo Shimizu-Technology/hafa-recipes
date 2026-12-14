@@ -143,7 +143,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
   return {
     questions: all.filter((row) => row.kind === "question" && ownEntry(row) && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note. A diaper with non-video photos is worth a line too.
-    logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && ownEntry(row) && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && hasNonVideoPhotos(row)))).sort(newest),
+    logNotes: all.filter((row) => !!childId && (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && ownEntry(row) && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && hasNonVideoPhotos(row)))).sort(newest),
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
     concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),

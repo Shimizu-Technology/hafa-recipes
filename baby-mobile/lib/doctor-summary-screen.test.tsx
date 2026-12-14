@@ -255,6 +255,36 @@ describe("her own logs", () => {
     await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
     expect(button("Share questions and notes")!.props.disabled).toBe(true);
   });
+  it("drops the visit title and linked question filter when switching to a sibling", async () => {
+    mock.params = { child: "baby", visit: "visit-a", visitTitle: "Mia checkup", at: new Date().toISOString() };
+    mock.baby.state.bootstrap.children.push(child("noa", "Noa"));
+    await mount();
+    mock.baby.api.records.mockClear();
+    await act(async () => whose()!.props.onChange("noa"));
+    await settle();
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain("For Mia checkup");
+    await share();
+    expect(mock.shared[0]).toContain("Noa");
+    expect(mock.shared[0]).not.toContain("Mia checkup");
+    expect(mock.baby.api.records).not.toHaveBeenCalledWith(expect.objectContaining({ event_id: "visit-a" }));
+  });
+  it("keeps a removed child's unassigned feed and the original visit off Me", async () => {
+    mock.params = { child: "baby", visit: "visit-a", visitTitle: "Mia checkup", at: new Date().toISOString() };
+    const read = mock.baby.api.records;
+    mock.baby.api.records = vi.fn(async (filters: any) => {
+      const result = await read(filters);
+      const unassigned = { ...note, id: "removed", child_id: null, body: "Removed profile feeding" };
+      return filters.kinds.includes("feeding") ? { ...result, items: [...result.items, unassigned] } : result;
+    });
+    await mount();
+    expect(JSON.stringify(renderer!.toJSON())).toContain("For Mia checkup");
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    await sharePicked();
+    expect(mock.shared[0]).toContain("Blood pressure: 118/76");
+    expect(mock.shared[0]).not.toMatch(/Removed profile feeding|Mia checkup/);
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain("For Mia checkup");
+  });
   it("switch pages without moving anything above the choice (UI-07)", async () => {
     await mount();
     const find = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary");
