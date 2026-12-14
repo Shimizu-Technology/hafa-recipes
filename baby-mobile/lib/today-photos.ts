@@ -141,8 +141,10 @@ export function pendingStatus(state: Queue, pending: PendingToday):
  * when Save in the chooser races the last upload. */
 export function pendingGroups(state: Queue) {
   const pending = (state.todayPending ?? []).map(one => ({ one, now: pendingStatus(state, one) }));
+  // A quota pause can last a day. Let the finished photos appear while the rest wait for retry.
+  const paused = new Set(state.outbox.flatMap(m => m.type === "save" && m.attempts && m.hold_until ? [m.record.id] : []));
   const waiting = new Set(pending.flatMap(({ one, now }) =>
-    one.batch && now !== "drop" && "waiting" in now ? [one.batch] : []));
+    one.batch && now !== "drop" && "waiting" in now && now.waiting.length && !paused.has(one.record) ? [one.batch] : []));
   const deferred = new Set<string>();
   const ready = pending.filter(({ one, now }) => {
     if (!one.batch || !waiting.has(one.batch)) return true;

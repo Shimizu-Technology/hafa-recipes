@@ -1812,6 +1812,18 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.api.todayPhotos).not.toHaveBeenCalled();
     expect(account.state.todayPending).toHaveLength(2);
   });
+  it.each([{ error: "Storage full" }, { attempts: 1, hold_until: new Date(Date.now() + 60000).toISOString() }])(
+    "shows finished photos while the remaining upload is paused %o", async pause => {
+      const account = shared([], [landedRow("a")]);
+      asked(account, landedRow("a"));
+      account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "a" }));
+      account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1, ...pause,
+        files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+      await mount(<Today />);
+      await flush();
+      expect(account.api.todayPhotos.mock.calls[0][1].add).toEqual(["a-file"]);
+      expect(account.state.todayPending).toEqual([{ record: "b", child: "mia", batch: "a" }]);
+    });
   it("adds all parts of a pick in their original order", async () => {
     const account = shared([], [landedRow("a"), landedRow("b")]);
     asked(account, landedRow("a"), landedRow("b"));

@@ -2224,6 +2224,44 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => { await undo.onPress(); await scope.account.drain(); });
       expect(account.state.outbox).toEqual([]);
     });
+    it("honors an Undo tap queued behind another vault write", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(11));
+      await open(); await settle();
+      await saveAs("Save photo");
+      const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
+      vi.setSystemTime(undo.until - 250);
+      const original = account.commit.getMockImplementation();
+      account.commit.mockImplementationOnce(async (...args: unknown[]) => {
+        vi.setSystemTime(undo.until + 1000);
+        await original(...args);
+      });
+      await act(async () => { await undo.onPress(); await scope.account.drain(); });
+      expect(account.state.outbox).toEqual([]);
+    });
+    it("drops a late native file move after reopening the same draft", async () => {
+      const account = family([mia]);
+      photoMode();
+      let release!: () => void;
+      openSelection.mockResolvedValueOnce({
+        assets: [{ assetId: "old", type: "image" }], close: vi.fn(),
+        prepare: async () => ({ uri: "file:///old.jpg", temporary: true }),
+      });
+      files.preserveFile.mockImplementationOnce(async () => {
+        await new Promise<void>(done => { release = done; });
+        return keptAs("old");
+      });
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      picks("new");
+      await open(); await settle();
+      await act(async () => { release(); await scope.account.drain(); });
+      await settle();
+      expect(draftIds(account)).toEqual(["new"]);
+      expect(files.removeLocal).toHaveBeenCalledWith("parent", "file:///kept/old.jpg");
+    });
     it("takes 32 at once, keeps them a few at a time, and saves them in order as entries of ten in one write", async () => {
       const account = family([mia]);
       photoMode();

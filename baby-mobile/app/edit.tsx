@@ -464,6 +464,10 @@ export default function Edit() {
                   size: asset.fileSize,
                   temporary: "temporary" in asset,
                 });
+                if (gone.current || retired.current || !b.current() || !latest.current) {
+                  files.push(kept);
+                  return void await keep();
+                }
                 // In a big pick, one the API would refuse is passed over now, as the check below does for a small one.
                 if (big && paperTooBig(kept)) { await removeLocal(b.owner, kept.uri); missed++; continue; }
                 for (const key of keys) known!.add(key);
@@ -484,6 +488,10 @@ export default function Edit() {
           if (unready || missed) toast([unready && `Your phone is almost out of space, so ${unready === 1 ? "1 photo wasn’t" : `${unready} photos weren’t`} added. Free up some space, then add ${unready === 1 ? "it" : "them"} again.`,
             missed && `${missed === 1 ? "1 photo" : `${missed} photos`} couldn’t be added. Add ${missed === 1 ? "it" : "them"} again to try once more.`].filter(Boolean).join(" "));
         } finally { await selection?.close(); }
+      }
+      if (gone.current || retired.current || !b.current() || !latest.current) {
+        await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
+        return;
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
       const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
@@ -781,7 +789,7 @@ export default function Edit() {
       const newEnd = d.kind === "contraction" && d.existing ? chosenEnd(d) : undefined, endId = Crypto.randomUUID(),
         reader = newEnd || parts.length > 1 ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
       const batchIds = new Set([id, ...partIds]);
-      let batchUntil = 0;
+      let batchUntil = 0, batchStamp = "";
       let armBatch: ((until: number) => void) | undefined;
       let ended = false,
         // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
@@ -837,6 +845,7 @@ export default function Edit() {
           if (parts.length > 1) {
             batchUntil = Date.now() + undoShown(reader);
             const hold_until = new Date(batchUntil + undoGrace).toISOString();
+            batchStamp = hold_until;
             armBatch = holdPhotoBatch(batchIds, hold_until);
             queued = { ...queued, outbox: queued.outbox.map(m => m.type === "save" && batchIds.has(m.id)
               ? { ...m, held_create: true, hold_until } : m) };
@@ -921,13 +930,21 @@ export default function Edit() {
         // A big Photo's Undo takes back every entry it was saved as.
         const album = entryMode === "photo" && mutation.record.child_id;
         const undo = parts.length === 1 ? undoSaved(b, mutation.record) : async () => {
-          await b.commit(state => {
-            const held = state.outbox.filter(m => batchIds.has(m.id));
-            if (held.length !== parts.length || held.some(m => m.type !== "save" || !m.held_create || !heldUntil(m) || m.sent || m.attempts))
-              throw Error("Uploading has started. Remove photos in the album.");
-            const next = held.reduce((s, m) => withoutChain(s, m), state);
-            return { ...next, todayPending: next.todayPending?.filter(one => one.batch !== d.id) };
-          });
+          if (Date.now() > batchUntil) throw Error("Uploading has started. Remove photos in the album.");
+          // Reserve the batch at tap time, even if another vault write is ahead of Undo.
+          const release = holdPhotoBatch(batchIds, batchStamp);
+          try {
+            await b.commit(state => {
+              const held = state.outbox.filter(m => batchIds.has(m.id));
+              if (held.length !== parts.length || held.some(m => m.type !== "save" || !m.held_create || m.hold_until !== batchStamp || m.sent || m.attempts || m.error || m.conflict))
+                throw Error("Uploading has started. Remove photos in the album.");
+              const next = held.reduce((s, m) => withoutChain(s, m), state);
+              return { ...next, todayPending: next.todayPending?.filter(one => one.batch !== d.id) };
+            });
+          } finally {
+            release(batchUntil + undoGrace);
+            void b.sync();
+          }
         };
         toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
           : parts.length > 1 ? `Saved as ${parts.length} entries. Their photos upload while Håfa Baby is open.` : "Saved",
