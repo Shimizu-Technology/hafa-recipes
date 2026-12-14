@@ -327,6 +327,12 @@ async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_d
     assert (await change(fam, child, add=[first, second])).status_code == 200
     assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision=1", headers=fam.h)).status_code == 204
     assert await listed(fam, child, fam.ho) == [second]
+    stored = await kept(fam, child)
+    refresh = await change(fam, child, fam.ho, add=[], remove=[])
+    assert refresh.status_code == 200
+    assert refresh.json()["today_photos"] == [second]
+    assert refresh.json()["today_revision"] == stored[1]
+    assert await kept(fam, child) == stored
     # Brought back before anyone changed the list: it's in its place again.
     entry = await restore(fam, entry)
     assert await listed(fam, child, fam.ho) == [first, second]

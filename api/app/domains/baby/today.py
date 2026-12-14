@@ -240,6 +240,10 @@ async def change_today(db, access, child, *, add=(), remove=(), after=None, befo
     second change to this baby's list waits and starts from this one's. A photo the other parent can't see is refused,
     or for an older build left out quietly."""
     current = (await today_lists(db, access, [child]))[child.id]
+    # An empty retry refresh reads the visible list. Persisting it here
+    # would forget temporarily trashed photos and advance the revision.
+    if not add and not remove:
+        return current
     gone = set(remove)
     kept = [identifier for identifier in current.photos if identifier not in gone]
     existing = set(kept)
