@@ -6,10 +6,22 @@ import { acceptableDay, dayOfRecord, milestoneInstant } from "@/lib/milestones";
 import { messageFor } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday } from "@/lib/timing";
-import { dayKey } from "@/lib/tracker";
+import { dayKey, dayRange } from "@/lib/tracker";
 import { heldDrafts, holdDraft, measuredBaby, checkupZone, visitDayOf, type Visit } from "@/lib/visits";
 import { shotLabel, shotNames, visitShots } from "@/lib/well-visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
+
+// Shots are dates. Prefer the usual profile noon, but when that would
+// shift the date at the clinic, use the middle of the overlapping hours.
+function shotInstant(day: string, profile: string, clinic: string) {
+  const noon = milestoneInstant(day, profile);
+  if (profile === clinic) return noon;
+  const local = dayRange(day, profile), there = dayRange(day, clinic);
+  const start = Math.max(Date.parse(local.from), Date.parse(there.from));
+  const end = Math.min(Date.parse(local.to), Date.parse(there.to));
+  if (start >= end || (noon.getTime() >= start && noon.getTime() < end)) return noon;
+  return new Date((start + end) / 2);
+}
 
 /**
  * Shots given at this visit, each a Shot entry linked to it, dated the visit's day. Well visits & shots, Tracker and the
@@ -38,7 +50,7 @@ export function VisitShots({ visit, at, adding = false, arrived = true, onSaved 
     setBusy(true);
     setProblem("");
     try {
-      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, milestoneInstant(visitDay, timeZone)), title: typed.trim(), body: "" });
+      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, shotInstant(visitDay, timeZone, checkupZone(visit.data, timeZone))), title: typed.trim(), body: "" });
       tap("success");
       // Only what was saved clears: a name typed while it saved stays.
       setName((now) => now === typed ? "" : now);

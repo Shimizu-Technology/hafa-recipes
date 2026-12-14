@@ -256,3 +256,17 @@ it("keeps setup's birth weight beside a checkup on the birth day, and names the 
   expect(visit.detail).toContain("Hospital checkup");
   expect(visit.detail).not.toContain("At birth");
 });
+
+it.each([true, false])("charts a Guam birth-day checkup in Los Angeles with a cached or fetched visit (cached %s)", async cached => {
+  setup("girl");
+  m.account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  const visit = { id: "visit", kind: "event", title: "Newborn checkup", child_id: "kid", occurred_at: "2026-12-09T16:00:00Z", data: { completed_test: true, timezone: "Pacific/Guam" } };
+  m.account.records = cached ? [visit] : [];
+  m.account.api = { record: vi.fn(async () => visit) };
+  m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, visit.occurred_at)];
+  await mount();
+  const detail = rows().find(one => one.title === "7 lb 4 oz")!.detail;
+  expect(detail).toContain("Dec 10, 2026");
+  expect(detail).toContain("Newborn checkup");
+  expect(detail).not.toContain("Outside this chart");
+});

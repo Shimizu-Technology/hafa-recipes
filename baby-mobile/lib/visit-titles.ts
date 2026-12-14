@@ -1,21 +1,30 @@
 import { useEffect, useState } from "react";
 import type { BabyRecord } from "./models";
 
+type VisitInfo = Pick<BabyRecord, "title" | "child_id" | "occurred_at"> & { data: Pick<BabyRecord["data"], "timezone" | "completed_test"> };
 type Reader = { records: readonly BabyRecord[]; api: { record: (id: string) => Promise<BabyRecord> } };
 /**
  * The titles of the visits entries were measured at. Ones this phone no longer holds (they fall out of what it keeps)
  * are read once by id; one that can't be read, gone or with no signal, has none, and the screen says "At a visit".
  */
-export function useVisitTitles(b: Reader, ids: readonly (string | null | undefined)[]) {
+export function useVisitInfo(b: Reader, ids: readonly (string | null | undefined)[]) {
   const held = (id: string) => b.records.find((row) => row.id === id && row.kind === "event"),
-    [read, setRead] = useState<Record<string, string | null>>({}),
+    [read, setRead] = useState<Record<string, VisitInfo | null>>({}),
     missing = [...new Set(ids.filter((id): id is string => !!id))].filter((id) => !held(id) && !(id in read)).sort(), key = missing.join();
   useEffect(() => {
     if (!missing.length) return;
     let active = true;
-    void Promise.all(missing.map((id) => b.api.record(id).then((row) => [id, row.kind === "event" ? row.title : null] as const, () => [id, null] as const)))
+    void Promise.all(missing.map((id) => b.api.record(id).then((row) => [id, row.kind === "event" ? {
+      title: row.title, child_id: row.child_id, occurred_at: row.occurred_at,
+      data: { completed_test: row.data.completed_test, timezone: row.data.timezone },
+    } : null] as const, () => [id, null] as const)))
       .then((pairs) => { if (active) setRead((prior) => ({ ...prior, ...Object.fromEntries(pairs) })); });
     return () => { active = false; };
   }, [key]);
-  return (id: string) => held(id)?.title ?? read[id] ?? undefined;
+  return (id: string) => held(id) ?? read[id] ?? undefined;
+}
+
+export function useVisitTitles(b: Reader, ids: readonly (string | null | undefined)[]) {
+  const info = useVisitInfo(b, ids);
+  return (id: string) => info(id)?.title;
 }

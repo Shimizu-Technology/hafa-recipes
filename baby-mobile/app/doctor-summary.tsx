@@ -102,6 +102,7 @@ export default function DoctorSummary() {
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
+    checkupZone = params.completedTest === "1" ? params.eventZone : undefined,
     recordedDay = params.allDay === "1" || params.completedTest === "1",
     linked = visitSummaryRange(params.at, today, timezone, params.eventZone, recordedDay),
     linkedDates = { from: isDay(params.from) ? params.from! : linked.from, to: isDay(params.to) ? params.to! : linked.to },
@@ -135,7 +136,7 @@ export default function DoctorSummary() {
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
-    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
     // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
@@ -163,9 +164,9 @@ export default function DoctorSummary() {
   useEffect(() => {
     let active = true;
     if (problem) return;
-    const phone = localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date);
+    const phone = localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
-    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date).then(
+    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
       (loaded) => { if (active) setEntries({ key, rows: loaded, server: true, failed: false }); },
       (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
     return () => { active = false; };

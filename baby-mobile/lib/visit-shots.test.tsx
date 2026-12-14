@@ -23,6 +23,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => m.toast }));
+import { recordDay } from "./tracker";
 import { VisitShots } from "../components/visit-shots";
 import { shotNames } from "./well-visits";
 
@@ -58,7 +59,8 @@ it.each(["2027-03-10T00:00:00Z", "2027-03-12T00:00:00Z"])("keeps a Guam birth-da
   await mount(undefined, visit);
   await act(async () => { all("Field")[0].props.onChange("Example shot"); });
   await act(async () => { await button("Add shot").props.onPress(); });
-  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" }, occurred_at: "2027-03-10T20:00:00.000Z" });
+  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" } });
+  for (const zone of [guam, "America/Los_Angeles"]) expect(recordDay(m.logged[0].occurred_at, zone)).toBe("2027-03-10");
 });
 
 it("adds a shot typed in, linked to the visit and dated its day, and closes", async () => {

@@ -14,7 +14,7 @@ import { useMinuteClock } from "@/components/care-glance";
 import { MedicalSource } from "@/components/medical-source";
 import { useOpenOnce } from "../components/more-logs";
 import { GrowthChart } from "../components/growth-chart";
-import { useVisitTitles } from "../lib/visit-titles";
+import { useVisitInfo } from "../lib/visit-titles";
 import { canChangeBaby } from "../lib/spaces";
 
 const ageWords = (months: number) => {
@@ -36,16 +36,16 @@ export default function Growth() {
     sex = (picked?.childId === childId ? picked.sex : null) ?? profileSex,
     open = useOpenOnce(),
     tracker = trackerById("growth")!,
-    points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today)) : [],
+    visitInfo = useVisitInfo(b, care.all.map(row => row.data.event_id as string | undefined)),
+    points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today), visitInfo) : [],
     unit = chartUnit(points, measure),
     latest = points[points.length - 1],
     { cdc } = growthNotes;
   // Measured at a checkup, it says which, so the birth, the visits and what she logs read as one timeline.
   const visitOf = (point: GrowthPoint) => point.record?.data.event_id as string | null | undefined,
-    titleOf = useVisitTitles(b, points.map(visitOf)),
     visitTitle = (point: GrowthPoint) => {
       const id = visitOf(point);
-      return id ? titleOf(id) ?? "At a visit" : "";
+      return id ? visitInfo(id)?.title ?? "At a visit" : "";
     };
   // A checkup on the birth day is that checkup, never "At birth" (D7): its title says which.
   const ageOf = (point: GrowthPoint) => (visitOf(point) && !Math.round(point.months * 30.4375) ? "" : ageWords(point.months)),

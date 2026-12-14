@@ -124,12 +124,18 @@ export function birthWords(child: { birth_date?: string | null; details?: AtBirt
 }
 
 /** This baby's measurements of one kind, oldest first. The value stays in the unit she entered, and is compared in CDC's. */
-export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string) {
+export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string,
+  visitInfo?: (id: string) => { child_id: BabyRecord["child_id"]; occurred_at: string; data: Pick<BabyRecord["data"], "completed_test" | "timezone"> } | undefined) {
   const points: GrowthPoint[] = [];
   for (const record of rows) {
     const data = record.data as Record<string, unknown>, value = data[measure], unit = data[`${measure}_unit`] as ChartUnit | undefined;
     if (record.kind !== "growth" || record.child_id !== child.id || typeof value !== "number" || !(value > 0) || !Number.isFinite(value) || !unit || !unitsFor[measure].includes(unit) || !child.birth_date) continue;
-    const day = recordDay(record.occurred_at, timeZone), months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || day <= today) && months >= 0 && months <= lastMonth;
+    // Age is a calendar-day difference. Keep the actual measurement instant
+    // intact, using the linked checkup's recorded day for a completed test.
+    const visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
+    const day = visit?.data.completed_test && visit.child_id === child.id
+      ? recordDay(visit.occurred_at, visit.data.timezone ?? timeZone) : recordDay(record.occurred_at, timeZone);
+    const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || day <= today) && months >= 0 && months <= lastMonth;
     points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
