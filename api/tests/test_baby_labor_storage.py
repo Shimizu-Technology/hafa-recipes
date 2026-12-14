@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import CheckConstraint, UniqueConstraint, delete, select, update
 from sqlalchemy.dialects import postgresql
+from starlette.datastructures import Headers
 
 from app.domains.baby import labor_storage
 from app.domains.baby.labor_storage import (
@@ -152,6 +153,12 @@ def test_labor_capability_header_is_additive_and_strict():
     assert labor_capability_requested({"x-baby-labor": " 1 "}) is True
     assert labor_capability_requested({"X-Baby-Labor": "2"}) is False
     assert labor_capability_requested({"X-Baby-Labor": "true"}) is False
+    # A repeated header counts only when every copy agrees.
+    repeated = Headers(raw=[(b"x-baby-labor", b"1"), (b"x-baby-labor", b"0")])
+    assert labor_capability_requested(repeated) is False
+    assert labor_capability_requested(Headers(raw=[(b"x-baby-labor", b"0"), (b"x-baby-labor", b"1")])) is False
+    assert labor_capability_requested(Headers(raw=[(b"x-baby-labor", b"1"), (b"x-baby-labor", b"1")])) is True
+    assert labor_capability_requested({"X-Baby-Labor": "1, 1"}) is False
 
 
 def test_migration_074_registered_after_073_and_has_no_backfill():

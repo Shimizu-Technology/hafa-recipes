@@ -84,6 +84,7 @@ async def create_build85_private_record(
     key: bytes,
     phase: str,
     time_precision: str,
+    replay_only: bool = False,
 ) -> Build85PrivateCreated:
     """Create or replay a Build 85 private family step. ``submitted`` is the original ``POST /records`` body."""
     if phase not in LABOR_PHASES or time_precision not in LABOR_TIME_PRECISIONS:
@@ -106,6 +107,8 @@ async def create_build85_private_record(
         return Build85PrivateCreated("replay", locked.original, locked.mapping, association,
                                      association.child_id if association else None)
 
+    if replay_only:
+        raise Build85WriteRejected("storage_unavailable", "Private creates are paused")
     family, personal = locked.family, locked.personal
     child_id = None if body.child_id is None else await _lock_live_child(db, child_id=body.child_id, family=family)
     normalized = normalize_build85_private_create(
