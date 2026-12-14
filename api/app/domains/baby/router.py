@@ -1368,6 +1368,7 @@ async def records(
     occurred_to: AwareDatetime | None = None,
     event_id: UUID | None = None,
     files: bool = False,
+    unassigned: bool = False,
     limit: Limit = 30,
     offset: Offset = 0,
     access: Access = None,
@@ -1376,6 +1377,13 @@ async def records(
     conditions, order, extra = occurred_between(occurred_from, occurred_to), None, None
     if files:
         conditions.extend(with_files(access))
+    if unassigned:
+        if child_id is not None:
+            raise HTTPException(422, "Choose a child or No child assigned, not both")
+        # No child assigned (#1207): entries on no baby, read past the phone's cache. A note or a visit counts only with
+        # its photos or papers. Additive: an older API ignores it, and the phone filters the same way.
+        conditions.extend([BabyRecord.child_id.is_(None), or_(BabyRecord.kind.not_in(("journal", "event")),
+                                                               BabyRecord.data["attachment_ids"][0].isnot(None))])
     if event_id is not None:
         # What's on it in the spaces she's a parent of: a caregiver never reads a row's visit link, so no list of
         # them by visit either.

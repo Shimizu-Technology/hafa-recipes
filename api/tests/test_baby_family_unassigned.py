@@ -1,5 +1,6 @@
 """#1207: a parent gives an older entry on no baby to one child, by an explicit edit of that same entry."""
-from uuid import uuid4
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
 from app.domains.baby.models import BabyMembership, BabyRecord, BabySpaceMember
 from tests import test_baby_access as foundation
@@ -90,3 +91,39 @@ async def test_losing_access_refuses_the_assignment_and_its_link(baby_api, famil
     async with baby_api.sessions() as db:
         row = await db.get(BabyRecord, entry["id"])
         assert (row.child_id, row.revision) == (None, 1)
+
+
+async def test_no_child_assigned_reads_past_newer_entries_in_spaces_it_holds(baby_api, family):
+    """The phone keeps only recent entries; the list pages the server for older ones on no baby (#1207)."""
+    c = baby_api.client
+    child = await add_child(c, family, "Synthetic Older", "2020-05-01")
+    older = shared.payload("sleep", child_id=None, occurred_at="2025-01-05T08:00:00+10:00", data={})
+    photo = shared.payload("journal", child_id=None, occurred_at="2025-01-04T08:00:00+10:00", data={"moment": True, "attachment_ids": [str(uuid4())]})
+    note = shared.payload("journal", child_id=None, occurred_at="2025-01-03T08:00:00+10:00", data={})
+    async with baby_api.sessions() as db:
+        start = datetime(2026, 11, 1, tzinfo=timezone.utc)
+        # 210 newer entries already given a baby: more than a phone's cache holds.
+        db.add_all([BabyRecord(id=uuid4(), app_user_id="owner", space_id=family, generation=7, kind="feeding", title="Bottle",
+                               body="", child_id=UUID(child), occurred_at=start + timedelta(hours=index), data={},
+                               creation_hash=f"{index:064d}") for index in range(210)])
+        for entry in (older, photo, note):
+            db.add(BabyRecord(id=UUID(entry["id"]), app_user_id="owner", space_id=family, generation=7, kind=entry["kind"], title="Synthetic",
+                              body="", child_id=None, occurred_at=datetime.fromisoformat(entry["occurred_at"]), data=entry["data"],
+                              creation_hash=entry["id"].replace("-", "").ljust(64, "0")))
+        await db.commit()
+    for owner in ("owner", "other"):
+        page = await c.get(f"{API}/records?unassigned=true&limit=30", headers=records.headers(family, owner))
+        assert page.status_code == 200, page.text
+        body = page.json()
+        # The first page already has them: the older log and the photo, not a plain note, not the 210 with a baby.
+        assert [row["id"] for row in body["items"]] == [older["id"], photo["id"]] and body["has_more"] is False
+    assert (await c.get(f"{API}/records?unassigned=true&child_id={child}", headers=records.headers(family))).status_code == 422
+    # Once it's given a baby, it leaves the list; the other parent's next read agrees.
+    assert (await c.patch(f"{API}/records/{older['id']}", headers=records.headers(family), json={"revision": 1, "child_id": child})).status_code == 200
+    listed = (await c.get(f"{API}/records?unassigned=true", headers=records.headers(family, "other"))).json()
+    assert [row["id"] for row in listed["items"]] == [photo["id"]]
+    # Removed from the family: the list no longer reads its entries.
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).status = "removed"
+        await db.commit()
+    assert (await c.get(f"{API}/records?unassigned=true", headers=records.headers(family, "other"))).status_code == 403
