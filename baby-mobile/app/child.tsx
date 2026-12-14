@@ -25,6 +25,10 @@ import { Disclosure } from "@/components/disclosure";
 import { StageOptions } from "@/components/stage-options";
 import { BabyOverview } from "@/components/baby-overview";
 
+// The account outlives the editor. A retry after navigating away must also
+// wait for the conflict's older profile list to finish merging.
+const conflictRefresh = new WeakMap<object, Promise<boolean>>();
+
 function Pair({ children }: { children: React.ReactNode }) {
   const { fontScale } = useWindowDimensions();
   return <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 12 }}>{children}</View>;
@@ -250,6 +254,8 @@ function ChildEditor() {
     setBusy(true);
     setError("");
     try {
+      const pending = conflictRefresh.get(b.api);
+      if (pending) await pending;
       const answer = readRoster(await b.api.childRoster(target.space_id), target);
       setRoster(answer ?? null);
       if (!answer) setError("Your family changed. Sync, then try again. What you typed is kept.");
@@ -290,6 +296,8 @@ function ChildEditor() {
     setError("");
     if (!child) setEdits((current) => (current.attempted ? current : { ...current, attempted: true }));
     try {
+      const pending = proof && conflictRefresh.get(b.api);
+      if (pending) await pending;
       const result = child && !changesAnything(answer.write) ? child : await send(answer.write, proof);
       finished.current = true;
       await b.commit((s) => sameSpace(s, generation) ? withChildDraft({
@@ -312,7 +320,12 @@ function ChildEditor() {
       void keepDraft();
       // Keep retry locked until the older profile list finishes merging.
       // A new proof still requires a parent review.
-      if (rosterRefusal(e)) await b.refreshProfiles().catch(() => false);
+      if (rosterRefusal(e)) {
+        const refresh = conflictRefresh.get(b.api) ?? b.refreshProfiles().catch(() => false);
+        conflictRefresh.set(b.api, refresh);
+        await refresh;
+        if (conflictRefresh.get(b.api) === refresh) conflictRefresh.delete(b.api);
+      }
       // Read the profile again: a new revision to save over, or that it's gone.
       if (child && e instanceof ApiError && (e.status === 409 || e.status === 404)) void Promise.resolve(b.refresh()).catch(() => {});
     } finally {

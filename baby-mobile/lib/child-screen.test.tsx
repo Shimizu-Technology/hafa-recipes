@@ -16,12 +16,13 @@ vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWin
 vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read: f.read, error: f.careError }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
+const accountApi = { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined };
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
   latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
   records: [], refresh: f.refresh, refreshProfiles: f.refreshProfiles,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
-  api: { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined },
+  api: accountApi,
 }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => f.toast,
@@ -264,6 +265,25 @@ describe("a new baby in a family is checked against the family's babies first (#
       expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ id: "new-id", name: "Peanut" }), { generation: 5, space_id: "f" }, proof(2));
       expect(f.back).toHaveBeenCalledOnce();
     }
+  });
+
+  it("waits for the same conflict refresh after reopening Add", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    act(() => view.unmount());
+    await open();
+    await save();
+    expect(f.roster).toHaveBeenCalledOnce();
+    await act(async () => { f.children = [bean]; finish(true); });
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
   });
 
   it("finishes the conflict refresh before a parent can review and retry", async () => {
