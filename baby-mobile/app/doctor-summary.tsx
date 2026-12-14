@@ -39,16 +39,18 @@ function rowStamp(row: Pick<BabyRecord, "id" | "occurred_at" | "kind" | "space_i
 
 // A sync can correct a linked log or its clinic date without touching this
 // phone's queue. Invalidate the fetched rows and any PDF built from them.
-function checkupFingerprint(state: DeviceState, childId: string | null) {
+function checkupFingerprint(state: DeviceState, childId: string | null, visitId?: string) {
+  const appointment = visitId && state.records.find(row => row.id === visitId);
+  const visitStamp = appointment && rowStamp(appointment);
   // Me and parent visits can span personal and family spaces. Include the
   // cursors for uncached changes and cached rows for offline reassignments.
-  if (!childId) return JSON.stringify([state.changes?.cursor, state.removalHistoryVersion,
+  if (!childId) return JSON.stringify([visitStamp, state.changes?.cursor, state.removalHistoryVersion,
     state.records.filter(row => !row.child_id && ["question", "journal", "custom", "event"].includes(row.kind)).map(rowStamp)]);
   // Summary reads can include rows never cached on this phone. A deletion
   // or unlink can advance the feed without leaving any linked row to compare.
   const space = state.bootstrap?.children.find(child => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id;
   const cursor = space ? state.changes?.cursor[space] : state.changes?.cursor;
-  return JSON.stringify([cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
+  return JSON.stringify([visitStamp, cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
     (row.kind === "event" ? row.data.completed_test : (row.kind === "growth" || row.kind === "custom") && row.data.event_id))
     .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited])]);
 }
@@ -130,7 +132,7 @@ interface FrozenPreview {
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
   const b = useBaby(), navigation = useNavigation(),
-    route = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; visitOnly?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
+    route = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; visitOnly?: string; detached?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
@@ -180,8 +182,8 @@ export default function DoctorSummary() {
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
-    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId]),
-    key = JSON.stringify([b.owner, generation, timezone, childId, mePage, visitOnly, unavailable, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    synced = useMemo(() => checkupFingerprint(b.state, childId, params.visit), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId, params.visit]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, mePage, visitOnly, unavailable, from, to, clinicOnly, synced, params.visit, params.detached, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
     problem = rangeProblem || (clinicOnly && held?.server && !rows?.logs.length ? "Choose dates that have already started" : ""),
@@ -367,7 +369,7 @@ export default function DoctorSummary() {
       : cur.selections !== snap.selections;
     if (
       cur.key !== snap.key ||
-      checkupFingerprint(live, childId) !== synced ||
+      checkupFingerprint(live, childId, params.visit) !== synced ||
       pendingFingerprint(live) !== snap.queue ||
       cur.rows !== snap.rows ||
       childStamp(live, childId) !== snap.child ||
@@ -399,11 +401,16 @@ export default function DoctorSummary() {
   // on the page. Check the subject before fitting and the revision at handoff.
   async function verifyVisit(snap: PreviewSnapshot, assertCurrent: () => void) {
     if (!params.visit || checkupZone) return;
-    const visit = await b.api.record(params.visit);
+    // Only a phone-only preview may rely on a cached appointment. Never
+    // downgrade a server-backed preview if confirmation loses connectivity.
+    const visit = !snap.heldServer && held?.failed
+      ? liveState().records.find(row => row.id === params.visit)
+      : await b.api.record(params.visit);
     assertCurrent();
+    if (!visit) throw new SummaryStaleError("Connect and reopen this appointment to verify it before sharing.");
     const member = visitMember(visit, b.owner);
     const matches = params.child
-      ? visit.child_id === params.child || (!visit.child_id && !visit.data.for_member)
+      ? (params.detached === "1" ? !visit.child_id && !visit.data.for_member : visit.child_id === params.child)
       : !visit.child_id && (visitOnly ? member !== b.owner : member === b.owner);
     if (visit.kind !== "event" || visit.id !== params.visit || !matches ||
         (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||

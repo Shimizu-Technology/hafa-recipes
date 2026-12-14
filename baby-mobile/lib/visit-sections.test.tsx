@@ -115,7 +115,7 @@ it("asks which child to include before opening a summary without a child link", 
   await act(async () => row("Doctor summary").props.onPress());
   expect(mock.push).not.toHaveBeenCalled();
   await act(async () => row("Mia").props.onPress());
-  expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ child: "mia" }) }));
+  expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ child: "mia", detached: "1" }) }));
 });
 it("opens this baby's doctor summary from the appointment", async () => {
   await mount(<VisitSections visit={{ id: "visit", child_id: "mia" }} />);

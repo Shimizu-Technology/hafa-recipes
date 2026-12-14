@@ -706,6 +706,38 @@ describe("questions and notes with no network", () => {
   const offline = () => { mock.error = "You're offline."; mock.stats = undefined; mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline."))); mock.baby.api.records = vi.fn(() => Promise.reject(Error("You're offline."))); };
   const outgoing = () => button("Share questions and notes")!;
   const send = () => sharePicked();
+  function cachedVisit(parent = false) {
+    offline();
+    const child_id = parent ? null : "baby";
+    mock.params = { ...(parent ? {} : { child: "baby" }), visit: "v1", visitTitle: "Checkup", at: new Date().toISOString() };
+    const visit = { ...row("v1", "event", "", "Checkup"), child_id, data: parent ? { for_member: "owner" } : {} };
+    mock.baby.state.records = [visit, { ...question, child_id, data: { event_id: "v1" } }];
+    mock.baby.api.record = vi.fn().mockRejectedValue(Error("offline"));
+    return visit;
+  }
+  it.each([false, true])("shares cached visit notes offline (parent %s)", async parent => {
+    cachedVisit(parent);
+    await mount();
+    await send();
+    expect(mock.shared[0]).toContain("Is this rash fine?");
+    expect(mock.baby.api.record).not.toHaveBeenCalled();
+  });
+  it("checks the cached appointment again at offline confirmation", async () => {
+    const visit = cachedVisit();
+    await mount();
+    await act(async () => { await outgoing().props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    mock.baby.state.records = [{ ...visit, child_id: "sibling", revision: 2 }, question];
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+  });
+  it.each([true, false])("requires an explicit choice for a detached appointment (chosen %s)", async chosen => {
+    mock.params = { child: "baby", visit: "v1", ...(chosen ? { detached: "1" } : {}) };
+    mock.baby.api.record = vi.fn(async () => ({ ...row("v1", "event", ""), child_id: null, created_by: "other" }));
+    await mount();
+    await send();
+    expect(mock.shared).toHaveLength(chosen ? 1 : 0);
+  });
   it("lists what's on this phone and what's queued, and shares the ones ticked, asking Håfa for nothing", async () => {
     offline();
     mock.baby.state.records = [question, secret];
