@@ -255,6 +255,22 @@ describe("her own logs", () => {
     await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
     expect(button("Share questions and notes")!.props.disabled).toBe(true);
   });
+  it("opens a parent visit on Me and leaves the visit there when switching to a child", async () => {
+    mock.params = { visit: "parent", visitTitle: "Parent follow-up", at: new Date().toISOString() };
+    await mount();
+    expect(whose()!.props.value).toBe("me");
+    expect(mock.readChoice).toBeNull();
+    expect(button("Share PDF")).toBeUndefined();
+    await sharePicked();
+    expect(mock.shared[0]).toContain("Parent follow-up");
+    expect(mock.shared[0]).not.toContain("Mia");
+    await act(async () => whose()!.props.onChange("baby"));
+    await settle();
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain("Parent follow-up");
+    await share();
+    expect(mock.shared[1]).toContain("Mia");
+    expect(mock.shared[1]).not.toContain("Parent follow-up");
+  });
   it("drops the visit title and linked question filter when switching to a sibling", async () => {
     mock.params = { child: "baby", visit: "visit-a", visitTitle: "Mia checkup", at: new Date().toISOString() };
     mock.baby.state.bootstrap.children.push(child("noa", "Noa"));
@@ -735,11 +751,11 @@ it("does not request future totals for a future appointment", async () => {
 });
 
 it("forgets a journal tick when the visit changes on the same mounted summary", async () => {
-  mock.params = { visit: "v1", at: new Date().toISOString() };
+  mock.params = { child: "baby", visit: "v1", at: new Date().toISOString() };
   await mount();
   await act(async () => choices().find((n) => n.props.label === "Tuesday night")!.props.onPress());
   expect(choices().find((n) => n.props.label === "Tuesday night")!.props.selected).toBe(true);
-  mock.params = { visit: "v2", at: new Date().toISOString() }; await update();
+  mock.params = { child: "baby", visit: "v2", at: new Date().toISOString() }; await update();
   expect(choices().find((n) => n.props.label === "Tuesday night")!.props.selected).toBe(false);
 });
 it("leaves a sibling's and an unassigned question on the same visit off this baby's screen and PDF (#1208)", async () => {
@@ -758,8 +774,8 @@ it("leaves a sibling's and an unassigned question on the same visit off this bab
 });
 
 it.each([
-  { visit: "visit", at: "2026-11-14T14:00:00Z", visitAt: "2026-11-07T14:00:00Z" },
-  { visit: "visit", at: "2026-11-14T14:00:00Z" },
+  { child: "baby", visit: "visit", at: "2026-11-14T14:00:00Z", visitAt: "2026-11-07T14:00:00Z" },
+  { child: "baby", visit: "visit", at: "2026-11-14T14:00:00Z" },
   {},
 ] as Record<string, string>[])("keeps the occurrence return hint while opening a full entry, and leaves Stats unscoped (%j)", async (params) => {
   mock.params = params;

@@ -129,7 +129,9 @@ export default function DoctorSummary() {
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
-    [initialChild] = useState(() => route.child || (timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
+    // A visit without a child is never an invitation to use Today's selected child.
+    [initialChild] = useState(() => route.child || (route.visit && children.some((one) => one.birth_date || !one.due_date)
+      ? herOwn : timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
     [chosen, setChild] = useState<string | null>(initialChild),
     // Visit filters, titles and return links belong only to the person the visit opened for.
     params: typeof route = chosen === (route.child || initialChild) ? route : {},
