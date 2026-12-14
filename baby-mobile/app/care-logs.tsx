@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useHistoryPage } from "../lib/use-history-page";
 import { careFilters } from "../lib/use-open-journal";
-import { Button, FilterChips, Grouped, Empty, Loading, Notice, Screen } from "@/components/ui";
+import { Button, FilterChips, Grouped, Empty, Loading, Notice, QuietRow, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
@@ -17,7 +17,7 @@ const empty: Record<string, string> = {
 /** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
 export default function CareLogs() {
   const params = useLocalSearchParams<{ filter?: string }>();
-  const b = useBaby(),
+  const b = useBaby(), child = b.state.selectedChild,
     [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
     [q, setQ] = useState("");
   useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);
@@ -40,6 +40,8 @@ export default function CareLogs() {
         ]}
         onChange={setFilter}
       />
+      {/* The same page Tracker opens, for the baby shown here. Under the chips, so it never moves as they change. */}
+      <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child ?? undefined } })} />
       {!!historyError && <>
         <Notice error>{historyError} Logs already on this device are shown below.</Notice>
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />
@@ -60,6 +62,8 @@ export default function CareLogs() {
         />
       )}
       {more && <Button secondary title={q.trim() ? "Load more matches" : "Load older logs"} busy={loading} onPress={loadMore} />}
+      {/* Visits aren't care logs: past checkups, and the pregnancy's, are on their own page. */}
+      <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: child ? { child } : {} })} />
       <View style={{ height: 55 }} />
     </Screen>
   );

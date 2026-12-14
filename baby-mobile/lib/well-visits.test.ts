@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { babyVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { babyVisits, pregnancyVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -102,5 +102,39 @@ describe("babyVisits (#909 Q4)", () => {
     const monthly = visits.booked.filter((item) => item.event_id === "monthly");
     expect(monthly.length).toBeGreaterThanOrEqual(13);
     expect(monthly.length).toBeLessThanOrEqual(14);
+  });
+});
+
+describe("pregnancyVisits", () => {
+  const event = (id: string, occurred_at: string, data: object = {}, child_id: string | null = "kid", created_by = "mom") => ({ id, kind: "event", title: id, body: "", child_id, created_by, occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
+  const born = { id: "kid", due_date: "2027-01-25", birth_date: "2027-01-20", details: {} };
+  const ids = (items: ReturnType<typeof pregnancyVisits>) => items.map((item) => item.event_id);
+
+  it("keeps the visits from before the birth after it, newest first, and leaves the baby's own checkups to Past visits", () => {
+    const rows = [event("twelve-week", "2026-07-10T23:00:00Z"), event("thirty-six-week", "2027-01-02T23:00:00Z"), event("twenty-week", "2026-09-04T23:00:00Z"),
+      event("newborn", "2027-01-23T23:00:00Z"), event("shower", "2026-12-10T23:00:00Z", { category: "family" }), event("twin", "2026-11-10T23:00:00Z", {}, "other")];
+    expect(ids(pregnancyVisits(rows, born, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["thirty-six-week", "twenty-week", "twelve-week"]);
+  });
+
+  it("brings in her own visits for no baby saved with this pregnancy's due date, never the other parent's once the family says who's expecting", () => {
+    const mine = event("mine", "2026-12-01T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "mom"),
+      his = event("his", "2026-12-02T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "dad"),
+      dentist = event("dentist", "2026-12-03T23:00:00Z", {}, null, "mom"),
+      older = event("older", "2026-12-04T23:00:00Z", { due_date_snapshot: "2024-05-01" }, null, "mom");
+    expect(ids(pregnancyVisits([mine, his, dentist, older], born, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["his", "mine"]);
+    const stated = { ...born, details: { expecting_member: "mom", expecting_confirmed: true } };
+    expect(ids(pregnancyVisits([mine, his, dentist, older], stated, "2027-03-10", "dad", "Pacific/Guam"))).toEqual(["mine"]);
+  });
+
+  it("lists the ones already past while she's still expecting, and none from today on", () => {
+    const expecting = { id: "kid", due_date: "2027-04-01", birth_date: null, details: {} };
+    const rows = [event("done", "2027-02-01T23:00:00Z"), event("today", "2027-03-10T01:00:00Z"), event("next", "2027-03-20T23:00:00Z")];
+    expect(ids(pregnancyVisits(rows, expecting, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["done"]);
+  });
+
+  it("counts each date of a repeating visit before the birth, and none after it", () => {
+    const monthly = event("monthly", "2026-10-05T23:00:00Z", { recurrence: { frequency: "monthly" } });
+    const days = pregnancyVisits([monthly], born, "2027-03-10", "mom", "Pacific/Guam").map((item) => item.occurrence_start.slice(0, 10));
+    expect(days).toEqual(["2027-01-05", "2026-12-05", "2026-11-05", "2026-10-05"]);
   });
 });

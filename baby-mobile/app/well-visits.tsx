@@ -17,8 +17,9 @@ import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { canChangeBaby } from "../lib/spaces";
+import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
@@ -96,6 +97,8 @@ export default function WellVisits() {
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
+    // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
+    pregnancy = child && canChangeBaby(b.state.bootstrap, child) ? pregnancyVisits(pendingRecords(b.state), child, todayKey, b.owner, timeZone) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
@@ -124,6 +127,8 @@ export default function WellVisits() {
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
+    {/* As Tracker has it, so the page for a visit is a tap from its history. */}
+    {!!child && <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child.id } })} />}
     {notBorn ? <Empty icon="medkit-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <Section title="Well visits">
         {canPreview() && !wellVisits.approved && <PressTarget accessibilityRole="button" onPress={() => setPreview(!preview)}
@@ -178,6 +183,11 @@ export default function WellVisits() {
           : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
       </Section>}
     </>}
+    {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
+    {looked && !!pregnancy.length && <Section title="Pregnancy visits">
+      <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
     <HealthNote />
   </Screen>;
 }

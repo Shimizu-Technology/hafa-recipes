@@ -1,10 +1,12 @@
 import schedule from "../content/aap_well_visits.json";
 import { canPreview } from "./weekly-content";
-import type { BabyRecord, EventOccurrence } from "./models";
+import type { BabyRecord, Child, EventOccurrence } from "./models";
 import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
+import { visitHasWeeks } from "./prenatal";
+import { visitMember } from "./visits";
 
 export { shotLabel };
 
@@ -57,6 +59,21 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
     booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
     done: items.filter((item) => starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
+}
+/**
+ * The pregnancy's doctor's visits, newest first: the ones before the birth, or before today while she's still expecting,
+ * so they don't drop off Past visits once the baby is here. The baby's own, and her own visits for no baby saved with this
+ * pregnancy's due date, never the other parent's once the family has said who's expecting.
+ */
+export function pregnancyVisits(rows: readonly BabyRecord[], child: Pick<Child, "id" | "due_date" | "birth_date" | "details">, todayKey: string, owner: string, timeZone?: string | null) {
+  const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey,
+    ours = (row: BabyRecord) => row.child_id === child.id || (!row.child_id && !!child.due_date && row.data.due_date_snapshot === child.due_date && visitHasWeeks(row, visitMember(row, owner), child)),
+    starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
+  // A pregnancy is never this long, so a repeating visit is worked out over these days only.
+  return rows.filter((row) => row.kind === "event" && ours(row))
+    .flatMap((row) => eventOccurrences(row, addDays(end, -320), addDays(end, -1), timeZone))
+    .filter((item) => item.category === "appointment" && starts(item) < end)
+    .sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start));
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
 const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();

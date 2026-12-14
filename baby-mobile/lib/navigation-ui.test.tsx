@@ -1228,6 +1228,30 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });
 
+it("lists care logs newest first across pages, and opens the doctor summary and visits for the baby shown", async () => {
+  const feed = (id: string, occurred_at: string) => ({ ...optimisticRecord({ id, kind: "feeding", title: id, body: "", child_id: "baby", data: {}, occurred_at }) });
+  const newest = feed("newest", "2026-10-30T05:00:00Z"), middle = feed("middle", "2026-10-29T05:00:00Z"), oldest = feed("oldest", "2026-10-20T05:00:00Z");
+  mock.params = { filter: "care" };
+  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/care-logs", params: { filter: "care" } }];
+  mock.baby.records = [];
+  mock.baby.state = { ...mock.baby.state, records: [], outbox: [], selectedChild: "baby" };
+  mock.baby.commit = async (change: any) => { mock.baby.state = change(mock.baby.state); mock.baby.records = mock.baby.state.records; };
+  const records = vi.fn(async ({ offset }: any) => offset ? { items: [oldest], total: 3, has_more: false } : { items: [newest, middle], total: 3, has_more: true });
+  mock.baby.api.records = records;
+  await mount(<CareLogs />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  const visible = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.id);
+  expect(visible()).toEqual(["newest", "middle"]);
+  await press("Load older logs");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(visible()).toEqual(["newest", "middle", "oldest"]);
+  expect(records.mock.calls.at(-1)![0]).toMatchObject({ child_id: "baby", offset: 2 });
+  await press("Doctor summary");
+  expect(mock.stack.at(-1)).toEqual({ pathname: "/doctor-summary", params: { child: "baby" } });
+  await press("Well visits & shots");
+  expect(mock.stack.at(-1)).toEqual({ pathname: "/well-visits", params: { child: "baby" } });
+});
+
 it("#977: a diaper's photo button counts one still waiting to upload, and a concern's page goes by what it is", async () => {
   const diaper = { ...row("poo", "feeding"), kind: "diaper" as const, title: "Diaper", body: "", child_id: null, data: { type: "dirty" as const } };
   const queued = { id: "m", generation: 1, type: "save", record: diaper, files: [{ id: "f", uri: "file:///f", name: "f.jpg", mime_type: "image/jpeg" }] };
