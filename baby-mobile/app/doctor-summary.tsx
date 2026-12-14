@@ -12,13 +12,14 @@ import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
-import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, Row, Screen, Section, useColors } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section, useColors } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
 import { accessKey, babyLabel, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
+import { careLogs } from "../lib/use-open-journal";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
@@ -506,6 +507,11 @@ export default function DoctorSummary() {
     </> : <>
       <Copy kind="small" tone="muted">One page with daily totals, your questions, health concerns and the notes you choose.</Copy>
       {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
+      {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
+      <View>
+        <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
+        <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
+      </View>
       {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}
       <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
         if (value === "week" || value === "birth") setRange(value);

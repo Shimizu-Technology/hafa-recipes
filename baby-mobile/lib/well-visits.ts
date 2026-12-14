@@ -1,6 +1,6 @@
 import schedule from "../content/aap_well_visits.json";
 import { canPreview } from "./weekly-content";
-import type { BabyRecord, EventOccurrence } from "./models";
+import type { BabyRecord, Child, EventOccurrence } from "./models";
 import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
@@ -43,6 +43,9 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
  * This baby's doctor's visits on the calendar, from the birth on: the ones from today on soonest first (`booked`), and the
  * ones before today newest first (`done`, shown as Past visits). From the events this phone keeps, so it needs no signal and no new API.
  */
+const hasAppointments = (row: BabyRecord) => row.data.category === "appointment" ||
+  row.data.exceptions?.some(change => change.overrides?.category === "appointment");
+
 export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
   // A repeating visit is worked out over the next 400 days. One that doesn't repeat counts on its own date, however far
   // off, so a 5-year checkup booked today still shows as booked.
@@ -50,13 +53,45 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
       const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day ? row.data.timezone ?? timeZone : timeZone), 1);
       return row.data.recurrence || own < year ? year : own;
     },
-    items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId)
-      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone)).filter((item) => item.category === "appointment"),
+    items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
+      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone, true)),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
     booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
-    done: items.filter((item) => item.completed_test || starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
+    done: items.filter((item) => starts(item) >= birthDate && (item.completed_test || starts(item) < todayKey)).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
+}
+/** Include a moved occurrence even if its local day precedes the start of the series. */
+function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string, includeTestsToday = false) {
+  return rows.flatMap(row => {
+    if (!hasAppointments(row)) return [];
+    const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
+    const first = since ?? [recordDay(row.occurred_at, zone),
+      ...(row.data.exceptions ?? []).flatMap(change => change.overrides
+        ? [recordDay(change.overrides.start ?? change.original_start,
+          (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
+    if (includeTestsToday && row.data.completed_test && recordDay(row.occurred_at, timeZone) === end)
+      return eventOccurrences(row, end, end, timeZone, true);
+    if (first >= end) return [];
+    return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
+      .filter(item => occurrenceDays(item, timeZone)[0] < end);
+  }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
+}
+
+/** With no birth date, show linked past appointments under a neutral heading. */
+export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
+  const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
+  return pastAppointments(rows.filter(row => row.kind === "event" && row.child_id === child.id),
+    end, timeZone, child.birth_date ? addDays(end, -320) : undefined, !child.birth_date);
+}
+
+/** Deleting a profile clears child_id. A due date may never have been recorded.
+ * Keep these appointments in their own calendar section without guessing a child. */
+export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { space_id: string | undefined }, todayKey: string,
+  timeZone?: string | null, personalSpaceId?: string) {
+  const space = child.space_id ?? personalSpaceId;
+  return pastAppointments(rows.filter(row => row.kind === "event" && !row.child_id &&
+    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone);
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
 const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();

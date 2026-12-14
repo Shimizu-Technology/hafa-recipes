@@ -1756,6 +1756,23 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     const page = renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join("")).join("\n");
     return { estimate: page.includes("Estimated from due date"), stated: page.includes("Clinic’s stated week"), field: renderer!.root.findAll((n) => String(n.type) === "Field" && n.props.label === "Clinic’s stated week (optional)").length > 0 };
   };
+  it("does not switch to a sibling when a linked visit loses its child during sync", async () => {
+    const row = visit("kami", "mia");
+    const b = family(row, false, true);
+    mock.params = { id: row.id, history: "1" };
+    await mount(EventDetail);
+    b.state.bootstrap.children = b.state.bootstrap.children.slice(1);
+    row.child_id = null;
+    await act(async () => { renderer!.update(<EventDetail />); });
+    expect(weeks().estimate).toBe(false);
+  });
+  it("does not infer a sibling’s pregnancy from an unlinked history row", async () => {
+    const row = visit("kami");
+    family(row);
+    mock.params = { id: row.id, history: "1" };
+    await mount(EventDetail);
+    expect(weeks().estimate).toBe(false);
+  });
   it("leaves them off the other parent's Me visit, on its page and in its editor", async () => {
     const row = visit("o");
     family(row);

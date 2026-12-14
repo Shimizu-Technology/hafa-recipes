@@ -3,11 +3,11 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false }));
+const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void | boolean | "offline"> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, state: { bootstrap: { children: [m.child, ...m.others], profile: { timezone: "Pacific/Guam" } }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -18,13 +18,13 @@ vi.mock("@/lib/outbox", () => ({ pendingRecords: () => m.rows }));
 vi.mock("@/lib/visit-titles", () => import("./visit-titles"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.careOptions = options; return { all: m.care ?? m.rows, error: "", read: m.careRead, incomplete: m.incomplete }; } }));
-vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve() }));
+vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve(true) }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/components/ui", () => ({
-  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
+  Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
@@ -45,7 +45,7 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const field = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!;
 const devButton = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => String(n.props.accessibilityLabel).startsWith("Development only"));
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); m.keep = undefined; m.care = undefined; m.careRead = true; m.incomplete = false; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); m.keep = undefined; m.care = undefined; m.careRead = true; m.incomplete = false; m.spaces = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("shows reviewed ages and both schedule links in a release build", async () => {
@@ -88,7 +88,7 @@ it("adds a visit to the calendar in one tap, and then says it's there", async ()
   expect(booked.props).toMatchObject({ secondary: true });
   expect(booked.props.disabled).toBeFalsy();
   await act(async () => booked.props.onPress());
-  expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "new", at: "2027-03-19T14:00:00.000Z" } });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "new", history: "1", at: "2027-03-19T14:00:00.000Z" } });
 });
 
 it("records a shot as a custom entry labelled Shot, with its name, date and note", async () => {
@@ -257,7 +257,7 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(rows("Booked visits").map(([title]) => title)).toEqual(["2 month checkup", "4-month well visit"]);
     expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · 9 lb 8 oz · 21 in$/)], ["First-week well visit", expect.stringMatching(/Jan 24 · No measurements yet$/)]]);
     await act(async () => section("Past visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "two-week", at: "2027-02-03T23:00:00.000Z" } });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "two-week", history: "1", at: "2027-02-03T23:00:00.000Z" } });
     // A suggested age with its checkup booked says so, by the same name or the same age and a checkup's words.
     expect(button("Booked · Mar 21")).toBeDefined();
     expect(button("Booked · May 21")).toBeDefined();
@@ -339,5 +339,91 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(rows("Booked visits").map(([title]) => title)).toEqual(["18 month checkup", "5-year well visit"]);
     expect(button("Booked · Jul 21, 2028")).toBeDefined();
     expect(button("Booked · Jan 23, 2032")).toBeDefined();
+  });
+
+  it("keeps the pregnancy's visits after the birth, newest first, last on the page, each opening its visit", async () => {
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: "2027-01-25" };
+    m.rows = [
+      visit("twenty", "20-week ultrasound", "2026-09-04T23:00:00Z"),
+      visit("thirty-six", "36-week visit", "2027-01-02T23:00:00Z"),
+      // Her own visit for no baby, saved with this pregnancy's due date.
+      { ...visit("glucose", "Glucose test", "2026-10-20T23:00:00Z", { due_date_snapshot: "2027-01-25" }), child_id: null, created_by: "mom" },
+      visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z"),
+    ];
+    await mount();
+    expect(rows("Pregnancy visits")).toEqual([["36-week visit", expect.stringMatching(/Jan 3$/)], ["20-week ultrasound", expect.stringMatching(/Sep 5, 2026$/)]]);
+    expect(rows("Past visits").map(([title]) => title)).toEqual(["2-week checkup"]);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title).at(-1)).toBe("Pregnancy visits");
+    expect(rows("Unlinked visits")).toEqual([["Glucose test", expect.stringMatching(/Oct 21, 2026$/)]]);
+    await act(async () => section("Unlinked visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", history: "1", at: "2026-10-20T23:00:00.000Z" } });
+  });
+
+  it.each([false, "offline"] as const)("offers retry when visits are unavailable (%s)", async result => {
+    m.child = { id: "kid", name: "Isla", birth_date: null, due_date: "2027-04-01" };
+    m.keep = Promise.resolve(result);
+    if (result === "offline") m.rows = [visit("cached", "Cached visit", "2027-02-01T23:00:00Z")];
+    await mount();
+    expect(words()).toContain("Couldn’t refresh visits");
+    if (result === "offline") expect(words()).toContain("Cached visit");
+    m.keep = Promise.resolve(true);
+    await act(async () => button("Retry").props.onPress());
+    expect(words()).not.toContain("Couldn’t refresh visits");
+    expect(button("Retry")).toBeUndefined();
+    if (result === false) expect(section("Past appointments")).toBeUndefined();
+  });
+
+  it("lists the pregnancy's past visits before the birth too, under its note", async () => {
+    m.child = { id: "kid", name: "Isla", birth_date: null, due_date: "2027-04-01" };
+    m.rows = [visit("done", "28-week visit", "2027-02-01T23:00:00Z", { due_date_snapshot: "2027-04-01" }), visit("next", "32-week visit", "2027-03-20T23:00:00Z")];
+    await mount();
+    expect(words()).toContain("These start after birth");
+    expect(rows("Past appointments").map(([title]) => title)).toEqual(["28-week visit"]);
+    expect(section("Pregnancy visits")).toBeUndefined();
+  });
+
+  it("does not switch siblings when the requested profile disappears", async () => {
+    m.params = { child: "removed" };
+    await mount();
+    expect(words()).toContain("profile is no longer available");
+    expect(words()).not.toContain("Doctor summary");
+    await act(async () => button("Open Well visits & shots").props.onPress());
+    expect(m.setParams).toHaveBeenCalledWith({ child: undefined });
+  });
+
+  it.each([true, false])("keeps personal visits separate after the last personal profile is removed (family %s)", async family => {
+    m.child = family ? { id: "other", name: "Other", space_id: "fam" } : null;
+    m.spaces = [{ id: "fam", kind: "family", role: "parent" }];
+    m.rows = [{ ...visit("scan", "Private scan", "2026-12-10T01:00:00Z"), child_id: null }];
+    await mount();
+    expect(rows("Unlinked personal visits").map(([title]) => title)).toEqual(["Private scan"]);
+    expect(section("Unlinked visits")).toBeUndefined();
+  });
+
+  it.each(["none", "personal", "caregiver"])("keeps unlinked family history for parents after the last child is removed (%s)", async mode => {
+    m.child = mode === "personal" ? { id: "other", name: "Other", space_id: "mine" } : null;
+    m.spaces = [{ id: "fam", kind: "family", role: mode === "caregiver" ? "caregiver" : "parent" }];
+    m.rows = ["mom", "dad"].map(created_by => ({ ...visit(created_by, created_by, "2026-12-10T01:00:00Z",
+      { due_date_snapshot: "2027-01-25" }), space_id: "fam", child_id: null, created_by }));
+    m.rows.push({ ...visit("scan", "Ultrasound", "2026-12-15T01:00:00Z"), space_id: "fam", child_id: null });
+    await mount();
+    expect(section("Pregnancy visits")).toBeUndefined();
+    if (mode === "caregiver") expect(section("Unlinked family visits")).toBeUndefined();
+    else expect(rows("Unlinked family visits").map(([title]) => title)).toEqual(["Ultrasound", "mom", "dad"]);
+  });
+
+  it("leaves the pregnancy's visits off a caregiver's page", async () => {
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: "2027-01-25", space_id: "fam" };
+    m.spaces = [{ id: "fam", kind: "family", role: "caregiver" }];
+    m.rows = [visit("thirty-six", "36-week visit", "2027-01-02T23:00:00Z")];
+    await mount();
+    expect(section("Pregnancy visits")).toBeUndefined();
+  });
+
+  it("opens this baby's doctor summary from the top of the page", async () => {
+    await mount();
+    const link = renderer!.root.findAll((n) => String(n.type) === "QuietRow").find((n) => n.props.title === "Doctor summary")!;
+    await act(async () => link.props.onPress());
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/doctor-summary", params: { child: "kid" } });
   });
 });

@@ -17,8 +17,9 @@ import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
+import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { canChangeBaby, familySpaces } from "../lib/spaces";
+import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
 import { Disclosure } from "@/components/disclosure";
@@ -33,6 +34,15 @@ const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { mo
  * The app says nothing about which vaccines are due, or whether a visit was missed.
  */
 export default function WellVisits() {
+  const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
+  if (child && !b.state.bootstrap!.children.some(one => one.id === child)) return <Screen title="Well visits & shots" back>
+    <Notice>That baby’s profile is no longer available.</Notice>
+    <Button secondary title="Open Well visits & shots" onPress={() => router.setParams({ child: undefined })} />
+  </Screen>;
+  return <VisitHistory />;
+}
+
+function VisitHistory() {
   const b = useBaby(), c = useColors(), toast = useToast(), minute = useMinuteClock(),
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
     // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
@@ -51,12 +61,18 @@ export default function WellVisits() {
     firstWeek = picked && picked.child === childId ? picked.day : null,
     // Every event is read once on opening, so a visit the other parent booked shows too. Until that's answered, or fails
     // with no signal, the booked and past lists wait, so they come in at once at the end of the page.
-    [looked, setLooked] = useState(false);
+    [looked, setLooked] = useState(false),
+    [visitError, setVisitError] = useState(false),
+    [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    void keepEvents(b).catch(() => undefined).finally(() => { if (active) setLooked(true); });
+    void keepEvents(b).catch(() => false).then(result => {
+      if (!active) return;
+      setVisitError(result !== true);
+      setLooked(true);
+    });
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId || saving.current) return;
@@ -96,11 +112,27 @@ export default function WellVisits() {
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
+    // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
+    history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
+    pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
+    unlinked = child ? unlinkedVisits(history, child, todayKey, timeZone, b.state.bootstrap!.personal_space_id) : [],
+    // A family can still have visits after its last child is removed. Keep
+    // that history separate from the selected baby and any personal visits.
+    orphanSpaces = familySpaces(b.state.bootstrap).filter(space => space.role === "parent" &&
+      !b.state.bootstrap!.children.some(one => one.space_id === space.id)),
+    familyHistory = orphanSpaces.flatMap(space => unlinkedVisits(pendingRecords(b.state),
+      { space_id: space.id }, todayKey, timeZone, b.state.bootstrap!.personal_space_id))
+      .sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start)),
+    personal = b.state.bootstrap!.personal_space_id,
+    personalHistory = !b.state.bootstrap!.children.some(one => (one.space_id ?? personal) === personal)
+      ? unlinkedVisits(pendingRecords(b.state), { space_id: personal }, todayKey, timeZone, personal) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
     measuredAll = !!care.read && !care.incomplete;
-  const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: { id: item.event_id, at: item.original_start } });
+  const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: {
+    id: item.event_id, at: item.original_start, history: "1",
+  } });
   /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
   const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map((row) => growthWords(row.data as Record<string, unknown>)).filter(Boolean)[0];
@@ -124,6 +156,8 @@ export default function WellVisits() {
   </View>;
   return <Screen title="Well visits & shots" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
+    {/* As Tracker has it, so the page for a visit is a tap from its history. */}
+    {!!child && <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child.id } })} />}
     {notBorn ? <Empty icon="medkit-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <Section title="Well visits">
         {canPreview() && !wellVisits.approved && <PressTarget accessibilityRole="button" onPress={() => setPreview(!preview)}
@@ -177,6 +211,23 @@ export default function WellVisits() {
           detail={[eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
           : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
       </Section>}
+    </>}
+    {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
+    {looked && ([["Unlinked personal visits", personalHistory], ["Unlinked family visits", familyHistory],
+      ["Unlinked visits", unlinked]] as const).map(([label, items]) => {
+      return items.length ? <Section key={label} title={label}>
+        <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
+        <Grouped>{items.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+      </Section> : null;
+    })}
+    {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
+      <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
+    {visitError && <>
+      <Notice error>Couldn’t refresh visits. Only appointments saved on this device are shown.</Notice>
+      <Button secondary title="Retry" onPress={() => { setVisitError(false); setAttempt(n => n + 1); }} />
     </>}
     <HealthNote />
   </Screen>;
