@@ -67,6 +67,11 @@ export function pendingRecords(state: DeviceState) {
 function targetOf(state: DeviceState, m: Mutation) {
   const home = (id?: string | null) => (id ? state.records.find((r) => r.id === id)?.space_id ?? state.outbox.find((q) => q.space_id && mutationRecordIds(q).includes(id))?.space_id : undefined),
     personal = state.bootstrap?.personal_space_id;
+  // A cached row can already be in the family while the list being
+  // edited is still the personal version overlaid by pendingRecords.
+  if (m.type === "save" && m.record.kind === "routine" && personal &&
+      (m.record.space_id === personal || state.outbox.some(q => q.type === "save" &&
+        q.record.id === m.record.id && q.space_id === personal))) return personal;
   if (m.type === "save") return home(m.record.id) ?? spaceForNew(state, m.record);
   if (m.type === "event_split") return home(m.series.id) ?? spaceForNew(state, m.series);
   if (m.type === "delete") return m.record.space_id ?? home(m.record.id) ?? personal;

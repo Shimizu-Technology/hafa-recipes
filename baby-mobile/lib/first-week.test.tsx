@@ -203,3 +203,19 @@ it("keeps the same shortcut across an offline toggle when two phones started lis
   expect(chosen.id).toBe("w");
   expect(doneLine(chosen)).toContain("1 of");
 });
+
+it("keeps taps with the outstanding personal edit after a create replay returns the family row", () => {
+  const saved = list({ child_id: "b" });
+  const personalEdit: Mutation = { id: "edit", type: "save", space_id: "me", generation: 1, files: [],
+    record: { ...saved, space_id: "me", generation: 1, data: { ...saved.data, items: [{ id: "week:x", label: "Private", done: false }] } } };
+  const state = { ...emptyState(), bootstrap: boot(), records: [saved], outbox: [personalEdit] };
+  const shown = pendingRecords(state)[0];
+  const next = addMutation(state, { id: "tap", type: "save", generation: 1, files: [],
+    record: { ...shown, data: { ...shown.data, items: shown.data.items!.map(i => ({ ...i, done: true })) } } });
+  expect(next.outbox.map(m => m.space_id)).toEqual(["me", "me"]);
+  const result = retargeted(next, personalEdit, { record: saved, generation: 4, revision: 2, space_id: "fam" }, () => "copy");
+  expect(result.outbox).toHaveLength(1);
+  expect(result.outbox[0].error).toContain("separate personal list");
+  expect(retryMutation(result.outbox[0])).toMatchObject({ space_id: "me", record: { id: "copy", child_id: null,
+    data: { items: [{ label: "Private", done: true }] } } });
+});
