@@ -118,6 +118,14 @@ function metricWeightText(kg: number) {
   const rest = fraction.slice(3);
   return `${grams.toLocaleString("en-US")}${rest ? "." + rest : ""} g`;
 }
+// Convert just the decimal part so subtracting whole pounds cannot add rounding noise.
+function imperialWeightText(lb: number) {
+  const text = String(lb);
+  if (text.includes("e")) return `${text} lb`;
+  const [pounds, fraction = ""] = text.split(".");
+  const ounces = Number((Number(`0.${fraction}`) * 16).toFixed(fraction.length));
+  return `${pounds} lb ${ounces} oz`;
+}
 /**
  * One birth measurement in both systems, pounds and inches first: "7 lb 8 oz · about 3,400 g". The value she gave is
  * shown as stored; the other is worked out from it, so it says "about" and keeps to what the first can tell (whole
@@ -125,7 +133,7 @@ function metricWeightText(kg: number) {
  */
 export function bothUnits(measure: "weight" | "length" | "head", value: number, unit: unknown) {
   const head = measure === "head" ? "Head " : "";
-  if (measure === "weight" && unit === "lb") return `${weightText(value, "lb")} · about ${gramsText(Math.round((value * gramsPerPound) / 10) * 10)}`;
+  if (measure === "weight" && unit === "lb") return `${imperialWeightText(value)} · about ${gramsText(Math.round((value * gramsPerPound) / 10) * 10)}`;
   if (measure === "weight" && unit === "kg") {
     // Whole ounces carried into pounds, so 127.6 oz is 8 lb 0 oz, never 7 lb 16 oz.
     const ounces = Math.round(((value * 1000) / gramsPerPound) * 16);
