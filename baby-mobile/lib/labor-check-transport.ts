@@ -70,6 +70,7 @@ export interface LaborCheckTransportDeps {
   transport: (input: string, init?: RequestInit) => Promise<Response>;
   lease: () => number;
   /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
+  rejectedGrants: Set<string>;
   versionFloor: (space: string, generation: number, observed?: number) => number;
   writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
@@ -135,11 +136,18 @@ export async function sendLaborCheck(
     return held("invalid");
   }
   const leased = deps.lease();
+  const personalGrant = `personal:${body.personal_space_id}:${body.personal_generation}`;
+  const familyGrant = body.membership_key;
+  const currentLease = () => deps.current() && deps.lease() === leased;
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
   const gate = (reply?: BabyRecord): LaborCheckSendResult | undefined => {
-    if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
-    const snapshot = state();
+    if (!currentLease()) return retry("access_changed");
     const { child_space_id: space, child_generation: generation, child_id, visit_id } = body.association;
+    // A verified reply advances the floor even if a bootstrap is still replacing the live grant.
+    const version = reply?.labor_association?.access_version;
+    const floor = deps.versionFloor(space, generation, version);
+    if (deps.rejectedGrants.has(personalGrant) || (familyGrant && deps.rejectedGrants.has(familyGrant))) return held("stale");
+    const snapshot = state();
     const gone = (scope: string, id: string) => removedFrom(snapshot, scope, id) || snapshot.removed?.includes(id);
     if (gone(space, child_id) || (visit_id && gone(space, visit_id)) || gone(body.personal_space_id, body.record.id)) {
       return held("stale");
@@ -151,8 +159,6 @@ export async function sendLaborCheck(
     if (!deps.writable(body)) return retry("writes_unavailable");
     const effective = effectiveLaborBootstrap(snapshot.bootstrap, snapshot.changes, snapshot.laborGrantFloor);
     const scope = resolveAuthorizedLaborChildScope(effective, child_id);
-    const version = reply?.labor_association?.access_version;
-    const floor = deps.versionFloor(space, generation, version);
     if (!scope || scope.childAccessVersion < Math.max(captured.access_version, floor) ||
         (version !== undefined && version !== scope.childAccessVersion)) return retry("access_changed");
     const arrival = visit_id && snapshot.records.find(row => row.id === visit_id);
@@ -213,6 +219,19 @@ export async function sendLaborCheck(
       reply = undefined;
     }
     // An answer for an earlier account or space is never applied. A resend replays it under a fresh recheck.
+    if (!currentLease()) return retry("access_changed");
+    // Only the route's two definitive grant refusals apply to other operations.
+    // A payload conflict or a transient access race says nothing about their grants.
+    if (response.status === 409 && isObject(reply)) {
+      if (familyGrant && reply.detail === "Family membership changed after this check was queued") {
+        deps.rejectedGrants.add(familyGrant);
+        return held("conflict");
+      }
+      if (reply.detail === "Baby data was reset after this check was queued") {
+        deps.rejectedGrants.add(personalGrant);
+        return held("conflict");
+      }
+    }
     const saved = response.ok && expectedReply(reply, body, author) ? reply : undefined;
     const changed = gate(saved);
     if (changed) return changed;

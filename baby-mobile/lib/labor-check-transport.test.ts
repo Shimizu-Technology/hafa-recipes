@@ -357,6 +357,55 @@ describe("sendLaborCheck (#1114)", () => {
     expect(phone.sends()).toHaveLength(2);
   });
 
+  it("keeps the newer grant version even while bootstrap has suspended writes", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const first = reply(queued);
+    const at = (access_version: number) => Response.json({
+      ...first, labor_association: { ...first.labor_association, access_version },
+    });
+    let release!: (value: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    let finish!: (token: string) => void;
+    let refreshing!: Promise<unknown>;
+    phone.answer(() => delayed, async () => {
+      phone.token.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      refreshing = phone.api.bootstrap();
+      return at(5);
+    });
+    const older = phone.send(queued);
+    const newer = await phone.send(queued);
+    expect(newer.status).toBe("retry");
+    phone.set({ ...phone.state, bootstrap: boot({ spaces: [personal, { ...family, access_version: 4 }] }) });
+    finish("token-synth");
+    await refreshing;
+    release(at(4));
+    expect(await older).toMatchObject({ status: "retry", reason: "access_changed" });
+  });
+
+  it.each(["Family membership changed after this check was queued", "Baby data was reset after this check was queued"])(
+    "blocks delayed replies and further sends after the server confirms %s", async (detail) => {
+      const phone = await ready();
+      const queued = queue(phone.state);
+      let release!: (value: Response) => void;
+      const delayed = new Promise<Response>(resolve => { release = resolve; });
+      phone.answer(() => delayed, json({ detail }, 409));
+      const older = phone.send(queued);
+      const other = queue(phone.state, draft({ recordId: operationId, operationId: recordId }));
+      expect((await phone.send(other)).status).toBe("held");
+      release(Response.json(reply(queued)));
+      expect(await older).toMatchObject({ status: "held", reason: "stale" });
+      expect((await phone.send(queued)).status).toBe("held");
+      expect(phone.sends()).toHaveLength(2);
+      if (detail.startsWith("Family")) {
+        phone.set({ ...phone.state, bootstrap: boot({ spaces: [personal, { ...family, membership_key: rejoinedKey, access_version: 4 }] }) });
+        await phone.api.bootstrap();
+        const fresh = queue(phone.state);
+        phone.answer(json(reply(fresh)));
+        expect((await phone.send(fresh)).status).toBe("saved");
+      }
+    });
+
   it("remembers the highest concurrent version until the feed catches up", async () => {
     const phone = await ready();
     const queued = queue(phone.state);
