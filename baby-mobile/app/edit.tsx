@@ -99,6 +99,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    staleAssignment = useRef<EditorDraft | undefined>(undefined),
     staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
     [babyNotice, setBabyNotice] = useState(""),
@@ -197,6 +198,7 @@ export default function Edit() {
         // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
         if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
+        staleAssignment.current = undefined;
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
         restored.current = !!d;
@@ -223,7 +225,13 @@ export default function Edit() {
             }
             row = fresh;
           }
-          if (params.assign && (row.child_id || (d && (d.id !== row.id || d.revision !== row.revision))))
+          if (params.assign && d && d.id === row.id && d.revision !== row.revision) {
+            staleAssignment.current = b.state.drafts[openedSlot];
+            retired.current = true;
+            setError("This entry changed since the draft was saved. Discard the draft and reopen the entry to use the latest version.");
+            return;
+          }
+          if (params.assign && (row.child_id || (d && d.id !== row.id)))
             throw Error("This entry changed. Reopen No child assigned.");
           openedEntry.current = row;
           d ??= { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
@@ -1086,11 +1094,12 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              if (staleTest.current) {
+              const stale = staleTest.current ?? staleAssignment.current;
+              if (stale) {
                 await b.commit(s => {
                   const slot = slotRef.current;
-                  if (!testTarget(s.bootstrap, slot) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(staleTest.current))
-                    throw new Error("The draft changed. Open it again from Add.");
+                  if ((staleTest.current && !testTarget(s.bootstrap, slot)) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(stale))
+                    throw new Error("The draft changed. Open it again.");
                   const drafts = { ...s.drafts };
                   delete drafts[slot];
                   return { ...s, drafts };
@@ -1158,8 +1167,8 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
-        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
-        {deleteButton}
+        {(staleAssignment.current || (staleTest.current && testTarget(b.state.bootstrap, openedSlot))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+        {!staleAssignment.current && deleteButton}
       </Screen>
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).

@@ -254,3 +254,23 @@ it("keeps an ordinary family calendar edit when a caregiver picks a child", asyn
   const { sanitizeFamilyAccess } = await import("./family-access");
   expect(sanitizeFamilyAccess(b.state, { strict: true }).outbox[0]).toMatchObject({ record: { kind: "event", child_id: "older" } });
 });
+
+it("discards only the stale draft and reopens the other parent's newer time", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => renderer!.unmount());
+  expect(b.state.drafts["record:sleep-1"]).toMatchObject({ revision: 4 });
+  const revised = { ...older, revision: 5, occurred_at: "2026-12-01T01:15:00.000Z" };
+  b.state = { ...b.state, records: [revised] };
+  await mount();
+  vi.mocked(Alert.alert).mockImplementation((_title, _body, buttons) => buttons![1].onPress!());
+  await act(async () => all("Button").find(n => n.props.title === "Discard this draft")!.props.onPress());
+  expect(b.state.drafts["record:sleep-1"]).toBeUndefined();
+  expect(b.state.records).toEqual([revised]);
+  expect(b.state.outbox).toEqual([]);
+  await act(async () => renderer!.unmount());
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect(b.state.outbox[0].record).toMatchObject({ revision: 5, child_id: "older", occurred_at: revised.occurred_at });
+});
