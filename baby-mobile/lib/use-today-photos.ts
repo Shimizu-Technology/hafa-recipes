@@ -6,7 +6,7 @@ import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
 import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
-import { mergeChildToday, withToday } from "./child-today";
+import { mergeChildToday, todayIds, withToday } from "./child-today";
 
 type Baby = ReturnType<typeof useBaby>;
 
@@ -32,7 +32,7 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   return changed;
 }
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
-type Saved = { profile: Profile } | { children: Child[]; valid: (s: DeviceState, child: Child) => boolean };
+type Saved = { profile: Profile } | { children: Child[]; partial?: boolean; valid: (s: DeviceState, child: Child) => boolean };
 
 function todayGrant(state: DeviceState, child: Child) {
   const boot = state.bootstrap, space = boot?.spaces?.find(one => one.id === child.space_id);
@@ -124,7 +124,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) Object.assign(e as Error, { saved: { children, valid } });
+    if (children.length) Object.assign(e as Error, { saved: { children, valid, partial: true } });
     throw e;
   }
   return { children, valid };
@@ -137,7 +137,23 @@ export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceStat
     return one ? withToday(known, mergeChildToday(known, one, sharedToday(s.bootstrap))) : known;
   }) } };
 }
-const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children.filter(one => saved.valid(s, one)));
+function install(s: DeviceState, saved: Saved): DeviceState {
+  if ("profile" in saved) return { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } };
+  const children = saved.children.filter(one => saved.valid(s, one));
+  const next = withTodayOf(s, children);
+  if (!saved.partial || !s.todayPending?.length) return next;
+  // Persist acknowledgments with the partial reply. A later sync can bring
+  // a co-parent's removal before the rest of this entry is retried.
+  const lists = new Map(children.map(child => [child.id, new Set(todayIds(child))]));
+  return { ...next, todayPending: s.todayPending.map(one => {
+    const list = lists.get(one.child);
+    if (!list) return one;
+    const status = pendingStatus(s, one);
+    if (status === "drop" || !("landed" in status)) return one;
+    const confirmed = status.landed.filter(id => list.has(id));
+    return confirmed.length ? { ...one, confirmed: [...new Set([...(one.confirmed ?? []), ...confirmed])] } : one;
+  }) };
+}
 
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
