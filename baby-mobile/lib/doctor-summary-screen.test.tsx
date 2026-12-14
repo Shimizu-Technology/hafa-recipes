@@ -301,6 +301,22 @@ describe("her own logs", () => {
     expect(confirmButton()).toBeDefined();
     expect(mock.shared).toEqual([]);
   });
+  it("keeps changed Me records out of a second preview when the refresh goes offline", async () => {
+    mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Offline", 0));
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    const empty = { items: [], has_more: false };
+    mock.baby.api.records.mockResolvedValueOnce(empty).mockResolvedValueOnce(empty);
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    await settle();
+    expect(confirmButton()).toBeUndefined();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
   it.each([0, 403])("blocks stale standalone Me notes after a failed read (%s)", async status => {
     mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
     mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Unavailable", status));

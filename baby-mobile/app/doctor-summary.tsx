@@ -413,6 +413,8 @@ export default function DoctorSummary() {
     const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId);
     assertCurrent();
     if (rowsFingerprint(filterDates(refreshed), snap.heldServer) !== snap.rows) {
+      // The cached rows are known to be stale even if the reload fails.
+      refuseCached(b.api, readScope);
       setAttempt(count => count + 1);
       throw new SummaryStaleError("Your summary records changed. Review and try again.");
     }
@@ -447,6 +449,7 @@ export default function DoctorSummary() {
     if (visit.kind !== "event" || visit.id !== params.visit || !matches || (checkupZone && !visit.data.completed_test) ||
         (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||
         liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
+      refuseCached(b.api, readScope);
       throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");
     }
     if (reconnected) await verifyRecords(snap, assertCurrent);
