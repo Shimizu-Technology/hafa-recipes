@@ -519,7 +519,7 @@ async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fa
     assert await listed(fam, child, fam.ho) == [a, c, b]
     assert (await change(fam, child, fam.ho, remove=[c])).status_code == 200
     assert (await change(fam, child, add=[d], after=c)).status_code == 200
-    assert await listed(fam, child, fam.ho) == [d, a, b]
+    assert await listed(fam, child, fam.ho) == [a, b, d]
 
 
 async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
@@ -556,6 +556,20 @@ async def test_legacy_save_checks_live_overflow_before_next_mirror(fam):
     stale = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
     assert stale.status_code == 409
     assert await listed(fam, child, fam.ho) == ids[1:]
+
+
+async def test_legacy_save_after_overflow_between_two_mirrors(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(13)]
+    assert (await change(fam, child, add=ids[:12])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=ids[12:])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = ids[:2] + ids[3:12]
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == [ids[12], *ids[1:12]]
 
 
 async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):

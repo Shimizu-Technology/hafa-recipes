@@ -245,7 +245,7 @@ async def change_today(db, access, child, *, add=(), remove=(), after=None, refu
         fresh = allowed
     # Resume a paused pick beside its previous batch without re-adding a
     # photo removed by another parent. Older clients still prepend.
-    offset = kept.index(after) + 1 if after in existing else 0
+    offset = kept.index(after) + 1 if after in existing else (len(kept) if after else 0)
     photos = kept[:offset] + fresh + kept[offset:]
     return await keep(db, access, child, photos, (await stored(db, [child]))[child.id])
 
@@ -300,6 +300,11 @@ async def mirror_into(db, access, member, children):
     there = {str(identifier) for identifier in await db.scalars(select(BabyAttachment.id).where(
         BabyAttachment.id == any_(cast(as_uuids({identifier for ids in seen.values() for identifier in ids}), ARRAY(PGUUID)))))}
     seen = {child: kept for child, ids in seen.items() if (kept := [i for i in ids if i in there])}
+    # A second phone can mirror a different full window after the list has
+    # already shrunk. Omitted IDs are then ambiguous even without live overflow.
+    for key, ids in seen.items():
+        if len(ids) > LEGACY_TODAY_PHOTOS:
+            overflow[key] = True
     member.profile = {**member.profile, "today_photos": photos, "today_seen": seen, "today_legacy_overflow": overflow}
     return lists
 
