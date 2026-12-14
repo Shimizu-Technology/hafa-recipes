@@ -704,13 +704,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       restoreAfterSync = true;
       let serverChildren = latest.children;
-      // Each change once a pass, quick care first (`careFirst`). Care that could go now and hasn't in this pass (its Undo
-      // just ended, or it was logged while photos upload) goes before another upload starts, in the pass straight after.
+      // Prioritize ready care inside this pass. A second pass can be blocked by routine reads
+      // or iOS suspension. Resume interrupted uploads from the IDs already committed locally.
+      const work = careFirst(ref.current.outbox, ref.current.fileUploads);
       const tried = new Set<string>(),
-        careWaiting = () => ref.current.outbox.some((m) => !tried.has(m.id) && quickCare(m, ref.current.fileUploads) &&
+        careWaiting = () => ref.current.outbox.find((m) => !tried.has(m.id) && quickCare(m, ref.current.fileUploads) &&
           m.generation === generationOf(latest, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
           !waitingForEarlier(ref.current.outbox, m) && !waitingForImport(ref.current.imports, m));
-      for (const pending of careFirst(ref.current.outbox, ref.current.fileUploads)) {
+      for (let index = 0; index < work.length; index++) {
+        const pending = work[index];
         const next = ref.current.outbox.find((m) => m.id === pending.id);
         if (!next || tried.has(next.id)) continue;
         if (!current() || reauthenticating.current) return;
@@ -726,9 +728,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
         const quick = quickCare(next, ref.current.fileUploads);
-        if (!quick && careWaiting()) {
-          rerun.current = true;
-          break;
+        const priority = !quick && careWaiting();
+        if (priority) {
+          work.splice(index, 0, priority);
+          index--;
+          continue;
         }
         tried.add(next.id);
         if (visitWriteProblem(ref.current, next)) {
@@ -905,7 +909,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               // One taken off while an earlier file uploaded isn't sent, so it can't fail the save that holds the others (#996).
               const holds = (s: DeviceState) => s.outbox.some((m) => m.id === next.id && "files" in m && m.files.some((f) => f.id === file.id));
               if (!holds(ref.current)) return;
-              // The ones in flight land, and are kept; the rest wait for the pass after the care that's ready.
+              // The ones in flight land, and are kept; the rest wait for ready care.
               if (yielded || (!quick && careWaiting())) {
                 yielded = true;
                 return;
@@ -932,10 +936,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
               });
             }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 });
-            // Saved only with every file it holds: it goes again, from what landed, straight after.
-            if (yielded) {
-              rerun.current = true;
-              break;
+            // Check again after the last pair, before starting the album request.
+            const waiting = !quick && careWaiting();
+            if (yielded || waiting) {
+              tried.delete(next.id);
+              if (waiting) work.splice(index, 0, waiting);
+              index--;
+              continue;
             }
             const holding = ref.current.outbox.find((m) => m.id === next.id);
             if (holding && "files" in holding) files = files.filter((f) => holding.files.some((one) => one.id === f.id));
@@ -1061,9 +1068,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
             continue;
           }
           if (e instanceof MovedError) {
-            // The same change, to where its row lives now. It goes again straight after this pass.
+            // Retry quick care in this pass when the destination is already known.
+            // retargeted bounds repeated moves and preserves the original action ID.
             await commit((s) => { const held = s.outbox.find((m) => m.id === next.id); return held ? retargeted(s, held, e.moved, Crypto.randomUUID) : s; });
-            rerun.current = true;
+            if (quick && e.moved.generation === generationOf(latest, e.moved.space_id)) {
+              tried.delete(next.id);
+              index--;
+            } else rerun.current = true;
             continue;
           }
           const status = e instanceof ApiError ? e.status : -1;

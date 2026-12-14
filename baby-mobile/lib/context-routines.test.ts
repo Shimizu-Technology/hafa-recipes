@@ -1274,6 +1274,13 @@ describe("a care log behind a backlog of photos, with the other phone reading th
       expect(server.has("feed")).toBe(true);
     } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
+  it("sends ready care before saving an album when its final two uploads land", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [{ ...backlog, files: backlog.files.slice(0, 2) }] } as unknown as DeviceState;
+    await mount(); await flush();
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await vi.advanceTimersByTimeAsync(8600); });
+    await land("p1"); await land("p2"); await flush();
+    expect(sends).toEqual(["upload p1", "upload p2", "save feed", "save album"]);
+  });
   it("still holds a feed inside its Undo window while the backlog sends, and Undo keeps it off the API", async () => {
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
     await mount(); await flush();
@@ -2967,6 +2974,30 @@ describe("a family's protocol, through the sync loop", () => {
     mock.saved = { ...emptyState(), bootstrap: answer, version: 2, ...saved } as unknown as DeviceState;
   };
   const movedError = () => new MovedError({ space_id: family, generation: 1, revision: 4, record: feed(4, family) });
+  it.each([false, true])("finishes a feed during lock before more uploads or maintenance (moved %s)", async (moved) => {
+    const album = { ...feed(), id: "album", kind: "journal" as const, data: {} };
+    const files = ["p1", "p2", "p3", "p4"].map(id => ({ id, uri: "file:///" + id, name: id + ".jpg", mime_type: "image/jpeg" }));
+    const photos = { id: "photos", type: "save" as const, generation: 1, space_id: personal, record: album, files };
+    const finish = { ...tap, hold_until: new Date(Date.now() + 8500).toISOString() };
+    const applied = { ...feed(5, moved ? family : personal), data: { ...feed().data, actions: [...feed().data.actions!, { ...tap.action, revision: 5 }] } };
+    const feedAction = vi.fn().mockResolvedValue(applied);
+    if (moved) feedAction.mockRejectedValueOnce(movedError());
+    const uploads: (() => void)[] = [];
+    vi.mocked(uploadFile).mockReset().mockImplementation((_, f) => new Promise(done => uploads.push(() => done({ id: "saved-" + f.id } as never))));
+    setup(live, { records: [feed(), album], outbox: [photos, finish] }, { feedAction });
+    await mount(); await flush();
+    expect(uploads).toHaveLength(2);
+    mock.api.records.mockImplementation(() => new Promise(() => {}));
+    (AppState as { currentState: string }).currentState = "background";
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      await act(async () => { uploads[0](); uploads[1](); await settle(); });
+      await flush();
+      expect(feedAction).toHaveBeenCalledTimes(moved ? 2 : 1);
+      expect(feedAction).toHaveBeenLastCalledWith("feed", tap.action, { generation: 1, space_id: moved ? family : personal });
+      expect(baby.state.outbox.some(m => m.id === tap.id)).toBe(false);
+    } finally { (AppState as { currentState: string }).currentState = "active"; }
+  });
   it("retargets a tap whose feed moved, and sends the same action id to the new space", async () => {
     const applied = { ...feed(5, family), data: { ...feed().data, actions: [...feed().data.actions!, { ...tap.action, revision: 5 }] } };
     const feedAction = vi.fn().mockRejectedValueOnce(movedError()).mockResolvedValue(applied);
