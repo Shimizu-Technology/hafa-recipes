@@ -130,6 +130,15 @@ interface FrozenPreview {
   snapshot: PreviewSnapshot;
 }
 
+// A failed retry cannot authorize a cached export after access was denied.
+// Keep the refusal across navigation for this account until a fresh read succeeds.
+const refusedSummaries = new WeakMap<object, Set<string>>();
+function refuseCached(api: object, scope: string) {
+  const denied = refusedSummaries.get(api) ?? new Set<string>();
+  denied.add(scope);
+  refusedSummaries.set(api, denied);
+}
+
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
   const b = useBaby(), navigation = useNavigation(),
@@ -182,6 +191,7 @@ export default function DoctorSummary() {
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
+    readScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly, params.visit]),
     accessStamp = accessKey(b.state.bootstrap),
     synced = useMemo(() => checkupFingerprint(b.state, childId, params.visit), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId, params.visit]),
     key = JSON.stringify([b.owner, generation, timezone, childId, mePage, visitOnly, unavailable, from, to, clinicOnly, synced, params.visit, params.detached, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
@@ -239,8 +249,17 @@ export default function DoctorSummary() {
     const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
     void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId).then(
-      (loaded) => { if (active) setEntries({ key, rows: filterDates(loaded), server: true, failed: false }); },
-      (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, offline: e instanceof ApiError && e.status === 0, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
+      (loaded) => {
+        if (!active) return;
+        refusedSummaries.get(b.api)?.delete(readScope);
+        setEntries({ key, rows: filterDates(loaded), server: true, failed: false });
+      },
+      (e) => {
+        if (!active) return;
+        if (e instanceof ApiError && [401, 403].includes(e.status)) refuseCached(b.api, readScope);
+        const offline = e instanceof ApiError && e.status === 0 && !refusedSummaries.get(b.api)?.has(readScope);
+        setEntries({ key, rows: phone, server: false, failed: true, offline, tooLong: e instanceof SummaryTooLong ? e.message : undefined });
+      });
     return () => { active = false; };
   }, [key, queueFp, attempt]);
   useEffect(() => {
@@ -306,7 +325,7 @@ export default function DoctorSummary() {
     })),
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     // Why the totals can't go on a page right now. A wrong total is worse than no page.
-    why = problem ? "" : clinicPending ? "Sync these checkup records before sharing." : held?.tooLong ? held.tooLong : clinicOnly && held?.failed ? "Connect to check the clinic records before sharing." : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
+    why = problem ? "" : held?.failed && !held.offline && !held.tooLong ? "Refresh your notes before sharing." : clinicPending ? "Sync these checkup records before sharing." : held?.tooLong ? held.tooLong : clinicOnly && held?.failed ? "Connect to check the clinic records before sharing." : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
       : stats && !stats.complete ? "There are more logs in these days than a summary can add up at once, so its totals wouldn’t be right. Choose fewer days."
       : waiting === 1 ? "1 entry is still waiting to sync, so the totals would leave it out. You can share the full page once it’s synced, or your questions and notes now."
       : waiting ? `${waiting} entries are still waiting to sync, so the totals would leave them out. You can share the full page once they’ve synced, or your questions and notes now.` : "",
@@ -492,7 +511,7 @@ export default function DoctorSummary() {
     const check = accessFence(liveState, b.state);
     const snap = makeSnapshot("");
     try {
-      if (held?.failed && !held.offline) throw new SummaryStaleError("Refresh your notes before sharing.");
+      if (refusedSummaries.get(b.api)?.has(readScope) || (held?.failed && !held.offline)) throw new SummaryStaleError("Refresh your notes before sharing.");
       const prepared = new Date();
       const page = buildPage(null, prepared, selectedHospitalLines);
       const doctor = doctorOnPage ? pageDoctor : null;
@@ -561,6 +580,7 @@ export default function DoctorSummary() {
     try {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
+      if (refusedSummaries.get(b.api)?.has(readScope)) throw new SummaryStaleError("Refresh your notes before sharing.");
       if (preview.mode === "full" || preview.snapshot.heldServer) await verifyRecords(preview.snapshot, assertConfirmFresh);
       else if (!params.visit) {
         // Standalone summaries can reconnect before the next sync. A failed
@@ -584,6 +604,7 @@ export default function DoctorSummary() {
     } catch (e) {
       // Losing connectivity after a refusal must not restore cached sharing.
       if (e instanceof ApiError && e.status !== 0) {
+        if ([401, 403].includes(e.status)) refuseCached(b.api, readScope);
         setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
       }
       setPreview(null);

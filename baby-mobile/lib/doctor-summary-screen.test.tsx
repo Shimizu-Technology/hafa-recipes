@@ -290,6 +290,15 @@ describe("her own logs", () => {
     mock.baby.api.records.mockRejectedValue(new ApiError("Offline", 0));
     await act(async () => { await button("Share questions and notes")!.props.onPress(); });
     expect(confirmButton()).toBeUndefined();
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
+    mock.baby.api.records.mockResolvedValue({ items: mock.baby.state.records, has_more: false });
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeDefined();
     expect(mock.shared).toEqual([]);
   });
   it.each([0, 403])("blocks stale standalone Me notes after a failed read (%s)", async status => {
