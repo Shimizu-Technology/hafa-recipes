@@ -8,7 +8,11 @@ export interface HistoryView {
   childId: string | null;
   query: string;
 }
+/** No child assigned's own view (#1207): every kind it lists or explains, read on no baby. */
+export const unassignedView = "unassigned";
+const unassignedKinds: Kind[] = ["journal", "event", "contraction", "kick_session", "feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom"];
 export function historyKinds(filter: string): Kind[] {
+  if (filter === unassignedView) return unassignedKinds;
   if (filter === "timeline") return ["event", "journal"];
   if (filter === "writing") return ["journal", "question"];
   if (filter === "care") return trackedKinds.filter((kind) => kind !== "milestone");
@@ -56,8 +60,7 @@ export function createHistoryPager(
         const page = await load(
           {
             kinds: historyKinds(view.filter),
-            child_id: view.childId,
-            include_general: true,
+            ...(view.filter === unassignedView ? { unassigned: true } : { child_id: view.childId, include_general: true }),
             q: view.query || undefined,
             limit: 30,
             offset,

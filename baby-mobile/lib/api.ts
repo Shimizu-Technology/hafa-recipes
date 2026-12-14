@@ -107,6 +107,8 @@ export interface RecordFilters {
   event_id?: string;
   /** Only records holding a file this account may open (#990). */
   files?: boolean;
+  /** Only entries on no baby: logs, and notes or visits with photos or papers (#1207). An older API ignores it. */
+  unassigned?: boolean;
 }
 export class ApiError extends Error {
   constructor(

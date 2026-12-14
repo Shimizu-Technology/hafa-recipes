@@ -1,7 +1,8 @@
 import { Alert } from "react-native";
-import type { BabyRecord, Bootstrap } from "./models";
+import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { isLaborRecord } from "./labor-media";
-import { babiesFor, babyLabel, familySpaces, isCaregiver, spacesLive } from "./spaces";
+import { pendingRecords } from "./outbox";
+import { babyLabel, canChangeBaby, familySpaces, isCaregiver, spacesLive } from "./spaces";
 import { trackerFor } from "./trackers";
 
 /**
@@ -28,6 +29,29 @@ export interface UnassignedEntries {
   restricted: number;
 }
 
+/**
+ * The babies an entry on no baby can be given here: only those in its own space, and only by a parent there. Stricter
+ * than the editor's usual rule, which lets a Just me note name a family baby: from this list nothing is ever shared,
+ * moved or copied, so a Just me photo with no Just me baby stays where it is (#1207).
+ */
+export function assignChoices(bootstrap: Bootstrap, row: Pick<BabyRecord, "space_id">): Child[] {
+  if (!spacesLive(bootstrap)) return bootstrap.children;
+  const space = row.space_id ?? bootstrap.personal_space_id;
+  if (!bootstrap.spaces!.some((one) => one.id === space) || !canChangeBaby(bootstrap, { space_id: space })) return [];
+  return bootstrap.children.filter((child) => child.space_id === space);
+}
+
+/**
+ * Asked again after she confirms, of the phone as it is now: the same account and family, still a parent there, the
+ * baby still in the entry's space, and the entry still on no baby at the revision she opened. Anything else, and the
+ * save stops for a fresh look, so an answer that came back meanwhile never saves over it.
+ */
+export function assignStillFits(before: DeviceState, now: DeviceState, row: Pick<BabyRecord, "id" | "space_id" | "revision">, child: string) {
+  const boot = now.bootstrap, current = pendingRecords(now).find((one) => one.id === row.id);
+  return !!boot && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
+    && (current.space_id ?? null) === (row.space_id ?? null) && assignChoices(boot, row).some((one) => one.id === child);
+}
+
 const held = (bootstrap: Bootstrap, row: BabyRecord) =>
   !spacesLive(bootstrap) || !row.space_id || row.space_id === bootstrap.personal_space_id || bootstrap.spaces!.some((space) => space.id === row.space_id);
 
@@ -48,8 +72,7 @@ export function unassignedEntries(bootstrap: Bootstrap | null | undefined, recor
   // Access lost: the space is gone from bootstrap, so its rows and their links go too, before sync drops them.
   for (const row of records.filter((one) => shown(one) && held(bootstrap, one))) {
     if (maternal(row)) result.maternal += 1;
-    else if ((row.space_id && caregiving.has(row.space_id))
-      || !babiesFor(bootstrap, { kind: row.kind, existing: true, space_id: row.space_id, child_id: null }, row).length) result.restricted += 1;
+    else if ((row.space_id && caregiving.has(row.space_id)) || !assignChoices(bootstrap, row).length) result.restricted += 1;
     else (row.data.attachment_ids?.length ? result.photos : result.care).push(row);
   }
   const newest = (a: BabyRecord, b: BabyRecord) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at);

@@ -7,7 +7,7 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
 import { addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
@@ -47,7 +47,7 @@ import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason,
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
-import { assigning, confirmAssign } from "../lib/unassigned";
+import { assignChoices, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
@@ -727,8 +727,16 @@ export default function Edit() {
       if (d.existing && parentsVisit(b.state.bootstrap, { ...about, space_id: space, created_by: saved?.created_by, parents_visit: undefined }, b.owner))
         throw Error(parentsVisitLine(b.state.bootstrap, space));
       validate(settleKind(about, timezone));
-      // An entry saved on no baby is given one only when she says so, here, for the baby she chose (#1207).
-      if (d.existing && assigning(saved, about.child_id) && !(await confirmAssign(b.state.bootstrap!, saved!, about.child_id!))) return;
+      // An entry saved on no baby is given one only when she says so, here, for the baby she chose (#1207). From No child
+      // assigned, only a baby in its own space, and asked again once she's confirmed, of the phone as it is by then.
+      if (d.existing && assigning(saved, about.child_id)) {
+        const assignOnly = !!params.assign, before = b.latest ? b.latest() : b.state;
+        if (assignOnly && !assignChoices(b.state.bootstrap!, saved!).some((one) => one.id === about.child_id))
+          throw Error("This entry can only be given a baby in the same place it’s saved. Nothing was changed.");
+        if (!(await confirmAssign(b.state.bootstrap!, saved!, about.child_id!))) return;
+        if (assignOnly && (!b.current() || !assignStillFits(before, b.latest ? b.latest() : b.state, saved as BabyRecord, about.child_id!)))
+          throw Error("This entry or your access changed while you were choosing. Nothing was saved. Open it again from No child assigned.");
+      }
       // A first is one milestone, so it holds one entry's worth. Without First, a big Photo is saved as several entries.
       const batched = batching && !d.existing && !firstHeld(b.state.bootstrap, d);
       if (batching && !d.existing && !batched && photoRoom(d) < 0)
@@ -1123,6 +1131,9 @@ export default function Edit() {
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  /** From No child assigned, an entry on no baby is offered only its own space's babies, and only to a parent there (#1207). */
+  const choicesFor = (boot: Bootstrap, d: EditorDraft, saved?: BabyRecord) =>
+    params.assign && d.existing && saved && !saved.child_id ? assignChoices(boot, saved) : babiesFor(boot, d, saved);
   if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
     return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
@@ -1146,7 +1157,7 @@ export default function Edit() {
       ...((isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
         ? []
         : [{ label: "For me / general", value: "" }]),
-      ...babiesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: babyLabel(c, b.state.bootstrap), value: c.id })),
+      ...choicesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: babyLabel(c, b.state.bootstrap), value: c.id })),
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
@@ -1184,7 +1195,7 @@ export default function Edit() {
       rows = mode && <>
         {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
         {/* A first was the other baby's, so choosing someone else takes First off: chooseBaby does, only once she's moved. */}
-        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}

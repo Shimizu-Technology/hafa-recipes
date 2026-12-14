@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 import { Alert } from "react-native";
-import type { BabyRecord, Bootstrap, RecordData } from "./models";
-import { assigning, confirmAssign, unassignedCount, unassignedEntries, unassignedFilter, unassignedLine } from "./unassigned";
+import { emptyState, type BabyRecord, type Bootstrap, type DeviceState, type RecordData } from "./models";
+import { assignChoices, assigning, assignStillFits, confirmAssign, unassignedCount, unassignedEntries, unassignedFilter, unassignedLine } from "./unassigned";
 
 const row = (id: string, kind: BabyRecord["kind"], data: RecordData = {}, more: Partial<BabyRecord> = {}): BabyRecord => ({
   id, kind, title: id, body: "", child_id: null, occurred_at: "2026-12-01T00:00:00Z", data, revision: 3, created_at: "", updated_at: "", space_id: "fam", ...more,
@@ -34,8 +34,8 @@ describe("No child assigned", () => {
   it("is the same list before and after a sibling, and never assigns anything itself", () => {
     for (const children of [[kids.older], [kids.older, kids.newborn]]) {
       const entries = unassignedEntries(boot(children), rows);
-      // A Just me journal photo may name any baby and stays Just me (the API's personal journal rule).
-      expect(entries.photos.map((one) => one.id)).toEqual(["diaper-photo", "private-photo", "photo"]);
+      // A Just me journal photo could name a family baby in the ordinary editor, but not from here: it has no Just me baby.
+      expect(entries.photos.map((one) => one.id)).toEqual(["diaper-photo", "photo"]);
       expect(entries.care.map((one) => one.id)).toEqual(["feed", "growth"]);
       expect([...entries.photos, ...entries.care].every((one) => one.child_id === null && one.revision === 3)).toBe(true);
     }
@@ -44,13 +44,14 @@ describe("No child assigned", () => {
     const entries = unassignedEntries(boot([kids.older, kids.newborn]), rows);
     // Kicks, contractions, her weight and her visit's papers stay hers; an ordinary event or a note isn't counted at all.
     expect(entries.maternal).toBe(5);
-    // A Just me feed has no baby in its own space: nothing is copied into the family.
-    expect(entries.restricted).toBe(1);
-    expect(unassignedCount(entries)).toBe(5);
+    // A Just me feed and a Just me photo have no baby in their own space: nothing is shared or copied into the family.
+    expect(entries.restricted).toBe(2);
+    expect(unassignedCount(entries)).toBe(4);
   });
   it("offers a Just me entry to a Just me baby, in its own space", () => {
     const entries = unassignedEntries(boot([kids.older, { id: "mine-baby", name: "Synthetic Mine", space_id: "mine", revision: 1 }]), rows);
     expect(entries.care.map((one) => one.id)).toContain("private-feed");
+    expect(entries.photos.map((one) => one.id)).toContain("private-photo");
     expect(entries.restricted).toBe(0);
   });
   it("drops entries in a space this account has lost, with their links", () => {
@@ -103,5 +104,36 @@ describe("confirming a baby", () => {
     expect(buttons[1].text).toBe("Save to Synthetic Older");
     buttons[1].onPress();
     expect(await asked).toBe(true);
+  });
+});
+
+describe("same space only", () => {
+  const both = boot([kids.older, kids.newborn, { id: "mine-baby", name: "Synthetic Mine", space_id: "mine", revision: 1 }]);
+  it("offers only the entry's own space's babies, even for a Just me journal photo", () => {
+    expect(assignChoices(both, { space_id: "fam" }).map((one) => one.id)).toEqual(["older", "newborn"]);
+    expect(assignChoices(both, { space_id: "mine" }).map((one) => one.id)).toEqual(["mine-baby"]);
+    expect(assignChoices(boot([kids.older]), { space_id: "mine" })).toEqual([]);
+  });
+  it("offers nothing to a caregiver there, or in a space this account has left", () => {
+    expect(assignChoices(boot([kids.older], "caregiver"), { space_id: "fam" })).toEqual([]);
+    expect(assignChoices(both, { space_id: "gone" })).toEqual([]);
+  });
+  const state = (records: BabyRecord[], bootstrap: Bootstrap = both, generation = 1): DeviceState =>
+    ({ ...emptyState(), records, bootstrap: { ...bootstrap, generation } as Bootstrap });
+  const entry = row("feed", "feeding", {}, { revision: 3 });
+  it("still fits after confirming only when nothing changed meanwhile", () => {
+    const before = state([entry]);
+    expect(assignStillFits(before, state([entry]), entry, "newborn")).toBe(true);
+    // The other phone saved it first: a newer revision, or already given a baby.
+    expect(assignStillFits(before, state([{ ...entry, revision: 4 }]), entry, "newborn")).toBe(false);
+    expect(assignStillFits(before, state([{ ...entry, child_id: "older", revision: 4 }]), entry, "newborn")).toBe(false);
+    // Removed from the family, made a caregiver, signed into another account, or the entry is gone.
+    expect(assignStillFits(before, state([entry], boot([kids.older, kids.newborn], "caregiver")), entry, "newborn")).toBe(false);
+    expect(assignStillFits(before, state([entry], { ...both, spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1 }] } as unknown as Bootstrap), entry, "newborn")).toBe(false);
+    expect(assignStillFits(before, state([entry], both, 2), entry, "newborn")).toBe(false);
+    expect(assignStillFits(before, state([]), entry, "newborn")).toBe(false);
+    // The baby moved to another space, or was never in this one.
+    expect(assignStillFits(before, state([entry], boot([kids.older, { ...kids.newborn, space_id: "mine" }])), entry, "newborn")).toBe(false);
+    expect(assignStillFits(before, state([entry]), entry, "mine-baby")).toBe(false);
   });
 });
