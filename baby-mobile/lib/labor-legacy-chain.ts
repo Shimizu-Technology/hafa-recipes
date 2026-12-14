@@ -1,3 +1,4 @@
+import { removedFrom } from "./changes";
 import { holdsSpace } from "./family-access";
 import { isWaterStep } from "./hospital-visit";
 import { askingAgain, queuedChain, reviewStop, undoable, waitingForEarlier } from "./outbox";
@@ -84,7 +85,7 @@ export function legacyBirthChains(state: Pick<DeviceState, "outbox" | "bootstrap
     // Plain shared logistics stays as it is. Private details added after it are a shared step's addition, not a create.
     if (!created) {
       if (create.record.kind === "journal" && create.record.data.birth_step &&
-          later.some((m) => m.type === "save" && legacyPrivateStep(m.record)))
+          (create.files.length || later.some((m) => m.type === "save" && (m.files.length || legacyPrivateStep(m.record)))))
         chains.push(chainOf(create, mutations, create.record.data.birth_step as LegacyPrivateStep, ["shared_addition"]));
       return;
     }
@@ -116,7 +117,10 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
   else if (!holdsSpace(bootstrap, space, create.generation)) holds.add("stale_generation");
   else if (family.role !== "parent") holds.add("not_parent");
   if (family && !bootstrap?.children.some((child) => child.id === create.record.child_id && child.space_id === space)) holds.add("child_lost");
-  if (state.removed?.includes(create.record.id)) holds.add("erased");
+  if (create.record.child_id && removedFrom(state, space, create.record.child_id)) holds.add("child_lost");
+  if (removedFrom(state, space, create.record.id) || state.removed?.includes(create.record.id)) holds.add("erased");
+  // A 410 can remove the create while its revision-zero edits still name it in their base.
+  if (!create.base || create.base.after.length) holds.add("ambiguous");
   for (const m of mutations) {
     if (m.type !== "save" && m.type !== "delete") { holds.add("ambiguous"); continue; }
     if (m.left_space) holds.add("left_family");
@@ -135,7 +139,8 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
     if (m.files.length || m.record.data.attachment_ids?.length) holds.add("files");
     if (m.record.data.event_id || m.record.data.own_event_id) holds.add("linked");
     // A later save can't change which baby or kind of step this is. Taking details back off a step is still its edit.
-    if (m.record.kind !== "journal" || m.record.child_id !== create.record.child_id || m.record.data.birth_step !== create.record.data.birth_step)
+    if (m.record.kind !== "journal" || m.record.child_id !== create.record.child_id || m.record.data.birth_step !== create.record.data.birth_step ||
+        isWaterStep(m.record) !== isWaterStep(create.record))
       holds.add("ambiguous");
   }
   return [...holds];

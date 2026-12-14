@@ -149,6 +149,36 @@ describe("legacy private birth step chains (#1114)", () => {
     expect(holds({}, { personalGeneration: 3 })).toEqual([]);
   });
 
+  it("honors scoped removals only in the affected space", () => {
+    const { state, id } = log(empty(), "check", "Check");
+    const grant = { canWrite: () => true };
+    expect(capturedChains({ ...state, removed: [`${family}:${id}`] }, grant)[0].holds).toContain("erased");
+    expect(capturedChains({ ...state, removed: [`${family}:${baby}`] }, grant)[0].holds).toContain("child_lost");
+    expect(capturedChains({ ...state, removed: [`unrelated:${id}`] }, grant)[0].status).toBe("ready");
+  });
+
+  it("holds the remaining revision-zero edit after a 410 removes the create", () => {
+    const { state, id } = log(empty(), "check", "Check");
+    const tail = amend(state, id, () => ({ body: "Synthetic edit" })).outbox.slice(1);
+    expect(capturedChains({ ...state, outbox: tail }, { canWrite: () => true })[0].holds).toContain("ambiguous");
+  });
+
+  it("holds a rename that turns an other step into water", () => {
+    const { state, id } = log(empty(), "other", "Epidural");
+    const changed = amend(state, id, () => ({ title: "Water broke" }));
+    expect(capturedChains(changed, { canWrite: () => true })[0].holds).toContain("ambiguous");
+  });
+
+  it("holds a photo added to a queued shared milestone before upload", () => {
+    const { state, id } = log(empty(), "checked_in", "Checked in");
+    const edited = amend(state, id, () => ({}));
+    const photo = { id: "file-synth", uri: "file:///synth.jpg", name: "synth.jpg", mime_type: "image/jpeg" };
+    const outbox = edited.outbox.map((m, i) => i && m.type === "save" ? { ...m, files: [photo] } : m);
+    expect(capturedChains({ ...edited, outbox }, { canWrite: () => true })[0]).toMatchObject({
+      status: "hold", holds: ["shared_addition"], mutations: outbox,
+    });
+  });
+
   it("holds files, visit links and chains that changed what the entry is", () => {
     let { id, state } = log(empty(), "check", "Check");
     const photo = { id: "file-synth", uri: "file:///synth.jpg", name: "synth.jpg", mime_type: "image/jpeg" };
