@@ -1739,6 +1739,14 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     // A caregiver's copy of a baby has no list at all.
     expect(chosenPhotos({ ...account.state.bootstrap, children: [{ id: "mia", name: "Mia", revision: 1 }] })).toEqual([]);
   });
+  it("refreshes a legacy retry without writing a temporarily trashed photo out of Today", async () => {
+    const account = shared(["moment-file", "milestone-file"]);
+    account.api.bootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [{ ...mia(), today_photos: ["moment-file"] }] }));
+    await changeTodayPhotos(account, list => list, undefined, "mia");
+    expect(account.api.bootstrap).toHaveBeenCalledOnce();
+    expect(account.api.todayPhotos).not.toHaveBeenCalled();
+    expect(mia().today_photos).toEqual(["moment-file"]);
+  });
   it("saves only what she added and took off, so the other parent's change since stays", async () => {
     const account = shared(["moment-file", "milestone-file"]);
     // The other parent added one this phone hasn't read yet.
