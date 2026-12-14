@@ -1,3 +1,4 @@
+import { recordDay } from "./tracker";
 import { useEffect, useState } from "react";
 import type { BabyRecord } from "./models";
 
@@ -28,4 +29,12 @@ export function useVisitInfo(b: Reader, ids: readonly (string | null | undefined
 export function useVisitTitles(b: Reader, ids: readonly (string | null | undefined)[]) {
   const info = useVisitInfo(b, ids);
   return (id: string) => info(id)?.title;
+}
+
+/** A linked shot uses the recorded clinic day until its date is corrected. */
+export function shotTimeZone(row: BabyRecord, visitInfo: (id: string) => VisitInfo | undefined, profile: string) {
+  const visit = typeof row.data.event_id === "string" && visitInfo(row.data.event_id);
+  if (!visit || visit.child_id !== row.child_id || !visit.data.completed_test || row.data.visit_time_edited) return profile;
+  const zone = visit.data.timezone ?? profile;
+  return recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone) ? zone : profile;
 }

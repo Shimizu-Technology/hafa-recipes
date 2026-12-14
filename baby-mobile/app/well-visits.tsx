@@ -15,7 +15,7 @@ import { keepEvents } from "@/lib/use-events";
 import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
-import { useVisitInfo } from "@/lib/visit-titles";
+import { shotTimeZone, useVisitInfo } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
@@ -108,12 +108,7 @@ function VisitHistory() {
   // The visit each shot was given at, named beside its date.
   const visitInfo = useVisitInfo({ records: pendingRecords(b.state), api: b.api },
     care.all.filter(row => row.data.label === shotLabel && row.child_id === childId).map(row => row.data.event_id as string | undefined), care.answer?.seq);
-  const shotZone = (row: BabyRecord) => {
-    const visit = typeof row.data.event_id === "string" && visitInfo(row.data.event_id);
-    if (!visit || visit.child_id !== childId || !visit.data.completed_test || row.data.visit_time_edited) return timeZone;
-    const zone = visit.data.timezone ?? timeZone;
-    return recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone) ? zone : timeZone;
-  };
+  const shotZone = (row: BabyRecord) => shotTimeZone(row, visitInfo, timeZone);
   const shots = recordedShots(care.all, childId, timeZone, shotZone);
   const notBorn = !child || todayStage(child, today) !== "baby",
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,

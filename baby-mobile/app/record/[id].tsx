@@ -14,7 +14,8 @@ import { undoGrace, undoShown } from "../../lib/running-feed";
 import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
-import { datedOnly } from "../../lib/well-visits";
+import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
+import { datedOnly, shotLabel } from "../../lib/well-visits";
 import { keyDate, recordDay } from "@/lib/tracker";
 import { inheritedFiles, mutationRecordId } from "@/lib/outbox";
 import { readRecord } from "../../lib/record-read";
@@ -52,6 +53,8 @@ export default function RecordDetail() {
     stopping = useRef(false),
     ending = useRef(false),
     record = b.records.find((r) => r.id === id),
+    shot = record?.kind === "custom" && record.data.label === shotLabel,
+    visitInfo = useVisitInfo(b, shot && typeof record.data.event_id === "string" ? [record.data.event_id] : []),
     pending = b.state.outbox.some((m) => mutationRecordId(m) === id && m.type !== "import");
   const contractionStartMs = record?.kind === "contraction" && !record.data.end_at
     ? new Date(record.occurred_at).getTime()
@@ -193,7 +196,7 @@ export default function RecordDetail() {
       title={source ? "" : heading}
       back
       numericSubtitle
-      subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
+      subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, shot ? shotTimeZone(record, visitInfo, b.state.bootstrap!.profile.timezone) : b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
         : friendlyTime(record.occurred_at, undefined, clock)) + (child ? " · " + babyLabel(child, b.state.bootstrap) : "")}
       floating={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
