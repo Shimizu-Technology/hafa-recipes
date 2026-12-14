@@ -307,11 +307,12 @@ function ChildEditor() {
       if (rosterRefusal(e)) {
         keepReview(undefined);
         setRoster(null);
-        // Refresh visible profiles only. A new proof still requires a parent review.
-        void b.refreshProfiles().catch(() => false);
       }
       if (!child) latest.current = { ...latest.current, edits: { ...latest.current.edits, attempted: true } };
       void keepDraft();
+      // Keep retry locked until the older profile list finishes merging.
+      // A new proof still requires a parent review.
+      if (rosterRefusal(e)) await b.refreshProfiles().catch(() => false);
       // Read the profile again: a new revision to save over, or that it's gone.
       if (child && e instanceof ApiError && (e.status === 409 || e.status === 404)) void Promise.resolve(b.refresh()).catch(() => {});
     } finally {

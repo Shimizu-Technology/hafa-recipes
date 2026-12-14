@@ -579,8 +579,8 @@ export function createBabyApi(
     /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
     careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState>("/care-contacts", "PATCH", value, g),
     /** `roster` goes only with a new baby, as the proof of the family list a parent reviewed (#1204). */
-    child: async (value: Partial<Child>, g: Fence, roster?: string) => {
-      const saved = await request<Child>(
+    child: (value: Partial<Child>, g: Fence, roster?: string) =>
+      request<Child>(
         value.revision !== undefined ? `/children/${value.id}` : "/children",
         value.revision !== undefined ? "PATCH" : "POST",
         {
@@ -588,12 +588,7 @@ export function createBabyApi(
           ...(roster && value.revision === undefined ? { roster } : {}),
         },
         g
-      );
-      // A refresh started after a roster conflict may still be in flight or
-      // waiting to merge. Its older list must not replace the saved sibling.
-      if (roster && value.revision === undefined) fencedThrough = bootstrapsSent;
-      return saved;
-    },
+      ),
     /** A family's babies as its parent reviews them before adding one, read for that family alone. */
     childRoster: (space: string) =>
       request<unknown>("/children/roster", "GET", undefined, undefined, undefined, { "X-Baby-Space": space }),

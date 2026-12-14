@@ -266,6 +266,25 @@ describe("a new baby in a family is checked against the family's babies first (#
     }
   });
 
+  it("finishes the conflict refresh before a parent can review and retry", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    await save();
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.drafts?.new).toMatchObject({ creation_id: "new-id", attempted: true });
+    await act(async () => { f.children = [bean]; finish(true); });
+    await save();
+    await add();
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
   it("an older phone's refusal (no list sent) asks for the same check, and is never turned into an edit", async () => {
     f.roster.mockResolvedValueOnce(list(1));
     f.child.mockRejectedValueOnce(refused("roster_review_required"));
