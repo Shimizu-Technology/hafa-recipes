@@ -1231,16 +1231,17 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
 it("lists care logs newest first across pages, and opens the doctor summary and visits for the baby shown", async () => {
   const feed = (id: string, occurred_at: string) => ({ ...optimisticRecord({ id, kind: "feeding", title: id, body: "", child_id: "baby", data: {}, occurred_at }) });
   const newest = feed("newest", "2026-10-30T05:00:00Z"), middle = feed("middle", "2026-10-29T05:00:00Z"), oldest = feed("oldest", "2026-10-20T05:00:00Z");
-  mock.params = { filter: "care" };
+  mock.params = { filter: "care", child: "baby" };
   mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/care-logs", params: { filter: "care" } }];
   mock.baby.records = [];
-  mock.baby.state = { ...mock.baby.state, records: [], outbox: [], selectedChild: "baby" };
+  mock.baby.state = { ...mock.baby.state, records: [], outbox: [], selectedChild: "other", bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "baby", name: "Ana" }, { id: "other", name: "Kai" }] } };
   mock.baby.commit = async (change: any) => { mock.baby.state = change(mock.baby.state); mock.baby.records = mock.baby.state.records; };
   const records = vi.fn(async ({ offset }: any) => offset ? { items: [oldest], total: 3, has_more: false } : { items: [newest, middle], total: 3, has_more: true });
   mock.baby.api.records = records;
   await mount(<CareLogs />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   const visible = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.id);
+  expect(mock.baby.state.selectedChild).toBe("other");
   expect(visible()).toEqual(["newest", "middle"]);
   await press("Load older logs");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });

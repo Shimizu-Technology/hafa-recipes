@@ -99,7 +99,7 @@ it("opens the care logs and this baby's visits it's made from, and keeps them of
   await mount();
   const link = (title: string) => renderer!.root.findAll((n) => String(n.type) === "QuietRow").find((n) => n.props.title === title);
   await act(async () => link("Care logs")!.props.onPress());
-  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/care-logs", params: { filter: "care" } });
+  expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/care-logs", params: { filter: "care", child: "baby" } });
   await act(async () => link("Well visits & shots")!.props.onPress());
   expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: "baby" } });
   await act(async () => { await footerButton().props.onPress(); });

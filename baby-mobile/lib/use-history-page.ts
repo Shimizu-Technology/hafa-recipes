@@ -10,14 +10,14 @@ import { createHistoryPager, historyRows } from "@/lib/history";
  * One filtered, searchable history: what's on the phone first, then pages from the server. Journal and Care logs each
  * hold one, so a search or a filter in one never changes the other.
  */
-export function useHistoryPage(filter: string, q: string) {
+export function useHistoryPage(filter: string, q: string, scopedChild?: string | null) {
   const b = useBaby(),
     [loading, setLoading] = useState(false),
     [historyError, setHistoryError] = useState(""),
     [page, setPage] = useState<{ key: string; ticket: number; ids: string[] | null; more: boolean } | null>(null);
   const latest = useRef(b);
   latest.current = b;
-  const view = { filter, childId: b.state.selectedChild, query: q },
+  const view = { filter, childId: scopedChild ?? b.state.selectedChild, query: q },
     key = JSON.stringify([b.owner, b.state.bootstrap?.generation, view.childId, view.filter, q.trim()]),
     viewKey = useRef(key),
     lastFocusedKey = useRef<string | null>(null),

@@ -509,7 +509,7 @@ export default function DoctorSummary() {
       {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
       {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
       <View>
-        <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push(careLogs)} />
+        <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
         <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
       </View>
       {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}
