@@ -742,3 +742,22 @@ it("saves her half-typed profile at once when Clerk is about to reload under it 
   await expect(save()).rejects.toThrow("disk full");
   f.commitError = undefined;
 });
+
+describe("switching between child homes (#1205)", () => {
+  const update = async () => { await act(async () => { view.update(<ChildEditor />); }); };
+  const overview = () => view.root.findAll((n) => (n.type as unknown) === "BabyOverview");
+  it("draws the sibling the route names, afresh, and a sibling removed meanwhile can't become a new profile", async () => {
+    const mia = saved({ id: "mia", birth_date: "2026-10-01" }), kai = saved({ id: "kai", name: "Kai", birth_date: "2020-06-10" });
+    f.children = [mia, kai]; f.params = { id: "mia" };
+    await open();
+    expect(overview().map((n) => n.props.child.id)).toEqual(["mia"]);
+    f.params = { id: "kai" }; await update();
+    expect(overview().map((n) => n.props.child.id)).toEqual(["kai"]);
+    // Removed on the other phone, then opened by an old link, back or reload: never a blank new baby.
+    f.children = [mia]; await update();
+    expect(overview()).toHaveLength(0);
+    expect(shown("Notice").flat().join(" ")).toMatch(/removed/);
+    expect(button("Save profile")).toHaveLength(0);
+    expect(f.child).not.toHaveBeenCalled();
+  });
+});

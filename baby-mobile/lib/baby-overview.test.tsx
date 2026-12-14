@@ -4,19 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord, Child, EventOccurrence, RecordData } from "./models";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), open: vi.fn(), gallery: [] as unknown[], upcoming: [] as unknown[], care: {} as Record<string, unknown[]>,
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), setParams: vi.fn(), open: vi.fn(), gallery: [] as unknown[], upcoming: [] as unknown[], care: {} as Record<string, unknown[]>,
   titles: {} as Record<string, string>, fontScale: 1 }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
-vi.mock("expo-router", () => ({ router: { push: m.push } }));
+vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 vi.mock("./context", () => ({ useBaby: () => m.baby }));
+vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("./use-gallery", () => ({ useGallery: () => ({ items: m.gallery }) }));
 vi.mock("./use-events", () => ({ useUpcomingEvents: () => ({ items: m.upcoming }) }));
 vi.mock("./today-care", () => ({ useTodayCare: ({ kinds }: { kinds: string[] }) => ({ all: m.care[kinds[0]] ?? [] }) }));
 vi.mock("./visit-titles", () => ({ useVisitTitles: () => (id: string) => m.titles[id] }));
 vi.mock("../components/event-row", () => ({ openEvent: m.open }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
-const ui = vi.hoisted(() => ({ Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
+const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
   radii: { card: 24 }, typeScale: { caption: {} }, useColors: () => ({ surface: "#fff", muted: "#999" }) }));
 vi.mock("../components/ui", () => ui);
 import { BabyOverview, atBirthWords, lastGrowth, latestPhoto, nextVisit, photoHeight } from "../components/baby-overview";
@@ -27,6 +28,8 @@ import { birthWords, measuredOn } from "./growth-chart";
 import { bornMeasures } from "./birth-day";
 import { localEntries } from "./doctor-summary";
 import { emptyState, type DeviceState } from "./models";
+import { configuration } from "./config";
+import { homeOrder, olderChild } from "./child-home";
 
 const zone = "Pacific/Guam", parentSpaces = [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }],
   caregiverSpaces = [...parentSpaces, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
@@ -58,7 +61,9 @@ function filled() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ now: new Date("2026-12-09T02:00:00Z"), toFake: ["Date"] });
-  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.fontScale = 1; m.push.mockReset(); m.open.mockReset();
+  m.gallery = []; m.upcoming = []; m.care = {}; m.titles = {}; m.fontScale = 1; m.push.mockReset(); m.setParams.mockReset(); m.open.mockReset();
+  // The tests above this file's child homes describe are the overview with them switched off, which a build can still choose.
+  configuration.childHomes = false;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -214,5 +219,127 @@ describe("one At birth everywhere (D7 review)", () => {
   it("reads setup's birth measures in the unit she logs in now", () => {
     const later = record("later", "growth", "2026-12-06T02:00:00Z", { weight: 3.6, weight_unit: "kg" });
     expect(atBirthWords([later], mia({ details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } }), zone)).toEqual(["3.4 kg", "20 in"]);
+  });
+});
+
+describe("each child's home (#1205)", () => {
+  // Synthetic siblings only: a newborn, a school-age brother with his baby years on record, and an expecting one.
+  const kai = (extra: Partial<Child> = {}) => mia({ id: "kai", name: "Kai", birth_date: "2020-06-10", details: {}, ...extra }),
+    hers = (child: Child, id: string, kind: BabyRecord["kind"], at: string, data: RecordData, title = id) => ({ ...record(id, kind, at, data, title), child_id: child.id });
+  const titles = () => rows().map((row) => row.title), chips = () => renderer!.root.findAll((n) => String(n.type) === "Chips");
+  beforeEach(() => { configuration.childHomes = true; });
+  afterEach(() => { configuration.childHomes = true; });
+
+  it("names every sibling, and a switch changes the route alone, never the baby Today shows", async () => {
+    setup(mia()); m.baby.state.bootstrap.children.push(kai());
+    await mount(mia());
+    const [switcher] = chips();
+    expect(switcher.props.options).toEqual([{ label: "Mia", value: "mia" }, { label: "Kai", value: "kai" }]);
+    expect(switcher.props.value).toBe("mia");
+    await act(async () => switcher.props.onChange("kai"));
+    expect(m.setParams).toHaveBeenCalledWith({ id: "kai" });
+    expect(m.baby.commit).not.toHaveBeenCalled();
+    expect(m.baby.state.selectedChild).toBe("mia");
+  });
+
+  it("with one child shows no switch, as before", async () => {
+    setup(mia());
+    await mount(mia());
+    expect(chips()).toHaveLength(0);
+  });
+
+  it("a newborn's page leads with growth and firsts, then every other place, each for this baby; Journal and lists say they're the family's", async () => {
+    setup(mia()); filled();
+    await mount(mia());
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    for (const title of ["Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+    expect(m.push.mock.calls.map(([to]) => to)).toEqual([
+      { pathname: "/well-visits", params: { child: "mia" } }, { pathname: "/care-logs", params: { filter: "care", child: "mia" } },
+      { pathname: "/doctor-summary", params: { child: "mia" } }, { pathname: "/journal", params: { filter: "all", at: expect.any(String) } }, "/routines"]);
+    expect(line("Doctor summary")).toBe("Mia’s page to bring to an appointment");
+    expect([line("Journal"), line("Lists & routines")].every((detail) => detail.startsWith("Whole family"))).toBe(true);
+    expect(m.baby.commit).not.toHaveBeenCalled();
+  });
+
+  it("an older child's visits, shots and results lead; their baby years stay, a first past five counts, and nothing is inferred", async () => {
+    const brother = kai();
+    setup(brother); m.baby.state.bootstrap.children.push(mia());
+    m.care = {
+      growth: [hers(brother, "baby-weight", "growth", "2020-08-10T02:00:00Z", { weight: 11, weight_unit: "lb" })],
+      // His two-month shot is the only one recorded: no others are assumed from his age.
+      custom: [hers(brother, "dtap", "custom", "2020-08-10T02:00:00Z", { label: "Shot" }, "DTaP")],
+      milestone: [hers(brother, "bike", "milestone", "2026-11-20T02:00:00Z", { custom: true }, "Rode a bike")],
+    };
+    await mount(brother);
+    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Last growth", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
+    expect(line("Shots")).toBe("1 shot · latest DTaP, Aug 10, 2020");
+    // His last measurement is from when he was a baby: shown as that, never carried forward.
+    expect(line("Last growth")).toBe("11 lb 0 oz · Aug 10, 2020");
+    expect(line("Firsts & memories")).toBe("1 first · latest Rode a bike, Nov 20");
+    expect(line("Care logs")).toBe("Feeds, diapers and sleep from earlier, all kept");
+    for (const title of ["Firsts & memories", "Last growth", "Care logs"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+    expect(m.push.mock.calls.map(([to]) => to)).toEqual([{ pathname: "/milestones", params: { child: "kai" } }, { pathname: "/growth", params: { child: "kai" } },
+      { pathname: "/care-logs", params: { filter: "care", child: "kai" } }]);
+  });
+
+  it("a caregiver gets the switch and the places they can open, with no Edit details or Birth record", async () => {
+    const theirs = mia({ space_id: "f" });
+    setup(theirs, caregiverSpaces); m.baby.state.bootstrap.children.push(kai({ space_id: "f" })); filled();
+    await mount(theirs);
+    expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
+    expect(chips()).toHaveLength(1);
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+  });
+
+  it("an expecting sibling has the cards that start at birth, and only the family's places below", async () => {
+    const expecting = mia({ id: "bean", name: "Bean", birth_date: null, due_date: "2027-01-20", details: {} });
+    setup(expecting); m.baby.state.bootstrap.children.push(kai());
+    await mount(expecting);
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Journal", "Lists & routines"]);
+  });
+
+  it("a sibling gone from the profiles leaves the switch at once", async () => {
+    setup(mia()); m.baby.state.bootstrap.children.push(kai());
+    await mount(mia());
+    expect(chips()[0].props.options).toHaveLength(2);
+    m.baby.state.bootstrap.children.pop();
+    await act(async () => { renderer!.update(<BabyOverview child={mia()} />); });
+    expect(chips()).toHaveLength(0);
+  });
+
+  it("draws every row from the start, so what arrives later moves nothing (UI-07), and wraps at large text", async () => {
+    setup(mia()); m.baby.state.bootstrap.children.push(kai());
+    await mount(mia());
+    const last = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Row" && n.props.title === "Lists & routines")[0],
+      frame = (node: ReactTestInstance) => String(node.type) === "PressTarget" && node.props.accessibilityHint === "Opens Photos & papers";
+    const before = titles();
+    await expectNothingAboveMoves(renderer!, last, () => { filled(); renderer!.update(<BabyOverview child={mia()} />); }, { fixed: frame });
+    expect(titles()).toEqual(before);
+    m.fontScale = 2;
+    await act(async () => { renderer!.update(<BabyOverview child={mia()} />); });
+    expect(rows().every((row) => row.detailLines === undefined)).toBe(true);
+  });
+
+  it("switched off, keeps one baby's overview: no switch and no second group", async () => {
+    configuration.childHomes = false;
+    setup(mia()); m.baby.state.bootstrap.children.push(kai()); filled();
+    await mount(mia());
+    expect(chips()).toHaveLength(0);
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record"]);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Grouped")).toHaveLength(1);
+  });
+});
+
+describe("older child", () => {
+  it("starts on the second birthday, by the calendar", () => {
+    const born = { birth_date: "2025-03-01" };
+    expect(olderChild(born, new Date(2027, 1, 28))).toBe(false);
+    expect(olderChild(born, new Date(2027, 2, 1))).toBe(true);
+    expect(olderChild({ birth_date: null }, new Date(2027, 2, 1))).toBe(false);
+  });
+  it("keeps every place in both orders, before the birth only those that apply", () => {
+    const all = (born: boolean, older: boolean) => homeOrder(born, older).flat().sort();
+    expect(all(true, true)).toEqual(all(true, false));
+    expect(all(false, false)).toEqual(["firsts", "growth", "journal", "lists", "shots", "visit"]);
   });
 });
