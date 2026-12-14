@@ -78,7 +78,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       if (!child || (!refresh && !add.length && !remove.length)) continue;
       try {
         // Each run of new choices follows the previous kept photo. Send a
-        // long run tail first, so retries can insert its missing prefix.
+        // leading run tail first. Anchored runs can follow the preceding chunk.
         const slot = children.length, runs: { after?: string; add: string[] }[] = [];
         let after: string | undefined;
         for (const id of ids) {
@@ -88,9 +88,13 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         }
         const requests: { add: string[]; remove: string[]; after?: string }[] = [];
         for (const run of runs) {
+          if (run.after && child.today_more !== undefined) {
+            for (let i = 0; i < run.add.length; i += batch)
+              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after });
+            continue;
+          }
           for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
-            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [],
-              ...(run.after && child.today_more !== undefined ? { after: run.after } : {}) });
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [] });
           }
         }
         for (let i = 0; i < remove.length; i += batch) {
@@ -99,9 +103,9 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         }
         if (refresh) requests.push({ add: [], remove: [] });
         for (const request of requests) {
-          if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403);
+          if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
           children[slot] = await b.api.todayPhotos(child, request, generation);
-          if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403);
+          if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
         }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
@@ -333,7 +337,7 @@ function settle(b: Baby) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.
       const child = (e as { child?: string }).child;
-      if (e instanceof ApiError && e.status === 403 && child) {
+      if (e instanceof ApiError && e.status === 403 && !e.local && child) {
         await b.commit((s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !(one.child === child && done.includes(one.record))) }));
       }
       throw e;

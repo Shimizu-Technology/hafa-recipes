@@ -33,7 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
-    attempted = useRef(new Set<string>()), retrySave = useRef(false),
+    attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(item => canShow(item) && (!deferred.has(item.id) || onToday.includes(item.id))), [items, known, deferred, onToday]),
@@ -51,7 +51,7 @@ export default function TodayPhotos() {
   if (had.join() !== onToday.join()) {
     // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room. Only those it
     // ticks count as shown: one left off for want of room was never hers to untick, so her Save leaves it on Today.
-    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
+    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id) && !attempted.current.has(id) && !attemptedOff.current.has(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
     setHad(onToday);
     // A committed tail of an interrupted save was already ticked here.
     // Remember it as removable without reselecting anything she unticked.
@@ -86,7 +86,8 @@ export default function TodayPhotos() {
         if (!shared) return listWith(list, childId, kept);
         // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
         const mine = list.filter((one) => one.child === childId).map((one) => one.id),
-          on = kept.filter(id => !ever.includes(id) || arrived.has(id) || (attempted.current.has(id) && mine.includes(id)));
+          on = kept.filter(id => !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
+        for (const id of off) attemptedOff.current.add(id);
         for (const id of on) attempted.current.add(id);
         const prefix = new Set(on);
         return listWith(list, childId, [...on, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);

@@ -1880,6 +1880,24 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(account.api.todayPhotos).not.toHaveBeenCalled();
       expect(account.state.todayPending).toEqual([]);
     });
+    it("retries pending choices after an access update that leaves the parent in place", async () => {
+      const account = shared([], [landedRow("a")]);
+      asked(account, landedRow("a"));
+      const send = account.api.todayPhotos, apply = send.getMockImplementation();
+      send.mockImplementationOnce(async (...args: unknown[]) => {
+        const reply = await apply(...args);
+        account.state.bootstrap.spaces[1].access_version++;
+        return reply;
+      });
+      await mount(<Today />);
+      await flush();
+      expect(account.state.todayPending).toHaveLength(1);
+      account.changeTick = 1;
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+      expect(account.state.todayPending).toEqual([]);
+      expect(mia().today_photos).toEqual(["a-file"]);
+    });
     it("lets a waiting photo go when the API says she isn't the baby's parent now, and never sends it again", async () => {
       const account = shared([], [landedRow("a"), ...rows]);
       asked(account, landedRow("a"));
@@ -2128,10 +2146,25 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(mia().today_photos ?? []).toEqual([]);
     expect(mia().today_more ?? []).toEqual([]);
   });
-  it.each(["confirmed", "lost", "extend"])("reconciles the committed tail after an interrupted pick (%s)", async mode => {
+  it("restores a reselected photo after its removal response was lost", async () => {
+    const account = many(1, [id(0)]);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let i = 0; i < 2; i++) {
+      await act(async () => renderer!.root.findAll(one =>
+        one.props.id === id(0) + "-file" && typeof one.props.onPress === "function")[0].props.onPress());
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    }
+    expect(send.mock.calls.at(-1)[1].add).toEqual([id(0) + "-file"]);
+    expect(mia().today_photos).toEqual([id(0) + "-file"]);
+  });
+  it.each(["confirmed", "lost", "refresh", "extend"])("reconciles the committed tail after an interrupted pick (%s)", async mode => {
     const account = many(104, []);
     const send = account.api.todayPhotos, apply = send.getMockImplementation();
-    if (mode === "lost") send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
+    if (mode === "lost" || mode === "refresh") send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
     else send.mockImplementationOnce(apply).mockRejectedValueOnce(new Error("offline"));
     await mount(<ChooseTodayPhotos />);
     await flush();
@@ -2148,10 +2181,14 @@ describe("More than twelve on Today (Dec 14)", () => {
     };
     await toggleAll();
     await save();
-    expect(mia().today_photos).toHaveLength(mode === "lost" ? 0 : 3);
+    expect(mia().today_photos).toHaveLength(mode === "lost" || mode === "refresh" ? 0 : 3);
     if (mode === "extend") await act(async () => renderer!.root.findAll(one =>
       one.props.id === id(103) + "-file" && typeof one.props.onPress === "function")[0].props.onPress());
     else await toggleAll();
+    if (mode === "refresh") {
+      account.state.bootstrap.children = [await apply(mia(), { add: [], remove: [] })];
+      await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    }
     await save();
     if (mode === "extend") expect([...mia().today_photos, ...mia().today_more]).toEqual(Array.from({ length: 104 }, (_, n) => id(n) + "-file"));
     else {
