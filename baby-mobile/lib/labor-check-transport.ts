@@ -138,6 +138,7 @@ export async function sendLaborCheck(
   const leased = deps.lease();
   const personalGrant = `personal:${body.personal_space_id}:${body.personal_generation}`;
   const familyGrant = body.membership_key;
+  const operation = [personalGrant, familyGrant, body.operation_id, body.record.id].join(":").toLowerCase();
   const currentLease = () => deps.current() && deps.lease() === leased;
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
   const gate = (reply?: BabyRecord): LaborCheckSendResult | undefined => {
@@ -146,9 +147,12 @@ export async function sendLaborCheck(
     // A verified reply advances the floor even if a bootstrap is still replacing the live grant.
     const version = reply?.labor_association?.access_version;
     const floor = deps.versionFloor(space, generation, version);
-    if (deps.rejectedGrants.has(personalGrant) || (familyGrant && deps.rejectedGrants.has(familyGrant))) return held("stale");
+    if (deps.rejectedGrants.has(personalGrant) || deps.rejectedGrants.has(operation) ||
+        (familyGrant && deps.rejectedGrants.has(familyGrant))) return held("stale");
     const snapshot = state();
-    const gone = (scope: string, id: string) => removedFrom(snapshot, scope, id) || snapshot.removed?.includes(id);
+    // PostgreSQL returns canonical UUIDs. Keep the original spelling in the signed request.
+    const gone = (scope: string, id: string) => removedFrom(snapshot, scope, id.toLowerCase()) ||
+      snapshot.removed?.includes(id.toLowerCase()) || removedFrom(snapshot, scope, id) || snapshot.removed?.includes(id);
     if (gone(space, child_id) || (visit_id && gone(space, visit_id)) || gone(body.personal_space_id, body.record.id)) {
       return held("stale");
     }
@@ -164,7 +168,7 @@ export async function sendLaborCheck(
     const arrival = visit_id && snapshot.records.find(row => row.id === visit_id);
     if (arrival && !arrival.cache_partial && !isVisibleLaborArrival(arrival, scope)) return held("stale");
     if (reply) {
-      const saved = snapshot.records.find(row => row.id === reply.id);
+      const saved = snapshot.records.find(row => row.id.toLowerCase() === reply.id.toLowerCase());
       if (saved && (saved.revision > reply.revision ||
           (saved.labor_association?.revision ?? 0) > reply.labor_association!.revision)) return held("stale");
     }
@@ -231,6 +235,13 @@ export async function sendLaborCheck(
         deps.rejectedGrants.add(personalGrant);
         return held("conflict");
       }
+    }
+    // An unavailable target or a retired receipt invalidates concurrent acknowledgments
+    // of this operation, without withdrawing the whole family's access.
+    if (isObject(reply) && ((response.status === 404 && reply.detail === "Item unavailable") ||
+        (response.status === 409 && reply.detail === "This check changed since it was saved"))) {
+      deps.rejectedGrants.add(operation);
+      return refusalOutcome(response.status, reply.detail);
     }
     const saved = response.ok && expectedReply(reply, body, author) ? reply : undefined;
     const changed = gate(saved);

@@ -406,6 +406,34 @@ describe("sendLaborCheck (#1114)", () => {
       }
     });
 
+  it.each([[404, "Item unavailable"], [409, "This check changed since it was saved"]] as const)(
+    "holds a delayed success after a definitive %i on the same operation", async (status, detail) => {
+      const phone = await ready();
+      const queued = queue(phone.state);
+      let release!: (value: Response) => void;
+      const delayed = new Promise<Response>(resolve => { release = resolve; });
+      phone.answer(() => delayed, json({ detail }, status));
+      const older = phone.send(queued);
+      expect((await phone.send(structuredClone(queued))).status).toBe("held");
+      release(Response.json(reply(queued)));
+      expect(await older).toMatchObject({ status: "held", reason: "stale" });
+      const other = queue(phone.state, draft({ recordId: operationId, operationId: recordId, visitId: null }));
+      phone.answer(json(reply(other)));
+      expect((await phone.send(other)).status).toBe("saved");
+    });
+
+  it("matches a lowercase removal without changing the uppercase record ID on the wire", async () => {
+    const phone = await ready();
+    const id = "ABCDEF00-0000-4000-8000-000000000016";
+    const queued = queue(phone.state, draft({ recordId: id }));
+    phone.answer(async () => {
+      phone.set({ ...phone.state, removed: [personalId + ":" + id.toLowerCase()] });
+      return Response.json(reply(queued, { id: id.toLowerCase() }));
+    });
+    expect(await phone.send(queued)).toMatchObject({ status: "held", reason: "stale" });
+    expect(phone.sends()[0][1]?.body).toBe(JSON.stringify(queued.body));
+  });
+
   it("remembers the highest concurrent version until the feed catches up", async () => {
     const phone = await ready();
     const queued = queue(phone.state);
