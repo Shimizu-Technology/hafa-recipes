@@ -48,7 +48,7 @@ export default function EventDetail() {
     </Screen>
   );
   const shown = occurrenceAt(row, at), when = eventWhen(shown, today, timezone), original = shown.original_start, repeating = !!row.data.recurrence,
-    date = dayName(recordDay(shown.occurrence_start, shown.all_day ? shown.timezone : timezone), today),
+    date = dayName(recordDay(shown.occurrence_start, shown.all_day || shown.completed_test ? shown.timezone : timezone), today),
     // Mid-sentence, "Today" reads as "today": "Changes today only."
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");

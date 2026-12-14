@@ -78,6 +78,18 @@ const editorDelete = async (params: Record<string, string>) => { mock.params = {
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it.each([true, false])("keeps the recorded Guam checkup date in Los Angeles detail (all day %s)", async all_day => {
+  vi.setSystemTime(new Date("2027-03-10T00:00:00Z"));
+  const row = { ...event({ category: "appointment", completed_test: true, all_day, recurrence: null, reminder_minutes: [] }),
+    child_id: "baby", occurred_at: all_day ? "2027-03-09T14:00:00Z" : "2027-03-09T16:00:00Z" };
+  const account = setup([row]);
+  account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  const when = found("Copy", p => p.numeric && String(p.children).includes("Mar 10"));
+  expect(when?.props.children).toContain(all_day ? "All day · Pacific/Guam" : "2:00 AM · Pacific/Guam");
+});
+
 it("lets her retry opening an event after both reads cross an access change", async () => {
   const account = setup([]);
   mock.params = { id: "class" };
