@@ -966,7 +966,7 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                 await touch(credential, families[credential.space_id])
     if older:
         # What the older build reads back and keeps: the shared lists as they are now.
-        await mirror_into(db, access, member, await her_babies(db, access))
+        await mirror_into(db, access, member, await her_babies(db, access), legacy_reply=True)
     if access.enabled:
         personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
         await touch(personal.space, personal)

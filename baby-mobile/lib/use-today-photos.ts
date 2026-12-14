@@ -143,9 +143,15 @@ const unkept = new WeakMap<object, { saved: Saved; over: Profile }>();
 /** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
 async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: DeviceState) => DeviceState) {
   try {
-    await b.commit((s) => change(result ? install(s, result) : s));
+    await b.commit((s) => {
+      // Access can change while another vault write is ahead of this one.
+      // Never settle a pending choice using a reply we can no longer install.
+      if (result && "children" in result && result.children.some(child => !result.valid(s, child)))
+        throw new ApiError("Access changed. Open Today again.", 403, true);
+      return change(result ? install(s, result) : s);
+    });
   } catch (e) {
-    if (!result) throw e;
+    if (!result || (e instanceof ApiError && e.local)) throw e;
     unkept.set(b.api, { saved: result, over });
     throw new SavedNotKept();
   }

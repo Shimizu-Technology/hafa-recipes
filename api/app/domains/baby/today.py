@@ -273,7 +273,7 @@ def seen_lists(profile):
     return result
 
 
-async def mirror_into(db, access, member, children):
+async def mirror_into(db, access, member, children, *, legacy_reply=False):
     """Gives each of her babies without a list one, and keeps what an older build is about to read as hers. Returns
     each baby's list, or None while Today isn't shared."""
     lists = await today_lists(db, access, children)
@@ -288,9 +288,15 @@ async def mirror_into(db, access, member, children):
     # seen even an empty window, so omissions can no longer imply removal.
     overflow = dict(member.profile.get("today_legacy_overflow") or {})
     visible = grouped(own_list({"today_photos": photos}))
+    previous = by_baby(grouped(own_list(member.profile)))
     for child in children:
         key = str(child.id)
-        if len(lists[child.id].photos) > len(visible.get(key, [])):
+        # A bootstrap on another phone can advance even a small mirror after
+        # a temporary overflow. A legacy save has no device or revision to
+        # distinguish an omission on the stale phone from an explicit removal.
+        advanced = (not legacy_reply and ("today_seen" in member.profile or key in previous)
+                    and set(visible.get(key, [])) - set(previous.get(key, [])))
+        if advanced or len(lists[child.id].photos) > len(visible.get(key, [])):
             overflow[key] = True
     seen = seen_lists(member.profile)
     for photo in photos:
