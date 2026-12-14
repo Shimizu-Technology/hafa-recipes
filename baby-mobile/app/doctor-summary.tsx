@@ -187,7 +187,7 @@ export default function DoctorSummary() {
       const day = recordDay(row.occurred_at, row.summaryZone);
       return from <= day && day <= to && day <= recordDay(nowDate.toISOString(), row.summaryZone);
     });
-    return { logs, questions: [], concerns: [], journal: [], logNotes: [], hospitalSteps: [], her: [], birth: [] };
+    return { logs, visitGone: data.visitGone, questions: [], concerns: [], journal: [], logNotes: [], hospitalSteps: [], her: [], birth: [] };
   }
 
   useEffect(() => { setOutcome(""); setError(""); }, [key]);
@@ -343,6 +343,16 @@ export default function DoctorSummary() {
       }
     }
   }
+  // A co-parent's edit can reach the server before our next sync. Care
+  // totals alone cannot confirm the dates or links on individual records.
+  async function verifyRecords(snap: PreviewSnapshot, assertCurrent: () => void) {
+    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
+    assertCurrent();
+    if (rowsFingerprint(filterDates(refreshed), true) !== snap.rows) {
+      setAttempt(count => count + 1);
+      throw new SummaryStaleError("Your checkup records changed. Review and try again.");
+    }
+  }
   async function share() {
     if (!rows || !picked) return;
     setBusy("full"); setError(""); setOutcome("");
@@ -351,15 +361,7 @@ export default function DoctorSummary() {
     const startStatsFp = statsFp;
     const startSnap = makeSnapshot(startStatsFp, startStatsFp);
     try {
-      if (clinicOnly) {
-        const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
-        assertFresh(check, startSnap, "full", null);
-        if (rowsFingerprint(filterDates(refreshed), true) !== startSnap.rows) {
-          setAttempt(count => count + 1);
-          setOutcome("Your checkup records changed. Review and try again.");
-          return;
-        }
-      }
+      await verifyRecords(startSnap, () => assertFresh(check, startSnap, "full", null));
       const latest = clinicOnly ? null : (await answer.refresh()) || null;
       if (current.current.key !== startSnap.key) return;
       check();
@@ -476,6 +478,7 @@ export default function DoctorSummary() {
     try {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
+      if (preview.mode === "full") await verifyRecords(preview.snapshot, assertConfirmFresh);
       const result = await shareOnePagePdf(preview.html, b.owner, preview.fileName, assertConfirmFresh);
       setPreview(null);
       if (!result.fits) {

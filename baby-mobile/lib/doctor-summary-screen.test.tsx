@@ -1115,3 +1115,28 @@ it.each([404, 410, 503])("keeps a detached shot exportable only after a terminal
   expect(mock.shared[0]).toContain("Unlinked shot</b> March 9, 2027");
   expect(mock.shared[0]).not.toContain("Old checkup");
 });
+
+it.each([[404, true], [404, false], [503, true], [503, false]] as const)("rechecks a past linked summary (%s, already previewed %s)", async (status, previewed) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-15T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-09", to: "2027-03-09", visit: "visit", visitTitle: "Old checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const visit = { ...row("visit", "event", ""), occurred_at: mock.params.at, data: { completed_test: true, timezone: mock.params.eventZone } };
+  let changed = false;
+  mock.baby.api.record = vi.fn().mockRejectedValue({ status });
+  mock.baby.api.records = vi.fn(async (f: any) => {
+    if (changed && status === 503) throw { status };
+    const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: changed ? null : "visit" } };
+    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && !(changed && (r === visit || f.event_id)));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  if (previewed) {
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(confirmButton()).toBeTruthy();
+  }
+  changed = true;
+  await act(async () => { await (previewed ? confirmButton()! : footerButton()).props.onPress(); });
+  expect(mock.shared).toEqual([]);
+  expect(confirmButton()).toBeFalsy();
+});
