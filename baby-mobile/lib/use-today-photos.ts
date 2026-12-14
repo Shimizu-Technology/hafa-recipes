@@ -274,12 +274,14 @@ export class SavedNotKept extends Error {
   constructor() { super("Today changed, but this phone couldn’t save that yet. It catches up the next time Håfa opens."); }
 }
 /** Per account: what the API answered to a save this phone couldn't keep, and the profile it was to replace. */
-const unkept = new WeakMap<object, { saved: Saved; over: Profile }>();
+type HeldSave = { saved: Saved; over: Profile; pending?: Map<PendingToday, PendingToday | undefined> };
+const unkept = new WeakMap<object, HeldSave>();
 /** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
 async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: DeviceState) => DeviceState) {
-  let accessChanged = false;
+  let accessChanged = false, before = b.latest();
   try {
     await b.commit((s) => {
+      before = s;
       // Access can change while another vault write is ahead of this one.
       // Never settle a pending choice using a reply we can no longer install.
       if (result && "children" in result && result.children.some(child => !result.valid(s, child))) {
@@ -292,7 +294,18 @@ async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: De
     });
   } catch (e) {
     if (!result || (e instanceof ApiError && e.local)) throw e;
-    unkept.set(b.api, { saved: result, over });
+    // Retain just the pending decisions made against this reply. Recomputing
+    // after a refresh loses the position of a photo removed in the meantime.
+    const pending = new Map<PendingToday, PendingToday | undefined>();
+    if ("children" in result && !result.partial && !accessChanged && before.todayPending?.length) {
+      const next = change(install(before, result));
+      const byRecord = new Map(next.todayPending?.map(one => [one.record, one]));
+      for (const one of before.todayPending) {
+        const replacement = byRecord.get(one.record);
+        if (replacement !== one) pending.set(one, replacement);
+      }
+    }
+    unkept.set(b.api, { saved: result, over, pending });
     // The server acknowledged the requests even if the vault write failed.
     throw Object.assign(new SavedNotKept(), { saved: result });
   }
@@ -313,8 +326,15 @@ async function reconcile(b: Baby) {
  * replace, not one that reads the same: a read since installs a new one, even when her other phone has put back what this
  * save took off. A shared list carries its own order, so it's kept unless this phone has a newer one.
  */
-function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): DeviceState {
-  if ("children" in held.saved) return install(s, held.saved);
+function unkeptOver(s: DeviceState, held: HeldSave): DeviceState {
+  if ("children" in held.saved) {
+    const saved = held.saved, next = install(s, saved);
+    if (!held.pending?.size || !next.todayPending) return next;
+    const valid = new Set(saved.children.filter(child => saved.valid(s, child)).map(child => child.id));
+    // A new request for the same record must not inherit an old decision.
+    return { ...next, todayPending: next.todayPending.flatMap(one =>
+      valid.has(one.child) && held.pending!.has(one) ? held.pending!.get(one) ?? [] : one) };
+  }
   return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
 

@@ -1833,7 +1833,7 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(account.api.todayPhotos.mock.calls.at(-1)[1]).toMatchObject({ after: "a-file", add: ["b-file"] });
       expect(account.server.today_photos).toEqual(["a-file", "b-file"]);
     });
-  it("keeps a resumed pick together when its last confirmed photo is removed ahead of an unrelated photo", async () => {
+  it.each([true, false])("keeps a resumed pick together when its last confirmed photo is removed ahead of an unrelated photo (vault failed %s)", async failed => {
     const account = shared(["unrelated"]);
     mia().today_more = [];
     const first = landedRow("a"), last = landedRow("b");
@@ -1844,6 +1844,7 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
     account.state.outbox = [{ type: "save", id: "save-b", record: last, space_id: "fam", generation: 1, error: "Storage full",
       files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    if (failed) account.commit.mockImplementationOnce(async () => { throw Error("storage full"); });
     await mount(<Today />);
     await flush();
     expect(account.server.today_photos).toEqual([...ids.slice(0, 10), "unrelated"]);

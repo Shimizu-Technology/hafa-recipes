@@ -36,7 +36,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
-const openSelection = vi.hoisted(() => vi.fn(async (): Promise<any> => null));
+const openSelection = vi.hoisted(() => vi.fn(async (_token: string, _register: (close: () => Promise<void>) => void): Promise<any> => null));
 vi.mock("../lib/photo-selection", () => ({ openSelection }));
 const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null),
   sendablePhoto: vi.fn(async <T,>(photo: T) => photo), dropTemporary: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined),
@@ -2279,6 +2279,21 @@ describe("D1: one Photo editor and one Note editor", () => {
       renderer = undefined;
       await act(async () => { resume(2_000_000_000); await account.drain(); });
       expect(openSelection).not.toHaveBeenCalled();
+    });
+    it("closes Photos while the native selection is still open", async () => {
+      family([mia]);
+      photoMode();
+      let resume!: () => void;
+      const close = vi.fn(async () => { resume(); });
+      openSelection.mockImplementationOnce(async (_, register) => {
+        register(close);
+        await new Promise<void>(done => { resume = done; });
+        return null;
+      });
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      expect(close).toHaveBeenCalledOnce();
     });
     it("releases the native picker before a stalled export finishes", async () => {
       const account = family([mia]);

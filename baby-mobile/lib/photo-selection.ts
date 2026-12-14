@@ -7,10 +7,16 @@ type Picker = {
   closePhotos(token: string): Promise<void>;
 };
 
-export async function openSelection(token: string) {
+export async function openSelection(token: string, register: (close: () => Promise<void>) => void) {
   const picker = requireOptionalNativeModule<Picker>("HafaBabyShare");
   if (!picker?.pickPhotos) return null;
-  const ids = await picker.pickPhotos(token);
+  let closed: Promise<void> | undefined;
+  const close = () => closed ??= picker.closePhotos(token);
+  register(close);
+  const ids = await picker.pickPhotos(token).catch(async error => {
+    await close().catch(() => undefined);
+    throw error;
+  });
   return {
     assets: ids.map((id): ImagePickerAsset => ({ assetId: id || null, uri: "", type: "image", width: 0, height: 0 })),
     canceled: !ids.length,
@@ -18,6 +24,6 @@ export async function openSelection(token: string) {
       const uri = await picker.preparePhoto(token, index);
       return uri ? { uri, temporary: true as const, fileName: "photo.jpg", mimeType: "image/jpeg" } : null;
     },
-    close: () => picker.closePhotos(token),
+    close,
   };
 }
