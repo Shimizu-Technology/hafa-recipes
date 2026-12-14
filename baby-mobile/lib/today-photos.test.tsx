@@ -1899,6 +1899,40 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["anchor", ...ids.filter(id => !removed || id !== ids[30])]);
     expect(account.state.todayPending).toHaveLength(0);
   });
+  it("retries an anchored resume on the earlier unlimited API without before", async () => {
+    const account = shared(["a-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Extra input", 422));
+    await mount(<Today />);
+    await flush();
+    expect(account.api.todayPhotos.mock.calls[0][1].before).toBe("c-file");
+    expect(account.api.todayPhotos.mock.calls[1][1]).toEqual({ after: "a-file", add: ["b-file"], remove: [] });
+    expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("respects a manual add removed by a co-parent while the rest of a pick uploads", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    const first = landedRow("a"), last = landedRow("b");
+    const ids = Array.from({ length: 12 }, (_, i) => "picked-" + i);
+    first.data.attachment_ids = ids.slice(0, 10);
+    last.data.attachment_ids = ids.slice(10);
+    asked(account, first);
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: last, space_id: "fam", generation: 1,
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    await changeTodayPhotos(account, list => listWith(list, "mia", [ids[0]]));
+    expect(account.server.today_photos).toEqual([ids[0]]);
+    account.server = { ...account.server, today_photos: [], today_revision: account.server.today_revision + 1 };
+    Object.assign(mia(), account.server);
+    account.state = { ...account.state, records: [first, last], outbox: [] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(ids.slice(1));
+    expect(account.state.todayPending).toHaveLength(0);
+  });
   it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {
     const account = shared(["c-file"]);
     mia().today_more = [];

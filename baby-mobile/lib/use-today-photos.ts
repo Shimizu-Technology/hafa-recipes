@@ -130,7 +130,16 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         removed.set(childId, takenOff);
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
-          children[slot] = await b.api.todayPhotos(child, request, generation);
+          try {
+            children[slot] = await b.api.todayPhotos(child, request, generation);
+          } catch (error) {
+            // The first unlimited API accepts after but rejects before at
+            // validation. Retry once without that optional placement hint.
+            if (!request.before || !(error instanceof ApiError) || error.status !== 422 || error.local) throw error;
+            if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
+            const { before, ...compatible } = request;
+            children[slot] = await b.api.todayPhotos(child, compatible, generation);
+          }
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
           for (const id of todayIds(children[slot])) accepted.add(id);
           for (const id of request.remove) takenOff.add(id);
@@ -168,8 +177,9 @@ function install(s: DeviceState, saved: Saved): DeviceState {
   if ("profile" in saved) return { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } };
   const children = saved.children.filter(one => saved.valid(s, one));
   const next = withTodayOf(s, children);
-  if (!saved.partial || !s.todayPending?.length) return next;
-  // Persist acknowledgments with the partial reply. A later sync can bring
+  if (!s.todayPending?.length) return next;
+  // A manual save can acknowledge a photo from a deferred batch, too.
+  // Persist acknowledgments with every reply. A later sync can bring
   // a co-parent's removal before the rest of this entry is retried.
   const lists = new Map(children.map(child => [child.id, saved.confirmed.get(child.id)]));
   return { ...next, todayPending: s.todayPending.map(one => {
@@ -332,8 +342,10 @@ function unkeptOver(s: DeviceState, held: HeldSave): DeviceState {
     if (!held.pending?.size || !next.todayPending) return next;
     const valid = new Set(saved.children.filter(child => saved.valid(s, child)).map(child => child.id));
     // A new request for the same record must not inherit an old decision.
-    return { ...next, todayPending: next.todayPending.flatMap(one =>
-      valid.has(one.child) && held.pending!.has(one) ? held.pending!.get(one) ?? [] : one) };
+    return { ...next, todayPending: next.todayPending.flatMap((one, index) => {
+      const original = s.todayPending![index];
+      return valid.has(one.child) && held.pending!.has(original) ? held.pending!.get(original) ?? [] : one;
+    }) };
   }
   return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
