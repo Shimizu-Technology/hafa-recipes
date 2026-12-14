@@ -28,7 +28,7 @@ import type { CareDay } from "./tracker";
 import type { CareStats, StatsChoice } from "./care-stats";
 import type { ChangesAnswer } from "./changes";
 import { LABOR_LINK_REFRESH_MAX_BATCH_SIZE, type LaborLinkRefreshReply } from "./labor-link-refresh";
-import type { QueuedLaborCheck } from "./labor-check-request";
+import type { LaborCheckWire, QueuedLaborCheck } from "./labor-check-request";
 import { sendLaborCheck } from "./labor-check-transport";
 import { disclosureVersion, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "./family";
 import type { TappedReminder } from "./notification-route";
@@ -180,7 +180,7 @@ export function createBabyApi(
    * `labor_writes_available: true` beside readable links, and only for the family spaces it names her a parent of, at
    * their generation. Any epoch change, enroll, erase, fence or newer bootstrap ends it; a held copy alone never grants it.
    */
-  let laborWrites: { epoch: number; spaces: Map<string, number> } | undefined;
+  let laborWrites: { epoch: number; personalId?: string | null; memberships: Map<string, string | undefined>; spaces: Map<string, number> } | undefined;
   const canWriteLabor = (held: ReturnType<typeof known>, fence?: Fence) => {
     if (!laborWrites || laborWrites.epoch !== epoch || !canReadLaborLinks(held)) return false;
     if (held?.labor_writes_available !== true || held.labor_links_available !== true || held.active === false) return false;
@@ -193,10 +193,14 @@ export function createBabyApi(
    * A queued private Check (#1114) under the same live grant: a family child's space at its generation, or this phone's
    * own personal space. Never the generic save's fence.
    */
-  const canWriteLaborCheck = (association: { child_space_id: string; child_generation: number }, family: boolean) => {
-    const held = known();
-    if (family) return canWriteLabor(held, { space_id: association.child_space_id, generation: association.child_generation });
-    return !!laborWrites && laborWrites.epoch === epoch && canReadLaborLinks(held) &&
+  const canWriteLaborCheck = (body: LaborCheckWire) => {
+    const held = known(), { association, membership_key } = body;
+    if (!laborWrites || laborWrites.personalId !== body.personal_space_id || knownGeneration !== body.personal_generation) return false;
+    if (membership_key !== undefined) {
+      return laborWrites.memberships.get(association.child_space_id) === membership_key &&
+        canWriteLabor(held, { space_id: association.child_space_id, generation: association.child_generation });
+    }
+    return laborWrites.epoch === epoch && canReadLaborLinks(held) &&
       held?.labor_writes_available === true && held.labor_links_available === true && held.active !== false &&
       association.child_space_id === held.personal_space_id &&
       !!held.spaces?.some((space) => space.id === association.child_space_id && space.kind === "personal" &&
@@ -446,6 +450,9 @@ export function createBabyApi(
           sent === bootstrapsSent && sent > fencedThrough
           ? {
             epoch,
+            personalId: answer.spaces?.find(space => space.kind === "personal" && space.role === "parent" &&
+              space.id === answer.personal_space_id && space.generation === generation)?.id,
+            memberships: new Map((answer.spaces ?? []).map(space => [space.id, space.membership_key])),
             spaces: new Map((answer.spaces ?? [])
               .filter((space) => space.kind === "family" && space.role === "parent")
               .map((space) => [space.id, space.generation])),

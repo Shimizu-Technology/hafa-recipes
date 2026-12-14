@@ -52,7 +52,8 @@ function queue(state: DeviceState, input = draft()): QueuedLaborCheck {
 const reply = (queued: QueuedLaborCheck, patch: Record<string, unknown> = {}) => {
   const { record, association, event_timezone, personal_space_id, personal_generation } = queued.body;
   return {
-    ...record, occurred_at: "2026-12-14T00:30:00+10:00", event_timezone, revision: 1,
+    ...record, data: { provenance: "caregiver_observation", attachment_ids: [], ...record.data },
+    occurred_at: "2026-12-14T00:30:00+10:00", event_timezone, revision: 1,
     created_at: "2026-12-13T14:31:00Z", updated_at: "2026-12-13T14:31:00Z",
     space_id: personal_space_id, generation: personal_generation, created_by: author,
     labor_association: { access_version: 3, revision: 1, ...association },
@@ -217,6 +218,44 @@ describe("sendLaborCheck (#1114)", () => {
     expect(phone.sends()[0][1]?.body).toBe(original);
   });
 
+  it("stops when a bootstrap during a token wait sees a rejoin before the held state catches up", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.token.mockImplementationOnce(async () => {
+      const held = phone.state;
+      phone.set({ ...held, bootstrap: boot({ spaces: [personal, { ...family, membership_key: rejoinedKey, access_version: 4 }] }) });
+      await phone.api.bootstrap();
+      phone.set(held);
+      return "token-synth";
+    });
+    expect(await phone.send(queued)).toMatchObject({ status: "retry", reason: "writes_unavailable" });
+    expect(phone.sends()).toHaveLength(0);
+  });
+
+  it("rejects an unreadable restored body without throwing or sending", async () => {
+    const phone = await ready();
+    const broken = { ...queue(phone.state), body: null } as unknown as QueuedLaborCheck;
+    expect(await phone.send(broken)).toMatchObject({ status: "held", reason: "invalid" });
+    expect(phone.sends()).toHaveLength(0);
+  });
+
+  it("does not return an old family association after rejoining during the request", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(async () => {
+      phone.set({ ...phone.state, changes: { cursor: {}, access: { [familyId]: 4 }, memberships: { [familyId]: rejoinedKey } } });
+      return Response.json(reply(queued));
+    });
+    expect(await phone.send(queued)).toMatchObject({ status: "held", reason: "stale" });
+  });
+
+  it("checks explicit provenance without changing the request", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state, draft({ provenance: "clinician_instruction" }));
+    phone.answer(json(reply(queued)));
+    expect((await phone.send(queued)).status).toBe("saved");
+  });
+
   it("holds a tampered restore, or a missing author, without sending", async () => {
     const phone = await ready();
     const queued = queue(phone.state);
@@ -267,13 +306,17 @@ describe("sendLaborCheck (#1114)", () => {
   });
 
   it.each<[string, (queued: QueuedLaborCheck) => Record<string, unknown>]>([
+    ["an unexpected event", (q) => ({ data: { provenance: "caregiver_observation", attachment_ids: [], ...q.body.record.data, event_id: arrivalId } })],
+    ["an unexpected file", (q) => ({ data: { provenance: "caregiver_observation", ...q.body.record.data, attachment_ids: [arrivalId] } })],
+    ["changed provenance", (q) => ({ data: { attachment_ids: [], ...q.body.record.data, provenance: "clinician_instruction" } })],
+    ["a missing creation time", () => ({ created_at: undefined })],
     ["another record", (q) => ({ id: operationId })],
     ["a family child on the original", () => ({ child_id: familyChildId })],
     ["the family space", () => ({ space_id: familyId, generation: 2 })],
     ["another author", () => ({ created_by: "user-synth-partner" })],
-    ["shared, not just me", (q) => ({ data: { ...q.body.record.data, just_me: false } })],
-    ["changed details", (q) => ({ data: { ...q.body.record.data, check: { dilation_cm: 5 } } })],
-    ["a visit link on the original", (q) => ({ data: { ...q.body.record.data, own_event_id: arrivalId } })],
+    ["shared, not just me", (q) => ({ data: { provenance: "caregiver_observation", attachment_ids: [], ...q.body.record.data, just_me: false } })],
+    ["changed details", (q) => ({ data: { provenance: "caregiver_observation", attachment_ids: [], ...q.body.record.data, check: { dilation_cm: 5 } } })],
+    ["a visit link on the original", (q) => ({ data: { provenance: "caregiver_observation", attachment_ids: [], ...q.body.record.data, own_event_id: arrivalId } })],
     ["another time", () => ({ occurred_at: "2026-12-14T00:31:00+10:00" })],
     ["another zone", () => ({ event_timezone: "UTC" })],
     ["no association", () => ({ labor_association: undefined })],

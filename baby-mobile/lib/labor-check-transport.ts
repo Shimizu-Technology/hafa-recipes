@@ -1,5 +1,5 @@
 import { isValidLaborAssociationShape } from "./labor-association";
-import { recheckLaborCheckRequest, type LaborCheckWire, type QueuedLaborCheck } from "./labor-check-request";
+import { isQueuedLaborCheck, recheckLaborCheckRequest, type LaborCheckWire, type QueuedLaborCheck } from "./labor-check-request";
 import type { BabyRecord, DeviceState } from "./models";
 import { same } from "./same";
 
@@ -68,7 +68,7 @@ export interface LaborCheckTransportDeps {
   transport: (input: string, init?: RequestInit) => Promise<Response>;
   lease: () => number;
   /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
-  writable: (association: LaborCheckWire["association"], family: boolean) => boolean;
+  writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
   onSignInRequired: (required: boolean) => void;
 }
@@ -81,15 +81,17 @@ const sameInstant = (a: unknown, b: string) => typeof a === "string" && Date.par
 function expectedReply(raw: unknown, body: LaborCheckWire, author: string): raw is BabyRecord {
   if (!isObject(raw) || !isObject(raw.data)) return false;
   const { record, association } = body;
-  const data = raw.data;
+  // RecordCreate fills both defaults even when the queued journal omitted them.
+  const expectedData = { attachment_ids: [], provenance: "caregiver_observation", ...record.data };
   const link = raw.labor_association;
-  return raw.id === record.id && raw.kind === "journal" && raw.child_id === null &&
+  return typeof raw.id === "string" && raw.id.toLowerCase() === record.id.toLowerCase() && raw.kind === "journal" && raw.child_id === null &&
     raw.title === record.title && raw.body === record.body && sameInstant(raw.occurred_at, record.occurred_at) &&
     raw.event_timezone === body.event_timezone &&
     raw.space_id === body.personal_space_id && raw.generation === body.personal_generation && raw.created_by === author &&
     typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) && raw.revision >= 1 &&
-    data.birth_step === "check" && data.just_me === true && same(data.check, record.data.check) &&
-    data.provenance === record.data.provenance && data.own_event_id === undefined &&
+    same(raw.data, expectedData) &&
+    typeof raw.created_at === "string" && Number.isFinite(Date.parse(raw.created_at)) &&
+    typeof raw.updated_at === "string" && Number.isFinite(Date.parse(raw.updated_at)) &&
     (raw.attachments === undefined || (Array.isArray(raw.attachments) && raw.attachments.length === 0)) &&
     isValidLaborAssociationShape(link) && link.child_id === association.child_id &&
     link.child_space_id === association.child_space_id && link.child_generation === association.child_generation &&
@@ -118,7 +120,7 @@ export async function sendLaborCheck(
   state: () => LaborCheckState,
   author: string,
 ): Promise<LaborCheckSendResult> {
-  if (!author) return held("invalid");
+  if (!author || !isQueuedLaborCheck(queued)) return held("invalid");
   if (!deps.url) return retry("server");
   let text: string, body: LaborCheckWire, captured: QueuedLaborCheck;
   try {
@@ -129,7 +131,6 @@ export async function sendLaborCheck(
   } catch {
     return held("invalid");
   }
-  const family = body.membership_key !== undefined;
   const leased = deps.lease();
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
   const gate = (): LaborCheckSendResult | undefined => {
@@ -138,7 +139,7 @@ export async function sendLaborCheck(
     if (recheck.status === "invalid") return held("invalid");
     if (recheck.status === "stale") return held("stale");
     if (recheck.status === "unresolved") return retry(recheck.reason === "writes_unavailable" ? "writes_unavailable" : "pending");
-    if (!deps.writable(body.association, family)) return retry("writes_unavailable");
+    if (!deps.writable(body)) return retry("writes_unavailable");
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function attempt(options?: { skipCache: boolean }): Promise<Response | LaborCheckSendResult> {
@@ -196,6 +197,8 @@ export async function sendLaborCheck(
     deps.onSignInRequired(false);
     // A garbled body may follow a commit. Resending the same operation replays it.
     if (reply === undefined) return retry("server");
+    const changed = gate();
+    if (changed) return changed;
     return expectedReply(reply, body, author) ? { status: "saved", record: reply } : held("mismatch");
   } catch {
     return !deps.current() || deps.lease() !== leased ? retry("access_changed") : retry("offline");
