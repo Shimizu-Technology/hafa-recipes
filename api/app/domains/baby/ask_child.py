@@ -50,6 +50,8 @@ def child_reads_on():
 
 # Plain personal notes can describe the parent. An unassigned family journal,
 # photo, concern or visit note is never evidence about a selected child.
+# Keep-to-myself questions about a family child lose both IDs when saved
+# personally. Their title cannot establish which child they belong to.
 JOURNAL_LINKS = ("event_id", "own_event_id", "birth_step")
 
 
@@ -64,6 +66,7 @@ def general_condition(focus):
              *(BabyRecord.data[key].as_boolean().is_not(True) for key in VISIT_FLAGS)),
         and_(BabyRecord.kind.in_(JOURNAL_KINDS),
              BabyRecord.space_id == focus.personal_space if focus.personal_space else True,
+             BabyRecord.data["just_me"].as_boolean().is_not(True),
              BabyRecord.data["moment"].as_boolean().is_not(True),
              BabyRecord.data["concern"].as_boolean().is_not(True),
              or_(BabyRecord.data["attachment_ids"].astext.is_(None), BabyRecord.data["attachment_ids"] == []),
@@ -82,7 +85,7 @@ def is_general(focus, row):
         return general_event(row)
     if row.kind in JOURNAL_KINDS:
         return (row.child_id is None and (not focus.personal_space or row.space_id == focus.personal_space)
-                and not any(row.data.get(key) for key in ("moment", "concern", "attachment_ids", *JOURNAL_LINKS)))
+                and not any(row.data.get(key) for key in ("just_me", "moment", "concern", "attachment_ids", *JOURNAL_LINKS)))
     return row.child_id is None and (
         row.kind in GENERAL_KINDS or (row.kind == "custom" and (row.data or {}).get("label") in HER_LOG_LABELS)
     )

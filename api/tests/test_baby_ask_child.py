@@ -234,7 +234,11 @@ async def test_turning_child_reads_off_never_widens_what_ask_reads(baby_api, fam
         response = await ask(baby_api.client, home.headers, "How many diapers today?", ask_v2=v2, child_id=home.ana)
         assert response.status_code == 200 and response.json()["message"] == ask_child.OFF_MESSAGE
     assert stub.sent == [] and stub.checks == []
+    await add(baby_api.client, home.headers, kind="question", title="Question for Bea", body="PRIVATE_SIBLING",
+              data={"just_me": True, "event_id": None})
+    stub.replies = [tool_call("search_saved", json.dumps({"query": "question"})), answered()]
     general = await ask(baby_api.client, home.headers, "Any swaddling tips?", ask_v2=True, child_id=home.ana)
+    assert "PRIVATE_SIBLING" not in provider_saw(stub)
     assert general.status_code == 200, general.text
     sent = provider_saw(stub)
     pack = json.loads(stub.sent[0]["input"][0]["content"])["context_pack"]
@@ -358,12 +362,18 @@ async def test_a_siblings_visit_question_never_becomes_general(baby_api, family,
     visit = await add(c, headers, kind="event", title="Visit", child_id=home.bea,
                       data={"category": "appointment", "timezone": "Pacific/Guam"})
     question = await add(c, headers, kind="question", title="VISIT_QUESTION", body="BEA_SECRET", data={"event_id": visit})
+    private = await add(c, home.headers, kind="question", title="Question for Bea", body="PRIVATE_SIBLING",
+                        data={"just_me": True, "event_id": None})
     await add(c, home.headers, kind="question", title="PLAIN_QUESTION", body="Packing list", data={})
     stub.replies = [tool_call("search_saved", json.dumps({"query": "question"})), answered()]
     recap = await ask(c, home.headers, "Summarize everything", child_id=home.ana, ask_v2=v2)
     assert recap.status_code == 200, recap.text
     assert "BEA_SECRET" not in provider_saw(stub)
     assert "PLAIN_QUESTION" in provider_saw(stub)
+    assert "PRIVATE_SIBLING" not in provider_saw(stub) and "Question for Bea" not in provider_saw(stub)
+    sent = provider_saw(stub)
+    focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=private, ask_v2=v2)
+    assert focused.status_code == 404 and provider_saw(stub) == sent
     sent = provider_saw(stub)
     focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=question, ask_v2=v2)
     assert focused.status_code == 404 and provider_saw(stub) == sent
