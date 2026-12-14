@@ -283,7 +283,9 @@ it.each(["2027-03-08", "2027-03-10"])("plots a completed Guam measurement before
     const visit = { id: "visit", kind: "event", title: "Checkup", child_id: "kid", occurred_at: "2027-03-09T16:30:00Z", data: { completed_test: true, timezone: "Pacific/Guam" } };
     m.account.records = [visit];
     m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, visit.occurred_at)];
+    if (birth === "2027-03-08") m.rows.push({ ...row({ weight: 8.25, weight_unit: "lb", event_id: "visit", visit_time_edited: true }, "2027-03-09T18:00:00Z"), id: "edited" });
     await mount();
+    if (birth === "2027-03-08") expect(rows().find(one => one.title === "8 lb 4 oz")!.detail).toContain("Mar 9, 2027");
     const detail = rows().find(one => one.title === "7 lb 4 oz")!.detail;
     expect(detail).toContain("Mar 10, 2027");
     expect(detail).not.toContain("Outside this chart");

@@ -39,6 +39,9 @@ export function pendingRecords(state: DeviceState) {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, shown({
         ...change.record,
+        ...(prior && change.record.data.event_id && ["growth", "custom"].includes(change.record.kind) &&
+          (prior.data.visit_time_edited || Date.parse(prior.occurred_at) !== Date.parse(change.record.occurred_at))
+          ? { data: { ...change.record.data, visit_time_edited: true } } : {}),
         // A timed contraction's end is its actions' to give, here as on the API (`session_patch_data`): a queued save keeps
         // the end this phone has, never the one it was written with, which a refused or replaced end leaves stale. Its start
         // stays with that end, as `rebase` keeps it (sync.tsx), so a start written before the timer touched it can't show past its end.
@@ -433,7 +436,8 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
       if (!chain.has(m.id)) return m;
       const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyWords(change.record.kind, m.type), conflict: false };
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
-        ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
+        ? { ...stopped, record: { ...stopped.record, child_id: null,
+          ...(stopped.record.data.completed_test ? { data: { ...stopped.record.data, just_me: true } } : {}) } } : stopped;
     }) };
   // One new id per waiting file, whichever save in the chain holds it, so it uploads once into the new space.
   const renamed = new Map<string, string>();
@@ -541,7 +545,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
   const gone = new Set(chain.map((m) => m.id)), kept: Mutation = { id: uuid(), generation: bootstrap.generation, space_id: bootstrap.personal_space_id, type: "save", base: { after: [] },
     files: last.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() })),
     record: { id: uuid(), kind: last.record.kind, title: last.record.title, body: last.record.body, child_id: child, occurred_at: last.record.occurred_at,
-      data: { ...data, ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
+      data: { ...data, ...(data.completed_test ? { just_me: true } : {}), ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
   const next: DeviceState = { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] };
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }

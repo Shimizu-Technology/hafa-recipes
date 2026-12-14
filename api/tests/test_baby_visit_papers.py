@@ -113,6 +113,9 @@ async def test_a_shot_given_at_the_visit_is_linked_to_it_and_survives_an_older_b
     edited = await c.patch(f"{API}/records/{shot['id']}", headers=mine, json={"revision": 1, "title": "DTaP #1", "data": {"label": "Shot"}})
     assert edited.status_code == 200, edited.text
     assert edited.json()["data"]["event_id"] == event["id"]
+    corrected = await c.patch(f"{API}/records/{shot['id']}", headers=mine,
+                              json={"revision": 2, "occurred_at": "2027-03-09T20:00:00Z"})
+    assert corrected.status_code == 200 and corrected.json()["data"]["visit_time_edited"] is True
     # Deleting the visit lets the shot go free; the shot itself stays.
     assert (await c.delete(f"{API}/records/{event['id']}?revision=1", headers=mine)).status_code == 204
     kept = await c.get(f"{API}/records/{shot['id']}", headers=mine)

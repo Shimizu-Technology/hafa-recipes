@@ -160,6 +160,7 @@ async def test_private_recovered_test_keeps_its_status_without_a_child(baby_api,
     saved = await c.post(f"{API}/records", headers=mine, json=body)
     assert saved.status_code == 200, saved.text
     assert saved.json()["data"]["completed_test"] is True and saved.json()["child_id"] is None
+    assert saved.json()["data"]["just_me"] is True
     assert saved.json()["data"]["results"] == "Pending"
     assert (await c.get(f"{API}/records/{body['id']}", headers=records.headers(family, "other"))).status_code == 404
 

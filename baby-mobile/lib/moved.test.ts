@@ -26,12 +26,12 @@ describe("#989: private writing whose baby moved to the family", () => {
       record: { child_id: null, data: { category: "appointment", results: "Pending" } } });
     const stopped = result.outbox[0];
     if (stopped.type !== "save") throw new Error();
-    expect(stopped.record.data.completed_test).toBe(true);
+    expect(stopped.record.data).toMatchObject({ completed_test: true, just_me: true });
     const copy = keepInPersonal(state({ outbox: [save] }), save, uuid).outbox[0];
     if (copy.type !== "save") throw new Error();
     expect(copy.record.child_id).toBeNull();
     expect(copy.record.data).toMatchObject({ category: "appointment", results: "Pending" });
-    expect(copy.record.data.completed_test).toBe(true);
+    expect(copy.record.data).toMatchObject({ completed_test: true, just_me: true });
   });
   const retryWords = (what: string) => `This baby is no longer available. Tap Retry to keep this ${what} just for you, without the baby link.`;
   // Only a journal entry has a Journal copy to offer in Sync; the others go on by Retry, and say so (#1001).
@@ -680,4 +680,10 @@ describe("her own visit link (own_event_id) never reaches a family write or a re
     expect(sent.outbox).toHaveLength(2);
     expect(sent.outbox.map((m: any) => "own_event_id" in m.record.data)).toEqual([false, false]);
   });
+});
+
+it("keeps a pending correction to a linked measurement on the edited date", () => {
+  const record = write("g", "growth", "mine", { event_id: "visit", weight: 7 });
+  const updated = edit("g", 1, { record: { ...record, revision: 1, occurred_at: "2026-11-05T02:00:00Z" } });
+  expect(pendingRecords(state({ records: [row("g", 1, personal, record)], outbox: [updated] }))[0].data.visit_time_edited).toBe(true);
 });

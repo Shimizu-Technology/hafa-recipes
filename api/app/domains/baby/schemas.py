@@ -1177,6 +1177,7 @@ class TemperatureData(DomainModel):
 
 
 class GrowthData(DomainModel):
+    visit_time_edited: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     weight: float | None = Field(default=None, gt=0, le=500)
     weight_unit: Literal["kg", "lb"] | None = None
     length: float | None = Field(default=None, gt=0, le=300)
@@ -1209,6 +1210,7 @@ class MilestoneData(DomainModel):
 
 
 class CustomData(DomainModel):
+    visit_time_edited: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     label: str | None = Field(default=None, min_length=1, max_length=80)
     value: float | None = Field(default=None, ge=-1000000, le=1000000)
     unit: str | None = Field(default=None, max_length=20)

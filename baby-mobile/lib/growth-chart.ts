@@ -134,7 +134,7 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
     // intact. A date edited away from the checkup follows the profile calendar.
     const visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
     const profileDay = recordDay(record.occurred_at, timeZone);
-    const day = visit?.data.completed_test && visit.child_id === child.id
+    const day = !data.visit_time_edited && visit?.data.completed_test && visit.child_id === child.id
       && recordDay(record.occurred_at, visit.data.timezone ?? timeZone) === recordDay(visit.occurred_at, visit.data.timezone ?? timeZone)
       ? recordDay(record.occurred_at, visit.data.timezone ?? timeZone) : profileDay;
     // Age follows the clinic calendar. Compare the measurement and today in the same profile zone.

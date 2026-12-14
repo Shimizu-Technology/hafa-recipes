@@ -808,3 +808,16 @@ it("reads the recorded Guam day and linked checkup logs without expanding Los An
   }
   expect(api.records.mock.calls.find(([f]) => f.kinds.includes("feeding"))![0].occurred_to).toBe("2027-03-10T08:00:00.000Z");
 });
+
+it("respects an edited LA date even when it still falls on the Guam clinic day", async () => {
+  const shot = row("edited", "custom", "2027-03-09T20:00:00Z", "", {
+    data: { label: "Shot", event_id: "visit", visit_time_edited: true },
+  });
+  const api = { records: vi.fn(async () => ({ items: [shot], has_more: false, total: 1 })) };
+  for (const day of ["2027-03-09", "2027-03-10"]) {
+    const args = ["baby", day, day, "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
+    for (const result of [localEntries({ ...emptyState(), records: [shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(result.logs.map(one => one.id)).toEqual(day === "2027-03-09" ? ["edited"] : []);
+    }
+  }
+});

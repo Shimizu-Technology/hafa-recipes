@@ -108,7 +108,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) &&
-      (inRange(row) || (includesCheckup && !!visitId && row.data.event_id === visitId &&
+      (inRange(row) || (includesCheckup && !row.data.visit_time_edited && !!visitId && row.data.event_id === visitId &&
         (row.kind === "growth" || trackerFor(row)?.id === "shot") && recordDay(row.occurred_at, checkupZone) === visitDay))).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
@@ -382,7 +382,7 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
-    zoneFor = (row: BabyRecord) => checkup && row.data.event_id === checkup.id && recordDay(row.occurred_at, checkup.zone) === checkup.day ? checkup.zone : timezone,
+    zoneFor = (row: BabyRecord) => checkup && !row.data.visit_time_edited && row.data.event_id === checkup.id && recordDay(row.occurred_at, checkup.zone) === checkup.day ? checkup.zone : timezone,
     shots = onceEachShot(recorded, timezone, zoneFor);
   return [
     listSectionData("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),

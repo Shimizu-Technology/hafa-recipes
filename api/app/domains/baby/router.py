@@ -1727,6 +1727,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     if body.kind == "source" and (body.data.get("url") or body.data.get("attachment_ids")) and body.data.get("user_text") is None:
         saved["data"] = {**body.data, "user_text": body.data.get("source_text")}
     if body.kind == "event":
+        if body.data.get("completed_test") and not child_id:
+            saved["data"]["just_me"] = True
         stamp_provider_default(saved["data"])
     row = BabyRecord(
         **{**saved, "child_id": child_id},
@@ -1777,6 +1779,11 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
+    # A correction belongs to the edited timestamp, even if it still
+    # falls on the appointment day in the clinic's timezone.
+    if row.kind in {"growth", "custom"} and isinstance(values["data"], dict) and values["data"].get("event_id"):
+        if row.data.get("visit_time_edited") or values["occurred_at"] != row.occurred_at:
+            values["data"]["visit_time_edited"] = True
     birth_record = row.kind == "event" and row.data.get("birth_record") is True
     completed_test = row.kind == "event" and row.data.get("completed_test") is True
     if completed_test:
