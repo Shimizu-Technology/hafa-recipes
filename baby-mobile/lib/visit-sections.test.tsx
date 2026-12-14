@@ -96,6 +96,11 @@ it("keeps the box where it is when a question is added: it leads, and the new ro
   expect(row("When do we start tummy time?")).toBeDefined();
   expect(before()).toBe(shown);
 });
+it("keeps the doctor summary off a detached history page", async () => {
+  setup([]);
+  await mount(<VisitSections detached visit={{ id: "visit", child_id: null }} />);
+  expect(row("Doctor summary")).toBeUndefined();
+});
 it("opens this baby's doctor summary from the appointment", async () => {
   await mount(<VisitSections visit={{ id: "visit", child_id: "mia" }} />);
   await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Row").find((n) => n.props.title === "Doctor summary")!.props.onPress(); });

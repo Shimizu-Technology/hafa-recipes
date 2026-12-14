@@ -162,7 +162,7 @@ export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () 
  * Everything about the visit itself, on the appointment's own screen: questions before, the buttons for what happens at
  * it, and what's been saved under them, so a save adds rows below her finger. Next steps follow on the page.
  */
-export function VisitSections({ visit }: { visit: Visit }) {
+export function VisitSections({ visit, detached = false }: { visit: Visit; detached?: boolean }) {
   const b = useBaby(), toast = useToast(), at = useVisitAt(visit), returnAt = at, event = b.records.find((row) => row.id === visit.id && row.kind === "event"), series = visitIsSeries(visit, b.records), notes = visitNotes(b.records, visit.id), loose = looseQuestions(b.records, b.owner, event ?? visit), whose = useWhose(visit),
     // From before What they said: notes kept under "Your own notes", still shown and still opening in Journal.
     own = b.records.filter((row) => onVisit(row, visit.id) && row.data.provenance !== "clinician_instruction"),
@@ -175,18 +175,20 @@ export function VisitSections({ visit }: { visit: Visit }) {
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} drafts={questionDrafts} />
-      <Grouped><Row title="Doctor summary" detail="One page with your questions, notes and daily totals" icon="document-text-outline"
-        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: visit.child_id ?? undefined, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } })} /></Grouped>
+      {detached ? <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy> : <Grouped><Row title="Doctor summary" detail="One page with your questions, notes and daily totals" icon="document-text-outline"
+        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: visit.child_id ?? undefined, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } })} /></Grouped>}
     </View>
-    {loose.length > 0 && <View style={{ gap: 10 }}>
+    {!detached && loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
       <Grouped>{loose.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series ? "Tap to add to this repeating visit" : "Tap to add to this visit"].filter(Boolean).join(" · ")} icon="add-circle-outline"
         onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this repeating visit." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
-    {event && <VisitActions visit={visit} event={event} at={at} />}
-    <VisitMeasurements visit={visit} at={at} />
-    <VisitNumbers visit={visit} at={at} />
-    <VisitShots visit={visit} at={at} />
+    {!detached && <>
+      {event && <VisitActions visit={visit} event={event} at={at} />}
+      <VisitMeasurements visit={visit} at={at} />
+      <VisitNumbers visit={visit} at={at} />
+      <VisitShots visit={visit} at={at} />
+    </>}
     {notes.length + own.length + (results ? 1 : 0) > 0 && <View style={{ gap: 10 }}>
       <Copy kind="heading">What they said</Copy>
       {results && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">{`Results (${event!.data.result_status ?? "unknown"})`}</Copy>{!!event!.data.results?.trim() && <Copy>{event!.data.results}</Copy>}</Card>}
