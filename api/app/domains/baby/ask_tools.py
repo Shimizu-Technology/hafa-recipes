@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.domains.baby.ask_child import UNSCOPED, allows, record_condition
+from app.domains.baby.ask_child import UNSCOPED, allows, general_event, record_condition
 from app.domains.baby.ask_research import (
     TOOL_RULES,
     clean_query,
@@ -600,15 +600,20 @@ async def events_tool(tools, db, owner, arguments):
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )
     if tools.focus.scoped:
-        # Read as narrow columns. An event with no child is the whole family's.
-        found = [item for item in found if item.row.child_id in {None, tools.focus.child_id}]
+        # Deleted children can leave a visit behind with no child.
+        found = [item for item in found if not tools.focus.source_id and (
+            (item.row.child_id is not None and item.row.child_id == tools.focus.child_id) or general_event(item.row)
+        )]
     shown = found[:EVENT_LIMIT]
     rows = list(await db.scalars(select(BabyRecord).where(
         BabyRecord.id.in_({item.row.id for item in shown}),
         row_scope(BabyRecord, owner, tools.generation),
         BabyRecord.deleted_at.is_(None),
     )))
-    # Events are read as narrow columns, so what the recheck compares comes from the rows themselves.
+    # Bind each occurrence to the exact revision we register for citation.
+    revisions = {row.id: row.revision for row in rows if allows(tools.focus, row)}
+    if any(revisions.get(item.row.id) != item.row.revision for item in shown):
+        return unavailable(NOT_AVAILABLE)
     await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)
     for item in shown:
         tools.names.update(item.changes.get("attendees", item.event.attendees) or [])

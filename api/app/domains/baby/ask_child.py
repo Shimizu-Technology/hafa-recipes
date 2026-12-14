@@ -12,9 +12,11 @@ from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import records_query, row_scope
 from app.domains.baby.stats import HER_LOG_LABELS
 
-# With no child on it, these are about nobody in particular: saved reading, questions,
+# With no child on it, these are about nobody in particular: saved reading,
 # checklists and family-wide events. Deleted profiles can leave unassigned care logs.
-GENERAL_KINDS = ("source", "collection", "routine", "question", "event")
+GENERAL_KINDS = ("source", "collection", "routine")
+VISIT_FLAGS = ("completed_test", "medical_visit", "birth_record")
+JOURNAL_KINDS = ("journal", "question")
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
 CHILD_SCOPE_KEY = "child_scope"
 NO_CHILD = "none"
@@ -54,7 +56,10 @@ def general_condition(focus):
     """No child on it, and not a child's log that was never assigned to one."""
     return and_(BabyRecord.child_id.is_(None), or_(
         BabyRecord.kind.in_(GENERAL_KINDS),
-        and_(BabyRecord.kind == "journal",
+        and_(BabyRecord.kind == "event",
+             BabyRecord.data["category"].astext.is_distinct_from("appointment"),
+             *(BabyRecord.data[key].as_boolean().is_not(True) for key in VISIT_FLAGS)),
+        and_(BabyRecord.kind.in_(JOURNAL_KINDS),
              BabyRecord.space_id == focus.personal_space if focus.personal_space else True,
              BabyRecord.data["moment"].as_boolean().is_not(True),
              BabyRecord.data["concern"].as_boolean().is_not(True),
@@ -64,8 +69,15 @@ def general_condition(focus):
     ))
 
 
+def general_event(row):
+    return (row.child_id is None and row.data.get("category") != "appointment"
+            and not any(row.data.get(key) for key in VISIT_FLAGS))
+
+
 def is_general(focus, row):
-    if row.kind == "journal":
+    if row.kind == "event":
+        return general_event(row)
+    if row.kind in JOURNAL_KINDS:
         return (row.child_id is None and (not focus.personal_space or row.space_id == focus.personal_space)
                 and not any(row.data.get(key) for key in ("moment", "concern", "attachment_ids", *JOURNAL_LINKS)))
     return row.child_id is None and (

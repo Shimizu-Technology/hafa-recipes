@@ -348,3 +348,70 @@ async def test_retry_cannot_switch_to_a_replacement_child(baby_api, family, stub
         response = await c.post("/api/v1/baby/chat", headers=mine, json=request)
         assert response.status_code == 409, response.text
         assert calls == 1 and "Bea" not in provider_saw(stub)
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_a_siblings_visit_question_never_becomes_general(baby_api, family, stub, v2):  # noqa: F811
+    baby_api.settings.baby_new_kinds_enabled = True
+    home, c = await a_family(baby_api, family), baby_api.client
+    headers = records.headers(family)
+    visit = await add(c, headers, kind="event", title="Visit", child_id=home.bea,
+                      data={"category": "appointment", "timezone": "Pacific/Guam"})
+    question = await add(c, headers, kind="question", title="VISIT_QUESTION", body="BEA_SECRET", data={"event_id": visit})
+    await add(c, home.headers, kind="question", title="PLAIN_QUESTION", body="Packing list", data={})
+    stub.replies = [tool_call("search_saved", json.dumps({"query": "question"})), answered()]
+    recap = await ask(c, home.headers, "Summarize everything", child_id=home.ana, ask_v2=v2)
+    assert recap.status_code == 200, recap.text
+    assert "BEA_SECRET" not in provider_saw(stub)
+    assert "PLAIN_QUESTION" in provider_saw(stub)
+    sent = provider_saw(stub)
+    focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=question, ask_v2=v2)
+    assert focused.status_code == 404 and provider_saw(stub) == sent
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_detached_tests_stay_out_of_sibling_appointments(baby_api, family, stub, v2):  # noqa: F811
+    baby_api.settings.baby_new_kinds_enabled = True
+    home, c = await a_family(baby_api, family), baby_api.client
+    headers = records.headers(family)
+    data = {"category": "appointment", "timezone": "Pacific/Guam"}
+    await add(c, headers, kind="event", title="ANA_VISIT", child_id=home.ana, data=data)
+    await add(c, headers, kind="event", title="BEA_RESULT", child_id=home.bea, data={**data, "completed_test": True})
+    deleted = await c.delete(f"/api/v1/baby/children/{home.bea}?revision=1", headers=headers)
+    assert deleted.status_code == 204
+    stub.replies = [tool_call("events", json.dumps({"from_date": DAY, "to_date": DAY, "child_id": None})), answered()]
+    result = await ask(c, home.headers, "Summarize everything", child_id=home.ana, ask_v2=v2)
+    assert result.status_code == 200, result.text
+    assert "BEA_RESULT" not in provider_saw(stub)
+    assert "ANA_VISIT" in provider_saw(stub)
+
+
+async def test_reassigned_occurrence_cannot_register_a_sibling_citation(baby_api, family, stub, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    from app.domains.baby import events
+    from app.domains.baby.models import BabyRecord
+
+    baby_api.settings.baby_new_kinds_enabled = True
+    home, c = await a_family(baby_api, family), baby_api.client
+    visit = await add(c, records.headers(family), kind="event", title="OLD_VISIT", child_id=home.ana,
+                      data={"category": "appointment", "timezone": "Pacific/Guam"})
+    original = events.occurrences
+    moved = False
+
+    async def move_after_read(*args, **kwargs):
+        nonlocal moved
+        found = await original(*args, **kwargs)
+        async with baby_api.sessions() as db:
+            row = await db.get(BabyRecord, UUID(visit))
+            row.child_id, row.title, row.revision = UUID(home.bea), "BEA_PRIVATE", row.revision + 1
+            await db.commit()
+            moved = True
+        return found
+
+    monkeypatch.setattr(events, "occurrences", move_after_read)
+    stub.replies = [tool_call("events", json.dumps({"from_date": DAY, "to_date": DAY, "child_id": None})), answered()]
+    result = await ask(c, home.headers, "Summarize everything", child_id=home.ana, ask_v2=True)
+    assert moved and result.status_code == 200, result.text
+    assert "BEA_PRIVATE" not in provider_saw(stub) + result.text
+    assert "OLD_VISIT" not in json.dumps(tool_outputs(stub))
