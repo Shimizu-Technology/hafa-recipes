@@ -95,7 +95,8 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         }
         const requests: { add: string[]; remove: string[]; after?: string; before?: string }[] = [];
         for (const run of runs) {
-          if (run.after && child.today_more !== undefined) {
+          const resumedBefore = run.before && state.todayPending?.some(part => part.child === childId && part.before === run.before);
+          if ((run.after || resumedBefore) && child.today_more !== undefined) {
             for (let i = 0; i < run.add.length; i += batch)
               requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after, before: run.before });
             continue;
@@ -165,7 +166,11 @@ function finishPending(s: DeviceState, decided: (one: PendingToday, state: Devic
       if (now !== "drop" && "landed" in now) {
         const visible = now.landed.filter(id => chosen.has(id));
         if (visible.length) {
-          for (const part of earlier.get(key) ?? []) part.before = visible[0];
+          for (const part of earlier.get(key) ?? []) {
+            const order = [...chosen];
+            if (!part.before || !chosen.has(part.before) || order.indexOf(visible[0]) < order.indexOf(part.before))
+              part.before = visible[0];
+          }
           earlier.delete(key);
           anchors.set(key, visible[visible.length - 1]);
         }

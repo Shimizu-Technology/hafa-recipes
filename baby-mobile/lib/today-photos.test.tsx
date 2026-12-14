@@ -1842,6 +1842,17 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await flush();
     expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
   });
+  it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {
+    const account = shared(["c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["x-file", "c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
   it("keeps the middle part in order when the server loses the preceding photo before sync", async () => {
     const account = shared(["a-file", "c-file"]);
     mia().today_more = [];
