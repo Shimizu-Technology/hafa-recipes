@@ -2,7 +2,9 @@
 
 The list is kept on the baby, in `baby_children.today_photos` with `today_revision` (migration 073), so it goes where the
 baby goes and reaches the other parent's phone through /changes like any change to the baby. No model maps those
-columns, so an API from before this never reads or sends them. It's ids only, newest first, at most 12 per baby.
+columns, so an API from before this never reads or sends them. It's ids only, newest first, at most 100 per baby (it
+was 12). A baby's answer carries the first 12 in `today_photos`, all a build before that reads, and the rest in
+`today_more`, so such a build never takes off a photo it wasn't shown, and can't add past 12.
 Changing it never bumps the baby's `revision`, so it can't turn an edit of the baby's profile into a conflict;
 `today_revision` orders the list's own changes instead. Until 073 has run, Today stays each person's own list in her
 profile, as before.
@@ -48,12 +50,20 @@ from app.domains.baby.models import (
     BabyRecord,
     BabySpaceMember,
 )
-from app.domains.baby.schemas import MAX_TODAY_PHOTOS, DomainModel, TodayPhoto, TodayPhotoKey
+from app.domains.baby.schemas import (
+    LEGACY_TODAY_PHOTOS,
+    MAX_TODAY_PHOTOS,
+    DomainModel,
+    TodayPhoto,
+    TodayPhotoKey,
+)
 from app.domains.baby.security import BabyRoute
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 # The app's own words for these refusals (today-photos.ts), which it shows for them.
 TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
+# Her own list in her profile, from before Today was shared, keeps the old limit.
+LEGACY_TODAY_FULL = f"Today shows up to {LEGACY_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
 LABOR_PHOTO = "Birth day photos can’t go on Today. Choose another photo"
 NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
 # Migration 073's columns, read and written only here.
@@ -246,9 +256,10 @@ async def her_babies(db, access, *, lock=False):
 
 
 def mirrored(children, lists):
-    """Her babies' lists as builds 61 to 76 read `profile.today_photos`: one list, at most 12 across every baby."""
+    """Her babies' lists as builds 61 to 76 read `profile.today_photos`: one list, at most 12 across every baby. What's
+    past it isn't in her stored copy, so their saves never take it off (`older_save` removes only what that copy held)."""
     return [{"id": identifier, "child": str(child.id)} for child in children
-            for identifier in (lists[child.id].photos if child.id in lists else [])][:MAX_TODAY_PHOTOS]
+            for identifier in (lists[child.id].photos if child.id in lists else [])][:LEGACY_TODAY_PHOTOS]
 
 
 def seen_lists(profile):

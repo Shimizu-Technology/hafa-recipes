@@ -11,7 +11,7 @@ import { sourceWords } from "../lib/gallery";
 import { laborAttachmentIds } from "../lib/labor-media";
 import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, legacyTodayPhotos, listWith, notShared, pendingStatus, sharedToday, todayLimit, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -40,10 +40,10 @@ export default function TodayPhotos() {
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
     keep = (list: string[]) => list.filter((id) => !hidden.has(id) && (!settled || ids.has(id))), kept = keep(picked),
-    // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
-    // way, is what this one can't have.
-    room = sharedToday(bootstrap) ? maxTodayPhotos
-      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
+    // Each baby has its own limit when Today is shared, as many as the API keeps. Before that, what the other babies
+    // hold, counting theirs on the way, is what this one can't have.
+    room = sharedToday(bootstrap) ? todayLimit(bootstrap)
+      : legacyTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).

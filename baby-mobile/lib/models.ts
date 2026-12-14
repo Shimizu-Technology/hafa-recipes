@@ -148,6 +148,11 @@ export interface Child {
    * `shared_today`; a caregiver never gets it. `today_revision` orders its changes, apart from the baby's own `revision`.
    */
   today_photos?: string[];
+  /**
+   * The rest of the list past its first 12, from an API that keeps more (Dec 14): builds before it read `today_photos`
+   * alone, so they never take off one they weren't shown. Its presence is how this phone knows that API's limit.
+   */
+  today_more?: string[];
   today_revision?: number;
 }
 /** One of this account's spaces: its own personal one, and a family it's in. */

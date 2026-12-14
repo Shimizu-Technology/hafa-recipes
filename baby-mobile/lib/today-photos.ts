@@ -1,6 +1,6 @@
 import type { BabyRecord, Bootstrap, Child, DeviceState, LocalFile, TodayPhoto } from "./models";
 import { canChangeBaby } from "./spaces";
-import { sharedToday } from "./child-today";
+import { sharedToday, todayIds } from "./child-today";
 
 export { sharedToday };
 import { isPaper, sourceWords, type GalleryItem } from "./gallery";
@@ -13,10 +13,15 @@ import { mutationRecordIds } from "./mutation-chain";
 import { inheritedFiles, pendingRecords } from "./outbox";
 import { laborPhotoDetail, notSharedDetail } from "./api";
 
-/** As many as the API keeps: for each baby when Today is shared (`shared_today`), across every baby before that. */
-export const maxTodayPhotos = 12;
+/** As many as an API that keeps more (`Child.today_more`) keeps on each baby's Today (Dec 14). */
+export const maxTodayPhotos = 100;
+/** As many as an API before that keeps: for each baby when Today is shared (`shared_today`), across every baby before that. */
+export const legacyTodayPhotos = 12;
+/** How many this API keeps: more only on a shared Today, from an API that sends a baby's list past its first 12. */
+export const todayLimit = (bootstrap?: Partial<Pick<Bootstrap, "children" | "shared_today">> | null) =>
+  sharedToday(bootstrap) && (bootstrap!.children ?? []).some((child) => child.today_more !== undefined) ? maxTodayPhotos : legacyTodayPhotos;
 /** What she's told when Today is full, wherever she tries to add one. */
-export const todayFull = `Today shows up to ${maxTodayPhotos} photos. Take one off in Photos for Today first.`;
+export const todayFull = "Today is full. Take one off in Photos for Today first.";
 /** What she's told when she picks a photo the other parent can't see (the API's `NOT_SHARED`), before anything is sent. */
 export const notShared = `${notSharedDetail}.`;
 export const laborPhoto = `${laborPhotoDetail}.`;
@@ -33,7 +38,7 @@ type Chosen = Pick<Bootstrap, "profile"> & Partial<Pick<Bootstrap, "children" | 
  * or, from an API before shared Today, her own list in her profile.
  */
 export const chosenPhotos = (bootstrap?: Chosen | null): TodayPhoto[] => sharedToday(bootstrap)
-  ? (bootstrap!.children ?? []).flatMap((child) => (child.today_photos ?? []).map((id) => ({ id, child: child.id })))
+  ? (bootstrap!.children ?? []).flatMap((child) => todayIds(child).map((id) => ({ id, child: child.id })))
   : bootstrap?.profile?.today_photos ?? [];
 /** The ids she chose for one baby, in her order. */
 export const chosenFor = (bootstrap: Chosen | null | undefined, childId: string) =>
@@ -64,10 +69,13 @@ export function sharesToday(bootstrap: Shared | null | undefined, childId: strin
 }
 export const canGoOnToday = (bootstrap: Shared | null | undefined, childId: string,
   item: Pick<GalleryItem, "record">) => sharesToday(bootstrap, childId, item.record.space_id);
-/** `bootstrap` holding `list` as Today's photos, where it keeps them: on each baby when shared, in her profile before. */
+/**
+ * `bootstrap` holding `list` as Today's photos, where it keeps them: on each baby when shared, in her profile before. On
+ * this phone the whole list stays in `today_photos`, so `today_more` (still there, to say what the API keeps) is empty.
+ */
 export const holding = (bootstrap: Bootstrap, list: readonly TodayPhoto[]): Bootstrap => sharedToday(bootstrap)
   ? { ...bootstrap, children: bootstrap.children.map((child) => child.today_photos === undefined ? child
-    : { ...child, today_photos: list.filter((one) => one.child === child.id).map((one) => one.id) }) }
+    : { ...child, today_photos: list.filter((one) => one.child === child.id).map((one) => one.id), ...child.today_more === undefined ? {} : { today_more: [] } }) }
   : { ...bootstrap, profile: { ...bootstrap.profile, today_photos: [...list] } };
 
 /**
@@ -92,17 +100,17 @@ export const detailFor = (item: GalleryItem, timeZone?: string | null) =>
   [sourceWords[item.source], titleOf(item.record) && friendlyDate(recordDay(item.record.occurred_at, timeZone))].filter(Boolean).join(" · ");
 
 /**
- * The whole list to save after she picks for one baby: the other babies' choices stay, this one's become `ids`. Nothing
- * past the limit is kept.
+ * The whole list to save after she picks for one baby: the other babies' choices stay, this one's become `ids`. None is
+ * cut to fit: one past the limit is refused whole by the API, and she's told Today is full.
  */
 export const withChosen = (bootstrap: Chosen | null | undefined, childId: string, ids: readonly string[]) =>
   listWith(chosenPhotos(bootstrap), childId, ids);
 /**
- * `list` with one baby's choices replaced by `ids`, as many of them as fit. Another baby's are never cut: only the
- * babies whose choices changed are saved, so cutting one would take its photos off.
+ * `list` with one baby's choices replaced by `ids`, in her order. Nothing is cut, this baby's or another's: a cut list is
+ * saved as photos taken off, so a choice past what fits is checked before (`roomOnToday`) and refused by the API.
  */
 export const listWith = (list: readonly TodayPhoto[], childId: string, ids: readonly string[]): TodayPhoto[] =>
-  [...list.filter((one) => one.child !== childId), ...[...new Set(ids)].slice(0, maxTodayPhotos).map((id) => ({ id, child: childId }))];
+  [...list.filter((one) => one.child !== childId), ...[...new Set(ids)].map((id) => ({ id, child: childId }))];
 
 /**
  * An entry she asked to show on Today before its photos had uploaded (DeviceState.todayPending). Its save is still in
@@ -166,7 +174,7 @@ const landedFor = (state: Queue & Pick<DeviceState, "bootstrap">, childId?: stri
 export function roomOnToday(state: Queue & Pick<DeviceState, "bootstrap">, childId: string) {
   const baby = sharedToday(state.bootstrap) ? childId : undefined,
     hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
-  return Math.max(0, maxTodayPhotos - chosenPhotos(state.bootstrap).filter((one) => (!baby || one.child === baby) && !hidden.has(one.id)).length
+  return Math.max(0, todayLimit(state.bootstrap) - chosenPhotos(state.bootstrap).filter((one) => (!baby || one.child === baby) && !hidden.has(one.id)).length
     - waitingFor(state, baby).length - landedFor(state, baby).length);
 }
 
@@ -174,10 +182,10 @@ export function roomOnToday(state: Queue & Pick<DeviceState, "bootstrap">, child
  * Her list once some that were on their way have landed: newest first, ahead of what she'd chosen for that baby. Only as
  * many as there's room for, so nothing she already chose is pushed off.
  */
-export function withLanded(from: readonly TodayPhoto[], landed: readonly { child: string; ids: readonly string[] }[], perBaby = false) {
+export function withLanded(from: readonly TodayPhoto[], landed: readonly { child: string; ids: readonly string[] }[], perBaby = false, limit = legacyTodayPhotos) {
   let list = [...from];
   for (const { child, ids } of landed) {
-    const had = list.filter((one) => one.child === child).map((one) => one.id), room = maxTodayPhotos - (perBaby ? had : list).length,
+    const had = list.filter((one) => one.child === child).map((one) => one.id), room = limit - (perBaby ? had : list).length,
       fresh = ids.filter((id) => !had.includes(id)).slice(0, Math.max(0, room));
     list = listWith(list, child, [...fresh, ...had]);
   }
