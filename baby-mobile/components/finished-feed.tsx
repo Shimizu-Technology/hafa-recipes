@@ -103,7 +103,7 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
     },
     chip = (label: string, on: boolean, disabled: boolean, spoken: string, onPress: () => void) => <PressTarget key={label} accessibilityRole="radio" accessibilityLabel={spoken}
       accessibilityState={{ selected: on, checked: on, disabled }} disabled={disabled} onPress={() => { tap(); onPress(); }}
-      style={{ flexGrow: 1, flexBasis: fontScale >= 1.5 ? "45%" : "30%", minWidth: 0, minHeight: 48, borderRadius: 16, paddingHorizontal: 8,
+      style={{ flexGrow: 1, flexBasis: fontScale >= 1.5 ? "45%" : "30%", minWidth: 0, minHeight: 56, borderRadius: 16, paddingHorizontal: 8,
         alignItems: "center", justifyContent: "center", backgroundColor: on ? c.action : c.tile, opacity: disabled ? 0.45 : 1 }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, textAlign: "center", color: on ? c.onAction : c.text }}>{label}</Text>
     </PressTarget>;

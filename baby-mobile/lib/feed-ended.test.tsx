@@ -14,7 +14,7 @@ vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/feed-reducer", () => import("./feed-reducer"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", useColors: () => ({}), useToast: () => scope.toast }));
-import { FeedEnded } from "../components/feed-ended";
+import { FeedEnded, noLength } from "../components/feed-ended";
 
 const start = new Date("2026-11-04T17:00:00.000Z");
 // The API keeps microseconds; a time cut to milliseconds would land before this tap.
@@ -37,25 +37,50 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => view?.unmount()); view = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("stops a minute fix at the last side tap with that tap's own time, microseconds and all, so it saves", async () => {
+
+it("keeps a picked end at the last side tap with that tap's own time, microseconds and all, so it saves", async () => {
   await act(async () => { view = create(<FeedEnded record={feed} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
   expect(picker().props.value).toBe(new Date(start.getTime() + 25 * 60_000).toISOString());
-  await act(async () => button("30 minutes earlier").props.onPress());
+  // Says what the end can't go before.
+  expect(view!.root.findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children)).join(" ")).toContain("Last switch, to Right: 5:20 PM.");
+  await act(async () => picker().props.onChange(new Date(Date.parse(tapped)).toISOString()));
   expect(picker().props.value).toBe(tapped);
-  // Already at the last tap: nothing earlier is offered.
-  expect(button("5 minutes earlier").props.disabled).toBe(true);
   await act(async () => button("Save end time").props.onPress());
   expect(scope.account.state.outbox).toEqual([expect.objectContaining({ type: "feed_action", action: expect.objectContaining({ action: "finish", at: tapped }) })]);
 });
 
-it("moves forward with +5 min, never past now", async () => {
+it("offers only minute fixes that move the end by exactly what they say", async () => {
   await act(async () => { view = create(<FeedEnded record={feed} timeZone="UTC" />); });
   await act(async () => button("It ended at…").props.onPress());
-  await act(async () => button("5 minutes earlier").props.onPress());
-  expect(picker().props.value).toBe(new Date(start.getTime() + 20 * 60_000).toISOString().replace(".000", ".123456"));
+  // 25 minutes in, last switch at 20: 5 earlier would land a hair before that switch, so none fits, and +5 is past now.
+  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label).props.disabled, label).toBe(true);
+});
+
+it("on a 69-second timer, greys every fix, and won't save an end at its start", async () => {
+  const record = { ...feed, id: "short", data: { method: "breast", side: "left", state: "running", actions: [{ id: "s1", action: "start", at: start.toISOString(), side: "left" }] } } as BabyRecord;
+  vi.setSystemTime(start.getTime() + 69_000);
+  await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
+  await act(async () => button("It ended at…").props.onPress());
+  for (const label of ["30 minutes earlier", "15 minutes earlier", "5 minutes earlier", "5 minutes later"]) expect(button(label).props.disabled, label).toBe(true);
+  expect(view!.root.findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children)).join(" ")).toContain("Started Left: 5:00 PM.");
+  await act(async () => picker().props.onChange(start.toISOString()));
+  expect(button("Save end time").props.disabled).toBe(true);
+  expect(view!.root.findAll((n) => String(n.type) === "Copy").map((n) => String(n.props.children))).toContain(noLength);
+  await act(async () => button("Save end time").props.onPress());
+  expect(scope.account.state.outbox).toEqual([]);
+});
+
+it("on a 20-minute timer, −30 is greyed and −15 moves exactly 15", async () => {
+  const record = { ...feed, id: "twenty", data: { method: "breast", side: "left", state: "running", actions: [{ id: "s1", action: "start", at: start.toISOString(), side: "left" }] } } as BabyRecord;
+  vi.setSystemTime(start.getTime() + 20 * 60_000);
+  await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
+  await act(async () => button("It ended at…").props.onPress());
+  expect(button("30 minutes earlier").props.disabled).toBe(true);
+  expect(button("5 minutes later").props.disabled).toBe(true);
+  await act(async () => button("15 minutes earlier").props.onPress());
+  expect(picker().props.value).toBe(new Date(start.getTime() + 5 * 60_000).toISOString());
   expect(button("5 minutes later").props.disabled).toBe(false);
   await act(async () => button("5 minutes later").props.onPress());
-  expect(picker().props.value).toBe(new Date(start.getTime() + 25 * 60_000).toISOString());
-  expect(button("5 minutes later").props.disabled).toBe(true);
+  expect(picker().props.value).toBe(new Date(start.getTime() + 10 * 60_000).toISOString());
 });
