@@ -822,11 +822,17 @@ it("respects an edited LA date even when it still falls on the Guam clinic day",
   }
 });
 
-it("includes a linked clinic-noon shot across the international date line", async () => {
-  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
-  const api = { records: vi.fn(async () => ({ items: [shot], has_more: false, total: 1 })) };
-  const args = ["baby", "2027-03-09", "2027-03-09", "Pacific/Honolulu", "visit", "visit", "2027-03-10", null, "Pacific/Kiritimati"] as const;
-  for (const result of [localEntries({ ...emptyState(), records: [shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
-    expect(result.logs.map(one => one.id)).toEqual(["shot"]);
+it.each([
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "2027-03-09"],
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "2027-03-10"],
+  ["Pacific/Kiritimati", "Pacific/Honolulu", "2027-03-10T22:00:00Z", "2027-03-10"],
+])("keeps linked checkup records across the date line (%s, %s, %s, %s)", async (profile, clinic, at, day) => {
+  const shot = row("shot", "custom", at, "", { data: { label: "Shot", event_id: "visit" } });
+  const weight = row("weight", "growth", at, "", { data: { weight: 7, event_id: "visit" } });
+  const records = [shot, weight];
+  const api = { records: vi.fn(async () => ({ items: records, has_more: false, total: 2 })) };
+  const args = ["baby", day, day, profile, "visit", "visit", "2027-03-10", null, clinic] as const;
+  for (const result of [localEntries({ ...emptyState(), records }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+    expect(result.logs.map(one => one.id).sort()).toEqual(["shot", "weight"]);
   }
 });

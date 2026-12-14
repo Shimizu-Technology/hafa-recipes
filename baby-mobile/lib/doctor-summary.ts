@@ -87,9 +87,10 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
   all = [...new Map(all.map((row) => [row.id, row])).values()];
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone),
     // A checkup can be a day ahead of the profile. Its own linked
-    // records belong here only while that clinic day overlaps the range.
+    // records belong on the selected clinic date even across the date line.
     clinicDay = checkupZone && visitDay ? dayRange(visitDay, checkupZone) : undefined,
-    includesCheckup = clinicDay && time(clinicDay.from) < time(to) && time(clinicDay.to) > time(from),
+    includesCheckup = clinicDay && visitDay && ((first <= visitDay && visitDay <= last) ||
+      (time(clinicDay.from) < time(to) && time(clinicDay.to) > time(from))),
     inRange = (row: BabyRecord) => time(row.occurred_at) >= time(from) && time(row.occurred_at) < time(to),
     forBaby = (row: BabyRecord) => !childId ? !row.child_id : row.child_id === childId || !row.child_id,
     isNote = (row: BabyRecord) => trackerFor(row)?.id === "note",
