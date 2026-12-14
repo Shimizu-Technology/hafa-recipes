@@ -364,7 +364,8 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     m.rows = [visit("done", "28-week visit", "2027-02-01T23:00:00Z", { due_date_snapshot: "2027-04-01" }), visit("next", "32-week visit", "2027-03-20T23:00:00Z")];
     await mount();
     expect(words()).toContain("These start after birth");
-    expect(rows("Pregnancy visits").map(([title]) => title)).toEqual(["28-week visit"]);
+    expect(rows("Past appointments").map(([title]) => title)).toEqual(["28-week visit"]);
+    expect(section("Pregnancy visits")).toBeUndefined();
   });
 
   it("leaves the pregnancy's visits off a caregiver's page", async () => {

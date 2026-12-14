@@ -100,7 +100,7 @@ export default function WellVisits() {
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
     history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
     pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
-    unlinked = child ? unlinkedVisits(history, child, todayKey, b.owner, timeZone, b.state.bootstrap!.personal_space_id) : [],
+    unlinked = child ? unlinkedVisits(history, child, todayKey, timeZone, b.state.bootstrap!.personal_space_id) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
@@ -191,7 +191,7 @@ export default function WellVisits() {
       <Grouped>{unlinked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
-    {looked && !!pregnancy.length && <Section title="Pregnancy visits">
+    {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}

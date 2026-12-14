@@ -115,14 +115,18 @@ describe("pregnancyVisits", () => {
     for (const due_date of [born.due_date, "2027-02-03"]) {
       const other = { ...born, id: "other", due_date };
       expect(pregnancyVisits(rows, other, "2027-03-10")).toEqual([]);
-      expect(ids(unlinkedVisits(rows, other, "2027-03-10", "mom"))).toEqual(["scan"]);
-      expect(unlinkedVisits(rows, { ...other, space_id: "family" }, "2027-03-10", "mom", null, "personal")).toEqual([]);
+      expect(ids(unlinkedVisits(rows, other, "2027-03-10"))).toEqual(["scan"]);
+      expect(unlinkedVisits(rows, { ...other, space_id: "family" }, "2027-03-10", null, "personal")).toEqual([]);
     }
   });
-  it("does not relabel checkups when a birth date is cleared", () => {
+  it("keeps linked appointments visible even after the birth date is cleared", () => {
     const rows = [event("checkup", "2027-01-23T01:00:00Z")];
     for (const due_date of [null, "2027-02-03"])
-      expect(pregnancyVisits(rows, { ...born, birth_date: null, due_date }, "2027-03-10")).toEqual([]);
+      expect(ids(pregnancyVisits(rows, { ...born, birth_date: null, due_date }, "2027-03-10"))).toEqual(["checkup"]);
+  });
+  it("does not age out a linked ultrasound while a birth date is missing", () => {
+    const rows = [event("scan", "2026-07-10T01:00:00Z", { due_date_snapshot: born.due_date })];
+    expect(ids(pregnancyVisits(rows, { ...born, birth_date: null }, "2027-05-27"))).toEqual(["scan"]);
   });
   it("counts an overnight appointment only on the side of birth where it started", () => {
     const rows = [event("night", "2027-01-19T13:00:00Z", { end: "2027-01-19T18:00:00Z" })];
@@ -135,14 +139,14 @@ describe("pregnancyVisits", () => {
     expect(ids(pregnancyVisits(rows, born, "2027-03-10", "Pacific/Guam"))).toEqual(["thirty-six-week", "twenty-week", "twelve-week"]);
   });
 
-  it("brings in her own visits for no baby saved with this pregnancy's due date, never the other parent's once the family says who's expecting", () => {
+  it("keeps unlinked calendar history independent of the selected expecting parent", () => {
     const mine = event("mine", "2026-12-01T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "mom"),
       his = event("his", "2026-12-02T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "dad"),
       dentist = event("dentist", "2026-12-03T23:00:00Z", {}, null, "mom"),
       older = event("older", "2026-12-04T23:00:00Z", { due_date_snapshot: "2024-05-01" }, null, "mom");
-    expect(ids(unlinkedVisits([mine, his, dentist, older], born, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["his", "mine"]);
+    expect(ids(unlinkedVisits([mine, his, dentist, older], born, "2027-03-10", "Pacific/Guam"))).toEqual(["his", "mine"]);
     const stated = { ...born, details: { expecting_member: "mom", expecting_confirmed: true } };
-    expect(ids(unlinkedVisits([mine, his, dentist, older], stated, "2027-03-10", "dad", "Pacific/Guam"))).toEqual(["mine"]);
+    expect(ids(unlinkedVisits([mine, his, dentist, older], stated, "2027-03-10", "Pacific/Guam"))).toEqual(["his", "mine"]);
   });
 
   it("lists the ones already past while she's still expecting, and none from today on", () => {

@@ -5,8 +5,7 @@ import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
-import { estimatedAge, visitHasWeeks } from "./prenatal";
-import { visitMember } from "./visits";
+import { estimatedAge } from "./prenatal";
 
 export { shotLabel };
 
@@ -63,23 +62,29 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
 /** A due date survives unlinking a deleted child. It cannot identify a baby. */
 export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
   const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
-  return rows.filter(row => row.kind === "event" && row.child_id === child.id &&
-    (child.birth_date || row.data.due_date_snapshot))
-    .flatMap(row => eventOccurrences(row, addDays(end, -320), addDays(end, -1), timeZone)
-      .filter(item => {
-        const day = occurrenceDays(item, timeZone)[0], due = row.data.due_date_snapshot || child.due_date;
-        return item.category === "appointment" && day < end && (!due || estimatedAge(day, due, child.birth_date) !== null);
-      }))
+  return rows.filter(row => row.kind === "event" && row.child_id === child.id)
+    .flatMap(row => {
+      // Without a birth date these are just past appointments. Editing a
+      // pediatric visit can also give it a due-date snapshot.
+      const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
+      const first = child.birth_date ? addDays(end, -320) : [recordDay(row.occurred_at, zone),
+        ...(row.data.exceptions ?? []).flatMap(change => change.overrides?.start
+          ? [recordDay(change.overrides.start, zone)] : [])].sort()[0];
+      if (first >= end) return [];
+      return eventOccurrences(row, first, addDays(end, -1), timeZone).filter(item => {
+        const day = occurrenceDays(item, timeZone)[0];
+        return item.category === "appointment" && day < end;
+      });
+    })
     .sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
 }
 
 /** Separate calendar history, scoped to the current space. Never infer a link from a matching date. */
-export function unlinkedVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, owner: string,
+export function unlinkedVisits(rows: readonly BabyRecord[], child: Child, todayKey: string,
   timeZone?: string | null, personalSpaceId?: string) {
   return rows.flatMap(row => {
     const due = row.data.due_date_snapshot;
-    if (row.kind !== "event" || row.child_id || !due || (row.space_id ?? personalSpaceId) !== (child.space_id ?? personalSpaceId) ||
-        !visitHasWeeks(row, visitMember(row, owner), child)) return [];
+    if (row.kind !== "event" || row.child_id || !due || (row.space_id ?? personalSpaceId) !== (child.space_id ?? personalSpaceId)) return [];
     return eventOccurrences(row, addDays(due, -280), addDays(due, 34), timeZone).filter(item => {
       const day = occurrenceDays(item, timeZone)[0];
       return item.category === "appointment" && day < todayKey && estimatedAge(day, due) !== null;
