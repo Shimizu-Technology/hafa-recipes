@@ -30,15 +30,15 @@ export interface LegacyBirthChain {
   needs_retry: boolean;
   /**
    * `hold`: review before anything goes. `undo`: still inside its Undo window, so it's left alone. `capability`: safe,
-   * waiting for a fresh private write grant for its family. `ready`: safe, and that grant is held now.
+   * waiting for a fresh private write grant. `retry`: wait for explicit Retry. `ready`: eligible for reconciliation.
    */
-  status: "hold" | "undo" | "capability" | "ready";
+  status: "hold" | "undo" | "capability" | "retry" | "ready";
   holds: LegacyChainHold[];
 }
 export interface LegacyChainOptions {
   /** Whether this phone holds a fresh private write grant for this family at this generation (`api.ts`, `canWriteLabor`). */
   canWrite?: (fence: { space_id: string; generation: number }) => boolean;
-  /** The personal generation these chains were first seen under. A different one now means an erase or re-enroll. */
+  /** Personal generation from the original queue context. Never substitute a fresh bootstrap. Unknown means hold. */
   personalGeneration?: number;
   now?: number;
 }
@@ -93,7 +93,8 @@ export function legacyBirthChains(state: Pick<DeviceState, "outbox" | "bootstrap
   return chains.map((chain) => {
     if (chain.status === "hold") return chain;
     if (chain.mutations.some((m) => undoable(m, now))) return { ...chain, status: "undo" };
-    return { ...chain, status: options.canWrite?.({ space_id: chain.space_id, generation: chain.generation }) ? "ready" : "capability" };
+    if (!options.canWrite?.({ space_id: chain.space_id, generation: chain.generation })) return chain;
+    return { ...chain, status: chain.needs_retry ? "retry" : "ready" };
   });
 }
 
@@ -109,8 +110,8 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
   options: LegacyChainOptions): LegacyChainHold[] {
   const { bootstrap } = state, space = (create.space_id ?? create.record.space_id)!, holds = new Set<LegacyChainHold>(),
     family = familySpaces(bootstrap).find((one) => one.id === space);
-  if (!bootstrap?.personal_space_id || bootstrap.active === false ||
-      (options.personalGeneration !== undefined && bootstrap.generation !== options.personalGeneration)) holds.add("personal_reset");
+  if (!bootstrap?.personal_space_id || bootstrap.active !== true ||
+      options.personalGeneration === undefined || bootstrap.generation !== options.personalGeneration) holds.add("personal_reset");
   if (!family) holds.add("family_lost");
   else if (!holdsSpace(bootstrap, space, create.generation)) holds.add("stale_generation");
   else if (family.role !== "parent") holds.add("not_parent");
@@ -124,8 +125,10 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
     else if (reviewStop(m.error)) holds.add("review");
     else if (m.error && !legacyRetryErrors.has(m.error)) holds.add("error");
     // Each later change was queued on this phone against the same family, generation and unsent row.
-    if ((m.space_id ?? m.record.space_id) !== space || m.generation !== create.generation || m.record.id !== create.record.id ||
-        (m !== create && (m.record.revision || (m.type === "save" && m.base && !m.base.after.includes(create.id))))) holds.add("ambiguous");
+    if ((m.record.space_id && m.record.space_id !== space) ||
+        (m.record.generation !== undefined && m.record.generation !== create.generation) ||
+        (m.space_id ?? m.record.space_id) !== space || m.generation !== create.generation || m.record.id !== create.record.id ||
+        (m !== create && (m.record.revision || (m.type === "save" && !m.base?.after.includes(create.id))))) holds.add("ambiguous");
     if (m.type === "delete") continue;
     if (m.gone) holds.add("gone");
     // The API keeps files on the phone until the private upload path exists.

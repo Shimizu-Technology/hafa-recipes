@@ -52,6 +52,10 @@ async function stored(status: number, detail: string) {
     { generation: 2, space_id: family }).then(() => "", (e: Error) => e.message);
 }
 
+function capturedChains(state: DeviceState, options: Parameters<typeof legacyBirthChains>[1] = {}) {
+  return legacyBirthChains(state, { personalGeneration: 3, ...options });
+}
+
 describe("legacy private birth step chains (#1114)", () => {
   it("names each private-default step the way the API does and leaves plain shared logistics alone", () => {
     const row = (step: RecordData["birth_step"], title: string, body = "", data: Partial<RecordData> = {}) =>
@@ -75,7 +79,7 @@ describe("legacy private birth step chains (#1114)", () => {
     for (const [step, title, body] of [["check", "Check"], ["other", "Water broke"], ["labor", "Labor started"], ["other", "Epidural"],
       ["sent_home", "Sent home"], ["checked_in", "Checked in", "Synthetic triage note"], ["left_home", "Left for the hospital"]] as const)
       state = log(state, step, title, { body }).state;
-    const before = state.outbox, chains = legacyBirthChains(state);
+    const before = state.outbox, chains = capturedChains(state);
     expect(chains.map((chain) => chain.step)).toEqual(["check", "water", "labor", "other", "sent_home", "checked_in"]);
     chains.forEach((chain, at) => {
       expect(chain.mutations).toEqual([before[at]]);
@@ -83,7 +87,7 @@ describe("legacy private birth step chains (#1114)", () => {
       expect(chain).toMatchObject({ space_id: family, generation: 2, child_id: baby, deleted: false, needs_retry: false, status: "capability", holds: [] });
     });
     expect(state.outbox).toBe(before);
-    expect(legacyBirthChains(state, { canWrite: ({ space_id, generation }) => space_id === family && generation === 2 }).every((chain) => chain.status === "ready")).toBe(true);
+    expect(capturedChains(state, { canWrite: ({ space_id, generation }) => space_id === family && generation === 2 }).every((chain) => chain.status === "ready")).toBe(true);
   });
 
   it("keeps queued edits and an Undo delete in order with their revisions, and waits while Undo shows", () => {
@@ -91,12 +95,12 @@ describe("legacy private birth step chains (#1114)", () => {
     state = amend(state, id, (row) => ({ body: "Synthetic note" }));
     state = amend(state, id, (row) => ({ data: { ...row.data, check: { dilation_cm: 4 } } }));
     const edited = state.outbox;
-    const [chain] = legacyBirthChains(state);
+    const [chain] = capturedChains(state);
     expect(chain.mutations).toEqual(edited);
     expect(chain.mutations.map((m) => m.type === "save" ? m.record.revision : -1)).toEqual([undefined, 0, 0]);
     const undo = remove(state, id, new Date(Date.now() + 60_000).toISOString());
-    expect(legacyBirthChains(undo)[0]).toMatchObject({ status: "undo", deleted: true });
-    const done = legacyBirthChains(remove(state, id), { canWrite: () => true })[0];
+    expect(capturedChains(undo)[0]).toMatchObject({ status: "undo", deleted: true });
+    const done = capturedChains(remove(state, id), { canWrite: () => true })[0];
     expect(done).toMatchObject({ status: "ready", deleted: true, holds: [] });
     expect(done.mutations.slice(0, 3)).toEqual(edited);
   });
@@ -108,8 +112,8 @@ describe("legacy private birth step chains (#1114)", () => {
     expect(legacyRetryErrors.has("Birth day access changed. Retry this save after syncing.")).toBe(true);
     let { id, state } = log(empty(), "sent_home", "Sent home");
     state = amend(refuse(state, 0, refusal), id, (row) => ({ body: "Synthetic instructions" }));
-    expect(legacyBirthChains(state)[0]).toMatchObject({ needs_retry: true, status: "capability", holds: [] });
-    expect(legacyBirthChains(state, { canWrite: () => true })[0].status).toBe("ready");
+    expect(capturedChains(state)[0]).toMatchObject({ needs_retry: true, status: "capability", holds: [] });
+    expect(capturedChains(state, { canWrite: () => true })[0].status).toBe("retry");
     expect(state.outbox[0].error).toBe(refusal);
 
     const conflict = await stored(409, "This save identity was already used with different content"),
@@ -117,12 +121,22 @@ describe("legacy private birth step chains (#1114)", () => {
     expect(unavailable).toBe(unavailableMessage);
     for (const [error, hold, flag] of [[conflict, "conflict", true], [unavailable, "error", false], [invalid, "error", false],
       [privateBabyMessage, "review", false], ["Couldn’t verify your sign-in. Sign in again or wait for sync to retry.", "error", false]] as const)
-      expect(legacyBirthChains(refuse(log(empty(), "check", "Check").state, 0, error, flag))[0]).toMatchObject({ status: "hold", holds: [hold] });
+      expect(capturedChains(refuse(log(empty(), "check", "Check").state, 0, error, flag))[0]).toMatchObject({ status: "hold", holds: [hold] });
+  });
+
+  it("never treats fresh family access as proof of the original personal generation", () => {
+    const { state } = log(empty(), "check", "Check");
+    const canWrite = () => true;
+    for (const generation of [3, 4]) {
+      const current = { ...state, bootstrap: bootstrap({ generation }) };
+      expect(legacyBirthChains(current, { canWrite })[0]).toMatchObject({ status: "hold", holds: ["personal_reset"] });
+    }
+    expect(capturedChains(state, { canWrite })[0].status).toBe("ready");
   });
 
   it("holds a chain when its family, generation, role, baby, personal space or entry changed", () => {
     const { id, state } = log(empty(), "labor", "Labor started");
-    const holds = (next: Partial<DeviceState>, options = {}) => legacyBirthChains({ ...state, ...next }, options)[0].holds;
+    const holds = (next: Partial<DeviceState>, options = {}) => capturedChains({ ...state, ...next }, options)[0].holds;
     expect(holds({ bootstrap: bootstrap({}, "parent", 5) })).toEqual(["stale_generation"]);
     expect(holds({ bootstrap: bootstrap({}, "caregiver") })).toEqual(["not_parent"]);
     expect(holds({ bootstrap: bootstrap({ spaces: bootstrap().spaces!.slice(0, 1) }) })).toEqual(["family_lost"]);
@@ -138,30 +152,31 @@ describe("legacy private birth step chains (#1114)", () => {
   it("holds files, visit links and chains that changed what the entry is", () => {
     let { id, state } = log(empty(), "check", "Check");
     const photo = { id: "file-synth", uri: "file:///synth.jpg", name: "synth.jpg", mime_type: "image/jpeg" };
+    expect(capturedChains(amend(state, id, () => ({ space_id: personal })))[0].holds).toContain("ambiguous");
     const withPhoto = { ...state, outbox: [...state.outbox, { ...(amend(state, id, () => ({})).outbox[1] as Extract<Mutation, { type: "save" }>), files: [photo] }] };
-    expect(legacyBirthChains(withPhoto)[0].holds).toEqual(["files"]);
-    expect(legacyBirthChains(amend(state, id, (row) => ({ data: { ...row.data, event_id: "event-synth" } })))[0].holds).toEqual(["linked"]);
-    expect(legacyBirthChains(amend(state, id, () => ({ child_id: "child-other-synth" })))[0].holds).toEqual(["ambiguous"]);
-    expect(legacyBirthChains(amend(state, id, () => ({ revision: 1 })))[0].holds).toEqual(["ambiguous"]);
-    expect(legacyBirthChains(amend(state, id, (row) => ({ data: { ...row.data, birth_step: "labor" } })))[0].holds).toEqual(["ambiguous"]);
+    expect(capturedChains(withPhoto)[0].holds).toEqual(["files"]);
+    expect(capturedChains(amend(state, id, (row) => ({ data: { ...row.data, event_id: "event-synth" } })))[0].holds).toEqual(["linked"]);
+    expect(capturedChains(amend(state, id, () => ({ child_id: "child-other-synth" })))[0].holds).toEqual(["ambiguous"]);
+    expect(capturedChains(amend(state, id, () => ({ revision: 1 })))[0].holds).toEqual(["ambiguous"]);
+    expect(capturedChains(amend(state, id, (row) => ({ data: { ...row.data, birth_step: "labor" } })))[0].holds).toEqual(["ambiguous"]);
     state = amend(state, id, (row) => ({ body: "Synthetic" }));
-    expect(legacyBirthChains({ ...state, outbox: state.outbox.map((m, at) => at ? { ...m, base: { after: [] } } : m) })[0].holds).toEqual(["ambiguous"]);
+    expect(capturedChains({ ...state, outbox: state.outbox.map((m, at) => at ? { ...m, base: { after: [] } } : m) })[0].holds).toEqual(["ambiguous"]);
   });
 
   it("leaves ordinary rows, personal steps, synced steps and bare logistics edits out, and holds private additions to shared logistics", () => {
     let { id, state } = log(empty(), "left_home", "Left for the hospital");
     state = amend(state, id, () => ({ occurred_at: "2026-12-01T09:50:00.000Z" }));
-    expect(legacyBirthChains(state)).toEqual([]);
-    expect(legacyBirthChains(amend(state, id, () => ({ body: "Synthetic private note" })))[0]).toMatchObject({ status: "hold", holds: ["shared_addition"] });
+    expect(capturedChains(state)).toEqual([]);
+    expect(capturedChains(amend(state, id, () => ({ body: "Synthetic private note" })))[0]).toMatchObject({ status: "hold", holds: ["shared_addition"] });
 
     const diaper = addMutation(empty(), { id: uuid(), generation: 3, type: "save", files: [], space_id: family,
       record: { id: uuid(), kind: "diaper", title: "Diaper", body: "", child_id: baby, occurred_at: "2026-12-01T10:00:00.000Z", data: {}, space_id: family } });
-    expect(legacyBirthChains(diaper)).toEqual([]);
+    expect(capturedChains(diaper)).toEqual([]);
     const mine = addMutation(empty(), { id: uuid(), generation: 3, type: "save", files: [], space_id: personal,
       record: { id: uuid(), kind: "journal", title: "Check", body: "", child_id: null, occurred_at: "2026-12-01T10:00:00.000Z", data: { birth_step: "check", check: {} }, space_id: personal } });
-    expect(legacyBirthChains(mine)).toEqual([]);
+    expect(capturedChains(mine)).toEqual([]);
     const synced: BabyRecord = { id: "rec-synced-synth", kind: "journal", title: "Check", body: "", child_id: baby, occurred_at: "2026-12-01T08:00:00.000Z",
       data: { birth_step: "check", check: {} }, revision: 2, created_at: "2026-12-01T08:00:00.000Z", updated_at: "2026-12-01T08:00:00.000Z", space_id: family, generation: 2 };
-    expect(legacyBirthChains(amend({ ...empty(), records: [synced] }, synced.id, () => ({ body: "Synthetic" })))).toEqual([]);
+    expect(capturedChains(amend({ ...empty(), records: [synced] }, synced.id, () => ({ body: "Synthetic" })))).toEqual([]);
   });
 });
