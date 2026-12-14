@@ -782,21 +782,26 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
 it("reads the recorded Guam day and linked checkup logs without expanding Los Angeles care totals", async () => {
   const question = row("question", "question", "2027-03-09T16:30:00Z", "Ask", { data: { just_me: true } });
   const note = row("note", "journal", question.occurred_at, "Private", { data: { just_me: true } });
-  const shot = row("shot", "custom", "2027-03-10T20:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  // VisitShots uses the midpoint of the overlapping Guam and LA dates.
+  const shot = row("shot", "custom", "2027-03-10T11:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
   const corrected = { ...shot, id: "corrected", occurred_at: "2027-03-22T19:00:00Z" };
+  // March 10 in LA but already March 11 at the clinic, even at profile noon.
+  const noon = { ...shot, id: "noon", occurred_at: "2027-03-10T20:00:00Z" };
+  const evening = { ...shot, id: "evening", occurred_at: "2027-03-11T02:00:00Z" };
   const sibling = { ...shot, id: "other", child_id: "other" };
   const unrelated = { ...shot, id: "different", data: { ...shot.data, event_id: "second" } };
   const api = { records: vi.fn(async (f: any) => ({
-    items: f.event_id === "visit" && f.kinds.includes("custom") ? [shot, sibling, corrected] :
+    items: f.event_id === "visit" && f.kinds.includes("custom") ? [shot, sibling, corrected, noon, evening] :
       f.occurred_from === "2027-03-09T14:00:00.000Z" && f.occurred_to === "2027-03-10T14:00:00.000Z" ? [question, note] : [],
     has_more: false, total: 2,
   })) };
   const args = ["baby", "2027-03-02", "2027-03-09", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
-  const cached = { ...emptyState(), records: [question, note, shot, sibling, unrelated, corrected] };
+  const cached = { ...emptyState(), records: [question, note, shot, sibling, unrelated, corrected, noon, evening] };
   const phone = localEntries(cached, ...args);
+  const oneDay = ["baby", "2027-03-09", "2027-03-09", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
   expect(localEntries(cached, "baby", "2027-03-01", "2027-03-08", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam").logs).toEqual([]);
   const server = await summaryEntries(api, emptyState(), ...args);
-  for (const result of [phone, server]) {
+  for (const result of [phone, server, localEntries(cached, ...oneDay), await summaryEntries(api, emptyState(), ...oneDay)]) {
     expect(result.questions.map(one => one.id)).toEqual(["question"]);
     expect(result.journal.map(one => one.id)).toEqual(["note"]);
     expect(result.logs.map(one => one.id)).toEqual(["shot"]);
