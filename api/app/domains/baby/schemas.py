@@ -194,7 +194,7 @@ class CareContactsChange(DomainModel):
 
 # Each baby's shared Today list (today.py). Builds before it read `today_photos` as at most 12, so they're sent only the
 # first 12 there, and her own profile list, from before Today was shared, keeps that limit too.
-MAX_TODAY_PHOTOS = 100
+TODAY_CHANGE_SIZE = 100
 LEGACY_TODAY_PHOTOS = 12
 
 

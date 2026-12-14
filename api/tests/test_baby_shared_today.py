@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from app.domains.baby import today
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyAttachment, BabyMembership
 from app.domains.baby.today import without_space
@@ -20,7 +19,6 @@ baby_api, shared_privacy_api, privacy_api, fam, pytestmark = (recheck.baby_api, 
     recheck.privacy_api, recheck.fam, recheck.pytestmark)
 API = recheck.API
 NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
-TODAY_FULL = "Today shows up to 100 photos. Take one off in Photos for Today first"
 
 
 async def baby(fam):
@@ -107,8 +105,7 @@ async def test_a_photo_one_parent_adds_reaches_the_other_through_changes(fam):
     assert await listed(fam, child, fam.h) == []
 
 
-async def test_two_parents_adding_and_removing_at_once_keep_both_changes(fam, monkeypatch):
-    monkeypatch.setattr(today, "MAX_TODAY_PHOTOS", 12)
+async def test_two_parents_adding_and_removing_at_once_keep_both_changes(fam):
     child = await baby(fam)
     photos = [(await moment(fam, child))[0] for _ in range(4)]
     assert (await change(fam, child, add=photos[:3])).json()["today_photos"] == photos[:3]
@@ -116,12 +113,6 @@ async def test_two_parents_adding_and_removing_at_once_keep_both_changes(fam, mo
     assert first.status_code == second.status_code == 200, (first.text, second.text)
     assert await listed(fam, child, fam.h) == [photos[3], *photos[1:3]]
     assert await listed(fam, child, fam.ho) == [photos[3], *photos[1:3]]
-    # As many as fit to a baby (twelve here), all or nothing.
-    more = [(await moment(fam, child))[0] for _ in range(10)]
-    full = await change(fam, child, fam.ho, add=more)
-    assert full.status_code == 422 and full.json()["detail"] == TODAY_FULL
-    assert await listed(fam, child, fam.h) == [photos[3], *photos[1:3]]
-    assert (await change(fam, child, fam.ho, add=more[:9])).json()["today_photos"] == [*more[:9], photos[3], *photos[1:3]]
 
 
 async def test_a_just_me_photo_is_refused_and_nothing_changes(fam):
@@ -307,19 +298,17 @@ async def test_a_moved_babys_conflict_answer_never_carries_the_list(fam):
         assert photo not in stale.text and "today_" not in stale.text
 
 
-async def test_two_parents_filling_the_last_places_at_once_never_pass_the_limit(fam, monkeypatch):
-    # Twelve here, so it needs only a few photos: the limit is the same check at any size.
-    monkeypatch.setattr(today, "MAX_TODAY_PHOTOS", 12)
+async def test_two_parents_adding_across_the_legacy_limit(fam):
     child = await baby(fam)
     photos = [(await moment(fam, child))[0] for _ in range(14)]
     assert (await change(fam, child, add=photos[:10])).status_code == 200
     first, second = await asyncio.gather(change(fam, child, add=photos[10:12]), change(fam, child, fam.ho, add=photos[12:14]))
-    assert sorted([first.status_code, second.status_code]) == [200, 422], (first.text, second.text)
-    refused = first if first.status_code == 422 else second
-    assert refused.json()["detail"] == TODAY_FULL
-    winner = photos[10:12] if first.status_code == 200 else photos[12:14]
-    assert await listed(fam, child, fam.h) == await listed(fam, child, fam.ho) == [*winner, *photos[:10]]
-    assert (await kept(fam, child)) == ([*winner, *photos[:10]], 2)
+    assert first.status_code == second.status_code == 200
+    result = await listed(fam, child, fam.h)
+    assert result in [photos[10:] + photos[:10], photos[12:] + photos[10:12] + photos[:10]]
+    assert result == await listed(fam, child, fam.ho)
+    assert await kept(fam, child) == (result, 3)
+
 
 
 async def restore(fam, entry):
@@ -523,12 +512,15 @@ async def test_an_older_build_may_spell_a_baby_in_capitals(fam):
 
 
 async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
-    """40 on one baby's Today, in the order she chose them. A build before 32+ reads the first 12 where it always did, so
+    """103 on one baby's Today, in the order she chose them. A build before 32+ reads the first 12 where it always did, so
     what it takes off is only ever one it showed, and the rest stay."""
     child = await baby(fam)
-    photos = [(await moment(fam, child))[0] for _ in range(40)]
+    # Two parents contribute to the shared rotation, within each daily upload allowance.
+    photos = [(await moment(fam, child))[0] for _ in range(53)]
+    photos.extend([(await moment(fam, child, fam.ho, actor="other"))[0] for _ in range(50)])
     chosen = photos[::-1]
-    added = await change(fam, child, add=chosen)
+    assert (await change(fam, child, add=chosen[100:])).status_code == 200
+    added = await change(fam, child, add=chosen[:100])
     assert added.status_code == 200, added.text
     assert added.json()["today_photos"] == chosen[:12] and added.json()["today_more"] == chosen[12:]
     assert await listed(fam, child, fam.ho) == chosen and (await kept(fam, child))[0] == chosen
@@ -540,16 +532,6 @@ async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(
     # A build of 77 on takes one off by name, and nothing past what it showed moves.
     assert (await change(fam, child, fam.ho, remove=[chosen[5]])).status_code == 200
     assert await listed(fam, child, fam.h) == [i for i in chosen[1:] if i != chosen[5]]
-
-
-async def test_adding_past_the_limit_keeps_none_and_says_so(fam, monkeypatch):
-    monkeypatch.setattr(today, "MAX_TODAY_PHOTOS", 3)
-    child = await baby(fam)
-    photos = [(await moment(fam, child))[0] for _ in range(4)]
-    assert (await change(fam, child, add=photos[:2])).status_code == 200
-    refused = await change(fam, child, add=photos[2:])
-    assert refused.status_code == 422 and refused.json()["detail"] == TODAY_FULL
-    assert await listed(fam, child, fam.h) == photos[:2]
 
 
 async def test_one_change_takes_up_to_the_limit_and_no_more(fam):

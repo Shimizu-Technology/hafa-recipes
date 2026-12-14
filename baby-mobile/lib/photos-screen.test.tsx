@@ -1263,7 +1263,7 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
     });
 
-    it("shows more on a Today of 30 from an API that keeps more, and none past its 100 (Dec 14)", async () => {
+    it("shows more on a Today of 30 from an API that keeps more, including past 100 (Dec 14)", async () => {
       parent();
       const ids = Array.from({ length: 30 }, (_, n) => `on-${n}`);
       let server: any = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: ids.slice(0, 12), today_more: ids.slice(12), today_revision: 1 };
@@ -1280,7 +1280,7 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.baby.api.todayPhotos).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mia" }), { add: expect.arrayContaining(["moment-file", "journal-file", "milestone-file"]), remove: [] }, 1);
       expect(mock.toast).toHaveBeenLastCalledWith("3 photos on Today.");
       expect([...server.today_photos, ...server.today_more]).toHaveLength(33);
-      // With 99 on Today, two don't fit: none goes on, and she's told.
+      // Crossing 100 is still one small change.
       const full = Array.from({ length: 99 }, (_, n) => `other-${n}`);
       mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap,
         children: [{ ...server, today_photos: full.slice(0, 12), today_more: full.slice(12), today_revision: 9 }] } };
@@ -1289,8 +1289,8 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { header().props.onPress(); });
       await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); });
       await act(async () => { await leftBtn().props.onPress(); });
-      expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
-      expect(mock.baby.api.todayPhotos).not.toHaveBeenCalled();
+      expect(mock.toast).toHaveBeenLastCalledWith("2 photos on Today.");
+      expect(mock.baby.api.todayPhotos).toHaveBeenCalledTimes(1);
     });
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {

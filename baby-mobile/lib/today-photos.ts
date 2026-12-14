@@ -13,13 +13,11 @@ import { mutationRecordIds } from "./mutation-chain";
 import { inheritedFiles, pendingRecords } from "./outbox";
 import { laborPhotoDetail, notSharedDetail } from "./api";
 
-/** As many as an API that keeps more (`Child.today_more`) keeps on each baby's Today (Dec 14). */
-export const maxTodayPhotos = 100;
 /** As many as an API before that keeps: for each baby when Today is shared (`shared_today`), across every baby before that. */
 export const legacyTodayPhotos = 12;
 /** How many this API keeps: more only on a shared Today, from an API that sends a baby's list past its first 12. */
 export const todayLimit = (bootstrap?: Partial<Pick<Bootstrap, "children" | "shared_today">> | null) =>
-  sharedToday(bootstrap) && (bootstrap!.children ?? []).some((child) => child.today_more !== undefined) ? maxTodayPhotos : legacyTodayPhotos;
+  sharedToday(bootstrap) && (bootstrap!.children ?? []).some((child) => child.today_more !== undefined) ? Infinity : legacyTodayPhotos;
 /** What she's told when Today is full, wherever she tries to add one. */
 export const todayFull = "Today is full. Take one off in Photos for Today first.";
 /** What she's told when she picks a photo the other parent can't see (the API's `NOT_SHARED`), before anything is sent. */

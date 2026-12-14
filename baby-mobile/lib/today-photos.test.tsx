@@ -1994,12 +1994,12 @@ describe("More than twelve on Today (Dec 14)", () => {
   const mia = () => mock.baby.state.bootstrap.children.find((one: any) => one.id === "mia");
   const ids40 = Array.from({ length: 40 }, (_, n) => id(39 - n));
 
-  it("knows the limit from the API: 100 from one that sends the rest apart, 12 from one before it or before shared Today", async () => {
+  it("knows the limit from the API: unbounded from one that sends the rest apart, 12 from one before it or before shared Today", async () => {
     const { todayLimit, chosenFor } = await import("./today-photos");
     const account = many(40, ids40);
-    expect(todayLimit(account.state.bootstrap)).toBe(100);
+    expect(todayLimit(account.state.bootstrap)).toBe(Infinity);
     expect(chosenFor(account.state.bootstrap, "mia")).toEqual(ids40.map((one) => `${one}-file`));
-    expect(roomOnToday(account.state, "mia")).toBe(60);
+    expect(roomOnToday(account.state, "mia")).toBe(Infinity);
     expect(todayLimit(many(3, ["p00"], false).state.bootstrap)).toBe(legacyTodayPhotos);
     expect(todayLimit({ ...account.state.bootstrap, shared_today: false })).toBe(legacyTodayPhotos);
   });
@@ -2048,7 +2048,18 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(badge()).toBe("1 of 40");
   });
 
-  it("lets her choose 32 in the chooser, says how many of 100, and sends them in the order she ticked", async () => {
+  it("keeps a committed tail on interruption and retries only the missing prefix", async () => {
+    const account = many(103, []);
+    const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
+    const save = () => changeTodayPhotos(account, list => listWith(list, "mia", ids));
+    account.api.todayPhotos.mockImplementationOnce(account.api.todayPhotos.getMockImplementation()).mockRejectedValueOnce(new Error("offline"));
+    await expect(save()).rejects.toThrow("offline");
+    expect(mia().today_photos).toEqual(ids.slice(100));
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(ids);
+    expect(account.api.todayPhotos.mock.calls.map((call: any) => call[1].add.length)).toEqual([3, 100, 100]);
+  });
+  it("lets her choose 32 in the chooser, says how many, and sends them in the order she ticked", async () => {
     const account = many(40, []);
     await mount(<ChooseTodayPhotos />);
     await flush();
@@ -2056,7 +2067,7 @@ describe("More than twelve on Today (Dec 14)", () => {
     const tile = (n: number) => renderer!.root.findAll((one) => one.props.id === `${id(n)}-file` && typeof one.props.onPress === "function")[0];
     const order = Array.from({ length: 32 }, (_, n) => (n * 7) % 40);
     for (const n of order) await act(async () => { tile(n).props.onPress(); });
-    expect(all("Copy").find((n) => /chosen$/.test(String(n.props.children)))!.props.children).toBe("32 of 100 chosen");
+    expect(all("Copy").find((n) => /chosen$/.test(String(n.props.children)))!.props.children).toBe("32 chosen");
     // Room for more: one she didn't tick can still be.
     const unticked = Array.from({ length: 40 }, (_, n) => n).find((n) => !order.includes(n))!;
     expect(tile(unticked).props.accessibilityState).toMatchObject({ checked: false, disabled: false });
@@ -2089,7 +2100,7 @@ describe("More than twelve on Today (Dec 14)", () => {
     const account = many(31, ids40.slice(9));
     account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], records: [landed] };
     account.records = [landed];
-    expect(roomOnToday(account.state, "mia")).toBe(67);
+    expect(roomOnToday(account.state, "mia")).toBe(Infinity);
     await mount(<Today />);
     await flush();
     expect(account.api.todayPhotos.mock.calls[0][1]).toEqual({ add: ["n1", "n2"], remove: [] });

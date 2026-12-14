@@ -2,8 +2,8 @@
 
 The list is kept on the baby, in `baby_children.today_photos` with `today_revision` (migration 073), so it goes where the
 baby goes and reaches the other parent's phone through /changes like any change to the baby. No model maps those
-columns, so an API from before this never reads or sends them. It's ids only, newest first, at most 100 per baby (it
-was 12). A baby's answer carries the first 12 in `today_photos`, all a build before that reads, and the rest in
+columns, so an API from before this never reads or sends them. It's ids only, newest first, with bounded changes.
+A baby's answer carries the first 12 in `today_photos`, all a build before that reads, and the rest in
 `today_more`, so such a build never takes off a photo it wasn't shown, and can't add past 12.
 Changing it never bumps the baby's `revision`, so it can't turn an edit of the baby's profile into a conflict;
 `today_revision` orders the list's own changes instead. Until 073 has run, Today stays each person's own list in her
@@ -31,7 +31,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field, ValidationError
-from sqlalchemy import Integer, String, cast, column, func, select, table, text, update
+from sqlalchemy import ARRAY, Integer, String, any_, cast, column, func, select, table, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
@@ -52,7 +52,7 @@ from app.domains.baby.models import (
 )
 from app.domains.baby.schemas import (
     LEGACY_TODAY_PHOTOS,
-    MAX_TODAY_PHOTOS,
+    TODAY_CHANGE_SIZE,
     DomainModel,
     TodayPhoto,
     TodayPhotoKey,
@@ -61,7 +61,6 @@ from app.domains.baby.security import BabyRoute
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 # The app's own words for these refusals (today-photos.ts), which it shows for them.
-TODAY_FULL = f"Today shows up to {MAX_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
 # Her own list in her profile, from before Today was shared, keeps the old limit.
 LEGACY_TODAY_FULL = f"Today shows up to {LEGACY_TODAY_PHOTOS} photos. Take one off in Photos for Today first"
 LABOR_PHOTO = "Birth day photos can’t go on Today. Choose another photo"
@@ -130,7 +129,7 @@ def usable_query(wanted):
             ),
         )
         .where(
-            BabyAttachment.id.in_(wanted),
+            BabyAttachment.id == any_(cast(list(wanted), ARRAY(PGUUID))),
             BabyAttachment.state == "ready",
             BabyAttachment.mime_type.startswith("image/"),
             ~labor_linked_attachment(BabyAttachment),
@@ -210,7 +209,7 @@ async def today_lists(db, access, children):
         ids = [identifier for identifier in candidates[child.id] if fits(child, found, identifier)]
         if not lists[child.id].revision:
             ids.sort(key=lambda identifier: (found[identifier][0].created_at, identifier), reverse=True)
-        result[child.id] = Today(ids[:MAX_TODAY_PHOTOS], lists[child.id].revision)
+        result[child.id] = Today(ids, lists[child.id].revision)
     return result
 
 
@@ -228,11 +227,12 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
     """Takes `remove` off and puts `add` first, in its order, so two parents changing it at once keep each other's
     changes. Every caller is a write, which holds the locks on the spaces it can reach (access_for) until commit, so a
     second change to this baby's list waits and starts from this one's. A photo the other parent can't see is refused,
-    or for an older build left out quietly. All or nothing: if it leaves more than fit, nothing changes."""
+    or for an older build left out quietly."""
     current = (await today_lists(db, access, [child]))[child.id]
     gone = set(remove)
     kept = [identifier for identifier in current.photos if identifier not in gone]
-    fresh = [identifier for identifier in dict.fromkeys(add) if identifier not in kept]
+    existing = set(kept)
+    fresh = [identifier for identifier in dict.fromkeys(add) if identifier not in existing]
     if fresh:
         found = await usable(db, fresh)
         allowed = [identifier for identifier in fresh if fits(child, found, identifier)]
@@ -244,8 +244,6 @@ async def change_today(db, access, child, *, add=(), remove=(), refuse_hidden=Tr
             raise HTTPException(422, NOT_SHARED)
         fresh = allowed
     photos = fresh + kept
-    if len(photos) > MAX_TODAY_PHOTOS:
-        raise HTTPException(422, TODAY_FULL)
     return await keep(db, access, child, photos, (await stored(db, [child]))[child.id])
 
 
@@ -362,8 +360,8 @@ def without_space(profile, babies):
 
 
 class TodayPhotosChange(DomainModel):
-    add: list[TodayPhotoKey] = Field(default_factory=list, max_length=MAX_TODAY_PHOTOS)
-    remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=MAX_TODAY_PHOTOS)
+    add: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
+    remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
 
 
 @router.post("/children/{identifier}/today-photos")

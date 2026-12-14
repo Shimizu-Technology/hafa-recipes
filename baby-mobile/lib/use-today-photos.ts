@@ -53,15 +53,26 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       throw todayError(e);
     }
   }
-  const children: Child[] = [];
+  const children: Child[] = [], batch = 100;
   try {
     for (const [childId, ids] of Object.entries(changed)) {
       const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id),
-        add = ids.filter((id) => !had.includes(id)), remove = had.filter((id) => !ids.includes(id));
+        old = new Set(had), desired = new Set(ids),
+        add = ids.filter((id) => !old.has(id)), remove = had.filter((id) => !desired.has(id));
       // Only the order differs: the API keeps its own (newest first), so there's nothing to send.
       if (!child || (!add.length && !remove.length)) continue;
       try {
-        children.push(await b.api.todayPhotos(child, { add, remove }, generation));
+        // The server prepends each group. Send the tail first so a retry can
+        // prepend the missing prefix without disturbing already saved choices.
+        const slot = children.length, count = Math.ceil(Math.max(add.length, remove.length) / batch);
+        const lease = count > 1 ? b.api.lease() : undefined;
+        for (let i = count - 1; i >= 0; i--) {
+          if (lease !== undefined) b.api.assertLease(lease);
+          const start = i * batch;
+          children[slot] = await b.api.todayPhotos(child, {
+            add: add.slice(start, start + batch), remove: remove.slice(start, start + batch),
+          }, generation);
+        }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
         throw Object.assign(todayError(e) as Error, { child: childId });

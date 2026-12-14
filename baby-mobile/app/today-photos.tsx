@@ -102,7 +102,7 @@ export default function TodayPhotos() {
     {/* Always here for a parent, above the count, so nothing it brings back moves it. */}
     {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="New ones come back ticked" icon="camera-outline" onPress={() => add(child.id, true, toast)} />}
     {/* One line whose number changes, so nothing under it moves as she taps. */}
-    <Copy numeric fit kind="small">{`${kept.length + waiting.length} of ${room} chosen`}</Copy>
+    <Copy numeric fit kind="small">{`${kept.length + waiting.length}${Number.isFinite(room) ? ` of ${room}` : ""} chosen`}</Copy>
     {failed && <View style={{ gap: 8 }}>
       <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>
       {retry && <Button secondary title="Try again" onPress={() => { setBroken([]); setRetryCount((n) => n + 1); retry(); }} />}
