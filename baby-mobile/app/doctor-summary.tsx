@@ -582,6 +582,10 @@ export default function DoctorSummary() {
       setHospitalPicks({});
       if (preview.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
     } catch (e) {
+      // Losing connectivity after a refusal must not restore cached sharing.
+      if (e instanceof ApiError && e.status !== 0) {
+        setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
+      }
       setPreview(null);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));

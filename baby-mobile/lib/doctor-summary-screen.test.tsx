@@ -278,6 +278,20 @@ describe("her own logs", () => {
     expect(mock.shared).toEqual([]);
     expect(confirmButton()).toBeUndefined();
   });
+  it("keeps cached Me sharing closed after a denied confirmation and another disconnect", async () => {
+    mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Offline", 0));
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", 403));
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    mock.baby.api.records.mockRejectedValue(new ApiError("Offline", 0));
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
   it.each([0, 403])("blocks stale standalone Me notes after a failed read (%s)", async status => {
     mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
     mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Unavailable", status));
