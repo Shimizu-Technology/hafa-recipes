@@ -23,7 +23,7 @@ export default function Routines() {
       (r) => r.kind === "routine" && !isBag(r) && (!b.state.selectedChild || !r.child_id || r.child_id === b.state.selectedChild)
     ),
     // The list for the baby in view: the one Search named, the one filtered to, or the only one.
-    weekChild = params.child ?? b.state.selectedChild ?? (b.state.bootstrap?.children.length === 1 ? b.state.bootstrap.children[0].id : null),
+    weekChild = (startingWeek && params.start === "first-week" ? params.child : undefined) ?? b.state.selectedChild ?? (b.state.bootstrap?.children.length === 1 ? b.state.bootstrap.children[0].id : null),
     week = weekChild ? findFirstWeek(b.records, weekChild) : undefined,
     canStartWeek = startableBabies(b.state.bootstrap).length > 0;
   async function toggle(record: BabyRecord, id: string) {
@@ -67,7 +67,7 @@ export default function Routines() {
       {week ? <Row title="First week" numericDetail detail={doneLine(week)} icon="home-outline"
         onPress={() => router.push({ pathname: "/record/[id]", params: { id: week.id } })} />
         : canStartWeek && <Row title="First week" detail="A starter list for coming home" icon="home-outline" onPress={() => setStartingWeek(true)} />}
-      {startingWeek && canStartWeek && <FirstWeekSheet child={weekChild} onClose={() => setStartingWeek(false)} />}
+      {startingWeek && canStartWeek && <FirstWeekSheet child={weekChild} onClose={() => { setStartingWeek(false); if (params.start) router.setParams({ start: undefined, child: undefined }); }} />}
       {routines.length ? (
         <Section title="Your routines">
           {routines.map((r) => (

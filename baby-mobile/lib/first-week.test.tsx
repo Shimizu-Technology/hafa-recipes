@@ -82,6 +82,7 @@ describe("the preview sheet", () => {
   function baby(bootstrap: Bootstrap, records: BabyRecord[] = []) {
     const b: any = { state: { ...emptyState(), bootstrap, records } as DeviceState,
       get records() { return pendingRecords(b.state); }, latest: () => b.state,
+      sync: vi.fn(), commit: vi.fn(async (change: (state: DeviceState) => DeviceState) => { b.state = change(b.state); }),
       queue: vi.fn(async (mutation: Mutation) => { b.state = addMutation(b.state, mutation); }) };
     return b;
   }
@@ -111,6 +112,29 @@ describe("the preview sheet", () => {
     expect(labels.at(-1)).toBe("Pick up the car seat base");
     expect(queued.record.data.items[0].id).toBe("week:appointment");
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps a typed line with its baby and saves it even before Add line is tapped", async () => {
+    m.baby = baby(boot());
+    await act(async () => { view = create(<FirstWeekSheet child="b" onClose={onClose} />); });
+    await act(async () => view.root.findAllByType("Field" as any).at(-1)!.props.onChange("Personal errand"));
+    await act(async () => view.root.findByType("Chips" as any).props.onChange("a"));
+    expect(text()).not.toContain("Personal errand");
+    await act(async () => view.root.findByType("Chips" as any).props.onChange("b"));
+    await act(async () => { await find("Add list with").props.onPress(); });
+    expect(m.baby.state.outbox[0].record.data.items.at(-1).label).toBe("Personal errand");
+  });
+
+  it("rechecks the parent role inside the queued commit", async () => {
+    m.baby = baby(boot());
+    await act(async () => { view = create(<FirstWeekSheet child="a" onClose={onClose} />); });
+    m.baby.commit.mockImplementationOnce(async (change: (state: DeviceState) => DeviceState) => {
+      change({ ...m.baby.state, bootstrap: boot({ spaces: [personal, { ...family, role: "caregiver" }] } as Partial<Bootstrap>) });
+    });
+    await act(async () => { await find("Add list with").props.onPress(); });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(m.baby.sync).not.toHaveBeenCalled();
+    expect(view.root.findByType("SheetProblem" as any)).toBeTruthy();
   });
 
   it("opens the list already there, queued offline included, and never makes a second", async () => {
