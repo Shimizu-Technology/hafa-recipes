@@ -178,6 +178,25 @@ function ChildEditor() {
       <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
   </>;
 
+  /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
+  const familyRoster = (list: FamilyRoster) => {
+    const name = form.name.trim(), landed = list.items.some((item) => item.id === creationId), alike = lookAlikes(list.items, form);
+    return <View style={{ gap: 10 }}>
+      <Copy kind="label">Babies already in your family</Copy>
+      {list.items.length ? list.items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
+        detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
+        onPress={() => router.push({ pathname: "/child", params: { id: item.id } })} />)
+        : <Copy kind="small" tone="muted">No babies in your family yet.</Copy>}
+      {/* This phone's own earlier save that landed: the same baby, finished by the same id. */}
+      {landed ? <Button title="Finish saving" busy={busy} onPress={() => confirm(list)} />
+        : !list.open ? <Notice>Adding a baby to your family isn’t open on this phone yet. What you typed is kept here.</Notice>
+          : <>
+            {alike.length > 0 && <Notice>{`${alike[0].name} is already in your family with these details. Open their profile above, or add a new baby only if this is a different child.`}</Notice>}
+            <Copy kind="small" tone="muted">Two babies can share a name and birthday. Add one only if this is a different child.</Copy>
+            <Button title={name ? `Add ${name} as a new baby` : "Add as a new baby"} busy={busy} onPress={() => confirm(list)} />
+          </>}
+    </View>;
+  };
   /** A first try can land with its answer lost. If she changed something since, the same id now conflicts, so it becomes an edit of just that. */
   async function send(write: Partial<Child>, proof?: string) {
     // An existing baby's write goes where they live, and a new one's where this account adds babies.
@@ -294,25 +313,6 @@ function ChildEditor() {
       <Button secondary title="Back" onPress={() => router.back()} />
     </Screen>
   );
-  /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
-  const familyRoster = (list: FamilyRoster) => {
-    const name = form.name.trim(), landed = list.items.some((item) => item.id === creationId), alike = lookAlikes(list.items, form);
-    return <View style={{ gap: 10 }}>
-      <Copy kind="label">Babies already in your family</Copy>
-      {list.items.length ? list.items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
-        detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
-        onPress={() => router.push({ pathname: "/child", params: { id: item.id } })} />)
-        : <Copy kind="small" tone="muted">No babies in your family yet.</Copy>}
-      {/* This phone's own earlier save that landed: the same baby, finished by the same id. */}
-      {landed ? <Button title="Finish saving" busy={busy} onPress={() => confirm(list)} />
-        : !list.open ? <Notice>Adding a baby to your family isn’t open on this phone yet. What you typed is kept here.</Notice>
-          : <>
-            {alike.length > 0 && <Notice>{`${alike[0].name} is already in your family with these details. Open their profile above, or add a new baby only if this is a different child.`}</Notice>}
-            <Copy kind="small" tone="muted">Two babies can share a name and birthday. Add one only if this is a different child.</Copy>
-            <Button title={name ? `Add ${name} as a new baby` : "Add as a new baby"} busy={busy} onPress={() => confirm(list)} />
-          </>}
-    </View>;
-  };
   const sex = <View style={{ gap: 8 }}>
     <Copy kind="small">Girl or boy?</Copy>
     {expecting ? <Chips label="Girl or boy" value={form.sex || "unsure"} onChange={(value) => edit("sex", (current) => ({ ...current, sex: value === "unsure" ? "" : value as ChildForm["sex"] }))}
