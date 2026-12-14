@@ -5,7 +5,7 @@ import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
-import { pregnancyForVisit, visitHasWeeks } from "./prenatal";
+import { visitHasWeeks } from "./prenatal";
 import { visitMember } from "./visits";
 
 export { shotLabel };
@@ -76,13 +76,18 @@ export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, today
     // A personal note can borrow a family due date. A family appointment stays in its own space.
     const space = row.space_id ?? personalSpaceId;
     const candidates = space === personalSpaceId ? children : children.filter(one => one.space_id === space);
-    if (snapshot === child.due_date) {
-      const local = candidates.filter(one => one.space_id === space && one.due_date === snapshot);
-      if (local.length) return local.some(one => one.id === child.id);
-    }
-    // Use the visit detail resolver for a corrected due date. Exclude snapshots from older pregnancies.
-    if (snapshot < addDays(end, -320) || snapshot > addDays(end, 320)) return false;
-    return pregnancyForVisit(row, candidates, space)?.id === child.id;
+    const exact = candidates.filter(one => one.due_date === snapshot);
+    const local = exact.filter(one => one.space_id === space);
+    if (exact.length) return (local.length ? local : exact).some(one => one.id === child.id);
+    // A corrected date may belong to a family pregnancy even for a personal appointment.
+    // Never prefer a later sibling just because that is the current pregnancy.
+    const date = Date.parse(snapshot);
+    const distance = (one: Child) => one.due_date ? Math.abs(Date.parse(one.due_date) - date) : Infinity;
+    const nearest = Math.min(...candidates.map(distance));
+    if (nearest > 320 * 86400000) return false;
+    const matches = candidates.filter(one => distance(one) === nearest);
+    return matches.some(one => one.id === child.id) && matches.every(one =>
+      one.space_id === child.space_id && one.birth_date === child.birth_date && one.due_date === child.due_date);
   }
   // A pregnancy is never this long, so a repeating visit is worked out over these days only.
   return rows.filter((row) => row.kind === "event" && ours(row))

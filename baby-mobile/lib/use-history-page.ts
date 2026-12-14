@@ -17,7 +17,7 @@ export function useHistoryPage(filter: string, q: string, scopedChild?: string |
     [page, setPage] = useState<{ key: string; ticket: number; ids: string[] | null; more: boolean } | null>(null);
   const latest = useRef(b);
   latest.current = b;
-  const view = { filter, childId: scopedChild ?? b.state.selectedChild, query: q },
+  const view = { filter, childId: scopedChild === undefined ? b.state.selectedChild : scopedChild, query: q },
     key = JSON.stringify([b.owner, b.state.bootstrap?.generation, view.childId, view.filter, q.trim()]),
     viewKey = useRef(key),
     lastFocusedKey = useRef<string | null>(null),

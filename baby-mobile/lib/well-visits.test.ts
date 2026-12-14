@@ -114,6 +114,14 @@ describe("pregnancyVisits", () => {
     const visit = event("check", "2026-12-03T01:00:00Z", { due_date_snapshot: born.due_date }, null);
     expect(ids(pregnancyVisits([visit], { ...born, due_date: "2027-02-02" }, "2027-03-10", "mom"))).toEqual(["check"]);
   });
+  it.each(["p", "f"])("keeps a corrected family pregnancy for a %s visit after adding a sibling", space_id => {
+    const first = { ...born, space_id: "f", due_date: "2027-01-29" };
+    const next = { ...first, id: "next", birth_date: null, due_date: "2028-01-25" };
+    const visit = { ...event("check", "2027-01-10T01:00:00Z", { due_date_snapshot: born.due_date }, null), space_id };
+    const list = (child: typeof first | typeof next) => ids(pregnancyVisits([visit], child, "2027-03-10", "mom", "Pacific/Guam", [first, next], "p"));
+    expect(list(first)).toEqual(["check"]);
+    expect(list(next)).toEqual([]);
+  });
   it("keeps a family visit off a personal pregnancy with the same due date", () => {
     const personal = { ...born, space_id: "p" }, family = { ...born, id: "other", space_id: "f" };
     const visit = { ...event("check", "2026-12-03T01:00:00Z", { due_date_snapshot: born.due_date }, null), space_id: "f" };

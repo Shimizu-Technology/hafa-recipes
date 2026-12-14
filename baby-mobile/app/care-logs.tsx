@@ -19,7 +19,9 @@ export default function CareLogs() {
   const params = useLocalSearchParams<{ filter?: string; child?: string }>();
   const b = useBaby(),
     scoped = b.state.bootstrap?.children.find((one) => one.id === params.child)?.id,
-    child = scoped ?? b.state.selectedChild,
+    children = b.state.bootstrap?.children ?? [],
+    selected = children.find(one => one.id === b.state.selectedChild)?.id,
+    child = scoped ?? selected ?? (children.length === 1 ? children[0].id : null),
     [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
     [q, setQ] = useState("");
   useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);

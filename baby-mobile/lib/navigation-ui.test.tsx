@@ -785,6 +785,7 @@ it("keeps a full saved-source title readable in the entry content", async () => 
 
 it.each([false, true])("refreshes the scoped timeline from page zero after sync, preserving loaded entries (care=%s)", async careHistory => {
   mock.params = { filter: careHistory ? "care" : "question" };
+  mock.baby.state.bootstrap.children = [{ id: "baby", name: "Ana" }];
   mock.baby.state.selectedChild = "baby";
   const kind = careHistory ? "feeding" : "question";
   const old = { ...row("Old matching entry", kind), child_id: "baby" };
@@ -1228,10 +1229,10 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });
 
-it("drops an unavailable child from Care logs requests and links", async () => {
+it.each(["available", "gone"])("drops an unavailable child from Care logs requests and links with %s selected", async selected => {
   mock.params = { child: "gone" };
   mock.baby.state.bootstrap.children = [{ id: "available", name: "Ana" }];
-  mock.baby.state.selectedChild = "available";
+  mock.baby.state.selectedChild = selected;
   const records = mock.baby.api.records = vi.fn(async () => ({ items: [], has_more: false }));
   await mount(<CareLogs />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
