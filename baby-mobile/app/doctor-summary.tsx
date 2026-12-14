@@ -36,6 +36,15 @@ function rowStamp(row: Pick<BabyRecord, "id" | "occurred_at" | "kind" | "space_i
   return [row.id, row.revision, row.updated_at, row.occurred_at, row.kind, row.space_id, row.child_id, row.title, row.body, row.data];
 }
 
+// A sync can correct a linked log or its clinic date without touching this
+// phone's queue. Invalidate the fetched rows and any PDF built from them.
+function checkupFingerprint(state: DeviceState, childId: string | null) {
+  if (!childId) return "";
+  return JSON.stringify(state.records.filter(row => row.child_id === childId &&
+    (row.kind === "event" ? row.data.completed_test : (row.kind === "growth" || row.kind === "custom") && row.data.event_id))
+    .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited]));
+}
+
 function pendingFingerprint(state: Pick<DeviceState, "outbox" | "fileUploads">) {
   return JSON.stringify({
     outbox: state.outbox.map((change) => ({
@@ -140,7 +149,8 @@ export default function DoctorSummary() {
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
-    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, clinicOnly, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, childId]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
     problem = rangeProblem || (clinicOnly && held?.server && !rows?.logs.length ? "Choose dates that have already started" : ""),
@@ -312,6 +322,7 @@ export default function DoctorSummary() {
       : cur.selections !== snap.selections;
     if (
       cur.key !== snap.key ||
+      checkupFingerprint(live, childId) !== synced ||
       pendingFingerprint(live) !== snap.queue ||
       cur.rows !== snap.rows ||
       selectionsChanged ||

@@ -327,6 +327,39 @@ it.each([true, false])("exports only completed clinic records before the profile
   expect(mock.baby.api.careStats).not.toHaveBeenCalled();
 });
 
+it.each(["fit", "handoff"])("stops a clinic PDF after a synced correction during %s", async stage => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-10", to: "2027-03-10" };
+  const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Kiritimati" } };
+  const shot = { ...row("shot", "custom", "", "Clinic shot"), data: { label: "Shot", event_id: "visit" } };
+  mock.baby.state.records = [visit, shot];
+  mock.baby.api.records = vi.fn(async (filters: any) => {
+    const items = [visit, shot].filter(item => filters.kinds.includes(item.kind));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  const pause = later<void>(), started = later<void>();
+  const wait = { then(resolve: () => void) { started.resolve(); return pause.promise.then(resolve); } } as Promise<void>;
+  if (stage === "fit") mock.fitWait = wait;
+  else {
+    await act(async () => { await footerButton().props.onPress(); });
+    mock.exportWait = wait;
+  }
+  await act(async () => {
+    const sharing = (stage === "fit" ? footerButton() : confirmButton()!).props.onPress();
+    await started.promise;
+    mock.baby.state = { ...mock.baby.state, records: stage === "fit"
+      ? [visit, { ...shot, revision: 2, occurred_at: "2027-03-09T20:00:00Z", data: { ...shot.data, visit_time_edited: true } }]
+      : [{ ...visit, revision: 2, data: { ...visit.data, timezone: "Pacific/Honolulu" } }, shot] };
+    pause.resolve();
+    await sharing;
+  });
+  expect(confirmButton()).toBeUndefined();
+  expect(mock.shared).toEqual([]);
+  expect(notices().join()).toContain("Nothing was shared");
+});
+
 describe("summary ranges", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-08T16:00:00Z") }); // November 9 in Guam.
