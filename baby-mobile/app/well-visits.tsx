@@ -17,7 +17,7 @@ import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby } from "../lib/spaces";
 import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -98,7 +98,9 @@ export default function WellVisits() {
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
-    pregnancy = child && canChangeBaby(b.state.bootstrap, child) ? pregnancyVisits(pendingRecords(b.state), child, todayKey, b.owner, timeZone, b.state.bootstrap!.children.filter(one => canChangeBaby(b.state.bootstrap, one)), b.state.bootstrap!.personal_space_id) : [],
+    history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
+    pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
+    unlinked = child ? unlinkedVisits(history, child, todayKey, b.owner, timeZone, b.state.bootstrap!.personal_space_id) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
@@ -184,6 +186,11 @@ export default function WellVisits() {
       </Section>}
     </>}
     {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
+    {looked && !!unlinked.length && <Section title="Unlinked visits">
+      <Copy kind="small">These calendar visits have a saved due date but no baby linked.</Copy>
+      <Grouped>{unlinked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
     {looked && !!pregnancy.length && <Section title="Pregnancy visits">
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>

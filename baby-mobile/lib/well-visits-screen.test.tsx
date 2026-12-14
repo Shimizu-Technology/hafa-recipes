@@ -351,16 +351,17 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
       visit("two-week", "2-week checkup", "2027-02-03T23:00:00Z"),
     ];
     await mount();
-    expect(rows("Pregnancy visits")).toEqual([["36-week visit", expect.stringMatching(/Jan 3$/)], ["Glucose test", expect.stringMatching(/Oct 21, 2026$/)], ["20-week ultrasound", expect.stringMatching(/Sep 5, 2026$/)]]);
+    expect(rows("Pregnancy visits")).toEqual([["36-week visit", expect.stringMatching(/Jan 3$/)], ["20-week ultrasound", expect.stringMatching(/Sep 5, 2026$/)]]);
     expect(rows("Past visits").map(([title]) => title)).toEqual(["2-week checkup"]);
     expect(renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title).at(-1)).toBe("Pregnancy visits");
-    await act(async () => section("Pregnancy visits").findAll((n) => String(n.type) === "Row")[1].props.onPress());
+    expect(rows("Unlinked visits")).toEqual([["Glucose test", expect.stringMatching(/Oct 21, 2026$/)]]);
+    await act(async () => section("Unlinked visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
     expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", at: "2026-10-20T23:00:00.000Z" } });
   });
 
   it("lists the pregnancy's past visits before the birth too, under its note", async () => {
     m.child = { id: "kid", name: "Isla", birth_date: null, due_date: "2027-04-01" };
-    m.rows = [visit("done", "28-week visit", "2027-02-01T23:00:00Z"), visit("next", "32-week visit", "2027-03-20T23:00:00Z")];
+    m.rows = [visit("done", "28-week visit", "2027-02-01T23:00:00Z", { due_date_snapshot: "2027-04-01" }), visit("next", "32-week visit", "2027-03-20T23:00:00Z")];
     await mount();
     expect(words()).toContain("These start after birth");
     expect(rows("Pregnancy visits").map(([title]) => title)).toEqual(["28-week visit"]);
