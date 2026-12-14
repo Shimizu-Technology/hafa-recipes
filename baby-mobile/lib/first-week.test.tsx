@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sanitizeFamilyAccess } from "./family-access";
 import { addMutation, pendingRecords, retargeted, retryMutation } from "./outbox";
 import { audienceLine, doneLine, findFirstWeek, isFirstWeek, startableBabies, starterItems, starterWeek, weekRecord, weekTarget } from "./first-week";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState, type Mutation } from "./models";
@@ -181,7 +182,14 @@ it("keeps an offline personal checklist private when the baby moves on another p
   expect(next.outbox[0].error).toContain("checklist just for you");
   expect(retryMutation(next.outbox[0])).toMatchObject({ space_id: "me", record: { child_id: null, data: { items: record.data.items } } });
   const edit = retargeted(state, save, { ...moved, record: list({ child_id: "b" }) }, () => "new");
-  expect(edit.outbox[0].error).toContain("parents and caregivers");
+  expect(edit.outbox[0].error).toContain("separate personal list");
+  const schedule: Mutation = { ...save, id: "schedule", record: { ...record, data: { routine_type: "schedule" } } };
+  const chain = retargeted({ ...state, outbox: [schedule, save] }, schedule,
+    { ...moved, record: list({ child_id: "b" }) }, () => "copy");
+  const kept = sanitizeFamilyAccess(chain).outbox;
+  expect(kept).toHaveLength(1);
+  expect(kept[0].error).toContain("separate personal list");
+  expect(retryMutation(kept[0])).toMatchObject({ space_id: "me", record: { id: "copy", child_id: null, data: { items: record.data.items } } });
 });
 
 it("keeps the same shortcut across an offline toggle when two phones started lists", () => {

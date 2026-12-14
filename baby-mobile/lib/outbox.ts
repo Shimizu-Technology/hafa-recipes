@@ -425,9 +425,29 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     follow = <T extends { revision?: number }>(row: T): T => (from !== undefined && moved.revision && row.revision === from ? { ...row, revision: moved.revision } : row),
     fileUploads = { ...state.fileUploads };
   // A personal checklist may contain offline lines nobody saw in the family move preview.
-  const personalList = change.type === "save" && change.record.kind === "routine" && change.record.data.routine_type === "checklist" &&
+  const personalList = change.type === "save" && change.record.kind === "routine" &&
+    (seen?.data.routine_type === "checklist" || state.outbox.some(m => chain.has(m.id) && m.type === "save" && m.record.data.routine_type === "checklist")) &&
     change.space_id === state.bootstrap?.personal_space_id && moved.space_id !== change.space_id;
-  if (personalList && !isRow) {
+  if (personalList && isRow) {
+    // The destination family may not be in this phone's bootstrap yet. Keep
+    // unsent text under a fresh personal id so a refresh cannot drop it.
+    const edits = state.outbox.filter(m => chain.has(m.id));
+    const last = edits[edits.length - 1];
+    if (last.type === "delete") {
+      // Only the deletion is still wanted. Never send the superseded text.
+      return retargeted({ ...state, outbox: state.outbox.filter(m => !chain.has(m.id) || m.id === last.id) }, last, moved, uuid);
+    }
+    const copy = keepInPersonal(state, change, uuid);
+    if (copy !== state) {
+      const kept = copy.outbox[copy.outbox.length - 1];
+      return { ...copy, records: copy.records.filter(row => row.id !== id),
+        outbox: copy.outbox.map((m): Mutation => m === kept && m.type === "save" ? {
+          ...m, record: { ...m.record, child_id: null },
+          error: "This checklist moved to a family. Tap Retry to save your edits as a separate personal list without a baby link.",
+        } : m) };
+    }
+  }
+  if (personalList) {
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
       const stopped = { ...m, error: privateBabyWords("routine", m.type), conflict: false };
@@ -452,9 +472,6 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     const retargets = (m.retargets ?? 0) + 1,
       restamp = <T extends { space_id?: string; generation?: number }>(row: T): T => ({ ...row, space_id: moved.space_id, generation: moved.generation }),
       next: Mutation = { ...m, space_id: moved.space_id, generation: moved.generation, retargets, ...(retargets > bounces ? { error: unavailableMessage } : {}) };
-    if (isRow && personalList && next.type === "save") {
-      next.error = "This checklist moved to a family. Tap Retry to share your changes with its parents and caregivers, or discard them.";
-    }
     if (next.type === "delete") return { ...next, record: restamp(follow(next.record)) };
     if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;
