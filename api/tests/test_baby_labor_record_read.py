@@ -363,7 +363,7 @@ async def test_get_record_capable_personal_labor_record_locks_full_grants_and_at
         access_for_calls.append((session, actor, kwargs))
         return locked_access
 
-    async def fake_resolve(_db, rows, owner_access, *, headers=None):
+    async def fake_resolve(_db, rows, owner_access, *, headers=None, storage_available=None):
         resolve_calls.append((list(rows), owner_access, dict(headers or {})))
         return {row.id: expected_projection}
 
@@ -485,7 +485,7 @@ async def test_get_record_concurrent_access_changed_retries_and_uses_fresh_grant
             raise AccessChanged()
         return demoted_access
 
-    async def fake_resolve(_db, _rows, owner_access, *, headers=None):
+    async def fake_resolve(_db, _rows, owner_access, *, headers=None, storage_available=None):
         assert owner_access is demoted_access
         return {}
 

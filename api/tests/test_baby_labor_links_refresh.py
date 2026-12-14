@@ -68,6 +68,10 @@ class _FakeDb:
             return self._scalars_results.pop(0)
         return []
 
+    async def execute(self, *_args, **_kwargs):
+        # No saved Check revisions; test_baby_labor_check_time.py covers those on PostgreSQL.
+        return SimpleNamespace(all=list)
+
 
 def _make_grant(
     *,
