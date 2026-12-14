@@ -606,6 +606,25 @@ it("shows saved profile measurements in both units without a Growth entry", asyn
   savedLines();
 });
 
+it("keeps weeks and the due-date picker mounted when another phone adds the birth date", async () => {
+  const child = saved({ due_date: "2026-12-10", details: { feeding: "both" } });
+  f.params = { edit: "1", id: "kid" };
+  f.children = [child];
+  await open();
+  await choose("here");
+  const due = () => view.root.find((n) => (n.type as unknown) === "DateField" && n.props.label === "Due date");
+  const weeks = field("Weeks pregnant at birth"), picker = due();
+  await type("Weeks pregnant at birth", "3");
+  f.children = [{ ...child, revision: 5, birth_date: "2026-11-05" }];
+  for (const read of [false, true]) {
+    f.read = read;
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(field("Weeks pregnant at birth") === weeks).toBe(true);
+    expect(weeks.props.value).toBe("3");
+    expect(due() === picker).toBe(true);
+  }
+});
+
 it("keeps synced profile summaries below the editable fields while typing", async () => {
   f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { length_at_birth_cm: 51 } })];

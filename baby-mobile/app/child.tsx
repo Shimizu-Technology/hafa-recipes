@@ -37,11 +37,11 @@ type AtBirthTaken = { weight: boolean; length: boolean };
  * here and as the first Growth entry (#978); once that entry has one, it's the one place to change it, so the two can't differ.
  */
 function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthTaken) => React.ReactNode }) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
-    care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day.from, occurred_to: day.to, poll: false }),
-    entries = birthEntries(care.all, child, timeZone),
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = child.birth_date ? dayRange(child.birth_date, timeZone) : null,
+    care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day?.from, occurred_to: day?.to, poll: false, skip: !day }),
+    entries = day ? birthEntries(care.all, child, timeZone) : [],
     // Until the first read answers, the boxes wait rather than show and then go. With no signal, they show.
-    settled = care.read || !!care.error,
+    settled = !day || care.read || !!care.error,
     has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");
   return <>
     {/* One line a measure in both systems, every line shown, so none is cut at large text. */}
@@ -289,7 +289,8 @@ function ChildEditor() {
         </View>}
         {sex}
         {here && <Disclosure title={hasMore ? "More details" : "Add more details"} startOpen={hasMore}>
-          {child?.birth_date ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false })}
+          {/* Keep the controls mounted if another parent sets or clears the birth date. */}
+          {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false })}
         </Disclosure>}
         {/* Saved on its own screen, not by this one's Save. */}
         {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"
