@@ -1881,6 +1881,41 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["u-file", "x-file", "c-file"]);
     expect(account.state.todayPending).toHaveLength(1);
   });
+  it.each(["between requests", "before retry", "synced before retry", "lost first reply"])("keeps a leading pick together when another parent prepends %s", async timing => {
+    const account = shared([]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 101 }, (_, i) => "picked-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick" }));
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    if (timing === "lost first reply") send.mockImplementationOnce(async (...args: unknown[]) => {
+      await apply(...args);
+      await apply(mia(), { add: ["theirs"], remove: [] });
+      throw Error("Lost reply.");
+    });
+    else send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      expect(account.server.today_photos).toEqual([ids[100]]);
+      await apply(mia(), { add: ["theirs"], remove: [] });
+      if (timing !== "between requests") throw Error("No signal.");
+      return apply(...args);
+    });
+    await mount(<Today />);
+    await flush();
+    if (timing !== "between requests") {
+      expect(account.state.todayPending).toHaveLength(11);
+      if (timing === "synced before retry" || timing === "lost first reply") Object.assign(mia(), account.server);
+      account.changeTick = 1;
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+    }
+    expect(account.server.today_photos).toEqual(["theirs", ...ids]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
   it.each([true, false])("resumes after a confirmed hundred and respects a shared removal (%s)", async removed => {
     const account = shared(["anchor"]);
     mia().today_more = [];

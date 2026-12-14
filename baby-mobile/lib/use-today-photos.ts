@@ -85,7 +85,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         // Only the landed photos of the paused part own its insertion point.
         // A manual addition to the same child still prepends normally.
         const anchors = new Map<string, string>();
-        if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && part.before)) {
+        if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && (part.before || part.batch))) {
           for (const { one, now } of pendingGroups(state).ready) {
             if (one.child !== childId || !one.before || !old.has(one.before) || now === "drop" || !("landed" in now)) continue;
             for (const id of now.landed) anchors.set(id, one.before);
@@ -114,7 +114,9 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
             continue;
           }
           for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
-            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [] });
+            // Keep the chunks together if another parent prepends between replies.
+            const before = child.today_more !== undefined && run.add[(i + 1) * batch];
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [], ...(before ? { before } : {}) });
           }
         }
         for (let i = 0; i < remove.length; i += batch) {
@@ -252,7 +254,7 @@ function finishPending(s: DeviceState, decided: (one: PendingToday, state: Devic
 }
 
 function positionResumed(state: DeviceState, list: TodayPhoto[]) {
-  if (!state.todayPending?.some(one => one.after || one.before)) return list;
+  if (!state.todayPending?.some(one => one.after || one.before || one.batch)) return list;
   const groups = new Map<string, { child: string; after?: string; before?: string; ids: Set<string> }>();
   for (const { one, now } of pendingGroups(state).ready) {
     if ((!one.after && !one.before) || now === "drop" || !("landed" in now)) continue;
