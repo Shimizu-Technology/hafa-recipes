@@ -127,3 +127,21 @@ async def test_no_child_assigned_reads_past_newer_entries_in_spaces_it_holds(bab
         (await db.get(BabySpaceMember, (family, "other"))).status = "removed"
         await db.commit()
     assert (await c.get(f"{API}/records?unassigned=true", headers=records.headers(family, "other"))).status_code == 403
+
+
+async def test_queued_assignment_requires_parent_at_write_time(baby_api, family):
+    c = baby_api.client
+    child = await add_child(c, family, "Older", "2020-05-01")
+    entry = shared.payload("sleep", child_id=None, data={})
+    h = records.headers(family, "other")
+    assert (await c.post(f"{API}/records", headers=h, json=entry)).status_code == 200
+    async with baby_api.sessions() as db:
+        member = await db.get(BabySpaceMember, (family, "other"))
+        member.role = "caregiver"
+        member.access_version += 1
+        await db.commit()
+    path = f"{API}/records/{entry['id']}"
+    response = await c.patch(path, headers=h, json={"revision": 1, "child_id": child})
+    assert response.status_code == 403, response.text
+    assert (await c.get(path, headers=h)).json()["child_id"] is None
+    assert (await c.patch(path, headers=h, json={"revision": 1, "body": "Nap"})).status_code == 200

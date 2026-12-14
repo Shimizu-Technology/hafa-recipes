@@ -172,3 +172,42 @@ it("asks again after she confirms: removed from the family meanwhile, nothing is
   await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
   expect(b.state.outbox).toEqual([]);
 });
+
+it("identifies same-name siblings by birthday in the choice and the confirmation", async () => {
+  const b = setup();
+  for (const child of b.state.bootstrap.children) child.name = "Mia";
+  await mount();
+  const labels = who().props.options.map((option: { label: string }) => option.label);
+  expect(labels[1]).toContain("2022-03-01");
+  expect(labels[2]).toContain("2026-11-20");
+  await act(async () => who().props.onChange("older"));
+  await save(0);
+  expect(vi.mocked(Alert.alert).mock.calls[0][0]).toContain(labels[1]);
+});
+
+it("drops an offline assignment when the parent returns as a caregiver", async () => {
+  const { sanitizeFamilyAccess } = await import("./family-access");
+  const b = setup();
+  b.online = false;
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect(b.state.outbox).toHaveLength(1);
+  b.state.bootstrap.spaces[1].role = "caregiver";
+  const after = sanitizeFamilyAccess(b.state, { strict: true });
+  expect(after.outbox).toEqual([]);
+  expect(pendingRecords(after).find(row => row.id === older.id)?.child_id).toBeNull();
+});
+
+it("does not guess when both the name and birthday match", async () => {
+  const b = setup();
+  for (const child of b.state.bootstrap.children) {
+    child.name = "Mia";
+    child.birth_date = "2022-03-01";
+  }
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  await save();
+  expect(vi.mocked(Alert.alert).mock.calls[0][1]).toContain("nickname");
+  expect(b.state.outbox).toEqual([]);
+});

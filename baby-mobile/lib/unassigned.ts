@@ -48,8 +48,9 @@ export function assignChoices(bootstrap: Bootstrap, row: Pick<BabyRecord, "space
  */
 export function assignStillFits(before: DeviceState, now: DeviceState, row: Pick<BabyRecord, "id" | "space_id" | "revision">, child: string) {
   const boot = now.bootstrap, current = pendingRecords(now).find((one) => one.id === row.id);
-  return !!boot && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
-    && (current.space_id ?? null) === (row.space_id ?? null) && assignChoices(boot, row).some((one) => one.id === child);
+  const prior = before.bootstrap?.children.find(one => one.id === child);
+  return !!boot && !!prior && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
+    && (current.space_id ?? null) === (row.space_id ?? null) && assignChoices(boot, row).some((one) => one.id === child && one.revision === prior.revision);
 }
 
 const held = (bootstrap: Bootstrap, row: BabyRecord) =>
@@ -88,13 +89,28 @@ export const unassignedLine = (count: number) => !count ? "Older photos and care
 /** Whether this save gives a baby to an entry saved on none, which asks first. Taking a baby off, or changing it, doesn't. */
 export const assigning = (saved: Pick<BabyRecord, "child_id"> | undefined, child: string | null | undefined) => !!saved && !saved.child_id && !!child;
 
+/** Show the same identifying details on the picker and the final confirmation. */
+export function assignmentLabel(child: Child, boot: Bootstrap) {
+  const label = babyLabel(child, boot);
+  const matches = boot.children.filter(one => one.space_id === child.space_id &&
+    one.name.trim().toLowerCase() === child.name.trim().toLowerCase());
+  if (matches.length < 2) return label;
+  const date = child.birth_date ? `Born ${child.birth_date}` : child.due_date ? `Due ${child.due_date}` : "No date";
+  return `${label} · ${date}`;
+}
+
 /**
  * Asked before an entry on no baby is saved to one. The entry keeps its ID, its place and who can see it; only whose it is
  * changes, and from then on it counts in that baby's totals and summaries. Cancel saves nothing.
  */
 export function confirmAssign(bootstrap: Bootstrap, row: Pick<BabyRecord, "space_id">, child: string): Promise<boolean> {
-  const baby = bootstrap.children.find((one) => one.id === child), name = baby ? babyLabel(baby, bootstrap) : "this baby",
+  const baby = bootstrap.children.find((one) => one.id === child), name = baby ? assignmentLabel(baby, bootstrap) : "this baby",
     family = familySpaces(bootstrap).some((space) => space.id === row.space_id);
+  if (baby && bootstrap.children.some(other => other.id !== child && other.space_id === baby.space_id &&
+      assignmentLabel(other, bootstrap).trim().toLowerCase() === name.trim().toLowerCase())) {
+    Alert.alert("Which child?", "Give one profile a different nickname in Settings before assigning this entry.");
+    return Promise.resolve(false);
+  }
   const stays = spacesLive(bootstrap) ? family ? " It stays shared with your family as it is now." : " It stays Just me." : "";
   return new Promise((resolve) => Alert.alert(`Save this to ${name}?`,
     `It will count in ${name}’s history and summaries.${stays} You can change who it’s for later.`, [

@@ -1800,6 +1800,12 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)
     revision_matches(row, body.revision)
+    # An older log may have been assigned offline before the sender lost
+    # parent access. Check the current grant under the write lock.
+    if (access.enabled and row.child_id is None and body.child_id is not None
+            and row.kind in {"feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom", "journal"}
+            and access.grant(row).role != "parent"):
+        raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
     values.update(body.model_dump(exclude_unset=True, exclude={"revision"}))

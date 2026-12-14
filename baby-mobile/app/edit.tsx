@@ -47,7 +47,7 @@ import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason,
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
 import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
-import { assignChoices, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
+import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
@@ -729,7 +729,8 @@ export default function Edit() {
       validate(settleKind(about, timezone));
       // An entry saved on no baby is given one only when she says so, here, for the baby she chose (#1207). From No child
       // assigned, only a baby in its own space, and asked again once she's confirmed, of the phone as it is by then.
-      if (d.existing && assigning(saved, about.child_id)) {
+      const attribution = d.existing && assigning(saved, about.child_id);
+      if (attribution) {
         const assignOnly = !!params.assign, before = b.latest ? b.latest() : b.state;
         if (assignOnly && !assignChoices(b.state.bootstrap!, saved!).some((one) => one.id === about.child_id))
           throw Error("This entry can only be given a baby in the same place it’s saved. Nothing was changed.");
@@ -796,6 +797,9 @@ export default function Edit() {
             throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
         }
         if (!from) return null;
+        if (attribution && params.assign && (!saved || from.child_id !== about.child_id ||
+            !assignStillFits(b.state, state, saved as BabyRecord, about.child_id!)))
+          throw Error("The entry or your access changed. Open it again from No child assigned.");
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
           chosen = choice?.just_me ? { ...from.data, just_me: true } : from.data,
@@ -809,6 +813,7 @@ export default function Edit() {
           ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
+          ...(attribution ? { assignment: true } : {}),
           id: mutationId, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
           // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
@@ -1157,7 +1162,7 @@ export default function Edit() {
       ...((isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
         ? []
         : [{ label: "For me / general", value: "" }]),
-      ...choicesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: babyLabel(c, b.state.bootstrap), value: c.id })),
+      ...choicesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: assignmentLabel(c, b.state.bootstrap!), value: c.id })),
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
@@ -1195,7 +1200,7 @@ export default function Edit() {
       rows = mode && <>
         {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
         {/* A first was the other baby's, so choosing someone else takes First off: chooseBaby does, only once she's moved. */}
-        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft, row).map((baby) => ({ label: assignmentLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
@@ -1208,7 +1213,7 @@ export default function Edit() {
       </>;
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} photoMax={photoCap(draft)} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={!mode && sharingChips}
-      status={mode ? undefined : [forBaby ? babyLabel(forBaby, boot) : params.assign && !draft.child_id ? "No child assigned" : "", !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
+      status={mode ? undefined : [forBaby ? assignmentLabel(forBaby, boot) : params.assign && !draft.child_id ? "No child assigned" : "", !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
