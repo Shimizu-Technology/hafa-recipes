@@ -28,6 +28,8 @@ import type { CareDay } from "./tracker";
 import type { CareStats, StatsChoice } from "./care-stats";
 import type { ChangesAnswer } from "./changes";
 import { LABOR_LINK_REFRESH_MAX_BATCH_SIZE, type LaborLinkRefreshReply } from "./labor-link-refresh";
+import type { LaborCheckWire, QueuedLaborCheck } from "./labor-check-request";
+import { sendLaborCheck } from "./labor-check-transport";
 import { disclosureVersion, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "./family";
 import type { TappedReminder } from "./notification-route";
 import type { Moved } from "./outbox";
@@ -178,7 +180,7 @@ export function createBabyApi(
    * `labor_writes_available: true` beside readable links, and only for the family spaces it names her a parent of, at
    * their generation. Any epoch change, enroll, erase, fence or newer bootstrap ends it; a held copy alone never grants it.
    */
-  let laborWrites: { epoch: number; spaces: Map<string, number> } | undefined;
+  let laborWrites: { epoch: number; personalId?: string | null; memberships: Map<string, string | undefined>; spaces: Map<string, number> } | undefined;
   const canWriteLabor = (held: ReturnType<typeof known>, fence?: Fence) => {
     if (!laborWrites || laborWrites.epoch !== epoch || !canReadLaborLinks(held)) return false;
     if (held?.labor_writes_available !== true || held.labor_links_available !== true || held.active === false) return false;
@@ -186,6 +188,23 @@ export function createBabyApi(
     const { space_id, generation } = fence;
     return laborWrites.spaces.get(space_id) === generation &&
       !!held.spaces?.some((space) => space.id === space_id && space.kind === "family" && space.role === "parent" && space.generation === generation);
+  };
+  /**
+   * A queued private Check (#1114) under the same live grant: a family child's space at its generation, or this phone's
+   * own personal space. Never the generic save's fence.
+   */
+  const canWriteLaborCheck = (body: LaborCheckWire) => {
+    const held = known(), { association, membership_key } = body;
+    if (!laborWrites || laborWrites.personalId !== body.personal_space_id || knownGeneration !== body.personal_generation) return false;
+    if (membership_key !== undefined) {
+      return laborWrites.memberships.get(association.child_space_id) === membership_key &&
+        canWriteLabor(held, { space_id: association.child_space_id, generation: association.child_generation });
+    }
+    return laborWrites.epoch === epoch && canReadLaborLinks(held) &&
+      held?.labor_writes_available === true && held.labor_links_available === true && held.active !== false &&
+      association.child_space_id === held.personal_space_id &&
+      !!held.spaces?.some((space) => space.id === association.child_space_id && space.kind === "personal" &&
+        space.role === "parent" && space.generation === association.child_generation);
   };
   /** A journal birth step: the only rows whose family saves ask for the private labor representation. */
   const birthStep = (row: { kind: Kind; data: RecordWrite["data"] }) =>
@@ -199,6 +218,10 @@ export function createBabyApi(
    */
   let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
+  // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
+  const checkVersions = new Map<string, number>();
+  const rejectedCheckGrants = new Set<string>();
+  const checkRefusals = new Map<string, number>();
   const lease = () => epoch;
   const assertLease = (captured: number) => {
     if (captured !== epoch)
@@ -433,6 +456,9 @@ export function createBabyApi(
           sent === bootstrapsSent && sent > fencedThrough
           ? {
             epoch,
+            personalId: answer.spaces?.find(space => space.kind === "personal" && space.role === "parent" &&
+              space.id === answer.personal_space_id && space.generation === generation)?.id,
+            memberships: new Map((answer.spaces ?? []).map(space => [space.id, space.membership_key])),
             spaces: new Map((answer.spaces ?? [])
               .filter((space) => space.kind === "family" && space.role === "parent")
               .map((space) => [space.id, space.generation])),
@@ -693,6 +719,24 @@ export function createBabyApi(
       );
       return parseLaborLinkRefreshReply(raw, recordIds);
     },
+    /**
+     * Sends one queued private Check to `POST /labor/checks` exactly as built, rechecking it against `state` before each
+     * attempt. Answers with an outcome, never a thrown detail. See `sendLaborCheck`.
+     */
+    laborCheck: (queued: QueuedLaborCheck, state: Parameters<typeof sendLaborCheck>[2], author: string) =>
+      sendLaborCheck({
+        url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
+        getToken, current, transport, lease, clerkRefused, onSignInRequired,
+        writable: canWriteLaborCheck,
+        rejectedGrants: rejectedCheckGrants,
+        refusals: checkRefusals,
+        versionFloor: (space, generation, observed) => {
+          const key = `${space}:${generation}`;
+          const floor = Math.max(accessVersions.get(key) ?? 0, checkVersions.get(key) ?? 0);
+          if (observed !== undefined && observed > floor) checkVersions.set(key, observed);
+          return Math.max(floor, observed ?? 0);
+        },
+      }, queued, state, author),
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>
       request<{ registration: string }>(`/push/devices/${encodeURIComponent(installation)}`, "PUT", { token, platform }, generation),
