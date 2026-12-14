@@ -7,7 +7,7 @@ import { addDays, recordDay, zonedInstant, zoneParts } from "./tracker";
 
 export type Visit = Pick<BabyRecord, "id" | "child_id"> & Partial<Pick<BabyRecord, "space_id" | "occurred_at" | "data" | "created_by">>;
 /** Whoever made a row: an unsynced one is this phone's own, and null is someone who has left. */
-const madeBy = (row: { created_by?: string | null }, owner: string) => (row.created_by === undefined ? owner : row.created_by);
+export const madeBy = (row: { created_by?: string | null }, owner: string) => (row.created_by === undefined ? owner : row.created_by);
 /**
  * The parent a visit is for: the one it names (D0), or, on a visit from before that, whoever booked it. A baby's visit
  * is no parent's. Only that parent may put numbers on it, since they go in her own space.

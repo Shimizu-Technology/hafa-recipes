@@ -7,7 +7,7 @@ import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats"
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
 import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
-import { visitMember } from "../lib/visits";
+import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
@@ -212,6 +212,13 @@ export default function DoctorSummary() {
       const linked = (row: BabyRecord) => !row.child_id && row.data.event_id === params.visit && !privateRow(row) && !row.data.just_me;
       return { questions: data.questions.filter(linked), journal: data.journal.filter(linked),
         concerns: data.concerns.filter(linked), logs: [], her: [], logNotes: [], birth: [], hospitalSteps: [] };
+    }
+    if (mineOnPage && !clinicOnly) {
+      // The absence of a child link does not identify the parent. Use the
+      // same author rule as the visit editor, including pending local rows.
+      const mine = (row: BabyRecord) => !!row.child_id || madeBy(row, b.owner) === b.owner;
+      return { ...data, questions: data.questions.filter(mine), journal: data.journal.filter(mine),
+        concerns: data.concerns.filter(mine), her: data.her.filter(mine) };
     }
     if (!clinicOnly) return data;
     const logs = data.logs.filter(row => {

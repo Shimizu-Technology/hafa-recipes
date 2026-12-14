@@ -277,6 +277,26 @@ describe("her own logs", () => {
     expect(mock.shared).toEqual([]);
     expect(confirmButton()).toBeUndefined();
   });
+  it.each([true, false])("keeps another parent's questions out of standalone Me (online %s)", async (online) => {
+    const rows = [
+      { ...question, id: "own", child_id: null, created_by: "owner", body: "My question", title: "Own" },
+      { ...question, id: "other", child_id: null, created_by: "other", body: "Their question", title: "Other", data: { event_id: "other-visit" } },
+      { ...question, id: "gone", child_id: null, created_by: null, body: "Former question", title: "Former" },
+    ];
+    mock.baby.state.records = rows;
+    mock.baby.api.records = vi.fn(async (filters: any) => {
+      if (!online) throw Error("offline");
+      return { items: filters.kinds.includes("question") ? rows : [], has_more: false };
+    });
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    expect(choices().map(n => n.props.label)).toContain("Own");
+    expect(choices().map(n => n.props.label)).not.toContain("Other");
+    await sharePicked();
+    expect(mock.shared[0]).toContain("My question");
+    expect(mock.shared[0]).not.toMatch(/Their question|Former question/);
+  });
   it("shares only linked questions for another parent's appointment", async () => {
     mock.params = { visit: "other", visitOnly: "1", visitTitle: "Other parent visit" };
     const read = mock.baby.api.records;
