@@ -6,7 +6,7 @@ import type { BabyRecord } from "@/lib/models";
 import type { RunningFeed } from "@/lib/feed-reducer";
 import { careSummary, duration, friendlyTime } from "@/lib/care-format";
 import type { FeedSide } from "@/lib/feed-timer";
-import { Sheet } from "./sheet";
+import { Sheet, SheetProblem } from "./sheet";
 import { DateField } from "./date-field";
 import { Button, Copy, KeyboardDone, Notice, PressTarget, fonts, tap, useColors } from "./ui";
 
@@ -103,8 +103,9 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
   /** Another day: the start is the time she chose there, and "just now" means nothing. */
   pastDay?: boolean;
   detail?: string;
-  onSave: (choice: FinishedChoice) => Promise<void>; onCancel: () => void }) {
+  onSave: (choice: FinishedChoice, onError: (message: string) => void) => Promise<void>; onCancel: () => void }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
+    [saveError, setSaveError] = useState(""),
     saving = useRef(false), [busy, setBusy] = useState(false),
     [side, setSide] = useState(firstSide), [chosen, setChosen] = useState<string | null>(firstStart),
     [minutes, setMinutes] = useState<number | undefined>(), [typed, setTyped] = useState(""),
@@ -134,8 +135,9 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
       const at = finishedStart(chosen, length, new Date());
       if (!ready || !at || saving.current) return;
       saving.current = true;
+      setSaveError("");
       setBusy(true);
-      try { await onSave({ side, start: at, ...(length ? { minutes: length } : {}) }); }
+      try { await onSave({ side, start: at, ...(length ? { minutes: length } : {}) }, setSaveError); }
       finally { saving.current = false; setBusy(false); }
     },
     cancel = () => { if (!saving.current) onCancel(); },
@@ -177,6 +179,7 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
     {!!lookup && !checking && !!(history.error || history.incomplete) && <Notice>Some feeds may be missing. Check for a duplicate before saving.</Notice>}
     {!!twice && <Notice>{`Already logged: ${twice.label}, ${when(twice.start)}. Save only if this is a different feed.`}</Notice>}
     <Button title={twice ? "Save anyway" : "Save feed"} busy={busy} disabled={!ready} onPress={save} />
+    <SheetProblem>{saveError}</SheetProblem>
     <Button secondary disabled={busy} title="Cancel" onPress={cancel} />
   </Sheet>;
 }

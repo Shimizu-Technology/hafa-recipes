@@ -2265,7 +2265,25 @@ describe("a finished breastfeed", () => {
     b.state = { ...b.state, records: [running("other-phone", "baby", minutes(10))] };
     await tapButton("Save feed");
     expect(saves()).toEqual([]);
-    expect(scope.toast).toHaveBeenLastCalledWith("A feed is running for this baby. Log this one before it started, or end that one first.");
+    expect(words("Notice")).toContain("A feed is running for this baby. Log this one before it started, or end that one first.");
+    expect(scope.announced).toContain("A feed is running for this baby. Log this one before it started, or end that one first.");
+  });
+
+  it("shows a storage failure inside the sheet and retries the same feed once", async () => {
+    const b = setup();
+    await open();
+    await press("Right");
+    await press("15 minutes");
+    b.commit.mockRejectedValueOnce(new Error("Storage is busy. Try again."));
+    await tapButton("Save feed");
+    expect(saves()).toHaveLength(0);
+    expect(words("Notice")).toContain("Storage is busy. Try again.");
+    expect(button("Save feed").props.busy).toBe(false);
+    expect(target("Right")?.props.accessibilityState.selected).toBe(true);
+    expect(target("15 minutes")?.props.accessibilityState.selected).toBe(true);
+    await tapButton("Save feed");
+    expect(saves()).toHaveLength(1);
+    expect(lastSave().data).toMatchObject({ side: "right", duration_minutes: 15 });
   });
 
   it("is held on this phone while Undo shows, as every quick log is", async () => {

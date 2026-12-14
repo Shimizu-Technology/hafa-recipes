@@ -567,10 +567,13 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     finger.current = null;
     return left;
   }
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, { onError, ...details }: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> & { onError?: (message: string) => void } = {},
     /** What's only known once the write is done, such as when Undo's time ends. */
     after?: () => Pick<Saved, "until" | "held">) {
-    if (writing.current) return;
+    if (writing.current) {
+      onError?.("Another log is saving. Try again in a moment.");
+      return;
+    }
     writing.current = true;
     const view = views.current, undoLeft = details.undoLeft ?? side();
     try {
@@ -585,7 +588,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       const done = { key: ++keys.current, label, undo, ...details, ...after?.(), undoLeft };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { (onError ?? toast)(messageFor(e)); }
     finally { writing.current = false; }
   }
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
@@ -675,7 +678,7 @@ export function useQuickLog({ child, rows, dayRows, now, pastDay, who, afterSave
     setFinishing({ start: flow.at });
   }
   /** A finished feed in one write: no timer, and a length only when she gave one. It can't end the feed that's running. */
-  function finished(choice: FinishedChoice) {
+  function finished(choice: FinishedChoice, onError: (message: string) => void) {
     const record = careWrite("feeding", child.id, { method: "breast", side: choice.side, ...(choice.minutes ? { duration_minutes: choice.minutes } : {}) }, new Date(choice.start));
     return save(careSummary("feeding", record.data, record.occurred_at), () => logCare(b, record, (state) => {
       // Checked in the write, with what this phone holds then: another phone may have started one since she opened this. Newer
@@ -684,7 +687,7 @@ export function useQuickLog({ child, rows, dayRows, now, pastDay, who, afterSave
       if (feed && Date.parse(choice.start) >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
         throw Error("A feed is running for this baby. Log this one before it started, or end that one first.");
       return state;
-    }, undefined, flow.hold()), { recordId: record.id });
+    }, undefined, flow.hold()), { recordId: record.id, onError });
   }
   function bottle(choice: Pick<BottleChoice, "amount" | "unit" | "contents">) {
     const time = when();
