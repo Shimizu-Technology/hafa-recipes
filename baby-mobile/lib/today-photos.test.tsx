@@ -2312,6 +2312,37 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(mia().today_photos ?? []).toEqual([]);
     expect(mia().today_more ?? []).toEqual([]);
   });
+  it.each([true, false])("keeps a co-parent addition between the first two replies on manual chooser retry unless reselected (%s)", async reselect => {
+    const account = many(201, Array.from({ length: 201 }, (_, i) => id(i)));
+    const ids = Array.from({ length: 201 }, (_, i) => id(i) + "-file");
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      await apply(mia(), { add: [ids[0]], remove: [] });
+      return apply(...args);
+    }).mockRejectedValueOnce(Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let page = 0; page < 8; page++) await act(async () => {
+      all("Button").find(n => n.props.title === "Show more")!.props.onPress();
+    });
+    await act(async () => {
+      const tiles = new Map(renderer!.root.findAll(one => !!one.props.id && typeof one.props.onPress === "function").map(one => [one.props.id, one]));
+      for (const key of ids) tiles.get(key)!.props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual([ids[0], ids[200]]);
+    if (reselect) {
+      for (let tap = 0; tap < 2; tap++) await act(async () => renderer!.root.findAll(one =>
+        one.props.id === ids[0] && typeof one.props.onPress === "function")[0].props.onPress());
+    }
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(reselect ? [] : [ids[0]]);
+  });
+
   it.each([true, false])("keeps a co-parent removal between the first two replies on manual chooser retry unless reselected (%s)", async reselect => {
     const account = many(201, []);
     const ids = Array.from({ length: 201 }, (_, i) => id(i) + "-file");

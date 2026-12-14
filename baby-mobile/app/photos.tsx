@@ -47,7 +47,7 @@ function Album({ childId }: { childId?: string }) {
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
-    confirmed = useRef(new Set<string>()), selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
+    removed = useRef(new Set<string>()), confirmed = useRef(new Set<string>()), selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
     [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
@@ -81,7 +81,7 @@ function Album({ childId }: { childId?: string }) {
   useEffect(() => { if (!picking || (!showableOnToday.length && !removable.length)) setRemoveMenu(false); }, [picking, showableOnToday.length, removable.length]);
   useEffect(() => {
     const selected = new Set(picking);
-    for (const id of confirmed.current) if (!selected.has(id)) confirmed.current.delete(id);
+    for (const seen of [confirmed.current, removed.current]) for (const id of seen) if (!selected.has(id)) seen.delete(id);
   }, [picking]);
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
 
@@ -195,13 +195,16 @@ function Album({ childId }: { childId?: string }) {
       return { records, keep };
     };
     return changeTodayPhotos(b, (now, state) => {
-      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id)),
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id) || (exitPicking && retrySelection && removed.current.has(id))),
         { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
       return listWith(now, child!.id, [...extra, ...mine]);
     }, (one, state) => pendingDrop(state).records.has(one.record), retrySelection ? child!.id : undefined)
       .then(() => { settle(); if (large) finishLarge(words); }, (e) => {
       settle();
-      if (large && picking && exitPicking && session === selectionSession.current) setRetryToday({ session, adding: false, attempted: new Set() });
+      if (large && picking && exitPicking && session === selectionSession.current) {
+        for (const id of confirmedToday(b, e, child!.id, "removed")) removed.current.add(id);
+        setRetryToday({ session, adding: false, attempted: new Set() });
+      }
       say(large ? interrupted : unchanged(e));
     });
   }
@@ -313,7 +316,7 @@ function Album({ childId }: { childId?: string }) {
     ];
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
-    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
+    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); removed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
       <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
       <View style={{ flexDirection: "row", gap: 8 }}>

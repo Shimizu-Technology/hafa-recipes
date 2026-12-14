@@ -33,7 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
-    confirmed = useRef(new Set<string>()), attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
+    removed = useRef(new Set<string>()), confirmed = useRef(new Set<string>()), attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(item => canShow(item) && (!deferred.has(item.id) || onToday.includes(item.id))), [items, known, deferred, onToday]),
@@ -68,6 +68,7 @@ export default function TodayPhotos() {
     if (!picked.includes(id) && item && !canGoOnToday(bootstrap, childId ?? "", item)) return toast(notShared);
     if (!picked.includes(id) && !broken.includes(id) && keep(picked).length + waiting.length < room) {
       // An explicit re-selection is a new request, even after a removal.
+      removed.current.delete(id);
       if (confirmed.current.delete(id)) attemptedOff.current.add(id);
     }
     setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
@@ -84,7 +85,7 @@ export default function TodayPhotos() {
       const shown = b.state, landed = pendingGroups(shown).ready.flatMap(({ one, now }) => {
         return one.child === childId && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
       }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
-        off = new Set([...ever, ...attempted.current].filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
+        off = new Set([...ever, ...attempted.current].filter((id) => !kept.includes(id) && !removed.current.has(id))), shared = sharedToday(shown.bootstrap);
       await changeTodayPhotos(b, (list) => {
         // Before shared Today the list is hers alone: it's what she ticked, in her order.
         if (!shared) return listWith(list, childId, kept);
@@ -100,6 +101,10 @@ export default function TodayPhotos() {
       router.back();
     } catch (e) {
       for (const id of confirmedToday(b, e, childId)) if (attempted.current.has(id)) confirmed.current.add(id);
+      for (const id of confirmedToday(b, e, childId, "removed")) {
+        confirmed.current.delete(id);
+        removed.current.add(id);
+      }
       retrySave.current = true;
       toast(messageFor(e));
     } finally {
