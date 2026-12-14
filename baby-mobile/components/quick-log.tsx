@@ -671,7 +671,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     if (pastDay) return setFinishing({ side: choice, start: time.toISOString() });
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
-      return save("Both sides", () => (pastDay ? logCare(b, record, undefined, undefined, flow.hold()) : startFeed(b, record, flow.hold())), { recordId: record.id, at: record.occurred_at });
+      return save("Both sides", () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
     }
     const record = feedWrite(child.id, choice, time);
     return save(word[choice], () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
