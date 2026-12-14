@@ -327,6 +327,12 @@ async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_d
     assert (await change(fam, child, add=[first, second])).status_code == 200
     assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision=1", headers=fam.h)).status_code == 204
     assert await listed(fam, child, fam.ho) == [second]
+    stored = await kept(fam, child)
+    refresh = await change(fam, child, fam.ho, add=[], remove=[])
+    assert refresh.status_code == 200
+    assert refresh.json()["today_photos"] == [second]
+    assert refresh.json()["today_revision"] == stored[1]
+    assert await kept(fam, child) == stored
     # Brought back before anyone changed the list: it's in its place again.
     entry = await restore(fam, entry)
     assert await listed(fam, child, fam.ho) == [first, second]
@@ -527,6 +533,15 @@ async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fa
     assert (await change(fam, child, fam.ho, remove=[c])).status_code == 200
     assert (await change(fam, child, add=[d], after=c)).status_code == 200
     assert await listed(fam, child, fam.ho) == [a, b, d]
+
+
+async def test_resume_between_parts_after_other_parent_removes_first(fam):
+    child = await baby(fam)
+    a, b, c = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await change(fam, child, add=[a, c])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=[a])).status_code == 200
+    assert (await change(fam, child, add=[b], after=a, before=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [b, c]
 
 
 async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
