@@ -162,6 +162,12 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     await call("POST", refresh, 403, json=batch)
     unavailable = await call("POST", refresh, 503, headers={**h, "X-Baby-Labor": "1"}, json=batch)
     assert "gone_ids" not in unavailable.json() and owner.entry["id"] not in unavailable.text
+    # The private Check route refuses unsupported clients and paused writes before inspecting the record.
+    checks = API + "/labor/checks"
+    submitted = {"record": {"id": owner.entry["id"], "body": "OWNER_JOURNAL_SECRET"}}
+    await call("POST", checks, 403, json=submitted)
+    paused = await call("POST", checks, 503, headers={**h, "X-Baby-Labor": "1"}, json=submitted)
+    assert owner.entry["id"] not in paused.text
     # A phone and its settings belong to the person, so every role has only their own.
     phone = f"{API}/push/devices/install-{actor}"
     registered = await call("PUT", phone, 200, json={"token": f"ExponentPushToken[{actor}]", "platform": "ios"})
