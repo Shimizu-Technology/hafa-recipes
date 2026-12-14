@@ -70,8 +70,11 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
       ...(row.data.exceptions ?? []).flatMap(change => change.overrides
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
-    if (includeTestsToday && row.data.completed_test && recordDay(row.occurred_at, zone) === end)
-      return eventOccurrences(row, end, end, timeZone, true);
+    if (includeTestsToday && row.data.completed_test) {
+      // A completed test already happened even if its all-day date is tomorrow in the viewer’s zone.
+      const day = recordDay(row.occurred_at, zone);
+      return eventOccurrences(row, day, day, timeZone, true);
+    }
     if (first >= end) return [];
     return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
       .filter(item => occurrenceDays(item, timeZone)[0] < end);

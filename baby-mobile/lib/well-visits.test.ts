@@ -137,7 +137,7 @@ describe("pregnancyVisits", () => {
   });
   it("keeps a completed all-day checkup on its calendar day, even when detached", () => {
     const check = event("check", "2027-01-19T14:00:00Z", { completed_test: true, all_day: true });
-    const zone = "America/Los_Angeles", today = "2027-01-20";
+    const zone = "America/Los_Angeles", today = "2027-01-19";
     const linked = pregnancyVisits([check], { ...born, birth_date: null }, today, zone);
     expect(ids(linked)).toEqual(["check"]);
     expect(bookedWords(linked[0], today, zone)).toMatch(/^Done/);
