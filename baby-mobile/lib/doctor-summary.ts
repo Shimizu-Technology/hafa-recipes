@@ -101,10 +101,14 @@ export function withoutVideos(row: BabyRecord, waiting?: readonly Pick<LocalFile
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
 type SummaryLog = BabyRecord & { summaryZone?: string };
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null,
-  queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: ChildBootstrap, checkupZone?: string) {
+  queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: ChildBootstrap, checkupZone?: string, checkupChild = childId) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
   const current = checkupZone && visitId ? all.find(row => row.kind === "event" && row.id === visitId) : undefined;
-  if (current) {
+  if (current && current.child_id !== checkupChild) {
+    // A cached event for a different profile cannot supply this page's clinic calendar.
+    checkupZone = undefined;
+    visitDay = undefined;
+  } else if (current) {
     checkupZone = current.data.completed_test ? current.data.timezone : undefined;
     visitDay = recordDay(current.occurred_at, checkupZone ?? timezone);
   }
@@ -165,14 +169,14 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
 }
 
 /** The same, from only what this phone holds and has queued. It needs no network, and may not be everything. */
-export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) =>
-  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
+export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string, checkupChild = childId) =>
+  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone, checkupChild);
 
 /** More than a summary can read. Better no full page than one quietly missing a note she'd want the doctor to see. */
 export class SummaryTooLong extends Error {}
 
 /** All of it, from the API. Queued changes count, as they do on the Day view. */
-export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) {
+export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string, checkupChild = childId) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), rows: BabyRecord[] = [];
   const read = async (filters: Parameters<BabyApi["records"]>[0], tooLong: string) => {
     const start = rows.length;
@@ -227,6 +231,9 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
       });
     if (broad && !pending && (!visit || visit.revision !== broad.revision || visit.occurred_at !== broad.occurred_at))
       throw Error("This checkup changed. Refresh the summary and try again.");
+    if (visit && (visit.id !== visitId || visit.kind !== "event" || !visit.data.completed_test ||
+        visit.child_id !== checkupChild))
+      throw Error("This checkup changed. Reopen it and review the summary.");
     if (visit) {
       rows.push(visit);
       checkupZone = visit.data.timezone;
@@ -249,7 +256,7 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
   }
   const changed = new Set(state.outbox.map(mutationRecordId)),
     queued = pendingRecords(state).filter((row) => changed.has(row.id));
-  const entries = entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
+  const entries = entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone, checkupChild);
   return { ...entries, ...(visitGone ? { visitGone } : {}) };
 }
 

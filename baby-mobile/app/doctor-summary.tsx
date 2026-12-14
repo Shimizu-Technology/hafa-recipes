@@ -236,9 +236,9 @@ export default function DoctorSummary() {
   useEffect(() => {
     let active = true;
     if (unavailable || rangeProblem) return;
-    const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone));
+    const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
-    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
+    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId).then(
       (loaded) => { if (active) setEntries({ key, rows: filterDates(loaded), server: true, failed: false }); },
       (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, offline: e instanceof ApiError && e.status === 0, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
     return () => { active = false; };
@@ -391,17 +391,17 @@ export default function DoctorSummary() {
   // A co-parent's edit can reach the server before our next sync. Care
   // totals alone cannot confirm the dates or links on individual records.
   async function verifyRecords(snap: PreviewSnapshot, assertCurrent: () => void) {
-    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
+    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId);
     assertCurrent();
     if (rowsFingerprint(filterDates(refreshed), snap.heldServer) !== snap.rows) {
       setAttempt(count => count + 1);
       throw new SummaryStaleError("Your summary records changed. Review and try again.");
     }
   }
-  // Ordinary visits can be reassigned without changing any of the notes
+  // A visit can lose its child link without changing any of the notes
   // on the page. Check the subject before fitting and the revision at handoff.
   async function verifyVisit(snap: PreviewSnapshot, assertCurrent: () => void) {
-    if (!params.visit || checkupZone) return;
+    if (!params.visit || rows?.visitGone) return;
     // An offline preview may use the cache, but confirmation probes again
     // before handoff. A denial or server error never counts as offline.
     const cached = !snap.heldServer && held?.offline;
@@ -425,7 +425,7 @@ export default function DoctorSummary() {
     const matches = params.child
       ? (params.detached === "1" ? !visit.child_id && !visit.data.for_member : visit.child_id === params.child)
       : !visit.child_id && (visitOnly ? member !== b.owner : member === b.owner);
-    if (visit.kind !== "event" || visit.id !== params.visit || !matches ||
+    if (visit.kind !== "event" || visit.id !== params.visit || !matches || (checkupZone && !visit.data.completed_test) ||
         (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||
         liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
       throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");

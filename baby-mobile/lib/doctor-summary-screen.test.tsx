@@ -753,6 +753,16 @@ describe("questions and notes with no network", () => {
     await send();
     expect(mock.shared).toEqual([]);
   });
+  it.each(["sibling", null])("rejects offline notes for a completed test now linked to %s", async child_id => {
+    const visit = cachedVisit();
+    mock.params.completedTest = "1";
+    mock.params.eventZone = "Pacific/Guam";
+    mock.baby.state.records[0] = { ...visit, child_id, data: { completed_test: true, timezone: "Pacific/Guam" } };
+    await mount();
+    await send();
+    expect(mock.shared).toEqual([]);
+    expect(notices().join(" ")).toContain("appointment changed");
+  });
   it("checks the cached appointment again at offline confirmation", async () => {
     const visit = cachedVisit();
     await mount();
@@ -1316,6 +1326,23 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     await mount();
     expect(section("Hospital visits & checks")).toBeUndefined();
   });
+});
+
+it.each(["Share PDF", "Share questions and notes"])("blocks a completed checkup whose child link changes before confirming %s", async action => {
+  const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Guam" } };
+  mock.params = { child: "baby", visit: visit.id, visitTitle: "Screening", completedTest: "1",
+    eventZone: visit.data.timezone, at: visit.occurred_at };
+  mock.baby.api.record = vi.fn().mockResolvedValue(visit);
+  mock.baby.api.records = vi.fn(async (f: any) => ({
+    items: f.kinds.includes("question") ? [{ ...question, data: { event_id: visit.id } }] : [], has_more: false,
+  }));
+  await mount();
+  await act(async () => { await button(action)!.props.onPress(); });
+  expect(confirmButton()).toBeDefined();
+  mock.baby.api.record.mockResolvedValue({ ...visit, child_id: action === "Share PDF" ? "sibling" : null, revision: 2 });
+  await act(async () => { await confirmButton()!.props.onPress(); });
+  expect(mock.shared).toEqual([]);
+  expect(confirmButton()).toBeUndefined();
 });
 
 it.each([404, 410, 503])("keeps a detached shot exportable only after a terminal checkup lookup (%s)", async status => {
