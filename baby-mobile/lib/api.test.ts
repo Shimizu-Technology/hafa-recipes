@@ -334,6 +334,12 @@ describe("daily AI limit privacy boundary", () => {
       async () => Response.json(body, { status: 429 }));
     await expect(api.records()).rejects.toMatchObject({ status: 429, message: "Please wait a moment before trying again." });
   });
+  it("surfaces an older server’s ambiguous upload allowance for manual recovery", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: "Private file allowance reached; remove unused attachments" }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({
+      code: "baby_storage_full", message: "Upload limit reached. Check available storage or retry tomorrow." });
+  });
   it("distinguishes storage from temporary upload limits without echoing server text", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,
       async () => Response.json({ detail: { code: "baby_storage_full", message: "private" } }, { status: 429 }));
