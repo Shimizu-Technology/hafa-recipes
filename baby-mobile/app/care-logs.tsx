@@ -17,14 +17,24 @@ const empty: Record<string, string> = {
 /** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
 export default function CareLogs() {
   const params = useLocalSearchParams<{ filter?: string; child?: string }>();
+  const b = useBaby();
+  if (params.child && !b.state.bootstrap?.children.some(one => one.id === params.child)) {
+    return <Screen title="Care logs" back>
+      <Notice>That baby’s profile is no longer available. Open Care logs to see the profiles on this account.</Notice>
+      <Button secondary title="Open Care logs" onPress={() => router.replace({ pathname: "/care-logs", params: { filter: params.filter } })} />
+    </Screen>;
+  }
+  return <AvailableCareLogs scoped={params.child || undefined} filter={params.filter} />;
+}
+
+function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string; filter?: string }) {
   const b = useBaby(),
-    scoped = b.state.bootstrap?.children.find((one) => one.id === params.child)?.id,
     children = b.state.bootstrap?.children ?? [],
     selected = children.find(one => one.id === b.state.selectedChild)?.id,
     child = scoped ?? selected ?? (children.length === 1 ? children[0].id : null),
-    [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
+    [filter, setFilter] = useState(requested && careFilters.includes(requested) ? requested : "care"),
     [q, setQ] = useState("");
-  useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);
+  useEffect(() => { if (requested && careFilters.includes(requested)) setFilter(requested); }, [requested]);
   const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q, child);
   return (
     <Screen title="Care logs" onRefresh={refresh} back>

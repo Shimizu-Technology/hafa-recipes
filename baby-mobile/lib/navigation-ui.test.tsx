@@ -1231,14 +1231,17 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
 
 it.each(["available", "gone"])("drops an unavailable child from Care logs requests and links with %s selected", async selected => {
   mock.params = { child: "gone" };
+  mock.stack = [{ pathname: "/care-logs", params: mock.params }];
   mock.baby.state.bootstrap.children = [{ id: "available", name: "Ana" }];
   mock.baby.state.selectedChild = selected;
   const records = mock.baby.api.records = vi.fn(async () => ({ items: [], has_more: false }));
   await mount(<CareLogs />);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  expect(records).toHaveBeenCalledWith(expect.objectContaining({ child_id: "available" }));
-  await press("Doctor summary");
-  expect(mock.stack.at(-1)?.params).toEqual({ child: "available" });
+  expect(records).not.toHaveBeenCalled();
+  expect(JSON.stringify(renderer!.toJSON())).toContain("profile is no longer available");
+  await press("Open Care logs");
+  expect(mock.stack.at(-1)?.pathname).toBe("/care-logs");
+  expect(mock.stack.at(-1)?.params?.child).toBeUndefined();
 });
 
 it("lists care logs newest first across pages, and opens the doctor summary and visits for the baby shown", async () => {

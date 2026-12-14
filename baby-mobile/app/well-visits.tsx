@@ -52,12 +52,18 @@ export default function WellVisits() {
     firstWeek = picked && picked.child === childId ? picked.day : null,
     // Every event is read once on opening, so a visit the other parent booked shows too. Until that's answered, or fails
     // with no signal, the booked and past lists wait, so they come in at once at the end of the page.
-    [looked, setLooked] = useState(false);
+    [looked, setLooked] = useState(false),
+    [visitError, setVisitError] = useState(false),
+    [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    void keepEvents(b).catch(() => undefined).finally(() => { if (active) setLooked(true); });
+    void keepEvents(b).catch(() => false).then(result => {
+      if (!active) return;
+      setVisitError(result !== true);
+      setLooked(true);
+    });
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
   const previewing = visible && !wellVisits.approved;
   async function saveShot() {
     if (!childId || saving.current) return;
@@ -207,6 +213,10 @@ export default function WellVisits() {
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
+    {visitError && <>
+      <Notice error>Couldn’t refresh visits. Only appointments saved on this device are shown.</Notice>
+      <Button secondary title="Retry" onPress={() => { setVisitError(false); setAttempt(n => n + 1); }} />
+    </>}
     <HealthNote />
   </Screen>;
 }

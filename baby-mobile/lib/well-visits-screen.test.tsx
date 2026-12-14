@@ -3,7 +3,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
+const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void | boolean | "offline"> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
@@ -18,7 +18,7 @@ vi.mock("@/lib/outbox", () => ({ pendingRecords: () => m.rows }));
 vi.mock("@/lib/visit-titles", () => import("./visit-titles"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: (options: unknown) => { m.careOptions = options; return { all: m.care ?? m.rows, error: "", read: m.careRead, incomplete: m.incomplete }; } }));
-vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve() }));
+vi.mock("@/lib/use-events", () => ({ keepEvents: () => m.keep ?? Promise.resolve(true) }));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/weekly-content", () => import("./weekly-content"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
@@ -357,6 +357,20 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(rows("Unlinked visits")).toEqual([["Glucose test", expect.stringMatching(/Oct 21, 2026$/)]]);
     await act(async () => section("Unlinked visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
     expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", at: "2026-10-20T23:00:00.000Z" } });
+  });
+
+  it.each([false, "offline"] as const)("offers retry when visits are unavailable (%s)", async result => {
+    m.child = { id: "kid", name: "Isla", birth_date: null, due_date: "2027-04-01" };
+    m.keep = Promise.resolve(result);
+    if (result === "offline") m.rows = [visit("cached", "Cached visit", "2027-02-01T23:00:00Z")];
+    await mount();
+    expect(words()).toContain("Couldn’t refresh visits");
+    if (result === "offline") expect(words()).toContain("Cached visit");
+    m.keep = Promise.resolve(true);
+    await act(async () => button("Retry").props.onPress());
+    expect(words()).not.toContain("Couldn’t refresh visits");
+    expect(button("Retry")).toBeUndefined();
+    if (result === false) expect(section("Past appointments")).toBeUndefined();
   });
 
   it("lists the pregnancy's past visits before the birth too, under its note", async () => {
