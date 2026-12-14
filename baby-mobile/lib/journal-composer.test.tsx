@@ -2215,6 +2215,16 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(draftIds(account)).toEqual(many(12).filter(id => id !== "p07"));
       expect(close).toHaveBeenCalledOnce();
     });
+    it("reports only the room left on a legacy Today", async () => {
+      const account = family([mia]);
+      account.state.bootstrap.profile.today_photos = Array.from({ length: 11 }, (_, n) => ({ id: "prev" + n, child: "mia" }));
+      scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
+      picks(...many(20));
+      await open(); await settle();
+      await saveAs("Save photo");
+      expect(scope.toast.mock.calls.at(-1)![0]).toContain("Only 1 more photo fits");
+      expect(account.state.outbox).toHaveLength(2);
+    });
     it("queues every batch from Photos & papers on Today beyond 100 photos", async () => {
       const account = family([mia]);
       scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };

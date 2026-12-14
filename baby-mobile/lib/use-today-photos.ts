@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, pendingStatus, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
@@ -130,6 +130,43 @@ export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceStat
 }
 const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children.filter(one => saved.valid(s, one)));
 
+// Remember the last visible photo when only part of a pick could upload.
+function finishPending(s: DeviceState, decided: (one: PendingToday, state: DeviceState) => boolean) {
+  const anchors = new Map<string, string>();
+  const todayPending = (s.todayPending ?? []).flatMap(one => {
+    const key = JSON.stringify([one.child, one.batch]);
+    if (!decided(one, s)) {
+      const after = anchors.get(key);
+      return [after ? { ...one, after } : one];
+    }
+    if (one.batch && pendingShares(s, one)) {
+      const now = pendingStatus(s, one);
+      const chosen = new Set(chosenFor(s.bootstrap, one.child));
+      if (now !== "drop" && "landed" in now) {
+        for (const id of now.landed) if (chosen.has(id)) anchors.set(key, id);
+      }
+    }
+    return [];
+  });
+  return { ...s, todayPending };
+}
+
+function positionResumed(state: DeviceState, list: TodayPhoto[]) {
+  if (!state.todayPending?.some(one => one.after)) return list;
+  for (const { one, now } of pendingGroups(state).ready.reverse()) {
+    if (!one.after || now === "drop" || !("landed" in now)) continue;
+    const existing = new Set(chosenFor(state.bootstrap, one.child));
+    const ids = new Set(now.landed.filter(id => !existing.has(id)));
+    const move = (photo: TodayPhoto) => photo.child === one.child && ids.has(photo.id);
+    const rest = list.filter(photo => !move(photo));
+    const index = rest.findIndex(photo => photo.child === one.child && photo.id === one.after);
+    if (index < 0) continue;
+    rest.splice(index + 1, 0, ...list.filter(move));
+    list = rest;
+  }
+  return list;
+}
+
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
   constructor() { super("Today changed, but this phone couldn’t save that yet. It catches up the next time Håfa opens."); }
@@ -187,9 +224,9 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
     }
     const now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
-    const result = await saved(b, saveChanged(b, now, next, state), state);
+    const result = await saved(b, saveChanged(b, now, decided ? positionResumed(state, next) : next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
-    await keep(b, result, state.bootstrap!.profile, (s) => decided ? { ...s, todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : s);
+    await keep(b, result, state.bootstrap!.profile, (s) => decided ? finishPending(s, decided) : s);
     return true;
   });
 }
@@ -227,7 +264,11 @@ export function useTodayPhotos(childId: string) {
         return one.id === childId && !!known && "children" in held.saved && held.saved.valid(state, one) && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
-  return { deferred, chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
+  const ids = [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter(id => !hidden.has(id));
+  const chosen = landed.length && ready.some(({ one }) => one.child === childId && one.after)
+    ? positionResumed(state, ids.map(id => ({ id, child: childId }))).map(photo => photo.id)
+    : ids;
+  return { deferred, chosen, waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**
@@ -280,7 +321,7 @@ function settle(b: Baby) {
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap)), state), state);
+      result = await saved(b, saveChanged(b, now, positionResumed(state, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap))), state), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.
@@ -290,7 +331,7 @@ function settle(b: Baby) {
       }
       throw e;
     }
-    await keep(b, result, state.bootstrap!.profile, (s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+    await keep(b, result, state.bootstrap!.profile, (s) => (finishPending(s, one => done.includes(one.record))));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {
     mine.running = false;

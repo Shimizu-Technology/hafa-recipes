@@ -127,7 +127,7 @@ export default function Edit() {
     return () => {
       gone.current = true;
       // An iCloud export may still be waiting when another editor opens.
-      void closePicker.current?.().catch(() => undefined);
+      void Promise.resolve(closePicker.current?.()).catch(() => undefined);
       closePicker.current = null;
     };
   }, []);

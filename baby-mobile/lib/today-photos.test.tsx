@@ -1714,10 +1714,11 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, ...role === "parent" ? { today_photos: ids, today_revision: 1 } : {} }] } };
     // The API's answer: the photos named come off, and those added go first, onto the list as it is there.
-    account.api.todayPhotos = vi.fn(async (child: any, { add, remove }: { add: string[]; remove: string[] }) => {
+    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
       const now = account.server ?? account.state.bootstrap.children.find((one: any) => one.id === child.id);
       const kept = now.today_photos.filter((id: string) => !remove.includes(id));
-      account.server = { ...now, today_photos: [...add.filter((id) => !kept.includes(id)), ...kept], today_revision: now.today_revision + 1 };
+      kept.splice(after ? kept.indexOf(after) + 1 : 0, 0, ...add.filter(id => !kept.includes(id)));
+      account.server = { ...now, today_photos: kept, today_revision: now.today_revision + 1 };
       return account.server;
     });
     return account;
@@ -1816,13 +1817,19 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     "shows finished photos while the remaining upload is paused %o", async pause => {
       const account = shared([], [landedRow("a")]);
       asked(account, landedRow("a"));
+      mia().today_more = [];
       account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "a" }));
       account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1, ...pause,
         files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
       await mount(<Today />);
       await flush();
       expect(account.api.todayPhotos.mock.calls[0][1].add).toEqual(["a-file"]);
-      expect(account.state.todayPending).toEqual([{ record: "b", child: "mia", batch: "a" }]);
+      expect(account.state.todayPending).toEqual([{ record: "b", child: "mia", batch: "a", after: "a-file" }]);
+      account.state = { ...account.state, records: [landedRow("a"), landedRow("b")], outbox: [] };
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+      expect(account.api.todayPhotos.mock.calls.at(-1)[1]).toMatchObject({ after: "a-file", add: ["b-file"] });
+      expect(account.server.today_photos).toEqual(["a-file", "b-file"]);
     });
   it("adds all parts of a pick in their original order", async () => {
     const account = shared([], [landedRow("a"), landedRow("b")]);
