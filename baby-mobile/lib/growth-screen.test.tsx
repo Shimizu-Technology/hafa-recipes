@@ -272,3 +272,20 @@ it.each([true, false])("charts a Guam birth-day checkup in Los Angeles with a ca
   expect(detail).toContain("Newborn checkup");
   expect(detail).not.toContain("Outside this chart");
 });
+
+it.each(["2027-03-08", "2027-03-10"])("plots a completed Guam measurement before LA midnight for birth date %s", async birth => {
+  setup("girl");
+  const previous = m.now;
+  try {
+    m.now = new Date("2027-03-09T19:00:00Z");
+    m.account.state.bootstrap.children[0].birth_date = birth;
+    m.account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+    const visit = { id: "visit", kind: "event", title: "Checkup", child_id: "kid", occurred_at: "2027-03-09T16:30:00Z", data: { completed_test: true, timezone: "Pacific/Guam" } };
+    m.account.records = [visit];
+    m.rows = [row({ weight: 7.25, weight_unit: "lb", event_id: "visit" }, visit.occurred_at)];
+    await mount();
+    const detail = rows().find(one => one.title === "7 lb 4 oz")!.detail;
+    expect(detail).toContain("Mar 10, 2027");
+    expect(detail).not.toContain("Outside this chart");
+  } finally { m.now = previous; }
+});

@@ -109,7 +109,9 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) &&
       (inRange(row) || (includesCheckup && !!visitId && row.data.event_id === visitId &&
-        ((row.kind === "growth" && recordDay(row.occurred_at, checkupZone) === visitDay) || trackerFor(row)?.id === "shot")))).sort(newest),
+        ((row.kind === "growth" || trackerFor(row)?.id === "shot") && recordDay(row.occurred_at, checkupZone) === visitDay ||
+          // Older shots can store the visit date at noon in the profile zone.
+          trackerFor(row)?.id === "shot" && recordDay(row.occurred_at, timezone) === visitDay)))).sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
     birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],

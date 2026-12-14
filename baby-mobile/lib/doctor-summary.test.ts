@@ -783,15 +783,16 @@ it("reads the recorded Guam day and linked checkup logs without expanding Los An
   const question = row("question", "question", "2027-03-09T16:30:00Z", "Ask", { data: { just_me: true } });
   const note = row("note", "journal", question.occurred_at, "Private", { data: { just_me: true } });
   const shot = row("shot", "custom", "2027-03-10T20:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  const corrected = { ...shot, id: "corrected", occurred_at: "2027-03-22T19:00:00Z" };
   const sibling = { ...shot, id: "other", child_id: "other" };
   const unrelated = { ...shot, id: "different", data: { ...shot.data, event_id: "second" } };
   const api = { records: vi.fn(async (f: any) => ({
-    items: f.event_id === "visit" && f.kinds.includes("custom") ? [shot, sibling] :
+    items: f.event_id === "visit" && f.kinds.includes("custom") ? [shot, sibling, corrected] :
       f.occurred_from === "2027-03-09T14:00:00.000Z" && f.occurred_to === "2027-03-10T14:00:00.000Z" ? [question, note] : [],
     has_more: false, total: 2,
   })) };
   const args = ["baby", "2027-03-02", "2027-03-09", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
-  const cached = { ...emptyState(), records: [question, note, shot, sibling, unrelated] };
+  const cached = { ...emptyState(), records: [question, note, shot, sibling, unrelated, corrected] };
   const phone = localEntries(cached, ...args);
   expect(localEntries(cached, "baby", "2027-03-01", "2027-03-08", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam").logs).toEqual([]);
   const server = await summaryEntries(api, emptyState(), ...args);

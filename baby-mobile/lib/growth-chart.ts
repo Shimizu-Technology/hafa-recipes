@@ -133,10 +133,12 @@ export function measuredOn(rows: readonly BabyRecord[], child: { id: string; bir
     // Age is a calendar-day difference. Keep the actual measurement instant
     // intact. A date edited away from the checkup follows the profile calendar.
     const visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
+    const profileDay = recordDay(record.occurred_at, timeZone);
     const day = visit?.data.completed_test && visit.child_id === child.id
       && recordDay(record.occurred_at, visit.data.timezone ?? timeZone) === recordDay(visit.occurred_at, visit.data.timezone ?? timeZone)
-      ? recordDay(record.occurred_at, visit.data.timezone ?? timeZone) : recordDay(record.occurred_at, timeZone);
-    const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || day <= today) && months >= 0 && months <= lastMonth;
+      ? recordDay(record.occurred_at, visit.data.timezone ?? timeZone) : profileDay;
+    // Age follows the clinic calendar. Compare the measurement and today in the same profile zone.
+    const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || profileDay <= today) && months >= 0 && months <= lastMonth;
     points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
