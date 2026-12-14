@@ -652,6 +652,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (failure instanceof ApiError && !failure.local && !(failure instanceof MovedError) && failure.status === 404) return null;
     throw failure;
   });
+  function readyCare(boot: Bootstrap, tried?: Set<string>) {
+    const state = ref.current;
+    return state.outbox.find((m) => !tried?.has(m.id) && quickCare(m, state.fileUploads) &&
+      m.generation === generationOf(boot, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
+      !waitingForEarlier(state.outbox, m) && !waitingForImport(state.imports, m));
+  }
   function sync() {
     return pass(false);
   }
@@ -707,12 +713,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // Prioritize ready care inside this pass. A second pass can be blocked by routine reads
       // or iOS suspension. Resume interrupted uploads from the IDs already committed locally.
       const work = careFirst(ref.current.outbox, ref.current.fileUploads);
-      const tried = new Set<string>(),
-        careWaiting = () => ref.current.outbox.find((m) => !tried.has(m.id) && quickCare(m, ref.current.fileUploads) &&
-          m.generation === generationOf(latest, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
-          !waitingForEarlier(ref.current.outbox, m) && !waitingForImport(ref.current.imports, m));
-      for (let index = 0; index < work.length; index++) {
-        const pending = work[index];
+      const tried = new Set<string>(), careWaiting = () => readyCare(latest, tried);
+      for (let index = 0; ; index++) {
+        // An upload can reject while another worker yields. Check for care that became
+        // ready even when the failing album was the last item in the original queue.
+        const pending = work[index] ?? careWaiting();
+        if (!pending) break;
         const next = ref.current.outbox.find((m) => m.id === pending.id);
         if (!next || tried.has(next.id)) continue;
         if (!current() || reauthenticating.current) return;
@@ -1243,7 +1249,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (withHeldReleased(ref.current) !== ref.current) {
       await commit((s) => withHeldReleased(s));
       heldReleased();
-    } else if (!ref.current.outbox.some((m) => quickCare(m, ref.current.fileUploads) && !heldUntil(m) && !m.error && !m.conflict && !m.localOnly)) return;
+    } else if (!readyCare(ref.current.bootstrap)) return;
     await pass(true);
   }
   const funcs = useRef({ refresh, sync, release, pass });

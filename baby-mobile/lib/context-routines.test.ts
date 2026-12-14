@@ -1281,6 +1281,20 @@ describe("a care log behind a backlog of photos, with the other phone reading th
     await land("p1"); await land("p2"); await flush();
     expect(sends).toEqual(["upload p1", "upload p2", "save feed", "save album"]);
   });
+  it("sends a retry that became ready while one of two photo uploads failed", async () => {
+    const retry = { id: "retry", generation: 1, type: "save", record: optimisticRecord(feed()), files: [],
+      attempts: 1, hold_until: new Date(Date.now() + 1000).toISOString() };
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [retry, backlog] } as unknown as DeviceState;
+    let fail!: (e: Error) => void;
+    vi.mocked(uploadFile).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await mount(); await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    await land("p2");
+    await act(async () => { fail(new ApiError("Too large", 413)); await settle(); });
+    await flush();
+    expect(server.has("feed")).toBe(true);
+    expect(baby.state.outbox).toMatchObject([{ id: "photos", error: expect.any(String) }]);
+  });
   it("still holds a feed inside its Undo window while the backlog sends, and Undo keeps it off the API", async () => {
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
     await mount(); await flush();
