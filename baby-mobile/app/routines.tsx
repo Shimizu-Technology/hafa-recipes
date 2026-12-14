@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
@@ -9,15 +9,23 @@ import { Button, HeaderAction, Card, Choice, Copy, Empty, Notice, Row, Screen, S
 import { friendlyTime } from "@/lib/care-format";
 import { ChildFilter } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
+import { FirstWeekSheet } from "@/components/first-week-sheet";
 import { findBag, isBag, packedLine } from "../lib/hospital-bag";
+import { doneLine, findFirstWeek, isFirstWeek, startableBabies } from "../lib/first-week";
 export default function Routines() {
-  const b = useBaby(),
+  const b = useBaby(), params = useLocalSearchParams<{ start?: string; child?: string }>(),
     [error, setError] = useState(""),
+    // Search opens it straight on the preview, for the baby Today showed; nothing is saved until she says so.
+    [startingWeek, setStartingWeek] = useState(params.start === "first-week"),
     // The hospital bag has its own screen, grouped the way it's packed; here it's one row.
     bag = findBag(b.records),
     routines = b.records.filter(
       (r) => r.kind === "routine" && !isBag(r) && (!b.state.selectedChild || !r.child_id || r.child_id === b.state.selectedChild)
-    );
+    ),
+    // The list for the baby in view: the one Search named, the one filtered to, or the only one.
+    weekChild = params.child ?? b.state.selectedChild ?? (b.state.bootstrap?.children.length === 1 ? b.state.bootstrap.children[0].id : null),
+    week = weekChild ? findFirstWeek(b.records, weekChild) : undefined,
+    canStartWeek = startableBabies(b.state.bootstrap).length > 0;
   async function toggle(record: BabyRecord, id: string) {
     try {
       await b.queue({
@@ -56,12 +64,17 @@ export default function Routines() {
       {!!error && <Notice error>{error}</Notice>}
       <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
         onPress={() => router.push("/hospital-bag")} />
+      {week ? <Row title="First week" numericDetail detail={doneLine(week)} icon="home-outline"
+        onPress={() => router.push({ pathname: "/record/[id]", params: { id: week.id } })} />
+        : canStartWeek && <Row title="First week" detail="A starter list for coming home" icon="home-outline" onPress={() => setStartingWeek(true)} />}
+      {startingWeek && canStartWeek && <FirstWeekSheet child={weekChild} onClose={() => setStartingWeek(false)} />}
       {routines.length ? (
         <Section title="Your routines">
           {routines.map((r) => (
             <Card key={r.id}>
               <Copy kind="heading">{r.title}</Copy>
               {!!r.body && <Copy tone="muted">{r.body}</Copy>}
+              {isFirstWeek(r) && <Copy kind="small" tone="muted">{doneLine(r)}</Copy>}
               {(r.data.items ?? []).map((i) => (
                 <Choice key={i.id} label={i.label} selected={i.done} onPress={() => void toggle(r, i.id)} />
               ))}

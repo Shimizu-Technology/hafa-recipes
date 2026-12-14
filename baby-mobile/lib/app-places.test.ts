@@ -48,6 +48,17 @@ describe("Search's places in the app (#909)", () => {
     expect(titles("poop")).toEqual(["Care logs"]);
   });
 
+  it("finds the First week list for a parent, opening its preview on Today's baby", () => {
+    const parent = { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent" }] } as unknown as Bootstrap;
+    // "first" also names Milestones' firsts.
+    expect(titles("first week", parent)).toEqual(["First week list", "Milestones"]);
+    expect(titles("coming home", parent)).toEqual(["First week list"]);
+    expect(placesFor("first week", parent, mia)[0].href).toEqual({ pathname: "/routines", params: { start: "first-week", child: "mia" } });
+    expect(titles("first week", parent, null)).not.toContain("First week list");
+    const caregiver = { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent" }, { id: "fam", kind: "family", role: "caregiver" }] } as unknown as Bootstrap;
+    expect(titles("first week", caregiver, { id: "mia", space_id: "fam" } as Child)).not.toContain("First week list");
+  });
+
   it("sends vitamin and medicine to the logs, not to Buttons & cards", () => {
     expect(titles("vitamin")).toEqual(["Care logs"]);
     expect(titles("medicine")).toEqual(["Care logs"]);
