@@ -11,7 +11,7 @@ import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
 import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, pendingShares, pendingStatus, roomOnToday, todayFull, todayRefusal } from "../lib/today-photos";
-import { SavedNotKept, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { todayChangeSize, SavedNotKept, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
 import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
@@ -94,6 +94,12 @@ function Album({ childId }: { childId?: string }) {
    * didn't go back: the API took it and this phone couldn't save it.
    */
   const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? todayRefusal(e.message) : `Today didn’t change. ${messageFor(e)}`;
+  // Multiple requests may commit independently. Keep the selection for a retry.
+  const interrupted = "Some changes may already be on Today. Check Photos for Today before trying again.";
+  function finishLarge(words: string) {
+    setPicking(current => current === picking ? null : current);
+    say(words);
+  }
   /** Shows a Today change at once; the returned call lets it go once its write has landed or failed. */
   function flip(ids: readonly string[], on: boolean) {
     const mark = ++flipped.current;
@@ -118,9 +124,10 @@ function Album({ childId }: { childId?: string }) {
     // Just me, or full, she keeps her choice, to change it.
     if (adding.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
     if (ids.length > roomOnToday(latest, child!.id) - pending) return say(todayFull);
-    setPicking(null);
+    const large = ids.length > todayChangeSize;
+    if (!large) setPicking(null);
     const settle = flip(ids, true);
-    if (!open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
+    if (!large && !open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
     let answer = "none" as "added" | "none" | "full";
     return changeTodayPhotos(b, (now, state) => {
       const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), fresh = ids.filter((id) => !mine.includes(id)),
@@ -130,17 +137,22 @@ function Album({ childId }: { childId?: string }) {
         || next.length !== now.length + fresh.length) { answer = "full"; return null; }
       answer = "added";
       return next;
-    }).then(() => { settle(); if (answer === "full") say(todayFull); }, (e) => { settle(); say(unchanged(e)); });
+    }).then(() => {
+      settle();
+      if (answer === "full") say(todayFull);
+      else if (large) finishLarge("Photos added to Today.");
+    }, (e) => { settle(); say(large ? interrupted : unchanged(e)); });
   }
   /** Off Today in one write: off at once on screen, back on (with the reason) if the write fails. */
   function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
     const ids = [...new Set(list.map((item) => item.id))];
     if (!ids.length) return;
     const drop = new Set(ids);
-    if (exitPicking) setPicking(null);
+    const large = ids.length > todayChangeSize;
+    if (exitPicking && !large) setPicking(null);
     const settle = flip(ids, false);
     // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
-    if (!open.current) toast(words);
+    if (!large && !open.current) toast(words);
     const pendingDrop = (state: ReturnType<typeof b.latest>) => {
       const records = new Set<string>(), keep: string[] = [];
       for (const one of state.todayPending ?? []) {
@@ -162,7 +174,7 @@ function Album({ childId }: { childId?: string }) {
         { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
       return listWith(now, child!.id, [...extra, ...mine]);
     }, (one, state) => pendingDrop(state).records.has(one.record))
-      .then(() => { settle(); }, (e) => { settle(); say(unchanged(e)); });
+      .then(() => { settle(); if (large) finishLarge(words); }, (e) => { settle(); say(large ? interrupted : unchanged(e)); });
   }
   /** Off Today at once; back on, and she's told, if the write fails. */
   const offToday = (item: GalleryItem) => takeOffToday([item], "Removed from Today.", false);
@@ -260,10 +272,11 @@ function Album({ childId }: { childId?: string }) {
     allOnToday = showable.length > 0 && showableOffToday.length === 0,
     someOnToday = showableOnToday.length > 0 && showableOffToday.length > 0,
     todayTitle = allOnToday ? "Take off Today" : someOnToday ? "Show all on Today" : "Show on Today",
-    todayPress = () => allOnToday ? takeOffToday(showableOnToday) : showOnToday(showable),
+    applyToday = () => allOnToday ? takeOffToday(showableOnToday) : showOnToday(showable),
+    todayPress = () => showable.length > todayChangeSize ? run(async () => applyToday()) : applyToday(),
     removeActions: MenuAction[] = [
       ...showableOnToday.length ? [{ title: `Take off Today (${showableOnToday.length})`, icon: "remove-circle-outline" as const, now: true, disabled: busy,
-        onPress: () => void takeOffToday(showableOnToday) }] : [],
+        onPress: () => void run(async () => takeOffToday(showableOnToday)) }] : [],
       ...removable.length ? [{ title: `Remove ${removable.length} ${removable.length === 1 ? "photo" : "photos"}`, icon: "trash-outline" as const, destructive: true, disabled: busy,
         onPress: () => working.current ? toast("Still working on the last one. Try again in a moment.") : remove(removable) }] : [],
     ];
