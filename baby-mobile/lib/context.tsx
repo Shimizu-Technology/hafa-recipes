@@ -1158,6 +1158,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
             }
             if (!current() || reauthenticating.current) return;
           }
+          // No server row exists to compare for a refused backfill. Offer Retry with
+          // the same guarded create, never the edit-conflict replacement flow.
+          const waitingForFeed = e instanceof ApiError && e.code === "feed_running" && next.type === "save" &&
+            next.record.kind === "feeding" && next.record.preserve_running_feed && !next.record.revision;
           const goneRecordId = gone && next.type === "save" ? next.record.id : undefined;
           await commit((s) => {
             if (goneRecordId && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
@@ -1166,7 +1170,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
                     ? { uncertainArrivalRevision: next.uncertainArrivalRevision,

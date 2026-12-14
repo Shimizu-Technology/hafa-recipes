@@ -1263,6 +1263,26 @@ describe("a care log behind a backlog of photos, with the other phone reading th
       return new Promise((done) => landing.set(f.id, () => done({ id: `server-${f.id}` } as never)));
     });
   });
+  it("retries a refused finished feed with its original ID and timer protection after the timer ends", async () => {
+    const record = { ...careWrite("feeding", null, { method: "breast", side: "left", duration_minutes: 5 }),
+      preserve_running_feed: true as const };
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "backfill", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;
+    const refusal = new ApiError("End the timer before retrying.", 409, false, undefined, "feed_running");
+    mock.api.save.mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal);
+    await mount(); await flush();
+    const retry = () => act(async () => {
+      await baby.commit(s => ({ ...s, outbox: s.outbox.map(retryMutation) }));
+      await baby.sync(); await settle();
+    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      expect(mock.api.save).toHaveBeenCalledTimes(attempt);
+      expect(baby.state.outbox[0]).toMatchObject({ error: refusal.message, conflict: false });
+      await retry();
+    }
+    expect(baby.state.outbox).toEqual([]);
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => [r.id, r.preserve_running_feed])).toEqual(
+      Array(3).fill([record.id, true]));
+  });
   it("sends a waiting care log before the photos queued ahead of it", async () => {
     const waiting = { id: "care", generation: 1, type: "save" as const, record: optimisticRecord(feed()), files: [] };
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog, waiting] } as unknown as DeviceState;

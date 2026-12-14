@@ -394,7 +394,7 @@ export function createBabyApi(
             throw new MovedError({ space_id: detail.space_id, generation: detail.generation, revision: detail.revision ?? null, record: detail.record });
           if (detail.code === "phones_not_ready") throw new PhonesNotReady({ ready: false, phones: detail.phones ?? [], older_client_at: detail.older_client_at });
           if (detail.code === "feed_running")
-            throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409);
+            throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409, false, undefined, detail.code);
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);

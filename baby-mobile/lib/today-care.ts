@@ -4,7 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
-import { newestFirst } from "./feed-reducer";
+import { instant, newestFirst } from "./feed-reducer";
 import { pendingRecords, replaceRecord } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
@@ -84,7 +84,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     const account = latest.current,
       arrivalVersion = account.state.laborArrivalVersion,
       capturedKey = key,
-      // Only an unbounded, single-page read can rule out a cached feed. Capture exact
+      // Only use an unfiltered time range to rule out cached feeds. Capture exact
       // objects before the request so a concurrent sync or queued edit still wins.
       cachedFeeds = childId && !occurred_from && !occurred_to && kinds.includes("feeding")
         ? account.state.records.filter(row => row.kind === "feeding" && row.child_id === childId && !queuedSave(account.state, row.id))
@@ -104,6 +104,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>();
+      let firstBoundary: BabyRecord | undefined;
       let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, onePage = false;
       do {
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
@@ -111,7 +112,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         if (!valid()) return;
         // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
         // Only one page answering the whole read says what's gone: pages read one after another can shift as another phone writes between them.
-        if (!fetched) { serverAt = serverNow(response.server_now); onePage = !response.has_more; }
+        if (!fetched) {
+          serverAt = serverNow(response.server_now);
+          onePage = !response.has_more;
+          firstBoundary = response.items.at(-1);
+        }
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
@@ -166,9 +171,17 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        const absentFeeds = onePage && cachedFeeds
-          ? new WeakSet(cachedFeeds.filter(row => !answered.has(row.id) && !local.current.ids.has(row.id)))
-          : undefined;
+        // /records orders by occurred_at DESC, UUID ASC. Even with more pages,
+        // a missing feed before the first page's last row would have been returned.
+        // Do not extend that boundary across separately fetched pages.
+        const edge = firstBoundary;
+        const absentFeeds = cachedFeeds && (onePage || edge) ? new WeakSet(cachedFeeds.filter(row => {
+          if (answered.has(row.id) || local.current.ids.has(row.id)) return false;
+          if (onePage) return true;
+          if (!edge) return false;
+          const difference = instant(row.occurred_at) - instant(edge.occurred_at);
+          return difference > 0 || (difference === 0 && row.id.toLowerCase() < edge.id.toLowerCase());
+        })) : undefined;
         setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
         setStaleFor(null);
       }

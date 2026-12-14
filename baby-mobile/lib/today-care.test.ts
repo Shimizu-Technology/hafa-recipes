@@ -88,6 +88,16 @@ it.each([true, false])("only excludes the original cached feed after a complete 
   expect(result.absentFeeds?.has({ ...old, revision: 2 }) ?? false).toBe(false);
   expect(account.state.records).toContain(old);
 });
+it("a partial first page rules out missing newer timers but not feeds beyond its boundary", async () => {
+  const edge = care("b", "child"), newer = care("new", "child", "2026-10-19T00:00:00.000001Z"),
+    older = care("old", "child", "2026-10-18T23:59:59Z"), before = care("a", "child"), after = care("c", "child");
+  const account = setup(async () => Response.json({ items: [edge], total: 101, has_more: true }));
+  account.state.selectedChild = "child";
+  account.state.records = [newer, older, before, after, edge];
+  await mount();
+  expect([newer, older, before, after, edge].map(row => result.absentFeeds?.has(row))).toEqual([true, false, true, false, false]);
+});
+
 it("makes latest successful IDs authoritative over cached remotely deleted care", async () => {
   const account = setup(async () => page([]));
   account.state.records = [care("deleted-remotely")];
