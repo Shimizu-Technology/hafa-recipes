@@ -69,6 +69,29 @@ async def test_roster_is_parent_only_and_bound_to_actor_and_access(baby_api, fam
     assert malformed.status_code == 422
 
 
+@pytest.mark.parametrize("change", ["demote", "remove", "version"])
+async def test_roster_rechecks_membership_after_access_discovery(baby_api, family, enforce, monkeypatch, change):
+    from app.domains.baby import roster
+
+    async def after_discovery(db, access):
+        # A second transaction commits between the endpoint's grant lookup and its roster read.
+        async with baby_api.sessions() as other:
+            link = await other.get(BabySpaceMember, (family, "other"))
+            if change == "demote":
+                link.role = "caregiver"
+            elif change == "remove":
+                link.status = "removed"
+            else:
+                link.access_version += 1
+            await other.commit()
+        return await roster.roster_snapshot(db, access)
+
+    monkeypatch.setattr("app.domains.baby.router.roster_snapshot", after_discovery)
+    response = await baby_api.client.get(f"{CHILDREN}/roster", headers=records.headers(family, "other"))
+    assert response.status_code in (403, 409)
+    assert "items" not in response.json() and "roster" not in response.json()
+
+
 @pytest.mark.parametrize("enforced", [False, True])
 @pytest.mark.parametrize("first", ["owner", "other"])
 async def test_two_parents_adding_the_same_child_see_one_and_a_review(baby_api, family, enforce, enforced, first):

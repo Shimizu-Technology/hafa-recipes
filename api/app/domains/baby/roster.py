@@ -21,7 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, select
 
 from app.domains.baby.lifecycle import digest
-from app.domains.baby.models import BabyChild, BabySpace
+from app.domains.baby.models import BabyChild, BabySpace, BabySpaceMember
 from app.domains.baby.security import get_settings
 
 ROSTER_REVIEW_REQUIRED = "roster_review_required"
@@ -37,6 +37,9 @@ async def roster_snapshot(db, access):
     target = access.target
     found = (await db.execute(
         select(BabySpace.change_seq, BabySpace.generation, BabyChild)
+        .join(BabySpaceMember, BabySpaceMember.space_id == BabySpace.id)
+        .where(BabySpaceMember.app_user_id == access.actor, BabySpaceMember.status == "active",
+               BabySpaceMember.role == "parent", BabySpaceMember.access_version == target.access_version)
         .outerjoin(BabyChild, and_(
             BabyChild.space_id == BabySpace.id, BabyChild.generation == BabySpace.generation,
             BabyChild.deleted_at.is_(None)))
