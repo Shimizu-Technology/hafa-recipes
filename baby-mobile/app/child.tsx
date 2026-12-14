@@ -91,7 +91,7 @@ function ChildEditor() {
     [fromEarlier, setFromEarlier] = useState(!!restored),
     // A new family baby: the list she confirmed it against (kept with the draft), and the list she's looking at now.
     target = child ? undefined : familyTarget(b.state),
-    [review, setReview] = useState<ChildRosterReview | undefined>(restored?.roster),
+    [review, setReview] = useState<ChildRosterReview | undefined>(() => restored?.form.stage === form.stage ? restored?.roster : undefined),
     [roster, setRoster] = useState<FamilyRoster | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -192,7 +192,10 @@ function ChildEditor() {
     setBusy(true);
     setError("");
     try {
-      if (!available()) await b.refresh();
+      if (!available() && !(await b.refreshProfiles())) {
+        setError("Couldn’t refresh the family. Try opening the profile again.");
+        return;
+      }
       if (available()) router.push({ pathname: "/child", params: { id } });
       else setError("This profile isn’t available. Check your family again.");
     } catch {
@@ -304,6 +307,8 @@ function ChildEditor() {
       if (rosterRefusal(e)) {
         keepReview(undefined);
         setRoster(null);
+        // Refresh visible profiles only. A new proof still requires a parent review.
+        void b.refreshProfiles().catch(() => false);
       }
       if (!child) latest.current = { ...latest.current, edits: { ...latest.current.edits, attempted: true } };
       void keepDraft();

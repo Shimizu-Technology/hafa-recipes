@@ -5,7 +5,7 @@ import type { Child, ChildDraft } from "./models";
 
 const f = vi.hoisted(() => ({
   params: {} as { id?: string; stage?: string; edit?: string },
-  back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), roster: vi.fn(), refresh: vi.fn(async () => {}), alert: vi.fn(),
+  back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), roster: vi.fn(), refreshProfiles: vi.fn(async () => true), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
   drafts: undefined as Record<string, unknown> | undefined,
@@ -19,7 +19,7 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
   latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
-  records: [], refresh: f.refresh,
+  records: [], refresh: f.refresh, refreshProfiles: f.refreshProfiles,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined },
 }) }));
@@ -248,6 +248,7 @@ describe("a new baby in a family is checked against the family's babies first (#
       expect(f.back).not.toHaveBeenCalled();
       expect(f.request).not.toHaveBeenCalled();
       expect(f.roster).toHaveBeenCalledOnce();
+      expect(f.refreshProfiles).toHaveBeenCalledOnce();
       expect(shown("Notice").flat()).toEqual(["Your family’s babies changed on another phone. What you typed is kept. Tap Save profile to check them again."]);
       expect(field("Name or nickname").props.value).toBe("Peanut");
       expect(addButton()).toEqual([]);
@@ -289,9 +290,9 @@ describe("a new baby in a family is checked against the family's babies first (#
     f.roster.mockResolvedValueOnce(list(1, [bean]));
     await ready();
     await save();
-    f.refresh.mockImplementationOnce(async () => { f.children = [bean]; });
+    f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean]; return true; });
     await act(async () => rows()[0].onPress());
-    expect(f.refresh).toHaveBeenCalledOnce();
+    expect(f.refreshProfiles).toHaveBeenCalledOnce();
     expect(f.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "bean" } });
     // Leaving, or a reload, keeps the draft on its own route.
     act(() => view.unmount());
@@ -305,6 +306,36 @@ describe("a new baby in a family is checked against the family's babies first (#
     f.params = {};
     await open();
     expect(field("Name or nickname").props.value).toBe("Bean");
+  });
+
+  it("keeps a listed profile openable after a failed refresh", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready();
+    await save();
+    f.refreshProfiles.mockRejectedValueOnce(new ApiError("offline", 0));
+    await act(async () => rows()[0].onPress());
+    expect(text()).toContain("Couldn’t refresh the family");
+    expect(f.push).not.toHaveBeenCalled();
+    expect(field("Name or nickname").props.value).toBe("Bean");
+    f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean]; return true; });
+    await act(async () => rows()[0].onPress());
+    expect(f.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "bean" } });
+  });
+
+  it("requires a new review when Today changes the stage of an offline draft", async () => {
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0));
+    await ready();
+    await save();
+    await add();
+    act(() => view.unmount());
+    f.params = { stage: "expecting" };
+    await open();
+    await save();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Bean", birth_date: null }), expect.anything(), proof(2));
   });
 
   it("stays on the draft if the listed profile disappeared during refresh", async () => {

@@ -150,6 +150,8 @@ interface BabyContext {
   /** Moves on when another phone's changes arrive, so a screen showing what the API worked out reads again. */
   changeTick: number;
   refresh: () => Promise<void>;
+  /** Explicit profile navigation needs to distinguish a failed read from a missing child. */
+  refreshProfiles: () => Promise<boolean>;
   sync: () => Promise<void>;
   commit: (change: (s: DeviceState) => DeviceState) => Promise<void>;
   /** What this phone holds now. A screen's render can be a step behind, after a write it awaited or one that landed meanwhile. */
@@ -1518,6 +1520,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         signInUnreachable: offline,
         changeTick,
         refresh,
+        refreshProfiles: async () => mergeBootstrap(await api.bootstrap()),
         sync,
         commit,
         latest: () => ref.current,
