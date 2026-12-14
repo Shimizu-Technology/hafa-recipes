@@ -85,7 +85,9 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined);
   mock.params = {}; mock.shared = []; mock.fitWait = null; mock.exportWait = null; mock.result = { level: 0, fits: true }; mock.shareFits = true; mock.guard = null; mock.dispatch.mockClear(); mock.stats = answer([day("2026-11-04")]); mock.error = undefined; mock.refresh = vi.fn(async (choice, child) => mock.baby.api.careStats(choice, child).catch(() => undefined));
   mock.baby = { owner: "owner", latest: () => mock.baby.state, sync: vi.fn(async () => undefined), state: { ...emptyState(), bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "baby", name: "Mia", revision: 1, birth_date: "2026-10-10" }], profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } },
-    api: { records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
+    api: { record: vi.fn(async (id: string) => ({ ...row(id, "event", ""), child_id: mock.params.child ?? null,
+      data: { for_member: mock.params.child ? undefined : mock.params.visitOnly ? "other" : "owner" } })),
+      records: vi.fn(async (filters: any) => { const items = [secret, question, note].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; }),
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -289,6 +291,17 @@ describe("her own logs", () => {
     await sharePicked();
     expect(mock.shared[0]).toContain("Shared visit question");
     expect(mock.shared[0]).not.toMatch(/118\/76|Mia/);
+  });
+  it("blocks a parent appointment reassigned on the server after preview, before phone sync", async () => {
+    mock.params = { visit: "parent", visitTitle: "Follow-up", at: new Date().toISOString() };
+    await mount();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    mock.baby.api.record.mockResolvedValue({ ...row("parent", "event", ""), child_id: null, revision: 2, data: { for_member: "other" } });
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+    expect(notices().join(" ")).toContain("appointment changed");
   });
   it("opens a parent visit on Me and leaves the visit there when switching to a child", async () => {
     mock.params = { visit: "parent", visitTitle: "Parent follow-up", at: new Date().toISOString() };

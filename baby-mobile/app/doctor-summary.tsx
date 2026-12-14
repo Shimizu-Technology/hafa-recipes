@@ -7,6 +7,7 @@ import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats"
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
 import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
@@ -102,6 +103,7 @@ function stablePicks(map: Record<string, boolean>) {
 }
 
 interface PreviewSnapshot {
+  visitRevision?: number;
   key: string;
   queue: string;
   rows: string;
@@ -386,6 +388,23 @@ export default function DoctorSummary() {
       throw new SummaryStaleError("Your summary records changed. Review and try again.");
     }
   }
+  // Ordinary visits can be reassigned without changing any of the notes
+  // on the page. Check the subject before fitting and the revision at handoff.
+  async function verifyVisit(snap: PreviewSnapshot, assertCurrent: () => void) {
+    if (!params.visit || checkupZone) return;
+    const visit = await b.api.record(params.visit);
+    assertCurrent();
+    const member = visitMember(visit, b.owner);
+    const matches = params.child
+      ? visit.child_id === params.child || (!visit.child_id && !visit.data.for_member)
+      : !visit.child_id && (visitOnly ? member !== b.owner : member === b.owner);
+    if (visit.kind !== "event" || visit.id !== params.visit || !matches ||
+        (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||
+        liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
+      throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");
+    }
+    snap.visitRevision = visit.revision;
+  }
   async function share() {
     if (!rows || !picked) return;
     setBusy("full"); setError(""); setOutcome("");
@@ -395,6 +414,7 @@ export default function DoctorSummary() {
     const startSnap = makeSnapshot(startStatsFp, startStatsFp);
     try {
       await verifyRecords(startSnap, () => assertFresh(check, startSnap, "full", null));
+      if (params.visit) await verifyVisit(startSnap, () => assertFresh(check, startSnap, "full", null));
       const latest = clinicOnly ? null : (await answer.refresh()) || null;
       if (current.current.key !== startSnap.key) return;
       check();
@@ -448,6 +468,7 @@ export default function DoctorSummary() {
       const page = buildPage(null, prepared, selectedHospitalLines);
       const doctor = doctorOnPage ? pageDoctor : null;
       const assertFitFresh = () => assertFresh(check, snap, "picked", null);
+      if (params.visit) await verifyVisit(snap, assertFitFresh);
       const fit = await fitOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctor), lastSummaryLevel, assertFitFresh);
       assertFitFresh();
       if (!fit.fits) {
@@ -512,6 +533,7 @@ export default function DoctorSummary() {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
       if (preview.mode === "full" || preview.snapshot.heldServer) await verifyRecords(preview.snapshot, assertConfirmFresh);
+      if (params.visit) await verifyVisit(preview.snapshot, assertConfirmFresh);
       const result = await shareOnePagePdf(preview.html, b.owner, preview.fileName, assertConfirmFresh);
       setPreview(null);
       if (!result.fits) {
