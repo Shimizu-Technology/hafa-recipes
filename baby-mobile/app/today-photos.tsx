@@ -95,8 +95,11 @@ export default function TodayPhotos() {
             : !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
         for (const id of off) attemptedOff.current.add(id);
         for (const id of on) attempted.current.add(id);
-        const prefix = new Set(on);
-        return listWith(list, childId, [...on, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
+        // A landed photo may already anchor a partially saved pick. Keep
+        // its shared position so a new manual choice still goes first.
+        const existing = new Set(mine);
+        const prefix = new Set(on.filter(id => !arrived.has(id) || !existing.has(id)));
+        return listWith(list, childId, [...prefix, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
       }, (one) => decided.has(one.record), retrySave.current ? childId : undefined);
       router.back();
     } catch (e) {

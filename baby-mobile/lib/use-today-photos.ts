@@ -435,7 +435,10 @@ export function useTodayPhotos(childId: string) {
         return one.id === childId && !!known && "children" in held.saved && held.saved.valid(state, one) && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
-  const ids = [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter(id => !hidden.has(id));
+  // Leave an already shared tail in the server's order. Only the missing
+  // part belongs in front until positionResumed places it next to the tail.
+  const existing = new Set(chosenFor(bootstrap, childId));
+  const ids = [...new Set(landed.filter(id => !existing.has(id))), ...existing].filter(id => !hidden.has(id));
   const chosen = landed.length && ready.some(({ one }) => one.child === childId && (one.after || one.before))
     ? positionResumed(state, ids.map(id => ({ id, child: childId }))).map(photo => photo.id)
     : ids;

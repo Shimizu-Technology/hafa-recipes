@@ -1916,6 +1916,31 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["theirs", ...ids]);
     expect(account.state.todayPending).toHaveLength(0);
   });
+  it("keeps a synced tail behind a co-parent addition when the chooser adds another photo", async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => "picked-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    const account = shared(["x-file", ids[100]], [landedRow("u"), landedRow("x"), ...entries]);
+    mia().today_more = [];
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick" }));
+    account.syncing = true;
+    await mount(<Today />);
+    await flush();
+    expect(shown()).toEqual(["x-file", ...ids]);
+    await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    await flush();
+    await act(async () => {
+      renderer!.root.findAll(one => one.props.id === "u-file" && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["u-file", "x-file", ...ids]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
   it.each([true, false])("resumes after a confirmed hundred and respects a shared removal (%s)", async removed => {
     const account = shared(["anchor"]);
     mia().today_more = [];
