@@ -101,6 +101,8 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     await call("GET", "/api/v1/baby/changes", expected=403 if enabled else 404)
     await call("POST", "/api/v1/baby/labor/links/refresh", expected=403 if enabled else 404,
                json={"record_ids": [hidden["id"]]})
+    await call("POST", "/api/v1/baby/labor/checks", expected=403 if enabled else 404,
+               json={"record": {"id": hidden["id"]}})
     # Push is off, and to every client today these routes don't exist.
     baby_api.settings.baby_push_enabled = False
     for method, path in (("PUT", "/api/v1/baby/push/devices/legacy-install"),
