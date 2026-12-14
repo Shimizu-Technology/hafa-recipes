@@ -32,7 +32,7 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   return changed;
 }
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
-type Saved = { profile: Profile } | { children: Child[]; partial?: boolean; valid: (s: DeviceState, child: Child) => boolean };
+type Saved = { profile: Profile } | { children: Child[]; confirmed: Map<string, Set<string>>; partial?: boolean; valid: (s: DeviceState, child: Child) => boolean };
 
 function todayGrant(state: DeviceState, child: Child) {
   const boot = state.bootstrap, space = boot?.spaces?.find(one => one.id === child.space_id);
@@ -63,6 +63,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   }
   const children: Child[] = [], batch = todayChangeSize, lease = b.api.lease();
+  const confirmed = new Map<string, Set<string>>();
   const grants = new Map(state.bootstrap!.children.map(one => [one.id, todayGrant(state, one)]));
   const valid = (s: DeviceState, child: Child) => {
     if (b.current?.() === false) return false;
@@ -121,10 +122,15 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
           request.remove = remove.slice(i, i + batch);
         }
         if (refresh) requests.push({ add: [], remove: [] });
+        // Keep every acknowledgment even if a later reply for this child
+        // no longer contains a photo removed by the other parent.
+        const accepted = new Set<string>();
+        confirmed.set(childId, accepted);
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
           children[slot] = await b.api.todayPhotos(child, request, generation);
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
+          for (const id of todayIds(children[slot])) accepted.add(id);
         }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
@@ -142,10 +148,10 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) Object.assign(e as Error, { saved: { children, valid, partial: true } });
+    if (children.length) Object.assign(e as Error, { saved: { children, valid, confirmed, partial: true } });
     throw e;
   }
-  return { children, valid };
+  return { children, valid, confirmed };
 }
 /** The babies' shared lists from a save's answer, over what this phone has unless it already has a newer one. */
 export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceState {
@@ -162,7 +168,7 @@ function install(s: DeviceState, saved: Saved): DeviceState {
   if (!saved.partial || !s.todayPending?.length) return next;
   // Persist acknowledgments with the partial reply. A later sync can bring
   // a co-parent's removal before the rest of this entry is retried.
-  const lists = new Map(children.map(child => [child.id, new Set(todayIds(child))]));
+  const lists = new Map(children.map(child => [child.id, saved.confirmed.get(child.id)]));
   return { ...next, todayPending: s.todayPending.map(one => {
     const list = lists.get(one.child);
     if (!list) return one;
@@ -261,12 +267,17 @@ export class SavedNotKept extends Error {
 const unkept = new WeakMap<object, { saved: Saved; over: Profile }>();
 /** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
 async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: DeviceState) => DeviceState) {
+  let accessChanged = false;
   try {
     await b.commit((s) => {
       // Access can change while another vault write is ahead of this one.
       // Never settle a pending choice using a reply we can no longer install.
-      if (result && "children" in result && result.children.some(child => !result.valid(s, child)))
-        throw new ApiError("Access changed. Open Today again.", 403, true);
+      if (result && "children" in result && result.children.some(child => !result.valid(s, child))) {
+        // Install independent replies, but leave the interrupted selection
+        // pending and report the change only after the write commits.
+        accessChanged = true;
+        return install(s, { ...result, partial: true });
+      }
       return change(result ? install(s, result) : s);
     });
   } catch (e) {
@@ -274,6 +285,7 @@ async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: De
     unkept.set(b.api, { saved: result, over });
     throw new SavedNotKept();
   }
+  if (accessChanged) throw new ApiError("Access changed. Open Today again.", 403, true);
 }
 /**
  * Before her list is read for a write: a save the API took but this phone couldn't keep is kept now, unless a read since
