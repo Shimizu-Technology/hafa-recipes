@@ -97,7 +97,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, useTodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { canChangeToday, listWith, maxTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
+import { canChangeToday, listWith, legacyTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
 import { ApiError } from "./api";
 import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday } from "./use-today-photos";
@@ -768,7 +768,7 @@ it("drops a choice that's gone once the list is read, and keeps the other babies
   expect(account.state.bootstrap.profile.today_photos).toEqual([{ id: "other-file", child: "leo" }, ...pick("milestone", "moment")]);
 });
 it("stops at the most Today shows, across every baby", async () => {
-  const others = Array.from({ length: maxTodayPhotos - 1 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
+  const others = Array.from({ length: legacyTodayPhotos - 1 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
   setup("parent", others);
   await mount(<ChooseTodayPhotos />);
   const words = all("Copy")[0].props.children;
@@ -967,7 +967,7 @@ describe("Photos you can find", () => {
     expect(doorWords({ read: false, failed: true, photos: 0, empty })).toBe("Choose photos for Today");
   });
   it("opens the album even when Today is full, where she can swap one", async () => {
-    setup("parent", Array.from({ length: maxTodayPhotos }, (_, n) => ({ id: `p${n}`, child: "leo" })));
+    setup("parent", Array.from({ length: legacyTodayPhotos }, (_, n) => ({ id: `p${n}`, child: "leo" })));
     await mount(<Today />);
     await act(async () => { photosRow()!.props.onPress(); });
     expect(opened()).toEqual([{ pathname: "/photos", params: { child: "mia" } }]);
@@ -1574,7 +1574,7 @@ describe("Today photos fix round: settling safely", () => {
     const account = setup("parent", [], []);
     account.state = { ...account.state, todayPending: [{ record: "stuck", child: "mia" }, { record: "moved", child: "mia" }],
       outbox: [saving("stuck", [file("f1")], { error: "Refused" }), { ...saving("moved", [file("f2")]), id: "save-moved", left_space: "fam" }] };
-    expect(roomOnToday(account.state, "mia")).toBe(maxTodayPhotos);
+    expect(roomOnToday(account.state, "mia")).toBe(legacyTodayPhotos);
     await mount(<Today />);
     await flush();
     // No stuck "uploading" photo: the Photos row is there.
@@ -1719,11 +1719,19 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(chosenPhotos(account.state.bootstrap)).toEqual([{ id: "moment-file", child: "mia" }]);
     expect(chosenFor(account.state.bootstrap, "mia")).toEqual(["moment-file"]);
     const twoBabies = { ...account.state, bootstrap: { ...account.state.bootstrap, children: [...account.state.bootstrap.children,
-      { id: "leo", name: "Leo", space_id: "fam", revision: 1, today_photos: Array.from({ length: maxTodayPhotos }, (_, n) => `p${n}`) }] } };
+      { id: "leo", name: "Leo", space_id: "fam", revision: 1, today_photos: Array.from({ length: legacyTodayPhotos }, (_, n) => `p${n}`) }] } };
     expect(roomOnToday(twoBabies, "leo")).toBe(0);
-    expect(roomOnToday(twoBabies, "mia")).toBe(maxTodayPhotos - 1);
+    expect(roomOnToday(twoBabies, "mia")).toBe(legacyTodayPhotos - 1);
     // A caregiver's copy of a baby has no list at all.
     expect(chosenPhotos({ ...account.state.bootstrap, children: [{ id: "mia", name: "Mia", revision: 1 }] })).toEqual([]);
+  });
+  it("rejects a legacy retry without replacing the list or writing a temporarily trashed photo out of Today", async () => {
+    const account = shared(["moment-file", "milestone-file"]);
+    account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [{ ...mia(), today_photos: ["moment-file"] }] }));
+    await expect(changeTodayPhotos(account, list => list, undefined, "mia")).rejects.toThrow(/server version/);
+    expect(account.api.readBootstrap).toHaveBeenCalledOnce();
+    expect(account.api.todayPhotos).not.toHaveBeenCalled();
+    expect(mia().today_photos).toEqual(["moment-file", "milestone-file"]);
   });
   it("saves only what she added and took off, so the other parent's change since stays", async () => {
     const account = shared(["moment-file", "milestone-file"]);
@@ -1788,6 +1796,33 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   const asked = (account: any, ...landed: BabyRecord[]) => {
     account.state = { ...account.state, todayPending: landed.map((one) => ({ record: one.id, child: "mia" })), records: landed };
   };
+  it("remembers the first reply when another parent removes its photo before the second reply", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 201 }, (_, i) => "photo-" + i);
+    const entries = Array.from({ length: 21 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries.reverse());
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      expect(account.server.today_photos).toEqual([ids[200]]);
+      account.server = { ...account.server, today_photos: [], today_revision: account.server.today_revision + 1 };
+      return apply(...args);
+    }).mockRejectedValueOnce(new Error("No signal."));
+    await mount(<Today />);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(mia().today_photos).toEqual(ids.slice(100, 200));
+    account.changeTick = 1;
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(ids.slice(0, 200));
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+
   let showOnToday: ReturnType<typeof useShowOnToday>;
   const Show = () => { showOnToday = useShowOnToday(); return null; };
 
@@ -1819,6 +1854,28 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       await flush();
       expect(account.api.todayPhotos).not.toHaveBeenCalled();
       expect(account.state.todayPending).toEqual([]);
+    });
+    it.each(["reply", "commit"])("retries pending choices after an access update at %s that leaves the parent in place", async timing => {
+      const account = shared([], [landedRow("a")]);
+      asked(account, landedRow("a"));
+      const send = account.api.todayPhotos, apply = send.getMockImplementation();
+      send.mockImplementationOnce(async (...args: unknown[]) => {
+        const reply = await apply(...args);
+        if (timing === "reply") account.state.bootstrap.spaces[1].access_version++;
+        else account.commit.mockImplementationOnce(async (write: (state: any) => any) => {
+          account.state.bootstrap.spaces[1].access_version++;
+          account.state = write(account.state);
+        });
+        return reply;
+      });
+      await mount(<Today />);
+      await flush();
+      expect(account.state.todayPending).toHaveLength(1);
+      account.changeTick = 1;
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+      expect(account.state.todayPending).toEqual([]);
+      expect(mia().today_photos).toEqual(["a-file"]);
     });
     it("lets a waiting photo go when the API says she isn't the baby's parent now, and never sends it again", async () => {
       const account = shared([], [landedRow("a"), ...rows]);
@@ -1918,7 +1975,7 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       { id: "leo", name: "Leo", space_id: "fam", revision: 1, today_photos: ["a-file"], today_revision: 1 }] },
     todayPending: [{ record: "a", child: "mia" }, { record: "b", child: "mia" }], records: [landedRow("a"), landedRow("b", "mine")] };
     // Mia's own list doesn't have a-file, so it takes her room; b is Just me, so it takes none.
-    expect(roomOnToday(state, "mia")).toBe(maxTodayPhotos - 1);
+    expect(roomOnToday(state, "mia")).toBe(legacyTodayPhotos - 1);
   });
 
   it("doesn't show a landed photo on Today that the next settle lets go (review, Dec 11)", async () => {
@@ -1970,5 +2027,337 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(mia().today_photos).toEqual(["journal-file", "moment-file"]);
       expect(account.state.bootstrap.children.find((one: any) => one.id === "leo").today_photos).toEqual([]);
     });
+  });
+});
+
+describe("More than twelve on Today (Dec 14)", () => {
+  const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+  const id = (n: number) => `p${String(n).padStart(2, "0")}`;
+  /** `count` photos on milestones for Mia, and her shared list from an API that keeps more: the first 12, then the rest. */
+  function many(count: number, chosen: string[], more = true) {
+    const read = Array.from({ length: count }, (_, n) => row(id(n), "milestone", {}));
+    const account = setup("parent", [], read), ids = chosen.map((one) => `${one}-file`);
+    account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
+      children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, today_revision: 1,
+        today_photos: more ? ids.slice(0, 12) : ids, ...more ? { today_more: ids.slice(12) } : {} }] } };
+    let server = account.state.bootstrap.children[0];
+    account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [server] }));
+    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
+      const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
+      const index = after ? kept.includes(after) ? kept.indexOf(after) + 1 : kept.length : 0;
+      kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
+      server = { ...server, today_photos: kept.slice(0, 12), today_more: kept.slice(12), today_revision: server.today_revision + 1 };
+      return server;
+    });
+    return account;
+  }
+  const mia = () => mock.baby.state.bootstrap.children.find((one: any) => one.id === "mia");
+  const ids40 = Array.from({ length: 40 }, (_, n) => id(39 - n));
+
+  it("knows the limit from the API: unbounded from one that sends the rest apart, 12 from one before it or before shared Today", async () => {
+    const { todayLimit, chosenFor } = await import("./today-photos");
+    const account = many(40, ids40);
+    expect(todayLimit(account.state.bootstrap)).toBe(Infinity);
+    expect(chosenFor(account.state.bootstrap, "mia")).toEqual(ids40.map((one) => `${one}-file`));
+    expect(roomOnToday(account.state, "mia")).toBe(Infinity);
+    expect(todayLimit(many(3, ["p00"], false).state.bootstrap)).toBe(legacyTodayPhotos);
+    expect(todayLimit({ ...account.state.bootstrap, shared_today: false })).toBe(legacyTodayPhotos);
+  });
+
+  it("never cuts a list to fit: what she chose is kept in her order, and the API decides", () => {
+    const chosen = Array.from({ length: 40 }, (_, n) => `x${n}`), other = { id: "o", child: "leo" };
+    expect(listWith([other], "mia", chosen)).toEqual([other, ...chosen.map((one) => ({ id: one, child: "mia" }))]);
+    expect(withLanded([], [{ child: "mia", ids: chosen }], true, 100)).toHaveLength(40);
+    // From an API before it, only as many land as fit, and none she chose is pushed off.
+    expect(withLanded(pick("a"), [{ child: "mia", ids: chosen }], true).map((one) => one.id)).toEqual([...chosen.slice(0, 11), "a-file"]);
+  });
+
+  it("keeps the rest apart through a newer answer and this phone's own change", async () => {
+    const { holding, chosenFor } = await import("./today-photos");
+    const account = many(20, ids40.slice(0, 20));
+    const kept = mergeChildToday(mia(), { ...mia(), today_photos: ["x"], today_more: [], today_revision: 0 }, true);
+    expect(kept.today_more).toHaveLength(8);
+    const held = holding(account.state.bootstrap, [{ id: "a", child: "mia" }, { id: "b", child: "mia" }]);
+    expect(held.children[0]).toMatchObject({ today_photos: ["a", "b"], today_more: [] });
+    expect(chosenFor(held, "mia")).toEqual(["a", "b"]);
+  });
+
+  it("turns through 40 with at most nine dots, says where she is, and jumps back to the first", async () => {
+    vi.useFakeTimers();
+    many(40, ids40);
+    await mount(<Today />);
+    expect(shown()).toHaveLength(40);
+    expect(badge()).toBe("1 of 40");
+    const dots = () => all("View").filter((n) => [2, 3].includes(n.props.style?.borderRadius) && n.props.style?.width <= 6);
+    expect(dots()).toHaveLength(9);
+    // The dot past the window is smaller, so she can tell there are more.
+    expect(dots().map((n) => n.props.style.width)).toEqual([6, 6, 6, 6, 6, 6, 6, 6, 4]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(mock.scrollToOffset).toHaveBeenLastCalledWith({ offset: pageWidth(390), animated: true });
+    expect(badge()).toBe("2 of 40");
+    await swipeTo(20);
+    expect(dots()).toHaveLength(9);
+    expect(dots().findIndex((n) => n.props.style.backgroundColor === "#a55")).toBe(4);
+    await swipeTo(39);
+    expect(current().props.accessibilityLabel).toMatch(/, photo 40 of 40$/);
+    expect(current().props.accessibilityActions.map((one: any) => one.name)).toContain("previous");
+    expect(current().props.accessibilityActions.map((one: any) => one.name)).not.toContain("next");
+    expect(dots().findIndex((n) => n.props.style.backgroundColor === "#a55")).toBe(8);
+    await act(async () => { await vi.advanceTimersByTimeAsync(turnMs); });
+    expect(mock.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+    expect(badge()).toBe("1 of 40");
+  });
+
+  it("appends after a missing anchor without restoring it", async () => {
+    const account = many(2, [id(0)]);
+    const answer = await account.api.todayPhotos(mia(), { add: ["new"], remove: [], after: "gone" });
+    expect(answer.today_photos).toEqual([id(0) + "-file", "new"]);
+  });
+
+  it("installs the personal reply when the family role changes in the commit queue", async () => {
+    const account = many(2, []);
+    const boot = account.state.bootstrap;
+    const personal = { ...mia(), id: "leo", space_id: boot.personal_space_id };
+    boot.children.unshift(personal);
+    account.api.todayPhotos.mockResolvedValueOnce({ ...personal, today_photos: ["private"], today_revision: 2 })
+      .mockResolvedValueOnce({ ...mia(), today_photos: ["shared"], today_revision: 2 });
+    account.commit.mockImplementationOnce(async (write: (s: any) => any) => {
+      boot.spaces[1].role = "caregiver";
+      delete mia().today_photos;
+      delete mia().today_more;
+      account.state = write(account.state);
+    });
+    await expect(changeTodayPhotos(account, () => [{ id: "private", child: "leo" }, { id: "shared", child: "mia" }])).rejects.toThrow();
+    expect(account.state.bootstrap.children.find((c: any) => c.id === "leo").today_photos).toEqual(["private"]);
+    expect(mia().today_photos).toBeUndefined();
+  });
+
+  it("keeps an independent personal save when the family refuses the next change", async () => {
+    const account = many(2, []);
+    const boot = account.state.bootstrap;
+    const personal = { ...mia(), id: "leo", space_id: boot.personal_space_id };
+    boot.children.unshift(personal);
+    account.api.todayPhotos.mockResolvedValueOnce({ ...personal, today_photos: ["private"], today_revision: 2 })
+      .mockRejectedValueOnce(new ApiError("Access changed", 403));
+    await expect(changeTodayPhotos(account, () => [{ id: "private", child: "leo" }, { id: "shared", child: "mia" }])).rejects.toThrow();
+    expect(account.state.bootstrap.children.find((c: any) => c.id === "leo").today_photos).toEqual(["private"]);
+    expect(mia().today_photos).toEqual([]);
+  });
+
+  it.each(["role", "generation", "lease", "server"])("discards the committed tail after a %s change", async loss => {
+    const account = many(103, []);
+    const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
+    const send = account.api.todayPhotos;
+    send.mockImplementationOnce(send.getMockImplementation()).mockImplementationOnce(async () => {
+      const boot = account.state.bootstrap;
+      if (loss === "role") {
+        boot.spaces[1].role = "caregiver";
+        delete boot.children[0].today_photos;
+        delete boot.children[0].today_more;
+      } else if (loss === "generation") boot.children[0].generation++;
+      else if (loss === "lease") account.api.assertLease = () => { throw Error("changed"); };
+      else throw new ApiError("Access changed", 403);
+      return { ...boot.children[0], today_photos: ids.slice(0, 12), today_more: ids.slice(12), today_revision: 3 };
+    });
+    await expect(changeTodayPhotos(account, list => listWith(list, "mia", ids))).rejects.toThrow();
+    expect(mia().today_photos ?? []).toEqual([]);
+    expect(mia().today_more ?? []).toEqual([]);
+  });
+  it("keeps an interrupted removal of photo 13 open until the server can confirm the whole list", async () => {
+    const account = many(13, Array.from({ length: 13 }, (_, i) => id(i)));
+    const last = id(12) + "-file", send = account.api.todayPhotos;
+    send.mockRejectedValueOnce(Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    await act(async () => {
+      renderer!.root.findAll(one => one.props.id === last && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await save();
+    account.api.readBootstrap.mockResolvedValueOnce({ ...account.state.bootstrap, children: [{ ...mia(), today_more: undefined }] });
+    await save();
+    expect(mock.back).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringMatching(/server version/));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(mia().today_more).toEqual([last]);
+    await save();
+    expect(send.mock.calls[1][1].remove).toEqual([last]);
+    expect(mia().today_more).toEqual([]);
+    expect(mock.back).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("keeps a co-parent addition between the first two replies on manual chooser retry unless reselected (%s)", async reselect => {
+    const account = many(201, Array.from({ length: 201 }, (_, i) => id(i)));
+    const ids = Array.from({ length: 201 }, (_, i) => id(i) + "-file");
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      await apply(mia(), { add: [ids[0]], remove: [] });
+      return apply(...args);
+    }).mockRejectedValueOnce(Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let page = 0; page < 8; page++) await act(async () => {
+      all("Button").find(n => n.props.title === "Show more")!.props.onPress();
+    });
+    await act(async () => {
+      const tiles = new Map(renderer!.root.findAll(one => !!one.props.id && typeof one.props.onPress === "function").map(one => [one.props.id, one]));
+      for (const key of ids) tiles.get(key)!.props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual([ids[0], ids[200]]);
+    if (reselect) {
+      for (let tap = 0; tap < 2; tap++) await act(async () => renderer!.root.findAll(one =>
+        one.props.id === ids[0] && typeof one.props.onPress === "function")[0].props.onPress());
+    }
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(reselect ? [] : [ids[0]]);
+  });
+
+  it.each([true, false])("keeps a co-parent removal between the first two replies on manual chooser retry unless reselected (%s)", async reselect => {
+    const account = many(201, []);
+    const ids = Array.from({ length: 201 }, (_, i) => id(i) + "-file");
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      await apply(mia(), { add: [], remove: [ids[200]] });
+      return apply(...args);
+    }).mockRejectedValueOnce(Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let page = 0; page < 8; page++) await act(async () => {
+      all("Button").find(n => n.props.title === "Show more")!.props.onPress();
+    });
+    await act(async () => {
+      const tiles = new Map(renderer!.root.findAll(one => !!one.props.id && typeof one.props.onPress === "function").map(one => [one.props.id, one]));
+      for (const key of ids) tiles.get(key)!.props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(ids.slice(100, 200));
+    if (reselect) {
+      for (let tap = 0; tap < 2; tap++) await act(async () => renderer!.root.findAll(one =>
+        one.props.id === ids[200] && typeof one.props.onPress === "function")[0].props.onPress());
+    }
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(reselect ? ids : ids.slice(0, 200));
+  });
+
+  it("restores a reselected photo after its removal response was lost", async () => {
+    const account = many(1, [id(0)]);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let i = 0; i < 2; i++) {
+      await act(async () => renderer!.root.findAll(one =>
+        one.props.id === id(0) + "-file" && typeof one.props.onPress === "function")[0].props.onPress());
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    }
+    expect(send.mock.calls.at(-1)[1].add).toEqual([id(0) + "-file"]);
+    expect(mia().today_photos).toEqual([id(0) + "-file"]);
+  });
+  it.each(["confirmed", "lost", "refresh", "extend"])("reconciles the committed tail after an interrupted pick (%s)", async mode => {
+    const account = many(104, []);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    if (mode === "lost" || mode === "refresh") send.mockImplementationOnce(async (...args: unknown[]) => { await apply(...args); throw Error("offline"); });
+    else send.mockImplementationOnce(apply).mockRejectedValueOnce(new Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let page = 0; page < 4; page++) await act(async () => {
+      all("Button").find(n => n.props.title === "Show more")!.props.onPress();
+    });
+    const toggleAll = async () => act(async () => {
+      for (let i = 0; i < 103; i++) renderer!.root.findAll(one =>
+        one.props.id === id(i) + "-file" && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await toggleAll();
+    await save();
+    expect(mia().today_photos).toHaveLength(mode === "lost" || mode === "refresh" ? 0 : 3);
+    if (mode === "extend") await act(async () => renderer!.root.findAll(one =>
+      one.props.id === id(103) + "-file" && typeof one.props.onPress === "function")[0].props.onPress());
+    else await toggleAll();
+    if (mode === "refresh") {
+      account.state.bootstrap.children = [await apply(mia(), { add: [], remove: [] })];
+      await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    }
+    await save();
+    if (mode === "extend") expect([...mia().today_photos, ...mia().today_more]).toEqual(Array.from({ length: 104 }, (_, n) => id(n) + "-file"));
+    else {
+      expect(send.mock.calls.at(-1)[1].remove).toHaveLength(3);
+      expect(mia().today_photos).toEqual([]);
+    }
+  });
+  it("keeps a committed tail on interruption and retries only the missing prefix", async () => {
+    const account = many(103, []);
+    const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
+    const save = () => changeTodayPhotos(account, list => listWith(list, "mia", ids));
+    account.api.todayPhotos.mockImplementationOnce(account.api.todayPhotos.getMockImplementation()).mockRejectedValueOnce(new Error("offline"));
+    await expect(save()).rejects.toThrow("offline");
+    expect(mia().today_photos).toEqual(ids.slice(100));
+    await save();
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(ids);
+    expect(account.api.todayPhotos.mock.calls.map((call: any) => call[1].add.length)).toEqual([3, 100, 100]);
+  });
+  it("lets her choose 32 in the chooser, says how many, and sends them in the order she ticked", async () => {
+    const account = many(40, []);
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    await act(async () => { all("Button").find((n) => n.props.title === "Show more")!.props.onPress(); });
+    const tile = (n: number) => renderer!.root.findAll((one) => one.props.id === `${id(n)}-file` && typeof one.props.onPress === "function")[0];
+    const order = Array.from({ length: 32 }, (_, n) => (n * 7) % 40);
+    for (const n of order) await act(async () => { tile(n).props.onPress(); });
+    expect(all("Copy").find((n) => /chosen$/.test(String(n.props.children)))!.props.children).toBe("32 chosen");
+    // Room for more: one she didn't tick can still be.
+    const unticked = Array.from({ length: 40 }, (_, n) => n).find((n) => !order.includes(n))!;
+    expect(tile(unticked).props.accessibilityState).toMatchObject({ checked: false, disabled: false });
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+    await flush();
+    expect(account.api.todayPhotos).toHaveBeenCalledTimes(1);
+    expect(account.api.todayPhotos.mock.calls[0][1]).toEqual({ add: order.map((n) => `${id(n)}-file`), remove: [] });
+    expect([...mia().today_photos, ...mia().today_more]).toEqual(order.map((n) => `${id(n)}-file`));
+  });
+
+  it("from an API before it, the chooser still stops at 12 and sends nothing past it", async () => {
+    many(20, [], false);
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    const tile = (n: number) => renderer!.root.findAll((one) => one.props.id === `${id(n)}-file` && typeof one.props.onPress === "function")[0];
+    for (let n = 0; n < 13; n++) await act(async () => { tile(n).props.onPress(); });
+    expect(all("Copy").find((n) => /chosen$/.test(String(n.props.children)))!.props.children).toBe("12 of 12 chosen");
+    expect(tile(12).props.accessibilityState).toMatchObject({ checked: false, disabled: true });
+  });
+
+  it("takes one off from 40 and sends only that, so none past the first 12 comes off", async () => {
+    const account = many(40, ids40);
+    await changeTodayPhotos(account, (list) => listWith(list, "mia", list.filter((one) => one.id !== "p05-file").map((one) => one.id)));
+    expect(account.api.todayPhotos.mock.calls[0][1]).toEqual({ add: [], remove: ["p05-file"] });
+    expect([...mia().today_photos, ...mia().today_more]).toHaveLength(39);
+  });
+
+  it("puts every photo of a composer's moment on a Today of 31 once its save has gone, from an API that keeps more", async () => {
+    const landed = { ...row("new", "journal", { moment: true }), data: { moment: true, attachment_ids: ["n1", "n2"] } };
+    const account = many(31, ids40.slice(9));
+    account.state = { ...account.state, todayPending: [{ record: "new", child: "mia" }], records: [landed] };
+    account.records = [landed];
+    expect(roomOnToday(account.state, "mia")).toBe(Infinity);
+    await mount(<Today />);
+    await flush();
+    expect(account.api.todayPhotos.mock.calls[0][1]).toEqual({ add: ["n1", "n2"], remove: [] });
+    expect(account.state.todayPending).toEqual([]);
+    expect([...mia().today_photos, ...mia().today_more]).toHaveLength(33);
   });
 });

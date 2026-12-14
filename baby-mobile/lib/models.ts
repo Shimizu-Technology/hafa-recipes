@@ -148,6 +148,11 @@ export interface Child {
    * `shared_today`; a caregiver never gets it. `today_revision` orders its changes, apart from the baby's own `revision`.
    */
   today_photos?: string[];
+  /**
+   * The rest of the list past its first 12, from an API that keeps more (Dec 14): builds before it read `today_photos`
+   * alone, so they never take off one they weren't shown. Its presence is how this phone knows that API's limit.
+   */
+  today_more?: string[];
   today_revision?: number;
 }
 /** One of this account's spaces: its own personal one, and a family it's in. */
@@ -951,7 +956,7 @@ export interface DeviceState {
   /** Today's cards she chose to hide on this phone: "this_week", "day_of_life". */
   hiddenToday?: string[];
   /** Entries whose photos she asked to show on Today before they'd uploaded, by record and baby (`lib/today-photos.ts`). */
-  todayPending?: { record: string; child: string }[];
+  todayPending?: { record: string; child: string; confirmed?: string[] }[];
   /** Where each baby's last "While you were away" look ended, by the server's `server_now`, on this phone, by child id. The next look starts there. */
   todaySeen?: Record<string, string>;
   /** Medicines this person chose to check off each day on this phone, each with an optional reminder. Off unless she turns one on. */

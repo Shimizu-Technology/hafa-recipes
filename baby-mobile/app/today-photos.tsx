@@ -11,8 +11,8 @@ import { sourceWords } from "../lib/gallery";
 import { laborAttachmentIds } from "../lib/labor-media";
 import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
-import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, legacyTodayPhotos, listWith, notShared, pendingStatus, sharedToday, todayLimit, waitingFor } from "../lib/today-photos";
+import { confirmedToday, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
 import { Button, Copy, Loading, Notice, Row, Screen, useColors, useToast } from "@/components/ui";
@@ -33,6 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
+    removed = useRef(new Set<string>()), confirmed = useRef(new Set<string>()), attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
@@ -40,20 +41,23 @@ export default function TodayPhotos() {
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
     keep = (list: string[]) => list.filter((id) => !hidden.has(id) && (!settled || ids.has(id))), kept = keep(picked),
-    // Each baby has its own twelve when Today is shared. Before that, what the other babies hold, counting theirs on the
-    // way, is what this one can't have.
-    room = sharedToday(bootstrap) ? maxTodayPhotos
-      : maxTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
+    // Each baby has its own limit when Today is shared, as many as the API keeps. Before that, what the other babies
+    // hold, counting theirs on the way, is what this one can't have.
+    room = sharedToday(bootstrap) ? todayLimit(bootstrap)
+      : legacyTodayPhotos - chosenPhotos(bootstrap).filter((one) => one.child !== childId && !hidden.has(one.id)).length - (waitingFor(b.state).length - waiting.length),
     full = kept.length + waiting.length >= room;
   // New ones she added from here land in her list while this is open: they join what's ticked, and nothing she changed is undone.
   // In the render that sees them land, not an effect after it, so a Save tapped in between sends what it shows (#1030).
   if (had.join() !== onToday.join()) {
     // Only as many as there's room for, so none she'd ticked is pushed off; one that's gone takes no room. Only those it
     // ticks count as shown: one left off for want of room was never hers to untick, so her Save leaves it on Today.
-    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
+    const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id) && !attempted.current.has(id) && !attemptedOff.current.has(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
     setHad(onToday);
+    // A committed tail of an interrupted save was already ticked here.
+    // Remember it as removable without reselecting anything she unticked.
+    const committed = onToday.filter(id => picked.includes(id));
+    setEver(now => [...new Set([...now, ...joined, ...committed])]);
     if (joined.length) {
-      setEver((now) => [...new Set([...now, ...joined])]);
       setPicked((now) => [...joined.filter((id) => !now.includes(id)), ...now]);
     }
   }
@@ -62,6 +66,11 @@ export default function TodayPhotos() {
     const item = photos.find((one) => one.id === id);
     // Said before anything is ticked, so it's clear why this one won't go on.
     if (!picked.includes(id) && item && !canGoOnToday(bootstrap, childId ?? "", item)) return toast(notShared);
+    if (!picked.includes(id) && !broken.includes(id) && keep(picked).length + waiting.length < room) {
+      // An explicit re-selection is a new request, even after a removal.
+      removed.current.delete(id);
+      if (confirmed.current.delete(id)) attemptedOff.current.add(id);
+    }
     setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
       : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
   };
@@ -77,17 +86,27 @@ export default function TodayPhotos() {
         const now = one.child === childId && pendingStatus(shown, one);
         return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
       }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
-        off = new Set(ever.filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
+        off = new Set([...ever, ...attempted.current].filter((id) => !kept.includes(id) && !removed.current.has(id))), shared = sharedToday(shown.bootstrap);
       await changeTodayPhotos(b, (list) => {
         // Before shared Today the list is hers alone: it's what she ticked, in her order.
         if (!shared) return listWith(list, childId, kept);
         // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
         const mine = list.filter((one) => one.child === childId).map((one) => one.id),
-          on = kept.filter((id) => !mine.includes(id) && (!ever.includes(id) || arrived.has(id)));
-        return listWith(list, childId, [...on, ...mine.filter((id) => !off.has(id))]);
-      }, (one) => decided.has(one.record));
+          on = kept.filter(id => confirmed.current.has(id) ? mine.includes(id)
+            : !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
+        for (const id of off) attemptedOff.current.add(id);
+        for (const id of on) attempted.current.add(id);
+        const prefix = new Set(on);
+        return listWith(list, childId, [...on, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
+      }, (one) => decided.has(one.record), retrySave.current ? childId : undefined);
       router.back();
     } catch (e) {
+      for (const id of confirmedToday(b, e, childId)) if (attempted.current.has(id)) confirmed.current.add(id);
+      for (const id of confirmedToday(b, e, childId, "removed")) {
+        confirmed.current.delete(id);
+        removed.current.add(id);
+      }
+      retrySave.current = true;
       toast(messageFor(e));
     } finally {
       working.current = false;
@@ -102,7 +121,7 @@ export default function TodayPhotos() {
     {/* Always here for a parent, above the count, so nothing it brings back moves it. */}
     {canChangeBaby(bootstrap, child) && <Row title="Add photos" detail="New ones come back ticked" icon="camera-outline" onPress={() => add(child.id, true, toast)} />}
     {/* One line whose number changes, so nothing under it moves as she taps. */}
-    <Copy numeric fit kind="small">{`${kept.length + waiting.length} of ${room} chosen`}</Copy>
+    <Copy numeric fit kind="small">{`${kept.length + waiting.length}${Number.isFinite(room) ? ` of ${room}` : ""} chosen`}</Copy>
     {failed && <View style={{ gap: 8 }}>
       <Notice>{photos.length ? "Showing what’s on this phone. Older photos need a connection." : "Photos need a connection to load."}</Notice>
       {retry && <Button secondary title="Try again" onPress={() => { setBroken([]); setRetryCount((n) => n + 1); retry(); }} />}

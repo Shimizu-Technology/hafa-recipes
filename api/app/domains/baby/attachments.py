@@ -488,10 +488,10 @@ async def upload_attachment(
             BabyAttachment.created_at > now() - timedelta(days=1),
         )
     )
-    if total - (prior.size if prior else 0) + len(payload) > MAX_TOTAL_BYTES or (
-        prior is None and count >= 100
-    ):
-        raise HTTPException(429, "Private file allowance reached; remove unused attachments")
+    if total - (prior.size if prior else 0) + len(payload) > MAX_TOTAL_BYTES:
+        raise HTTPException(429, {"code": "baby_storage_full"})
+    if prior is None and count >= 100:
+        raise HTTPException(429, "Daily file allowance reached")
     if prior is None:
         intent = cleanup_job(
             user.id,

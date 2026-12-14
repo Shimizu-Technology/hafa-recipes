@@ -1191,6 +1191,25 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     expect(scope.back).toHaveBeenCalled();
     expect(scope.dismiss).not.toHaveBeenCalled();
   });
+  it("from Today's tile on a Today of 40, from an API that keeps more: the picker still offers its usual 8, and they go on Today (Dec 14)", async () => {
+    const account = setup([], {}, [kid]);
+    family(account);
+    const ids = Array.from({ length: 40 }, (_, n) => `p${n}`);
+    account.state.bootstrap = { ...account.state.bootstrap, shared_today: true,
+      children: [{ ...(kid as object), generation: 1, today_photos: ids.slice(0, 12), today_more: ids.slice(12), today_revision: 1 }] };
+    scope.params = legacy({ kind: "journal", moment: "1", photo: "many", today: "1", child: "baby" });
+    scope.pickPhotos.mockResolvedValue({ canceled: false, assets: [1, 2].map((n) => ({ uri: `file:///p${n}.jpg`, fileName: `p${n}.jpg`, mimeType: "image/jpeg", fileSize: 1024 })) });
+    files.preserveFile.mockResolvedValueOnce(photo("a")).mockResolvedValueOnce(photo("b"));
+    await open();
+    await settle();
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ allowsMultipleSelection: true, selectionLimit: 8 });
+    await type("What happened", "Beach day");
+    await act(async () => control("Save journal entry").props.onPress());
+    await act(async () => { await account.drain(); });
+    const saved = account.state.outbox.at(-1);
+    expect(account.state.todayPending).toEqual([{ record: saved.record.id, child: "baby" }]);
+    expect(scope.toast).toHaveBeenCalledWith("Saved · on Today", undefined);
+  });
   it("from Add, a moment with photos offers Show on Today on its toast, which says if Today filled up since", async () => {
     const account = setup([], {}, [kid]);
     family(account);
@@ -1208,7 +1227,7 @@ describe("Photos you can find: a moment of new photos, and Today", () => {
     // Filled from another screen while the toast showed.
     account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "baby" }));
     await act(async () => { await action.onPress(); });
-    expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(scope.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
     expect(account.state.todayPending).toBeUndefined();
     // Room again: one tap and it's on its way to Today.
     account.state.bootstrap.profile.today_photos = [];
@@ -1892,7 +1911,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       await settle();
       await saveAs("Save photo");
       expect(account.state.todayPending).toBeUndefined();
-      expect(scope.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.", expect.objectContaining({ label: "Undo" }), expect.objectContaining({ label: "Open album" }));
+      expect(scope.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.", expect.objectContaining({ label: "Undo" }), expect.objectContaining({ label: "Open album" }));
       expect(scope.back).toHaveBeenCalled();
     });
     it("gives every row one room at any text size, so a long line in a switch's place moves nothing under it (UI-07)", async () => {

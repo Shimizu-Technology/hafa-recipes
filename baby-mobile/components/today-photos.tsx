@@ -42,6 +42,17 @@ export const pageWidth = (width: number, sides = 0) => Math.min(width - sides, 7
 export const photoHeight = (side: number, height: number) => Math.min(Math.round(side * 3 / 4), Math.round(height * 0.34));
 /** The dots under the photo, and the line under them with its moment and Photos ›. */
 const dotsRow = 14, lineRow = 44;
+/** As many dots as fit on an SE however many photos she chose; "3 of 40" on the photo says where she is. */
+export const mostDots = 9;
+/**
+ * The pages the dots stand for, `[from, to)`: every page up to `mostDots`, past that a window that follows her, so the
+ * row never outgrows the screen and draws only those. An end dot with more past it is drawn smaller.
+ */
+export function dotsAround(count: number, index: number, most = mostDots) {
+  if (count <= most) return { from: 0, to: count };
+  const from = Math.max(0, Math.min(count - most, index - Math.floor(most / 2)));
+  return { from, to: from + most };
+}
 /** The whole room, from the first draw: it follows the screen's size, never what loads. */
 export const cardHeight = (side: number, height: number) => photoHeight(side, height) + dotsRow + lineRow;
 /** The photo's width and height, and the card's, for this screen as it is now (rotated, or in Split View). */
@@ -287,7 +298,8 @@ function Pager({ childId, chosen, waiting, removal, midChange }: { childId: stri
   advance.current = () => {
     if (count < 2) return;
     const next = (index + 1) % count;
-    list.current?.scrollToOffset({ offset: next * side, animated: true });
+    // Back to the first from far along, it jumps rather than slide past every page between.
+    list.current?.scrollToOffset({ offset: next * side, animated: next > 0 || count <= mostDots });
     turnTo(next);
   };
   useEffect(() => {
@@ -351,7 +363,13 @@ function Pager({ childId, chosen, waiting, removal, midChange }: { childId: stri
       </View>}
     </View>
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: dotsRow, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }}>
-      {count > 1 && showing.map((one, page) => <View key={one.key} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: page === index ? c.accentText : c.border }} />)}
+      {count > 1 && (() => {
+        const { from, to } = dotsAround(count, index);
+        return showing.slice(from, to).map((one, at) => {
+          const page = from + at, small = (page === from && from > 0) || (page === to - 1 && to < count), size = small ? 4 : 6;
+          return <View key={one.key} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: page === index ? c.accentText : c.border }} />;
+        });
+      })()}
     </View>
     <View style={{ height: lineRow, flexDirection: "row", alignItems: "center" }}>
       {/* Measured again when the text size changes. When it only repeats the photo's own label, VoiceOver doesn't read it twice. */}

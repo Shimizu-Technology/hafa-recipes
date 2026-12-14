@@ -19,13 +19,12 @@ baby_api, shared_privacy_api, privacy_api, fam, pytestmark = (recheck.baby_api, 
     recheck.privacy_api, recheck.fam, recheck.pytestmark)
 API = recheck.API
 NOT_SHARED = "Just me photos can’t go on Today. Share the moment with the family first"
-TODAY_FULL = "Today shows up to 12 photos. Take one off in Photos for Today first"
 
 
 async def baby(fam):
     response = await fam.c.post(API + "/children", headers=fam.h, json={"name": "Mia"})
     assert response.status_code == 200, response.text
-    assert response.json()["today_photos"] == []
+    assert response.json()["today_photos"] == [] and response.json()["today_more"] == []
     return response.json()["id"]
 
 
@@ -45,8 +44,10 @@ async def change(fam, child, headers=None, **body):
 
 
 async def listed(fam, child, headers):
+    """The baby's whole list: the first 12 builds before 32+ read, then the rest."""
     items = (await fam.c.get(API + "/children", headers=headers)).json()["items"]
-    return next(item for item in items if item["id"] == child)["today_photos"]
+    item = next(item for item in items if item["id"] == child)
+    return item["today_photos"] + item["today_more"]
 
 
 async def cursor(fam, headers):
@@ -112,12 +113,6 @@ async def test_two_parents_adding_and_removing_at_once_keep_both_changes(fam):
     assert first.status_code == second.status_code == 200, (first.text, second.text)
     assert await listed(fam, child, fam.h) == [photos[3], *photos[1:3]]
     assert await listed(fam, child, fam.ho) == [photos[3], *photos[1:3]]
-    # Twelve to a baby, all or nothing.
-    more = [(await moment(fam, child))[0] for _ in range(10)]
-    full = await change(fam, child, fam.ho, add=more)
-    assert full.status_code == 422 and full.json()["detail"] == TODAY_FULL
-    assert await listed(fam, child, fam.h) == [photos[3], *photos[1:3]]
-    assert (await change(fam, child, fam.ho, add=more[:9])).json()["today_photos"] == [*more[:9], photos[3], *photos[1:3]]
 
 
 async def test_a_just_me_photo_is_refused_and_nothing_changes(fam):
@@ -147,7 +142,7 @@ async def test_a_caregiver_never_sees_or_changes_the_list(fam):
         assert answer.status_code == 200, answer.text
         assert "today_photos\": [\"" not in answer.text and "today_revision" not in answer.text
     babies = answers[0].json()["items"]
-    assert [item["id"] for item in babies] == [child] and "today_photos" not in babies[0]
+    assert [item["id"] for item in babies] == [child] and not {"today_photos", "today_more"} & set(babies[0])
     assert answers[1].json()["profile"]["today_photos"] == []
     refused = await change(fam, child, fam.hc, add=[photo])
     assert refused.status_code == 403
@@ -216,7 +211,7 @@ async def test_the_first_read_keeps_picks_saved_with_a_capital_baby_id(fam):
 
 
 async def test_the_first_read_merges_both_parents_own_picks_newest_first(fam):
-    """The one-time move from each person's own list: both parents' picks for the baby, newest twelve, none Just me."""
+    """The one-time move from each person's own list: both parents' picks for the baby, newest first, none Just me."""
     child = await baby(fam)
     photos = [(await moment(fam, child))[0] for _ in range(13)]
     other_personal = (await fam.c.post(API + "/bootstrap", headers=fam.ho)).json()["personal_space_id"]
@@ -238,12 +233,13 @@ async def test_the_first_read_merges_both_parents_own_picks_newest_first(fam):
         await db.commit()
         await db.execute(text("UPDATE baby_children SET today_photos = '[]', today_revision = 0 WHERE id = :id"), {"id": child})
         await db.commit()
-    expected = [*photos[:10], high, low]
+    expected = [*photos[:10], high, low, photos[12]]
     # Read before anyone opens a build with it: already merged, and nothing written yet.
     assert await listed(fam, child, fam.ho) == expected
     assert await kept(fam, child) == ([], 0)
     boot = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()
-    assert next(item for item in boot["children"] if item["id"] == child)["today_photos"] == expected
+    mia = next(item for item in boot["children"] if item["id"] == child)
+    assert (mia["today_photos"], mia["today_more"]) == (expected[:12], expected[12:])
     assert await kept(fam, child) == (expected, 1)
     # Kept once made: her own list no longer feeds it.
     async with fam.api.sessions() as db:
@@ -302,17 +298,17 @@ async def test_a_moved_babys_conflict_answer_never_carries_the_list(fam):
         assert photo not in stale.text and "today_" not in stale.text
 
 
-async def test_two_parents_filling_the_last_places_at_once_never_pass_twelve(fam):
+async def test_two_parents_adding_across_the_legacy_limit(fam):
     child = await baby(fam)
     photos = [(await moment(fam, child))[0] for _ in range(14)]
     assert (await change(fam, child, add=photos[:10])).status_code == 200
     first, second = await asyncio.gather(change(fam, child, add=photos[10:12]), change(fam, child, fam.ho, add=photos[12:14]))
-    assert sorted([first.status_code, second.status_code]) == [200, 422], (first.text, second.text)
-    refused = first if first.status_code == 422 else second
-    assert refused.json()["detail"] == TODAY_FULL
-    winner = photos[10:12] if first.status_code == 200 else photos[12:14]
-    assert await listed(fam, child, fam.h) == await listed(fam, child, fam.ho) == [*winner, *photos[:10]]
-    assert (await kept(fam, child)) == ([*winner, *photos[:10]], 2)
+    assert first.status_code == second.status_code == 200
+    result = await listed(fam, child, fam.h)
+    assert result in [photos[10:] + photos[:10], photos[12:] + photos[10:12] + photos[:10]]
+    assert result == await listed(fam, child, fam.ho)
+    assert await kept(fam, child) == (result, 3)
+
 
 
 async def restore(fam, entry):
@@ -331,6 +327,12 @@ async def test_a_photo_restored_before_the_next_change_comes_back_and_after_it_d
     assert (await change(fam, child, add=[first, second])).status_code == 200
     assert (await fam.c.delete(f"{API}/records/{entry['id']}?revision=1", headers=fam.h)).status_code == 204
     assert await listed(fam, child, fam.ho) == [second]
+    stored = await kept(fam, child)
+    refresh = await change(fam, child, fam.ho, add=[], remove=[])
+    assert refresh.status_code == 200
+    assert refresh.json()["today_photos"] == [second]
+    assert refresh.json()["today_revision"] == stored[1]
+    assert await kept(fam, child) == stored
     # Brought back before anyone changed the list: it's in its place again.
     entry = await restore(fam, entry)
     assert await listed(fam, child, fam.ho) == [first, second]
@@ -513,3 +515,144 @@ async def test_an_older_build_may_spell_a_baby_in_capitals(fam):
     whole = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos": [{"id": two, "child": child.upper()}]})
     assert whole.status_code == 200, whole.text
     assert await listed(fam, child, fam.ho) == [two]
+
+
+async def test_conflicting_today_change_is_rejected_before_writing(fam):
+    child = await baby(fam)
+    a, b = [(await moment(fam, child))[0] for _ in range(2)]
+    assert (await change(fam, child, add=[a, b], remove=[a], after=b)).status_code == 422
+    assert await listed(fam, child, fam.ho) == []
+
+
+async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fam):
+    child = await baby(fam)
+    a, b, c, d = [(await moment(fam, child))[0] for _ in range(4)]
+    assert (await change(fam, child, add=[a, b])).status_code == 200
+    assert (await change(fam, child, add=[c], after=a)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [a, c, b]
+    assert (await change(fam, child, fam.ho, remove=[c])).status_code == 200
+    assert (await change(fam, child, add=[d], after=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [a, b, d]
+
+
+async def test_resume_between_parts_after_other_parent_removes_first(fam):
+    child = await baby(fam)
+    a, b, c = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await change(fam, child, add=[a, c])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=[a])).status_code == 200
+    assert (await change(fam, child, add=[b], after=a, before=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [b, c]
+
+
+async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
+    """103 on one baby's Today, in the order she chose them. A build before 32+ reads the first 12 where it always did, so
+    what it takes off is only ever one it showed, and the rest stay."""
+    child = await baby(fam)
+    # Two parents contribute to the shared rotation, within each daily upload allowance.
+    photos = [(await moment(fam, child))[0] for _ in range(53)]
+    photos.extend([(await moment(fam, child, fam.ho, actor="other"))[0] for _ in range(50)])
+    chosen = photos[::-1]
+    assert (await change(fam, child, add=chosen[100:])).status_code == 200
+    added = await change(fam, child, add=chosen[:100])
+    assert added.status_code == 200, added.text
+    assert added.json()["today_photos"] == chosen[:12] and added.json()["today_more"] == chosen[12:]
+    assert await listed(fam, child, fam.ho) == chosen and (await kept(fam, child))[0] == chosen
+    # Builds 61 to 76 read 12 as hers; after overflow, omissions are ambiguous.
+    assert [photo["id"] for photo in (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]] == chosen[:12]
+    older = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: chosen[1:12]}})
+    assert older.status_code == 409 and "Update Håfa Baby" in older.text
+    assert await listed(fam, child, fam.ho) == chosen
+    # A build of 77 on takes one off by name, and nothing past what it showed moves.
+    assert (await change(fam, child, fam.ho, remove=[chosen[5]])).status_code == 200
+    assert await listed(fam, child, fam.h) == [i for i in chosen if i != chosen[5]]
+
+
+async def test_legacy_save_checks_live_overflow_before_next_mirror(fam):
+    child = await baby(fam)
+    assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[2:])).status_code == 200
+    assert len((await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]) == 12
+    assert (await change(fam, child, fam.ho, add=ids[1:2])).status_code == 200
+    assert (await fam.c.get(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
+    assert stale.status_code == 409
+    assert await listed(fam, child, fam.ho) == ids[1:]
+
+
+async def test_legacy_save_after_overflow_between_two_mirrors(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(13)]
+    assert (await change(fam, child, add=ids[:12])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=ids[12:])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = ids[:2] + ids[3:12]
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == [ids[12], *ids[1:12]]
+
+
+async def test_legacy_removal_after_another_parent_adds_a_second_photo(fam):
+    child = await baby(fam)
+    a, b = [(await moment(fam, child))[0] for _ in range(2)]
+    assert (await change(fam, child, add=[a])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=[b])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: [a]}})
+    assert saved.status_code == 200
+    assert await listed(fam, child, fam.ho) == [a]
+
+
+async def test_small_mirrors_before_and_after_temporary_overflow(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[:1])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=ids[1:13])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=ids[2:13])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = {child: [ids[-1], ids[0]]}
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": stale})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == [ids[1], ids[0]]
+
+
+async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
+    child = await baby(fam)
+    assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[1:])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == ids[1:]
+
+
+async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(13)]
+    assert (await change(fam, child, add=ids)).status_code == 200
+    for start in (0, 1):
+        profile = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]
+        assert "today_legacy_overflow" not in profile
+        assert [one["id"] for one in profile["today_photos"]] == ids[start:start + 12]
+        if not start:
+            assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
+    stale = [ids[0], *ids[2:12]]
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == ids[1:]
+    assert without_space({"today_legacy_overflow": {child: True}}, [child]) == {"today_legacy_overflow": {}}
+
+
+async def test_one_change_takes_up_to_the_limit_and_no_more(fam):
+    child = await baby(fam)
+    ids = [str(uuid4()) for _ in range(101)]
+    assert (await change(fam, child, add=ids)).status_code == 422
+    assert (await change(fam, child, remove=ids)).status_code == 422
+    # A hundred unknown ids are a valid request: none of them is a photo she can show, so none goes on.
+    assert (await change(fam, child, add=ids[:100])).status_code == 422
+    assert await listed(fam, child, fam.h) == []

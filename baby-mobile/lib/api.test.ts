@@ -214,6 +214,23 @@ describe("Baby wire boundaries", () => {
     );
     await expect(api.save(row, 1)).rejects.toThrow("local version is safe");
   });
+  it("requires the expanded handler even for a one-photo removal after rollback", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      detail: [{ type: "extra_forbidden", loc: ["body", "after"] }],
+    }, { status: 422 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.todayPhotos({ id: "baby" }, { add: [], remove: ["first"] }, 1))
+      .rejects.toMatchObject({ status: 409, local: true });
+    expect(transport).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body))).toEqual({ add: [], remove: ["first"], after: null });
+  });
+  it("refreshes Today through GET without initializing any other baby’s list", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ active: true, generation: 2, children: [] }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await api.readBootstrap();
+    expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/bootstrap");
+    expect(transport.mock.calls[0][1]?.method).toBe("GET");
+  });
   it("does not silently reactivate a tombstoned account", async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ active: false, generation: 2 }));
     const api = createBabyApi(
