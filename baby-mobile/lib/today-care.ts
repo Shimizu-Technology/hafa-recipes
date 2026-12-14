@@ -4,7 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
-import { instant, newestFirst } from "./feed-reducer";
+import { instant, newestFirst, runningFeed } from "./feed-reducer";
 import { pendingRecords, replaceRecord } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
@@ -175,15 +175,33 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         // a missing feed before the first page's last row would have been returned.
         // Do not extend that boundary across separately fetched pages.
         const edge = firstBoundary;
-        const absentFeeds = cachedFeeds && (onePage || edge) ? new WeakSet(cachedFeeds.filter(row => {
-          if (answered.has(row.id) || local.current.ids.has(row.id)) return false;
-          if (onePage) return true;
-          if (!edge) return false;
+        const missingFeeds = cachedFeeds?.filter(row => !answered.has(row.id) && !local.current.ids.has(row.id)) ?? [];
+        const outside = (row: BabyRecord) => {
+          if (onePage || !edge) return false;
           const difference = instant(row.occurred_at) - instant(edge.occurred_at);
-          return difference > 0 || (difference === 0 && row.id.toLowerCase() < edge.id.toLowerCase());
-        })) : undefined;
-        setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
+          return difference < 0 || (difference === 0 && row.id.toLowerCase() > edge.id.toLowerCase());
+        };
+        // A timer outside this page may have ended or been deleted. Only a confirmed
+        // timer should block a backfill locally. The guarded POST still checks under
+        // lock if the phone goes offline or the parent saves before this read returns.
+        const uncertain = new Set(missingFeeds.filter(row => outside(row) && runningFeed([row], childId))),
+          candidate = runningFeed([...items, ...uncertain], childId)?.record,
+          excluded = missingFeeds.filter(row => !outside(row) || uncertain.has(row)),
+          absentFeeds = cachedFeeds && (onePage || edge) ? new WeakSet(excluded) : undefined,
+          seq = ++answers.current;
+        setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq, serverAt });
         setStaleFor(null);
+        if (candidate && uncertain.has(candidate)) {
+          void account.api.record(candidate.id).then(live => {
+            if (!valid() || live.id !== candidate.id || live.revision !== candidate.revision || live.data.state !== "running" ||
+                !runningFeed([live], childId)) return;
+            setPage(current => current?.seq === seq
+              ? { ...current, absentFeeds: new WeakSet(excluded.filter(row => row !== candidate)) }
+              : current);
+          }).catch(() => {
+            // Neither a missing row nor an unavailable lookup proves the cached timer is live.
+          });
+        }
       }
     } catch (failure) {
       if (valid() && quiet) setStaleFor(capturedKey);

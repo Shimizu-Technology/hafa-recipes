@@ -626,7 +626,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
 type QuickProps = {
   child: Child;
   rows: BabyRecord[];
-  /** Exact cached rows omitted by the latest complete care response. */
+  /** Cached feeds missing from the current read, including older timers awaiting confirmation. */
   absentFeeds?: WeakSet<BabyRecord>;
   /** Tracker can see older feeds outside the recent timer window. */
   dayRows?: BabyRecord[];

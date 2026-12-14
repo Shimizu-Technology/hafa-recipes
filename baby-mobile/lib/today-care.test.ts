@@ -98,6 +98,50 @@ it("a partial first page rules out missing newer timers but not feeds beyond its
   expect([newer, older, before, after, edge].map(row => result.absentFeeds?.has(row))).toEqual([true, false, true, false, false]);
 });
 
+it.each(["deleted", "running", "ended", "offline"])("checks a cached timer older than 101 newer bottles by ID (%s)", async outcome => {
+  const timer = care("timer", "child"), at = timer.occurred_at;
+  timer.data = { method: "breast", state: "running", actions: [{ id: "s", action: "start", at, side: "left" }] };
+  const bottles = Array.from({ length: 100 }, (_, i) => ({ ...care(String(i), "child", "2026-10-20T00:00:00Z"), data: { method: "bottle" } }));
+  const lookup = vi.fn(async () => {
+    if (outcome === "offline") throw Error("offline");
+    if (outcome === "deleted") return Response.json({}, { status: 404 });
+    if (outcome === "ended") return Response.json({ ...timer, data: { method: "breast", state: "finished" } });
+    return Response.json(timer);
+  });
+  const account = setup(async url => new URL(url).pathname.endsWith("/records/timer")
+    ? lookup() : Response.json({ items: bottles, total: 102, has_more: true }));
+  account.state.selectedChild = "child";
+  account.state.records = [timer];
+  await mount();
+  expect(lookup).toHaveBeenCalledTimes(1);
+  expect(result.absentFeeds?.has(timer)).toBe(outcome !== "running");
+  expect(result.absentFeeds?.has({ ...timer, revision: 2 })).toBe(false);
+  expect(account.state.records).toContain(timer);
+  expect(result.loading).toBe(false);
+});
+
+it("does not wait for an old timer or revive it after a newer refresh", async () => {
+  const timer = care("timer", "child");
+  timer.data = { method: "breast", state: "running", actions: [{ id: "s", action: "start", at: timer.occurred_at, side: "left" }] };
+  let finish!: (response: Response) => void;
+  const lookup = new Promise<Response>(resolve => { finish = resolve; });
+  let first = true;
+  const account = setup(async url => {
+    if (new URL(url).pathname.endsWith("/records/timer")) return lookup;
+    if (!first) return page([]);
+    first = false;
+    return Response.json({ items: [{ ...care("b", "child", "2026-10-20T00:00:00Z"), data: { method: "bottle" } }], total: 101, has_more: true });
+  });
+  account.state.selectedChild = "child";
+  account.state.records = [timer];
+  await mount();
+  expect(result.loading).toBe(false);
+  expect(result.absentFeeds?.has(timer)).toBe(true);
+  await act(async () => { await result.refresh({ quiet: true }); });
+  await act(async () => finish(Response.json(timer)));
+  expect(result.absentFeeds?.has(timer)).toBe(true);
+});
+
 it("makes latest successful IDs authoritative over cached remotely deleted care", async () => {
   const account = setup(async () => page([]));
   account.state.records = [care("deleted-remotely")];
