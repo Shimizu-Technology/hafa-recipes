@@ -1749,8 +1749,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     await touch(row, access.target)
     await refresh_labor_media_access(db, row)
     if row.kind == "feeding":
-        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id,
-                                   preserve_running=preserve_running)
+        backfill = row if preserve_running and row.data.get("method") == "breast" else None
+        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id, backfill=backfill)
     await db.commit()
     return await record_reply(db, row, access)
 

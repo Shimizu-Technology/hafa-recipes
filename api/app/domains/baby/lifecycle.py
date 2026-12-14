@@ -280,7 +280,7 @@ async def own_visit(db, access, data, stored=None, *, kind, child_id=None, edite
 FEED_START_TOLERANCE = timedelta(minutes=5)
 
 
-async def settle_running_feeds(db, owner, generation, child_id, *, changed=None, preserve_running=False):
+async def settle_running_feeds(db, owner, generation, child_id, *, changed=None, backfill=None):
     """Per child, only the newest breastfeed can be running; ties go to the higher record ID.
 
     Worked out from the live feeds each time, so arrival order cannot matter and undoing the
@@ -300,16 +300,20 @@ async def settle_running_feeds(db, owner, generation, child_id, *, changed=None,
         .order_by(BabyRecord.occurred_at.desc(), BabyRecord.id.desc())
         .limit(1)
     )
+    if newest is None and backfill is None:
+        return
+    running = (await db.scalars(feeds.where(BabyRecord.data["state"].as_string() == "running"))).all()
+    # A fast phone's backfill can become eligible later without another write.
+    # Use the same ordering as settlement, even outside the current clock window.
+    if backfill is not None and any(
+        (backfill.occurred_at, backfill.id) > (row.occurred_at, row.id) for row in running
+    ):
+        raise HTTPException(409, {"code": "feed_running"})
     if newest is None:
         return
-    running = await db.scalars(feeds.where(BabyRecord.data["state"].as_string() == "running"))
     for row in {item.id: item for item in (*running, newest)}.values():
         if row.occurred_at > latest:
             continue
-        # An offline backfill must never stop another phone's timer. Reject the whole
-        # transaction under the same lock and ordering as ordinary feed settlement.
-        if preserve_running and newest.id == changed and row.id != changed and row.data.get("state") == "running":
-            raise HTTPException(409, {"code": "feed_running"})
         wanted = "running" if row.id == newest.id else "unknown_end"
         if row.data.get("state") in {"running", "unknown_end"} and row.data["state"] != wanted:
             row.data = {**row.data, "state": wanted}
