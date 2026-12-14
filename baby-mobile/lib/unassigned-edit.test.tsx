@@ -28,9 +28,9 @@ vi.mock("@/components/collection-sources", () => ({ CollectionSources: "Collecti
 vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
 vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }));
 vi.mock("@/components/log-fields", () => ({ LogFields: "LogFields", formFrom: () => ({}), formData: () => ({}) }));
-vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
+vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening", Row: "Row", RowLine: "RowLine", SwitchRow: "SwitchRow" }));
 vi.mock("@/components/date-field", () => import("../components/date-field"));
-const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
+const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", FilterChips: "FilterChips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -108,4 +108,67 @@ it("an edit that leaves it on no baby saves without asking", async () => {
   await save();
   expect(vi.mocked(Alert.alert)).not.toHaveBeenCalled();
   expect(b.state.outbox).toHaveLength(1);
+});
+
+const photo: BabyRecord = { id: "photo-1", kind: "journal", title: "", body: "", child_id: null, occurred_at: "2026-11-01T01:00:00.000Z",
+  data: { moment: true, attachment_ids: ["f1"] }, revision: 2, created_at: "", updated_at: "", space_id: "mine", generation: 1, created_by: "o" };
+/** The baby chips, rendered or handed to the (mocked) composer as an element in its props. */
+function chips(node: unknown): { props: { options: { value: string }[] } } | undefined {
+  if (Array.isArray(node)) for (const one of node) { const found = chips(one); if (found) return found; }
+  if (!node || typeof node !== "object" || !("props" in node)) return undefined;
+  const element = node as { type: unknown; props: Record<string, unknown> };
+  if ((element.type === "FilterChips" && element.props.label === "About") || (element.type === "Chips" && element.props.label === "Who is this for?")) return element as never;
+  for (const value of Object.values(element.props)) { const found = chips(value); if (found) return found; }
+  return undefined;
+}
+const offered = () => {
+  const composer = all("JournalComposer")[0];
+  return (composer ? chips({ type: "x", props: composer.props }) : who())!.props.options.map((o: { value: string }) => o.value).filter(Boolean);
+};
+
+it("a Just me journal photo is offered no family baby from here, though the ordinary editor would", async () => {
+  const b = setup();
+  b.state = { ...b.state, records: [photo] };
+  mock.params = { id: "photo-1", kind: "journal", assign: "1" };
+  await mount();
+  expect(offered()).toEqual([]);
+  await act(async () => renderer?.unmount());
+  // Opened as an ordinary journal entry, it still may name a family baby, and stays Just me (unchanged flow).
+  mock.params = { id: "photo-1", kind: "journal" };
+  await mount();
+  expect(offered()).toEqual(["older", "newborn"]);
+});
+
+it("a caregiver in that family is offered no baby", async () => {
+  const b = setup();
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap, spaces: b.state.bootstrap.spaces.map((s: { kind: string }) => s.kind === "family" ? { ...s, role: "caregiver" } : s) } };
+  await mount();
+  expect(offered()).toEqual([]);
+});
+
+it("asks again after she confirms: the other phone's save meanwhile stops it, and nothing is sent", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  vi.mocked(Alert.alert).mockImplementation((_title, _body, buttons) => {
+    // While the question is open, the other parent gives it a baby first; that revision arrives here.
+    b.state = { ...b.state, records: [{ ...older, child_id: "newborn", revision: 5 }] };
+    buttons![1].onPress!();
+  });
+  await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+  expect(vi.mocked(Alert.alert)).toHaveBeenCalledTimes(1);
+  expect(b.state.outbox).toEqual([]);
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it("asks again after she confirms: removed from the family meanwhile, nothing is sent", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => who().props.onChange("newborn"));
+  vi.mocked(Alert.alert).mockImplementation((_title, _body, buttons) => {
+    b.state = { ...b.state, bootstrap: { ...b.state.bootstrap, spaces: b.state.bootstrap.spaces.filter((s: { kind: string }) => s.kind !== "family") } };
+    buttons![1].onPress!();
+  });
+  await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+  expect(b.state.outbox).toEqual([]);
 });
