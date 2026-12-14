@@ -573,7 +573,7 @@ export function createBabyApi(
      * Adds and takes off photos on one baby's shared Today, at an API with `shared_today`: only these change, so the other
      * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.
      */
-    todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[]; after?: string }, g: number) =>
+    todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[]; after?: string; before?: string }, g: number) =>
       request<Child>(`/children/${child.id}/today-photos`, "POST", change, rowFence(child, g)),
     deleteChild: (child: Child, g: Fence) =>
       request<void>(`/children/${child.id}?revision=${child.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(child, g) : g),

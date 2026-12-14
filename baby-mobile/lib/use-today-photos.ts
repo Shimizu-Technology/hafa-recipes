@@ -79,18 +79,24 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       try {
         // Each run of new choices follows the previous kept photo. Send a
         // leading run tail first. Anchored runs can follow the preceding chunk.
-        const slot = children.length, runs: { after?: string; add: string[] }[] = [];
+        const slot = children.length, runs: { after?: string; before?: string; add: string[] }[] = [];
         let after: string | undefined;
         for (const id of ids) {
-          if (old.has(id)) { after = id; continue; }
+          if (old.has(id)) {
+            // A co-parent may remove the preceding photo before our request arrives.
+            const previous = runs[runs.length - 1];
+            if (previous && !previous.before) previous.before = id;
+            after = id;
+            continue;
+          }
           if (!runs.length || runs[runs.length - 1].after !== after) runs.push({ after, add: [] });
           runs[runs.length - 1].add.push(id);
         }
-        const requests: { add: string[]; remove: string[]; after?: string }[] = [];
+        const requests: { add: string[]; remove: string[]; after?: string; before?: string }[] = [];
         for (const run of runs) {
           if (run.after && child.today_more !== undefined) {
             for (let i = 0; i < run.add.length; i += batch)
-              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after });
+              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after, before: run.before });
             continue;
           }
           for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {

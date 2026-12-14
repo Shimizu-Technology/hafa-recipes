@@ -522,6 +522,15 @@ async def test_resume_after_a_previous_pick_without_restoring_a_removed_photo(fa
     assert await listed(fam, child, fam.ho) == [a, b, d]
 
 
+async def test_resume_between_parts_after_other_parent_removes_first(fam):
+    child = await baby(fam)
+    a, b, c = [(await moment(fam, child))[0] for _ in range(3)]
+    assert (await change(fam, child, add=[a, c])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=[a])).status_code == 200
+    assert (await change(fam, child, add=[b], after=a, before=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [b, c]
+
+
 async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(fam):
     """103 on one baby's Today, in the order she chose them. A build before 32+ reads the first 12 where it always did, so
     what it takes off is only ever one it showed, and the rest stay."""

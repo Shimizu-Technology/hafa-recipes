@@ -1714,10 +1714,12 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, ...role === "parent" ? { today_photos: ids, today_revision: 1 } : {} }] } };
     // The API's answer: the photos named come off, and those added go first, onto the list as it is there.
-    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
+    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after, before }: { add: string[]; remove: string[]; after?: string; before?: string }) => {
       const now = account.server ?? account.state.bootstrap.children.find((one: any) => one.id === child.id);
       const kept = now.today_photos.filter((id: string) => !remove.includes(id));
-      kept.splice(after ? kept.indexOf(after) + 1 : 0, 0, ...add.filter(id => !kept.includes(id)));
+      const offset = after && kept.includes(after) ? kept.indexOf(after) + 1
+        : before && kept.includes(before) ? kept.indexOf(before) : after ? kept.length : 0;
+      kept.splice(offset, 0, ...add.filter(id => !kept.includes(id)));
       account.server = { ...now, today_photos: kept, today_revision: now.today_revision + 1 };
       return account.server;
     });
@@ -1839,6 +1841,17 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await mount(<Today />);
     await flush();
     expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
+  });
+  it("keeps the middle part in order when the server loses the preceding photo before sync", async () => {
+    const account = shared(["a-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
   });
   it("inserts the middle part before a later upload when the first part has been removed", async () => {
     const account = shared(["p-file"]);
@@ -2083,7 +2096,7 @@ describe("More than twelve on Today (Dec 14)", () => {
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, today_revision: 1,
         today_photos: more ? ids.slice(0, 12) : ids, ...more ? { today_more: ids.slice(12) } : {} }] } };
     let server = account.state.bootstrap.children[0];
-    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
+    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after, before }: { add: string[]; remove: string[]; after?: string; before?: string }) => {
       const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
       const index = after ? kept.indexOf(after) + 1 : 0;
       kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
