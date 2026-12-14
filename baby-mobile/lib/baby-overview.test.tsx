@@ -205,7 +205,7 @@ describe("one At birth everywhere (D7 review)", () => {
     const points = measuredOn(rows, mia(), "girls", "weight", zone, "2026-12-09");
     expect(points.filter((point) => point.atBirth).map((point) => point.text)).toEqual(["7 lb 8 oz"]);
     expect(points.find((point) => point.record?.id === "check")?.atBirth).toBeUndefined();
-    expect(bornMeasures(rows, mia(), zone)).toBe("7 lb 8 oz");
+    expect(bornMeasures(rows, mia(), zone)).toEqual(["About 7 lb 8 oz · 3,402 g"]);
     const state: DeviceState = { ...emptyState(), records: rows };
     const summary = localEntries(state, "mia", "2026-11-25", "2026-12-09", zone, undefined, undefined, undefined, "2026-12-01");
     expect(summary.birth).toEqual([]);

@@ -106,6 +106,30 @@ export function growthWords(data: Record<string, any>) {
   return [finite(data.weight) && weightText(data.weight, data.weight_unit), finite(data.length) && `${data.length} ${data.length_unit}`, finite(data.head) && `Head ${data.head} ${data.head_unit}`].filter(Boolean).join(" · ");
 }
 
+const gramsPerPound = 453.59237, cmPerInch = 2.54;
+const tenth = (value: number) => Math.round(value * 10) / 10;
+const gramsText = (grams: number) => `${tenth(grams).toLocaleString("en-US")} g`;
+/**
+ * One birth measurement in both systems, pounds and inches first: "7 lb 8 oz · about 3,400 g". The value she gave is
+ * shown as stored; the other is worked out from it, so it says "about" and keeps to what the first can tell (whole
+ * ounces, the nearest 10 g). A unit the app doesn't know is shown as given, with nothing worked out.
+ */
+export function bothUnits(measure: "weight" | "length" | "head", value: number, unit: unknown) {
+  const head = measure === "head" ? "Head " : "";
+  if (measure === "weight" && unit === "lb") return `${weightText(value, "lb")} · about ${gramsText(Math.round((value * gramsPerPound) / 10) * 10)}`;
+  if (measure === "weight" && unit === "kg") {
+    // Whole ounces carried into pounds, so 127.6 oz is 8 lb 0 oz, never 7 lb 16 oz.
+    const ounces = Math.round(((value * 1000) / gramsPerPound) * 16);
+    return `About ${Math.floor(ounces / 16)} lb ${ounces % 16} oz · ${gramsText(value * 1000)}`;
+  }
+  if (measure !== "weight" && unit === "in") return `${head}${value} in · about ${tenth(value * cmPerInch)} cm`;
+  if (measure !== "weight" && unit === "cm") return `${head}${head ? "about" : "About"} ${tenth(value / cmPerInch)} in · ${value} cm`;
+  return `${head}${value}${typeof unit === "string" ? ` ${unit}` : ""}`;
+}
+/** A birth growth entry's measurements, one line each in both systems. */
+export const birthMeasureLines = (data: Record<string, any>) =>
+  (["weight", "length", "head"] as const).filter((measure) => finite(data[measure])).map((measure) => bothUnits(measure, data[measure], data[`${measure}_unit`]));
+
 export function careSummary(kind: Kind, data: RecordData, occurredAt: string, now = new Date(), timeZone?: string | null) {
   if (kind === "feeding") {
     const parts = [data.method === "breast" ? "Breastfeeding" : data.method === "bottle" ? "Bottle" : "Feeding"];

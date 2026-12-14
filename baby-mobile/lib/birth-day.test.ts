@@ -118,16 +118,24 @@ describe("labor's start, offered from the timer", () => {
 });
 
 describe("what the hospital measured", () => {
-  it("is the birth's own growth entry, as she typed it", () => {
+  it("is the birth's own growth entry, as she typed it, with the metric worked out beside it", () => {
     const growth = row("g", "2026-11-02T02:45:00Z", { weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" }, "growth");
-    expect(bornMeasures([growth], child("2026-11-02", "12:45"), "Pacific/Guam")).toBe("7 lb 8 oz · 20 in · Head 13.5 in");
+    expect(bornMeasures([growth], child("2026-11-02", "12:45"), "Pacific/Guam")).toEqual(["7 lb 8 oz · about 3,400 g", "20 in · about 50.8 cm", "Head 13.5 in · about 34.3 cm"]);
   });
-  it("or the baby's details when there's no entry", () => {
-    expect(bornMeasures([], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toBe("7 lb 8 oz · 20 in");
+  it("keeps a metric entry's own numbers, pounds and inches still first", () => {
+    const growth = row("g", "2026-11-02T02:45:00Z", { weight: 3.4, weight_unit: "kg", length: 50, length_unit: "cm", head: 34, head_unit: "cm" }, "growth");
+    expect(bornMeasures([growth], child("2026-11-02", "12:45"), "Pacific/Guam")).toEqual(["About 7 lb 8 oz · 3,400 g", "About 19.7 in · 50 cm", "Head about 13.4 in · 34 cm"]);
   });
-  it("in metric when that's what her bottles use (#1023)", () => {
-    const bottle = row("b", "2026-11-03T02:00:00Z", { method: "bottle", amount: 60, unit: "ml" }, "feeding");
-    expect(bornMeasures([bottle], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toBe("3.4 kg · 50.8 cm");
+  it("or the baby's details when there's no entry, in both systems whatever her bottles use (#1023)", () => {
+    const both = ["About 7 lb 8 oz · 3,402 g", "About 20 in · 50.8 cm"], bottle = row("b", "2026-11-03T02:00:00Z", { method: "bottle", amount: 60, unit: "ml" }, "feeding");
+    expect(bornMeasures([], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toEqual(both);
+    expect(bornMeasures([bottle], child("2026-11-02", undefined, { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 }), "Pacific/Guam")).toEqual(both);
+  });
+  it("says only what was measured", () => {
+    const head = row("g", "2026-11-02T02:45:00Z", { head: 34.5, head_unit: "cm" }, "growth");
+    expect(bornMeasures([head], child("2026-11-02", "12:45"), "Pacific/Guam")).toEqual(["Head about 13.6 in · 34.5 cm"]);
+    expect(bornMeasures([], child("2026-11-02", undefined, { weight_at_birth_g: 2950 }), "Pacific/Guam")).toEqual(["About 6 lb 8 oz · 2,950 g"]);
+    expect(bornMeasures([], child("2026-11-02"), "Pacific/Guam")).toEqual([]);
   });
 });
 

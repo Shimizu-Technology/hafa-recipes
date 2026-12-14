@@ -594,12 +594,22 @@ it("shows the birth's Growth entry in place of the boxes it fills, so a measurem
   f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { weight: 7.5, weight_unit: "lb", head: 13.5, head_unit: "in" }, revision: 1 }];
   await open();
   const entry = view.root.find((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
-  expect(entry.props.title).toBe("7 lb 8 oz · Head 13.5 in");
+  expect(entry.props.title).toBe("7 lb 8 oz · about 3,400 g\nHead 13.5 in · about 34.3 cm");
+  expect(entry.props.wrap).toBe(true);
   expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
   // Length isn't on the entry, so it's still here to fill.
   expect(field("Length, in").props.value).toBe("20");
   await act(async () => entry.props.onPress());
   expect(f.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "at-birth" } });
+});
+
+it("reads a metric birth entry in both systems, pounds and inches first, with its own centimetres as stored", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402 } })];
+  f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { length: 49.5, length_unit: "cm" }, revision: 1 }];
+  await open();
+  const entries = view.root.findAll((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
+  expect(entries.map((entry) => entry.props.title)).toEqual(["About 19.5 in · 49.5 cm"]);
 });
 
 it("holds the birth boxes back until Growth has answered, so they don't show and then go, and shows them with no signal", async () => {

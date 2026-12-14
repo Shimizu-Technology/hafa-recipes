@@ -10,7 +10,7 @@ import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/
 import { mergeChildToday, sharedToday } from "../lib/child-today";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { birthEntries } from "../lib/growth-chart";
-import { growthWords } from "../lib/care-format";
+import { birthMeasureLines } from "../lib/care-format";
 import { useTodayCare } from "@/lib/today-care";
 import { profileToday } from "@/lib/timing";
 import {
@@ -44,7 +44,8 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
     settled = care.read || !!care.error,
     has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");
   return <>
-    {entries.map((entry) => <Row key={entry.id} numericTitle title={growthWords(entry.data)} detail="At birth, in Growth" icon="trending-up-outline"
+    {/* One line a measure in both systems, every line shown, so none is cut at large text. */}
+    {entries.map((entry) => <Row key={entry.id} numericTitle wrap title={birthMeasureLines(entry.data).join("\n")} detail="At birth, in Growth" icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}
     {children({ weight: has("weight"), length: has("length") })}
   </>;
