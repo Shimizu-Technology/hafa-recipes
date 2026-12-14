@@ -8,7 +8,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, heldUntil, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -385,90 +385,105 @@ export default function Edit() {
           if (!permission.granted)
             throw Error("Camera access is off. You can enable it in Settings or choose an existing photo.");
         }
-        const result =
-          type === "camera"
-            ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
-            : await ImagePicker.launchImageLibraryAsync({
-                // A diaper, a milestone or a Photo takes photos only; anything else keeps videos too.
-                mediaTypes: first || photoMode || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
-                allowsMultipleSelection: first?.limit !== 1,
-                quality: 0.8,
-                selectionLimit: photoMode && room === Infinity ? 0 : Math.min(first?.limit ?? (photoMode ? room : 4), room),
-              });
-        if (result.canceled) return;
-        // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
-        // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
-        // A saved one counts when this phone uploaded it (#1054): its hash is in memory, never read back from the API.
-        // So does the library's name for it, which still matches when the picker hands the same photo back as other bytes.
-        let seen: Set<string> | undefined;
-        const access = () => b.latest ? b.latest() : b.state, named = (asset?: string | null) => asset ? "asset:" + asset : null;
-        const onDraft = async () => seen ??= new Set([...await Promise.all(latest.current!.files.map((file) =>
-          file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null))),
-          ...latest.current!.files.map((file) => named(uploadAsset(b, access(), file.id))),
-          ...(latest.current!.data.attachment_ids ?? []).flatMap((id) => [uploadDigest(b, access(), id), named(uploadAsset(b, access(), id))])].filter((hash): hash is string => !!hash));
-        // Never more than there's room for, whatever the picker hands back. A big pick for Add's Photo is made ready one at
-        // a time and kept on the draft a few at a time, saying how far it's got: leaving or a closed app loses only those
-        // since the last few, and picking them again adds only what's missing. One that can't be made ready is passed over.
-        const chosen = result.assets.slice(0, room), big = batching && photoMode && chosen.length > photoLimit;
-        let missed = 0, unready = 0;
-        const keep = async () => {
-          if (!files.length) return;
-          // The page has gone and kept its draft: the few made ready since aren't on it, so they aren't kept either.
-          if (gone.current || retired.current || !b.current() || !latest.current) {
-            await Promise.all(files.splice(0).map((file) => removeLocal(b.owner, file.uri)));
-            return;
-          }
-          // Written straight to the draft, not after the page next draws: the progress line can hold that draw back.
-          const next = { ...latest.current, files: [...latest.current.files, ...files.splice(0)] };
-          change({ files: next.files });
-          latest.current = next;
-          await b.saveDraft(slotRef.current, next);
-        };
-        if (big) setPreparing({ done: 0, total: chosen.length });
+        const largeLibrary = type === "photo" && photoMode && room === Infinity;
+        if (largeLibrary && roomOnPhone(await freeBytes()) < 1)
+          throw Error("Free up some space on your phone before choosing photos. Your draft is still here.");
+        const selection = largeLibrary ? await (await import("../lib/photo-selection")).openSelection(Crypto.randomUUID()) : null;
         try {
-          for (const [index, picked] of chosen.entries()) {
-            if (big && (gone.current || retired.current || !b.current())) return void await keep();
-            if (big && index % preparedTogether === 0) {
-              await keep();
-              setPreparing({ done: index, total: chosen.length });
-              if (roomOnPhone(await freeBytes()) < preparedTogether) { unready = chosen.length - index; break; }
+          const result = selection ?? (type === "camera"
+              ? await ImagePicker.launchCameraAsync({ quality: 0.8 })
+              : await ImagePicker.launchImageLibraryAsync({
+                  // A diaper, a milestone or a Photo takes photos only; anything else keeps videos too.
+                  mediaTypes: first || photoMode || latest.current?.kind === "diaper" || latest.current?.kind === "milestone" ? ["images"] : ["images", "videos"],
+                  allowsMultipleSelection: first?.limit !== 1,
+                  quality: 0.8,
+                  ...(largeLibrary ? { orderedSelection: true } : {}),
+                  selectionLimit: photoMode && room === Infinity ? 0 : Math.min(first?.limit ?? (photoMode ? room : 4), room),
+                }).catch(error => {
+                  if (!largeLibrary) throw error;
+                  throw Error("Photos couldn’t finish preparing that selection. Your draft is still here. Try adding fewer photos at a time.");
+                }));
+          if (result.canceled) return;
+          // A library photo already on this entry, or picked twice now, is added once (#1030). Not a camera photo: each is new.
+          // What's on the draft is read only once a pick needs comparing, and a photo kept before hashes were stored is read then.
+          // A saved one counts when this phone uploaded it (#1054): its hash is in memory, never read back from the API.
+          // So does the library's name for it, which still matches when the picker hands the same photo back as other bytes.
+          let seen: Set<string> | undefined;
+          const access = () => b.latest ? b.latest() : b.state, named = (asset?: string | null) => asset ? "asset:" + asset : null;
+          const onDraft = async () => seen ??= new Set([...await Promise.all(latest.current!.files.map((file) =>
+            file.sha256 ?? (file.mime_type.startsWith("image/") ? fileDigest(file.uri) : null))),
+            ...latest.current!.files.map((file) => named(uploadAsset(b, access(), file.id))),
+            ...(latest.current!.data.attachment_ids ?? []).flatMap((id) => [uploadDigest(b, access(), id), named(uploadAsset(b, access(), id))])].filter((hash): hash is string => !!hash));
+          // Never more than there's room for, whatever the picker hands back. A big pick for Add's Photo is made ready one at
+          // a time and kept on the draft a few at a time, saying how far it's got: leaving or a closed app loses only those
+          // since the last few, and picking them again adds only what's missing. One that can't be made ready is passed over.
+          const chosen = result.assets.slice(0, room), big = batching && photoMode && chosen.length > photoLimit;
+          let missed = 0, unready = 0;
+          const keep = async () => {
+            if (!files.length) return;
+            // The page has gone and kept its draft: the few made ready since aren't on it, so they aren't kept either.
+            if (gone.current || retired.current || !b.current() || !latest.current) {
+              await Promise.all(files.splice(0).map((file) => removeLocal(b.owner, file.uri)));
+              return;
             }
-            const library = type === "photo" && picked.type !== "video", name = library ? named(picked.assetId) : null;
-            // One the library already gave this entry is known by its name, so it isn't made smaller just to be passed over.
-            if (name && (await onDraft()).has(name)) { twice++; continue; }
-            // A photo is made the size it's sent before anything else, so its hash is of what's kept and sent (the photo
-            // picked again is made the same), and an upload that's tried again sends the same bytes.
-            const asset = picked.type === "video" ? picked : await sendablePhoto(picked);
-            try {
-              const sha256 = library ? await fileDigest(asset.uri) : null;
-              const keys = [sha256, name].filter((key): key is string => !!key), known = keys.length ? await onDraft() : undefined;
-              if (known && keys.some((key) => known.has(key))) { twice++; continue; }
-              const kept = await preserveFile(b.owner, {
-                uri: asset.uri,
-                name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
-                mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
-                size: asset.fileSize,
-                temporary: "temporary" in asset,
-              });
-              // In a big pick, one the API would refuse is passed over now, as the check below does for a small one.
-              if (big && paperTooBig(kept)) { await removeLocal(b.owner, kept.uri); missed++; continue; }
-              for (const key of keys) known!.add(key);
-              if (name) rememberPickedAsset(b, access(), kept.id, asset.assetId!);
-              files.push(sha256 ? { ...kept, sha256 } : kept);
-            } catch (failure) {
-              if (!big) throw failure;
-              missed++;
-            } finally {
-              // A smaller copy that wasn't kept (one already here, say) isn't left behind. One kept was moved, so this finds none.
-              await dropTemporary(asset);
+            // Written straight to the draft, not after the page next draws: the progress line can hold that draw back.
+            const next = { ...latest.current, files: [...latest.current.files, ...files.splice(0)] };
+            change({ files: next.files });
+            latest.current = next;
+            await b.saveDraft(slotRef.current, next);
+          };
+          if (big) setPreparing({ done: 0, total: chosen.length });
+          try {
+            for (const [index, picked] of chosen.entries()) {
+              if (big && (gone.current || retired.current || !b.current())) return void await keep();
+              if (big && index % preparedTogether === 0) {
+                await keep();
+                setPreparing({ done: index, total: chosen.length });
+                if (roomOnPhone(await freeBytes()) < preparedTogether) { unready = chosen.length - index; break; }
+              }
+              const library = type === "photo" && picked.type !== "video", name = library ? named(picked.assetId) : null;
+              // One the library already gave this entry is known by its name, so it isn't made smaller just to be passed over.
+              if (name && (await onDraft()).has(name)) { twice++; continue; }
+              // A photo is made the size it's sent before anything else, so its hash is of what's kept and sent (the photo
+              // picked again is made the same), and an upload that's tried again sends the same bytes.
+              const exported = selection ? await selection.prepare(index).catch(() => null) : null;
+              if (selection && !exported) { missed++; continue; }
+              const asset = exported ? { ...picked, ...exported } : picked.type === "video" ? picked : await sendablePhoto(picked);
+              if (selection && (gone.current || retired.current || !b.current())) {
+                await dropTemporary(asset);
+                return void await keep();
+              }
+              try {
+                const sha256 = library ? await fileDigest(asset.uri) : null;
+                const keys = [sha256, name].filter((key): key is string => !!key), known = keys.length ? await onDraft() : undefined;
+                if (known && keys.some((key) => known.has(key))) { twice++; continue; }
+                const kept = await preserveFile(b.owner, {
+                  uri: asset.uri,
+                  name: asset.fileName ?? (asset.type === "video" ? "video.mp4" : "photo.jpg"),
+                  mimeType: asset.mimeType ?? (asset.type === "video" ? "video/mp4" : "image/jpeg"),
+                  size: asset.fileSize,
+                  temporary: "temporary" in asset,
+                });
+                // In a big pick, one the API would refuse is passed over now, as the check below does for a small one.
+                if (big && paperTooBig(kept)) { await removeLocal(b.owner, kept.uri); missed++; continue; }
+                for (const key of keys) known!.add(key);
+                if (name) rememberPickedAsset(b, access(), kept.id, asset.assetId!);
+                files.push(sha256 ? { ...kept, sha256 } : kept);
+              } catch (failure) {
+                if (!big) throw failure;
+                missed++;
+              } finally {
+                // A smaller copy that wasn't kept (one already here, say) isn't left behind. One kept was moved, so this finds none.
+                await dropTemporary(asset);
+              }
             }
+            if (big) await keep();
+          } finally {
+            if (big) setPreparing(null);
           }
-          if (big) await keep();
-        } finally {
-          if (big) setPreparing(null);
-        }
-        if (unready || missed) toast([unready && `Your phone is almost out of space, so ${unready === 1 ? "1 photo wasn’t" : `${unready} photos weren’t`} added. Free up some space, then add ${unready === 1 ? "it" : "them"} again.`,
-          missed && `${missed === 1 ? "1 photo" : `${missed} photos`} couldn’t be added. Add ${missed === 1 ? "it" : "them"} again to try once more.`].filter(Boolean).join(" "));
+          if (unready || missed) toast([unready && `Your phone is almost out of space, so ${unready === 1 ? "1 photo wasn’t" : `${unready} photos weren’t`} added. Free up some space, then add ${unready === 1 ? "it" : "them"} again.`,
+            missed && `${missed === 1 ? "1 photo" : `${missed} photos`} couldn’t be added. Add ${missed === 1 ? "it" : "them"} again to try once more.`].filter(Boolean).join(" "));
+        } finally { await selection?.close(); }
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
       const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
@@ -684,10 +699,23 @@ export default function Edit() {
       const id = Crypto.randomUUID();
       const splitId = Crypto.randomUUID();
       // Everything saved from this draft, including the second half of a split, goes with the baby it shows.
+      // Reapply a birth-date correction to the entire pick before splitting.
+      // Build runs twice (validation and commit), possibly against different dates.
+      const times = new Map<string, Map<string, string>>();
+      const correctedPart = (kept: EditorDraft, children: Parameters<typeof onCorrectedBirth>[1]) => {
+        if (parts.length === 1 || !kept.born_on) return onCorrectedBirth(kept, children, timezone);
+        const corrected = onCorrectedBirth(d, children, timezone);
+        if (corrected === d) return kept;
+        let instants = times.get(corrected.occurred_at);
+        if (!instants) {
+          const adjusted = splitPhotoDraft(corrected, parts.slice(1).map(part => part.id), timezone);
+          instants = new Map(adjusted.map(part => [part.id, part.occurred_at]));
+          times.set(corrected.occurred_at, instants);
+        }
+        return { ...kept, born_on: corrected.born_on, occurred_at: instants.get(kept.id)! };
+      };
       const build = (kept: EditorDraft, state: DeviceState, mutationId = id): Extract<Mutation, { type: "save" }> | null => {
-        const boot = state.bootstrap ?? b.state.bootstrap!,
-          // A correction that arrived while the page was open counts too.
-          given = onCorrectedBirth(kept, boot.children, timezone);
+        const boot = state.bootstrap ?? b.state.bootstrap!, given = correctedPart(kept, boot.children);
         const records = state === b.state ? b.records : pendingRecords(state);
         // A first is fitted as the milestone it becomes, so a baby who's only hers stays its baby.
         const fit = (item: EditorDraft) => ({ ...item, child_id: fittingChild(boot, savedShape(boot, item), records.find((row) => row.id === item.id)) });
@@ -751,7 +779,9 @@ export default function Edit() {
       } : undefined;
       // A timed contraction's new end, held while its Undo shows. VoiceOver needs longer to reach Undo.
       const newEnd = d.kind === "contraction" && d.existing ? chosenEnd(d) : undefined, endId = Crypto.randomUUID(),
-        reader = newEnd ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
+        reader = newEnd || parts.length > 1 ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
+      const batchIds = new Set([id, ...partIds]);
+      let batchUntil = 0;
       let ended = false,
         // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
         today: "on" | "full" | "mine" | undefined;
@@ -803,6 +833,12 @@ export default function Edit() {
             }
             queued = added;
           }
+          if (parts.length > 1) {
+            batchUntil = Date.now() + undoShown(reader);
+            const hold_until = new Date(batchUntil + undoGrace).toISOString();
+            queued = { ...queued, outbox: queued.outbox.map(m => m.type === "save" && batchIds.has(m.id)
+              ? { ...m, held_create: true, hold_until } : m) };
+          }
           // What she took off goes from the earlier saves this edit was built on, now that it's saved (#996).
           const kept = d.existing && targetMutation.type === "save" ? withoutTakenOff(queued, targetMutation) : queued;
           const child = settled.record.child_id;
@@ -811,7 +847,7 @@ export default function Edit() {
             && canChangeToday(s.bootstrap, s.bootstrap?.children.find((one) => one.id === child))
             ? !sharesToday(s.bootstrap, child, prepared.space_id) ? "mine" : roomOnToday(s, child) ? "on" : "full" : undefined;
           return queueRemovedUploads(s, { ...(importMutation ? addMutation(kept, importMutation) : kept), drafts,
-            ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child! }))] } : {}) });
+            ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child!, ...(parts.length > 1 ? { batch: d.id } : {}) }))] } : {}) });
         });
       } catch (failure) {
         retired.current = false;
@@ -876,12 +912,20 @@ export default function Edit() {
         // A Photo or a Note goes back where she started. A Photo's pictures go on Today once uploaded, unless she said not.
         // Its Undo stays (the album shows a photo only once it's uploaded), with Open album beside it (Leon, Dec 10).
         // A big Photo's Undo takes back every entry it was saved as.
-        const undos = [mutation, ...more].map((one) => undoSaved(b, one!.record)), album = entryMode === "photo" && mutation.record.child_id,
-          undo = async () => { for (const one of undos) await one(); };
+        const album = entryMode === "photo" && mutation.record.child_id;
+        const undo = parts.length === 1 ? undoSaved(b, mutation.record) : async () => {
+          await b.commit(state => {
+            const held = state.outbox.filter(m => batchIds.has(m.id));
+            if (held.length !== parts.length || held.some(m => m.type !== "save" || !m.held_create || !heldUntil(m) || m.sent))
+              throw Error("Uploading has started. Remove photos in the album.");
+            const next = held.reduce((s, m) => withoutChain(s, m), state);
+            return { ...next, todayPending: next.todayPending?.filter(one => one.batch !== d.id) };
+          });
+        };
         toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
           : parts.length > 1 ? `Saved as ${parts.length} entries. Their photos upload while Håfa Baby is open.` : "Saved",
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
-          : { label: "Undo", onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
+          : { label: "Undo", ...(batchUntil ? { held: true, until: batchUntil } : {}), onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
           ...album ? [{ label: "Open album", onPress: () => router.push({ pathname: "/photos", params: { child: album } }) }] : []);
         void b.sync();
         router.back();

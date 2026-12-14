@@ -217,7 +217,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
   const localTile = (file: typeof localFiles[number]) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
-      {file.mime_type.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+      {file.mime_type.startsWith("image/") ? <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
           <Icon name="document-outline" color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>

@@ -111,7 +111,7 @@ export default function TodayPhotos() {
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
       : <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
         {/* Still uploading: ticked, and settled once they land, when each becomes the tile it'll stay. */}
-        {waiting.map((file) => <View key={file.id} accessible accessibilityRole="checkbox" accessibilityState={{ checked: true, disabled: true }}
+        {waiting.slice(0, shown).map((file) => <View key={file.id} accessible accessibilityRole="checkbox" accessibilityState={{ checked: true, disabled: true }}
           accessibilityLabel="New photo, uploading. It’s on Today." style={tileCell}>
           <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface }}>
             <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={{ uri: file.uri }} style={{ flex: 1 }} />
@@ -128,6 +128,6 @@ export default function TodayPhotos() {
             onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
         })}
       </View>}
-    {photos.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
+    {Math.max(photos.length, waiting.length) > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
   </Screen>;
 }

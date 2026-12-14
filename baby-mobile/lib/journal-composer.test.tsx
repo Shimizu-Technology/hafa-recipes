@@ -36,6 +36,8 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
+const openSelection = vi.hoisted(() => vi.fn(async (): Promise<any> => null));
+vi.mock("../lib/photo-selection", () => ({ openSelection }));
 const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null),
   sendablePhoto: vi.fn(async <T,>(photo: T) => photo), dropTemporary: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined),
   freeBytes: vi.fn(async (): Promise<number | null> => null) }));
@@ -2181,6 +2183,19 @@ describe("D1: one Photo editor and one Note editor", () => {
     beforeEach(() => { scope.pickPhotos.mockReset(); files.preserveFile.mockReset(); });
     afterEach(() => { files.preserveFile.mockReset(); files.freeBytes.mockReset(); forgetUploadDigests(); });
 
+    it("keeps the rest when native export fails midway and releases the picker", async () => {
+      const account = family([mia]);
+      photoMode();
+      const close = vi.fn();
+      openSelection.mockResolvedValueOnce({
+        assets: many(12).map(assetId => ({ assetId, type: "image" })), close,
+        prepare: async (index: number) => index === 6 ? null : { uri: "file:///" + many(12)[index] + ".jpg", temporary: true },
+      });
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(12).filter(id => id !== "p07"));
+      expect(close).toHaveBeenCalledOnce();
+    });
     it("queues every batch from Photos & papers on Today beyond 100 photos", async () => {
       const account = family([mia]);
       scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
@@ -2191,7 +2206,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       await saveAs("Save photo");
       const saves = account.state.outbox.filter((m: { type: string }) => m.type === "save");
       expect(saves).toHaveLength(11);
-      expect(account.state.todayPending).toEqual(saves.map((m: { record: BabyRecord }) => ({ record: m.record.id, child: "mia" })));
+      expect(account.state.todayPending).toEqual(saves.map((m: { record: BabyRecord }) => ({ record: m.record.id, child: "mia", batch: saves[0].record.id })));
     });
     it("takes 32 at once, keeps them a few at a time, and saves them in order as entries of ten in one write", async () => {
       const account = family([mia]);
@@ -2204,7 +2219,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       // Kept on the draft five at a time, with the phone's space looked at before each five.
       const kept = account.saveDraft.mock.calls.filter(([key, draft]: [string, EditorDraft | null]) => key === "new:photo-mode" && draft).map(([, draft]: [string, EditorDraft]) => draft.files.length);
       expect(kept).toEqual(expect.arrayContaining([5, 10, 15, 20, 25, 30, 32]));
-      expect(files.freeBytes).toHaveBeenCalledTimes(7);
+      expect(files.freeBytes).toHaveBeenCalledTimes(8);
       expect(lines().some((line) => String(line).startsWith("Getting photos ready"))).toBe(false);
       expect(control("Add photos. 32 added.")?.props.disabled).toBeFalsy();
       await type("What happened", "Beach day");
@@ -2225,8 +2240,10 @@ describe("D1: one Photo editor and one Note editor", () => {
       // Undo takes back every entry it was saved as.
       const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
       await act(async () => { await undo.onPress(); await scope.account.drain(); });
-      expect(account.state.outbox.filter((m: { type: string }) => m.type === "delete").map((m: { record: { id: string } }) => m.record.id))
-        .toEqual(saves.map((m: { record: { id: string } }) => m.record.id));
+      expect(undo.held).toBe(true);
+      expect(account.commit.mock.calls.length).toBe(writes + 2);
+      expect(account.state.outbox).toEqual([]);
+      expect(account.state.todayPending ?? []).toEqual([]);
     });
     it("leaving while a big pick is made ready keeps what's on the draft, and picking again adds only what's missing", async () => {
       const account = family([mia]);
@@ -2265,7 +2282,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       photoMode();
       library(many(12));
       files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
-      files.freeBytes.mockResolvedValueOnce(2_000_000_000).mockResolvedValueOnce(210_000_000);
+      files.freeBytes.mockResolvedValueOnce(2_000_000_000).mockResolvedValueOnce(2_000_000_000).mockResolvedValueOnce(210_000_000);
       await open();
       await settle();
       expect(draftIds(account)).toEqual(many(5));

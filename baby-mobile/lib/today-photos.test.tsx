@@ -1426,6 +1426,17 @@ describe("Photos you can find", () => {
     await mount(<ChooseTodayPhotos />);
     expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file", "milestone-file", "journal-file"]);
   });
+  it("pages local previews when a large pick returns to the chooser", async () => {
+    const account = setup("parent", []);
+    const records = Array.from({ length: 11 }, (_, i) => "part" + i);
+    account.state = { ...account.state, todayPending: records.map(record => ({ record, child: "mia", batch: "part0" })),
+      outbox: records.map((record, i) => saving(record, Array.from({ length: i === 10 ? 3 : 10 }, (_, k) => file(record + "-" + k)))) };
+    await mount(<ChooseTodayPhotos />);
+    const tiles = () => all("View").filter(n => n.props.accessibilityLabel === "New photo, uploading. It’s on Today.");
+    expect(tiles()).toHaveLength(24);
+    await act(async () => { all("Button").find(n => n.props.title === "Show more")!.props.onPress(); });
+    expect(tiles()).toHaveLength(48);
+  });
   it("in the chooser, Add photos stays put, and new ones come back ticked while they upload", async () => {
     const account = setup("parent", pick("moment"));
     await mount(<ChooseTodayPhotos />);
@@ -1788,6 +1799,14 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   const asked = (account: any, ...landed: BabyRecord[]) => {
     account.state = { ...account.state, todayPending: landed.map((one) => ({ record: one.id, child: "mia" })), records: landed };
   };
+  it("adds all parts of a pick in their original order", async () => {
+    const account = shared([], [landedRow("a"), landedRow("b")]);
+    asked(account, landedRow("a"), landedRow("b"));
+    account.state.todayPending = account.state.todayPending.map((one: object) => ({ ...one, batch: "a" }));
+    await mount(<Today />);
+    await flush();
+    expect(account.api.todayPhotos.mock.calls[0][1].add).toEqual(["a-file", "b-file"]);
+  });
   let showOnToday: ReturnType<typeof useShowOnToday>;
   const Show = () => { showOnToday = useShowOnToday(); return null; };
 

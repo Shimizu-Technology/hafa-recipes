@@ -1082,6 +1082,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }
+          // Large photo selections can span the daily file allowance. Keep the
+          // same file IDs and resume on a later pass, without blocking care.
+          if (status === 429 && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
+            await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save" ? retryLater(m) : m) }));
+            continue;
+          }
           // An edit 404 can come from an unavailable attachment rather than a deleted record.
           // Only mark `gone` and evict the cached row when a follow-up read confirms 404/410.
           let gone = false;

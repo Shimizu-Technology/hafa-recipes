@@ -201,10 +201,27 @@ function settle(b: Baby) {
     if (!b.bootstrapFresh()) return;
     await reconcile(b);
     const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
-    for (const one of state.todayPending ?? []) {
-      const now = pendingStatus(state, one);
+    // A multi-entry pick is one ordered addition. Earlier parts can land while
+    // later ones still upload, and each separate addition would prepend itself.
+    const pending = (state.todayPending ?? []).map(one => ({ one, now: pendingStatus(state, one) }));
+    const waiting = new Set(pending.flatMap(({ one, now }) =>
+      one.batch && now !== "drop" && "waiting" in now && now.waiting.length ? [one.batch] : []));
+    const groups = new Map<string, string[]>();
+    for (const { one, now } of pending) {
+      if (one.batch && waiting.has(one.batch)) continue;
       // One kept Just me since she asked can't go on a shared Today, and the API would turn the rest away with it.
-      if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop" && pendingShares(state, one)) ready.push({ child: one.child, ids: now.landed }); }
+      if (now === "drop") { done.push(one.record); continue; }
+      if (!("landed" in now)) continue;
+      done.push(one.record);
+      if (!pendingShares(state, one)) continue;
+      const key = one.batch && JSON.stringify([one.child, one.batch]);
+      const ids = key ? groups.get(key) : undefined;
+      if (ids) ids.push(...now.landed);
+      else {
+        const photos = [...now.landed];
+        if (key) groups.set(key, photos);
+        ready.push({ child: one.child, ids: photos });
+      }
     }
     if (!done.length) return;
     const now = chosenPhotos(state.bootstrap);

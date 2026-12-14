@@ -265,6 +265,18 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     expect(sent()).toEqual([["kept", "server-a", "server-b", "server-c", "server-d"]]);
     expect(baby.state.outbox).toEqual([]);
   });
+  it("retries a photo moment after the daily allowance without losing the local file", async () => {
+    const record = { ...visit, kind: "journal", data: { moment: true }, revision: 0 };
+    vi.mocked(uploadFile).mockRejectedValue(new ApiError("Allowance reached", 429));
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ ...change, record, files: [file("a")] }] } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(baby.state.outbox[0]).toMatchObject({ attempts: 1, files: [file("a")] });
+    expect(baby.state.outbox[0].error).toBeFalsy();
+    vi.mocked(uploadFile).mockResolvedValue({ id: "server-a" } as never);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); await baby.sync(); await settle(); });
+    expect(sent()).toEqual([["server-a"]]);
+  });
   it("sends one at a time when the API takes only one upload at once (429), and none goes twice", async () => {
     let going = 0;
     vi.mocked(uploadFile).mockImplementation(async (_: unknown, f: { id: string }) => {
