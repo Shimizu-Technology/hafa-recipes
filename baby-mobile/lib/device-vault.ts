@@ -10,8 +10,11 @@ import { isBirthStep } from "./hospital-visit";
 import { cachedContractionHours, cachedContractionLimit } from "./labor-rule";
 const encoder = new TextEncoder(),
   decoder = new TextDecoder();
-export function persistedCache(section: string, value: unknown) {
+export function persistedCache(section: string, value: unknown, state: Record<string, unknown> = {}) {
   if (section !== "records") return value;
+  // A backdated pick can be outside the recent cache before its Today
+  // request lands. After restart these rows supply the uploaded file IDs.
+  const pending = new Set((state.todayPending as DeviceState["todayPending"])?.map(one => one.record));
   let fullSources = 0,
     recent = 0,
     contractions = 0;
@@ -25,7 +28,7 @@ export function persistedCache(section: string, value: unknown) {
       // Keep both the personal originals and their child-linked visit
       // steps available offline, including older entries just restored.
       isBirthStep(record) ||
-      (record.kind === "contraction" && new Date(record.occurred_at).getTime() >= horizon && contractions++ < cachedContractionLimit) || recent++ < 200)
+      (record.kind === "contraction" && new Date(record.occurred_at).getTime() >= horizon && contractions++ < cachedContractionLimit) || recent++ < 200 || pending.has(record.id))
     .map((record) => {
       if (record.kind !== "source") return record;
       if (
@@ -92,6 +95,7 @@ export function createDeviceVault(secret: SecretStorage, namespace: string, uuid
     (state) => (holdsFamilyWork({ records: [], outbox: [], ...(state as Partial<DeviceState>) }) ? 2 : 1),
     // Builds 34 and 35 delete the directory and key above when they sign out. These names are outside what they know.
     encrypted(`${FileSystem.documentDirectory}baby-vault-family/${name}/`, name + ".family-key"),
-    (saved, older) => recoveredState(saved as unknown as DeviceState, older as unknown as DeviceState | null) as unknown as Record<string, unknown>
+    (saved, older) => recoveredState(saved as unknown as DeviceState, older as unknown as DeviceState | null) as unknown as Record<string, unknown>,
+    (section, state) => section === "records" ? state.todayPending : undefined
   );
 }
