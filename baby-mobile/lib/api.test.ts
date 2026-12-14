@@ -113,6 +113,27 @@ describe("Baby wire boundaries", () => {
     expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/children");
     expect(transport.mock.calls[0][1]?.method).toBe("POST");
   });
+  it("reads a family's babies for that family alone, and sends the reviewed list only with a new baby (#1204)", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ id: "child" })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport),
+      proof = "a".repeat(64);
+    await api.childRoster("family");
+    await api.child({ id: "child", name: "Baby" }, { generation: 5, space_id: "family" }, proof);
+    await api.child({ id: "child", name: "Baby", revision: 2 }, 1, proof);
+    expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/children/roster");
+    expect(transport.mock.calls[0][1]).toMatchObject({ method: "GET", headers: expect.objectContaining({ "X-Baby-Space": "family" }) });
+    expect(transport.mock.calls[0][1]?.body).toBeUndefined();
+    expect(JSON.parse(String(transport.mock.calls[1][1]?.body))).toEqual({ id: "child", name: "Baby", roster: proof });
+    expect(JSON.parse(String(transport.mock.calls[2][1]?.body))).toEqual({ name: "Baby", revision: 2 });
+  });
+  it("names a family list that changed, and only on a new baby's save", async () => {
+    const refuse = (code: string) => vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail: { code, message: "server words" } }, { status: 409 })),
+      api = (transport: typeof fetch) => createBabyApi("https://service.example", async () => "token", () => true, transport);
+    for (const code of ["roster_changed", "roster_review_required"])
+      await expect(api(refuse(code)).child({ id: "child", name: "Baby" }, 1)).rejects.toMatchObject({ status: 409, code });
+    await expect(api(refuse("roster_changed")).child({ id: "child", name: "Baby", revision: 2 }, 1)).rejects.toMatchObject({ status: 409, code: undefined });
+    await expect(api(refuse("roster_changed")).save(row, 1)).rejects.toMatchObject({ status: 409, code: undefined });
+  });
   it("fences account changes while obtaining a token", async () => {
     let current = true;
     const transport = vi.fn<typeof fetch>();
