@@ -120,6 +120,36 @@ it.each(["deleted", "running", "ended", "offline"])("checks a cached timer older
   expect(result.loading).toBe(false);
 });
 
+it("keeps an off-screen deleted timer out of the save check after offline refocus and remount", async () => {
+  const timer = care("deleted", "child");
+  timer.data = { method: "breast", state: "running", actions: [{ id: "s", action: "start", at: timer.occurred_at, side: "left" }] };
+  const bottles = Array.from({ length: 101 }, (_, i) => ({ ...care(String(i), "child", "2026-10-20T00:00:00Z"), data: { method: "bottle" as const } }));
+  let offline = false;
+  const account = setup(async url => {
+    if (offline) throw Error("offline");
+    if (new URL(url).pathname.endsWith("/records/deleted")) return Response.json({}, { status: 404 });
+    return Response.json({ items: bottles.slice(0, 100), total: 101, has_more: true });
+  });
+  account.state.selectedChild = "child";
+  account.state.records = [timer, ...bottles];
+  await mount();
+  expect(result.absentFeeds?.has(timer)).toBe(true);
+  offline = true;
+  scope.focused = false; await render();
+  scope.focused = true; await render();
+  expect(result.error).toBeTruthy();
+  expect(result.all).toHaveLength(100);
+  expect(result.absentFeeds?.has(timer)).toBe(true);
+  await act(async () => renderer?.unmount());
+  await mount();
+  expect(result.absentFeeds?.has(timer)).toBe(true);
+  expect(result.absentFeeds?.has({ ...timer, revision: 2 })).toBe(false);
+  account.state.records = [timer];
+  await render();
+  expect(result.all).toContain(timer);
+  expect(result.absentFeeds?.has(timer)).toBeFalsy();
+});
+
 it("does not wait for an old timer or revive it after a newer refresh", async () => {
   const timer = care("timer", "child");
   timer.data = { method: "breast", state: "running", actions: [{ id: "s", action: "start", at: timer.occurred_at, side: "left" }] };

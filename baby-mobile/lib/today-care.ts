@@ -245,12 +245,21 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     // Skipped, it reads and works out nothing: the timer's older-days read sits skipped on every render until she asks.
     merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
     all = merged.slice(0, limit);
+  let absentFeeds = page?.key === key ? page.absentFeeds : undefined;
+  // On offline open or refocus there is no server page. Only the displayed care
+  // window can establish a local timer. An older cached copy may have been deleted.
+  // Exclude exact cache objects only, so a new sync or pending local write still wins.
+  if (!skip && !ids && childId && !occurred_from && !occurred_to && kinds.includes("feeding") && merged.length > limit) {
+    const visible = new Set(all.map(row => row.id));
+    absentFeeds = new WeakSet(b.state.records.filter(row =>
+      row.child_id === childId && row.kind === "feeding" && !visible.has(row.id)));
+  }
   return {
     rows: all.slice(0, 3),
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
-    absentFeeds: page?.key === key ? page.absentFeeds : undefined,
+    absentFeeds,
     /**
      * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,
      * or null from an API too old to send one. Nothing here leans on the phone's clock.

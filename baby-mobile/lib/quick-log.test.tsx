@@ -2319,6 +2319,7 @@ describe("a finished breastfeed", () => {
     if (replaced) b.state.records = [{ ...old, revision: 2 }];
     await act(async () => button("Save feed").props.onPress());
     expect(saves()).toHaveLength(replaced ? 0 : 1);
+    if (!replaced) expect(lastSave().preserve_running_feed).toBe(true);
   });
 
   it("keeps a timer visible when it arrives after an offline finished feed was queued", async () => {
