@@ -684,6 +684,23 @@ describe("the client level", () => {
       await reply(3, answer([familySpace()]));
       expect(api.bootstrapOrder(await third)).toBe(4);
     });
+    it("keeps a confirmed sibling when the conflict refresh answers after the retry", async () => {
+      const { api, answer: reply } = queued();
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
+      const refresh = api.bootstrap();
+      const baby = { id: "new-sibling", name: "Bean", revision: 1, space_id: family };
+      const retry = api.child({ id: baby.id, name: baby.name }, { space_id: family, generation: 1 }, "a".repeat(64));
+      await reply(2, baby);
+      await expect(retry).resolves.toEqual(baby);
+      expect(api.bootstrapFence()).toBe(2);
+      await reply(1, { ...answer([familySpace()]), children: [] });
+      await expect(refresh).rejects.toMatchObject({ status: 410, local: true });
+      const next = api.bootstrap();
+      await reply(3, { ...answer([familySpace()]), children: [baby] });
+      expect((await next).children).toEqual([baby]);
+    });
     it("drops a bootstrap sent before /changes removed a family, so it can't bring the family or its contacts back", async () => {
       const { api, answer: reply } = queued();
       const initial = api.bootstrap();
