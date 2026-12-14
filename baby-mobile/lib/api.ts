@@ -339,6 +339,9 @@ export function createBabyApi(
             const error = await response.json();
             check();
             assertLease(captured);
+            if (path.endsWith("/today-photos") && Array.isArray(error?.detail) &&
+                error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && issue.loc?.at(-1) === "after"))
+              throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             known = knownDetails.has(error?.detail) ? error.detail : "";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
@@ -578,7 +581,9 @@ export function createBabyApi(
      * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.
      */
     todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[]; after?: string; before?: string }, g: number) =>
-      request<Child>(`/children/${child.id}/today-photos`, "POST", change, rowFence(child, g)),
+      // Even an unanchored removal needs the expanded-list handler. A
+      // rolled-back server rejects this key before it can truncate the list.
+      request<Child>(`/children/${child.id}/today-photos`, "POST", { ...change, after: change.after ?? null }, rowFence(child, g)),
     deleteChild: (child: Child, g: Fence) =>
       request<void>(`/children/${child.id}?revision=${child.revision}`, "DELETE", undefined, typeof g === "number" ? rowFence(child, g) : g),
     records: (filters: RecordFilters = {}) =>
