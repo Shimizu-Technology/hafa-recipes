@@ -69,6 +69,31 @@ async def test_roster_is_parent_only_and_bound_to_actor_and_access(baby_api, fam
     assert malformed.status_code == 422
 
 
+async def test_roster_does_not_read_photos_after_the_parent_snapshot(baby_api, family, enforce, monkeypatch):
+    from app.domains.baby import roster
+
+    c = baby_api.client
+    saved = await c.post(CHILDREN, headers=records.headers(family), json=child("Synthetic"))
+    assert saved.status_code == 200
+
+    async def revoke_after_snapshot(db, access):
+        result = await roster.roster_snapshot(db, access)
+        async with baby_api.sessions() as other:
+            link = await other.get(BabySpaceMember, (family, "other"))
+            link.status = "removed"
+            await other.commit()
+        return result
+
+    async def late_photos(*args):
+        pytest.fail("A later photo read would use the revoked grant")
+
+    monkeypatch.setattr("app.domains.baby.router.roster_snapshot", revoke_after_snapshot)
+    monkeypatch.setattr("app.domains.baby.router.today_lists", late_photos)
+    item, = (await review(c, family, "other"))["items"]
+    assert item["id"] == saved.json()["id"]
+    assert not any(key.startswith("today_") for key in item)
+
+
 @pytest.mark.parametrize("change", ["demote", "remove", "version"])
 async def test_roster_rechecks_membership_after_access_discovery(baby_api, family, enforce, monkeypatch, change):
     from app.domains.baby import roster
