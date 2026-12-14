@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import type { BabyRecord, DeviceState } from "./models";
 import { withFeedAction } from "./feed-reducer";
 import {
+  careFirst,
+  quickCare,
   rejectedAction,
   retryLater,
   addMutation,
@@ -849,5 +851,24 @@ describe("call sheet symptoms drafts follow family leave and generation fences (
     expect(Object.keys(withoutFamily(state(), "f", () => "id").callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);
     expect(Object.keys(fencedState(state(), { generation: 1, spaces: [space("p"), space("f", 2), space("g")] } as never).callSheetSymptoms ?? {}).sort()).toEqual(["parent-a:ana", "parent-a:own"]);
     expect(Object.keys(fencedState(state(), { generation: 2, spaces: [space("p", 2), space("f", 2), space("g")] } as never).callSheetSymptoms ?? {})).toEqual(["parent-a:ana"]);
+  });
+});
+
+describe("careFirst (Build 86)", () => {
+  const rec = (id: string, kind: BabyRecord["kind"]) => ({ id, kind, title: id, body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: {}, revision: 1 }) as BabyRecord,
+    photo = { id: "p", generation: 1, type: "save" as const, record: rec("album", "journal"), files: [{ id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" }] },
+    feed = { id: "c", generation: 1, type: "save" as const, record: rec("feed", "feeding"), files: [] },
+    feedPhoto = { ...feed, id: "cp", files: photo.files },
+    tap = { id: "t", generation: 1, type: "feed_action" as const, record_id: "feed", action: { id: "a", action: "pause", at: "2026-11-04T12:01:00.000Z" } },
+    note = { id: "n", generation: 1, type: "save" as const, record: rec("note", "journal"), files: [] };
+  it("tries quick care first, then everything in the order it was made", () => {
+    const order = careFirst([photo, note, feed, tap] as never).map((m) => m.id);
+    expect(order).toEqual(["c", "t", "p", "n", "c", "t"]);
+  });
+  it("keeps even uploaded diaper photos behind older albums on every replay", () => {
+    expect(quickCare(feedPhoto as never)).toBe(false);
+    const diaper = { ...feedPhoto, record: rec("d", "diaper"), files: [{ ...photo.files[0], uploaded_id: "server-f" }] };
+    expect(careFirst([photo, diaper] as never).map(m => m.id)).toEqual(["p", "cp"]);
+    expect(quickCare(note as never)).toBe(false);
   });
 });

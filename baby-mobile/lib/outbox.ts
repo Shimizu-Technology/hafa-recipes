@@ -947,6 +947,20 @@ export function waitingForEarlier(outbox: Mutation[], change: Mutation) {
   return outbox.slice(0, outbox.findIndex((m) => m.id === change.id))
     .some((m) => mutationRecordIds(m).some((id) => ids.includes(id)));
 }
+/**
+ * A feed, sleep or diaper log, or a tap on a running one, without attached files: small, about one record only, and
+ * what the other phone is waiting to see. A photo backlog queued ahead of it never keeps it off the API (Build 86).
+ */
+export function quickCare(change: Mutation) {
+  if (change.type === "feed_action" || change.type === "session_action") return true;
+  if (change.type === "delete") return careKinds.includes(change.record.kind);
+  return change.type === "save" && careKinds.includes(change.record.kind) && !change.files.length;
+}
+/**
+ * The order one sync pass tries the queue in: quick care first, then everything in the order it was made. A change still
+ * waits for the ones before it on the same record (`waitingForEarlier`), so only care on other records goes ahead.
+ */
+export const careFirst = (outbox: Mutation[]) => [...outbox.filter(quickCare), ...outbox];
 export function retryMutation<T extends Mutation>(change: T): T {
   return change.draft_only ? change : { ...change, error: undefined, conflict: false, localOnly: false, left_space: undefined };
 }
