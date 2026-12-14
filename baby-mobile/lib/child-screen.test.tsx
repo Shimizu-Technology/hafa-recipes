@@ -588,6 +588,15 @@ describe("as a caregiver", () => {
   });
 });
 
+it("shows saved profile measurements in both units without a Growth entry", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 51 } })];
+  await open();
+  const rendered = JSON.stringify(view.toJSON());
+  expect(rendered).toContain("About 7 lb 8 oz · 3,402 g");
+  expect(rendered).toContain("About 20.1 in · 51 cm");
+});
+
 it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {
   f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } })];
@@ -596,6 +605,8 @@ it("shows the birth's Growth entry in place of the boxes it fills, so a measurem
   const entry = view.root.find((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
   expect(entry.props.title).toBe("7 lb 8 oz · about 3,400 g\nHead 13.5 in · about 34.3 cm");
   expect(entry.props.wrap).toBe(true);
+  expect(JSON.stringify(view.toJSON())).toContain("About 20 in · 50.8 cm");
+  expect(JSON.stringify(view.toJSON())).not.toContain("3,402 g");
   expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
   // Length isn't on the entry, so it's still here to fill.
   expect(field("Length, in").props.value).toBe("20");

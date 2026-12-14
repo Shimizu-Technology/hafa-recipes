@@ -108,7 +108,16 @@ export function growthWords(data: Record<string, any>) {
 
 const gramsPerPound = 453.59237, cmPerInch = 2.54;
 const tenth = (value: number) => Math.round(value * 10) / 10;
-const gramsText = (grams: number) => `${tenth(grams).toLocaleString("en-US")} g`;
+const gramsText = (grams: number) => `${grams.toLocaleString("en-US")} g`;
+// Shift the decimal point in the stored value without introducing floating-point tails.
+function metricWeightText(kg: number) {
+  const text = String(kg);
+  if (text.includes("e")) return `${text} kg`;
+  const [whole, fraction = ""] = text.split(".");
+  const grams = Number(whole + fraction.padEnd(3, "0").slice(0, 3));
+  const rest = fraction.slice(3);
+  return `${grams.toLocaleString("en-US")}${rest ? "." + rest : ""} g`;
+}
 /**
  * One birth measurement in both systems, pounds and inches first: "7 lb 8 oz · about 3,400 g". The value she gave is
  * shown as stored; the other is worked out from it, so it says "about" and keeps to what the first can tell (whole
@@ -120,7 +129,7 @@ export function bothUnits(measure: "weight" | "length" | "head", value: number, 
   if (measure === "weight" && unit === "kg") {
     // Whole ounces carried into pounds, so 127.6 oz is 8 lb 0 oz, never 7 lb 16 oz.
     const ounces = Math.round(((value * 1000) / gramsPerPound) * 16);
-    return `About ${Math.floor(ounces / 16)} lb ${ounces % 16} oz · ${gramsText(value * 1000)}`;
+    return `About ${Math.floor(ounces / 16)} lb ${ounces % 16} oz · ${metricWeightText(value)}`;
   }
   if (measure !== "weight" && unit === "in") return `${head}${value} in · about ${tenth(value * cmPerInch)} cm`;
   if (measure !== "weight" && unit === "cm") return `${head}${head ? "about" : "About"} ${tenth(value / cmPerInch)} in · ${value} cm`;

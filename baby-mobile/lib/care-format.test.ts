@@ -108,6 +108,8 @@ it("says a birth measurement in both systems, pounds and inches first, with the 
   // A tenth of an ounce, as she typed it, stays; the grams worked out from it go to the nearest 10.
   expect(bothUnits("weight", 7.99375, "lb")).toBe("7 lb 15.9 oz · about 3,630 g");
   // Kilograms read back as the grams the hospital wrote, to the gram; the pounds beside them are whole ounces.
+  expect(bothUnits("weight", 3.45674, "kg")).toContain("3,456.74 g");
+  expect(bothUnits("weight", 4.015, "kg")).toContain("4,015 g");
   expect(bothUnits("weight", 3.456, "kg")).toBe("About 7 lb 10 oz · 3,456 g");
   expect(bothUnits("length", 50.5, "cm")).toBe("About 19.9 in · 50.5 cm");
 });

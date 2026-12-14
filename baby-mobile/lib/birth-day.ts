@@ -53,7 +53,7 @@ export {
 } from "./hospital-visit";
 import { birthSteps, isFalseAlarm, isWaterStep, waterTitle } from "./hospital-visit";
 import { birthInstant } from "./birth";
-import { birthMeasureLines, bothUnits } from "./care-format";
+import { bothUnits } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
 import { birthEntries } from "./growth-chart";
 
@@ -163,8 +163,15 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, timeZone: string | null | undefined): string[] {
   // The birth day's growth entries, never the going-home weight on that day (`birthEntries`).
-  const growth = birthEntries(records, child, timeZone)[0];
-  if (growth) return birthMeasureLines(growth.data);
+  const entries = birthEntries(records, child, timeZone);
   const grams = child.details?.weight_at_birth_g, cm = child.details?.length_at_birth_cm;
-  return [grams && bothUnits("weight", grams / 1000, "kg"), cm && bothUnits("length", cm, "cm")].filter(Boolean) as string[];
+  return (["weight", "length", "head"] as const).flatMap((measure) => {
+    for (const { data } of entries) {
+      const value = data[measure];
+      if (typeof value === "number" && value > 0) return [bothUnits(measure, value, data[`${measure}_unit`])];
+    }
+    if (measure === "weight" && grams) return [bothUnits("weight", grams / 1000, "kg")];
+    if (measure === "length" && cm) return [bothUnits("length", cm, "cm")];
+    return [];
+  });
 }

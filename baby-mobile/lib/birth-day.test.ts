@@ -133,6 +133,11 @@ describe("what the hospital measured", () => {
   });
   it("says only what was measured", () => {
     const head = row("g", "2026-11-02T02:45:00Z", { head: 34.5, head_unit: "cm" }, "growth");
+    const length = row("length", "2026-11-02T02:46:00Z", { length: 50, length_unit: "cm" }, "growth");
+    const profile = child("2026-11-02", "12:45", { weight_at_birth_g: 3402, length_at_birth_cm: 51 });
+    expect(bornMeasures([head, length], profile, "Pacific/Guam")).toEqual([
+      "About 7 lb 8 oz · 3,402 g", "About 19.7 in · 50 cm", "Head about 13.6 in · 34.5 cm",
+    ]);
     expect(bornMeasures([head], child("2026-11-02", "12:45"), "Pacific/Guam")).toEqual(["Head about 13.6 in · 34.5 cm"]);
     expect(bornMeasures([], child("2026-11-02", undefined, { weight_at_birth_g: 2950 }), "Pacific/Guam")).toEqual(["About 6 lb 8 oz · 2,950 g"]);
     expect(bornMeasures([], child("2026-11-02"), "Pacific/Guam")).toEqual([]);
