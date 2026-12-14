@@ -1860,6 +1860,17 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
       record: { child_id: "baby", kind: "event", data: { category: "appointment", all_day: false } } });
   });
 
+  it("keeps a pending status on its own and offers Discard", async () => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => chips("Result status").props.onChange("pending"));
+    await act(async () => renderer!.unmount());
+    await mount(Edit);
+    expect(chips("Result status").props.value).toBe("pending");
+    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
+  });
   it.each(["role", "move", "generation", "removed"])("refuses a changed test destination during commit (%s)", async change => {
     const b = setup([]);
     withFamily(b);
@@ -1922,7 +1933,7 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     const saved = b.state.outbox.find((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>;
     expect(saved.space_id).toBe("fam");
     expect(saved.record).toMatchObject({ kind: "event", title: "Hearing check", child_id: "baby", occurred_at: "2026-10-20T22:15:00.000Z",
-      data: { category: "appointment", all_day: false, reminder_minutes: [], doctor: "Dr. Example", results: "Passed both ears", result_status: "received" } });
+      data: { completed_test: true, category: "appointment", all_day: false, reminder_minutes: [], doctor: "Dr. Example", results: "Passed both ears", result_status: "received" } });
     expect(saved.record.data.recurrence ?? null).toBeNull();
     expect(saved.record.data.for_member ?? null).toBeNull();
     expect(b.state.drafts["new:test:baby"]).toBeUndefined();

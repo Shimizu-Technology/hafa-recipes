@@ -23,7 +23,7 @@ export function testTarget(boot: Bootstrap | undefined, slot: string) {
 
 export function matchesTest(d: EditorDraft, target: ReturnType<typeof testTarget>) {
   return !!target && !d.existing && !d.event_edit && d.kind === "event" && d.data.category === "appointment" &&
-    !d.data.recurrence && !d.data.all_day && !d.data.reminder_minutes?.length && !d.data.for_member &&
+    d.data.completed_test && !d.data.recurrence && !d.data.reminder_minutes?.length && !d.data.for_member &&
     d.child_id === target.child_id && d.space_id === target.space_id && d.shared === target.shared && d.generation === target.generation;
 }
 
@@ -31,12 +31,12 @@ export function matchesTest(d: EditorDraft, target: ReturnType<typeof testTarget
 export function testDraft(draft: EditorDraft, child: string, now = new Date()): EditorDraft {
   const visit = { ...draft, ...quickEvent(draft, doctorVisit) }, at = new Date(now);
   at.setSeconds(0, 0);
-  return { ...visit, title: "", child_id: child, occurred_at: at.toISOString(), data: { ...visit.data, recurrence: null, reminder_minutes: [] } };
+  return { ...visit, title: "", child_id: child, occurred_at: at.toISOString(), data: { ...visit.data, completed_test: true, recurrence: null, reminder_minutes: [] } };
 }
 
 /** What she's typed beyond a name still keeps the draft: a doctor, the results, what's next. */
 export const testWords = (draft: EditorDraft) =>
-  !!(draft.data.doctor?.trim() || draft.data.results?.trim() || draft.data.follow_up?.trim() || draft.data.location?.trim() || draft.body.trim());
+  !!((draft.data.result_status && draft.data.result_status !== "unknown") || draft.data.doctor?.trim() || draft.data.results?.trim() || draft.data.follow_up?.trim() || draft.data.location?.trim() || draft.body.trim());
 
 /** Done means it's happened: today a minute ahead is fine, anything later isn't. */
 export const testTimeProblem = (draft: EditorDraft, now = Date.now()) =>

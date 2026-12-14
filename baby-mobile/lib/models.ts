@@ -329,6 +329,7 @@ export interface EventException {
 }
 /** One dated showing of an event, as `GET /events` returns it. It's identified by its event and its original start. */
 export interface EventOccurrence {
+  completed_test?: boolean;
   event_id: string;
   original_start: string;
   occurrence_start: string;
@@ -385,6 +386,7 @@ export interface LaborAssociation {
 export interface RecordData {
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
+  completed_test?: boolean;
   birth_record?: boolean;
   provider_default_at?: number | null;
   provider_default?: boolean;

@@ -190,7 +190,7 @@ export function questionVisits(items: readonly EventOccurrence[], rows: readonly
   const seen = new Set<string>();
   return items.filter((item) => {
     const event = rows.find((row) => row.id === item.event_id && row.kind === "event");
-    if (item.category !== "appointment" || !event || seen.has(item.event_id)) return false;
+    if (item.completed_test || item.category !== "appointment" || !event || seen.has(item.event_id)) return false;
     seen.add(item.event_id);
     return !!item.child_id || visitMember(event, owner) === owner;
   }).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
@@ -206,7 +206,7 @@ export const visitFollowUps = (rows: readonly BabyRecord[], id: string) =>
     .sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
 /** The appointment after this one, for "when's your next". */
 export function visitAfter(items: readonly EventOccurrence[], shown: EventOccurrence) {
-  return items.find((item) => item.category === "appointment" && new Date(item.occurrence_start).getTime() > new Date(shown.occurrence_start).getTime());
+  return items.find((item) => !item.completed_test && item.category === "appointment" && new Date(item.occurrence_start).getTime() > new Date(shown.occurrence_start).getTime());
 }
 /** How far ahead Book next starts. She's told the real date in the room, and it's the first thing on the form to change. */
 const bookAhead = 14;

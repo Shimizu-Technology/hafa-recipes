@@ -128,6 +128,7 @@ function shaped(row: Series, original: number, change?: EventException): EventOc
   }
   return { event_id: row.id, original_start: iso(original), occurrence_start: iso(begin), occurrence_end: end === null ? null : iso(end), all_day: allDay,
     timezone: zone ?? "", title: changes.title ?? row.title, category: changes.category === undefined ? data.category ?? null : changes.category,
+    ...(data.completed_test ? { completed_test: true } : {}),
     category_label: changes.category_label === undefined ? data.category_label ?? null : changes.category_label,
     location: changes.location === undefined ? data.location ?? null : changes.location, attendees: changes.attendees ?? data.attendees ?? [],
     child_id: row.child_id, repeats: !!data.recurrence, changed: Object.keys(changes).length > 0, revision: row.revision };
@@ -189,8 +190,8 @@ const visitGrace = 3 * 60 * 60_000;
  */
 export function nextEvent(items: readonly EventOccurrence[], now: Date, timeZone?: string | null) {
   const today = recordDay(now.toISOString(), timeZone);
-  return items.find((item) => item.all_day || item.category === "appointment" ? occurrenceDays(item, timeZone)[1] >= today
-    : (item.occurrence_end ? ms(item.occurrence_end) : ms(item.occurrence_start) + visitGrace) > now.getTime());
+  return items.find((item) => !item.completed_test && (item.all_day || item.category === "appointment" ? occurrenceDays(item, timeZone)[1] >= today
+    : (item.occurrence_end ? ms(item.occurrence_end) : ms(item.occurrence_start) + visitGrace) > now.getTime()));
 }
 
 export function dayName(key: string, today: string) {

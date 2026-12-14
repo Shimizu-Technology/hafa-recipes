@@ -96,6 +96,12 @@ describe("sameCheckup (#909 Q4)", () => {
 
 describe("babyVisits (#909 Q4)", () => {
   const event = (id: string, occurred_at: string, data: object = {}) => ({ id, kind: "event", title: id, body: "", child_id: "kid", occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
+  it("lists a completed test today in history and keeps tomorrow’s booking", () => {
+    const visits = babyVisits([event("test", "2027-03-10T01:00:00Z", { completed_test: true }), event("next", "2027-03-11T01:00:00Z")],
+      "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
+    expect(visits.done.map(item => item.event_id)).toEqual(["test"]);
+    expect(visits.booked.map(item => item.event_id)).toEqual(["next"]);
+  });
   it("counts a visit that doesn't repeat on its own date, however far off, and a repeating one over the next 400 days", () => {
     const visits = babyVisits([event("five-year", "2032-01-22T23:00:00Z"), event("monthly", "2027-03-20T23:00:00Z", { recurrence: { frequency: "monthly" } })], "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
     expect(visits.booked.filter((item) => item.event_id === "five-year")).toHaveLength(1);

@@ -552,7 +552,7 @@ export default function Edit() {
     if (long) throw Error(long);
     if (d.kind === "event") {
       if (!d.title.trim()) throw Error(door.test ? "Name the test or checkup." : "Give this event a name.");
-      const late = door.test && !d.existing ? testTimeProblem(d) : "";
+      const late = d.data.completed_test ? testTimeProblem(d) : "";
       if (late) throw Error(late);
       if (d.data.recurrence?.until && d.data.recurrence.until < recordDay(d.occurred_at, d.data.timezone)) throw Error("A repeat can’t end before the event starts.");
       if (startsBeforeSplit(d)) throw Error("These changes can’t start before the date you’re changing. To move only this date, edit just this one.");
@@ -936,13 +936,15 @@ export default function Edit() {
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
+    return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
-      <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!door.test && !draft.existing} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
+      <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
       {(draft.existing || !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}

@@ -120,6 +120,7 @@ describe("what a screen shows", () => {
   it("keeps a doctor's visit on Today until the end of its day on the family's clock, then moves on", () => {
     // 9:00 in Guam, with an end at 9:30.
     const visit = { ...remote("v", "2026-11-30T23:00:00Z"), category: "appointment" as const, occurrence_end: "2026-11-30T23:30:00Z" }, later = remote("l", "2026-12-08T00:00:00Z");
+    expect(nextEvent([{ ...visit, completed_test: true }, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("l");
     // 3 PM and 11:59 PM the same day.
     expect(nextEvent([visit, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("v");
     expect(nextEvent([visit, later], new Date("2026-12-01T13:59:00Z"), guam)?.event_id).toBe("v");

@@ -78,7 +78,7 @@ export default function EventDetail() {
   // The birth record never repeats, and is the parents' to change: a caregiver sees it on the calendar but has no Edit (#986).
   // A parent's own visit is the same: there for a caregiver to see, with a line saying who changes it (Dec 10).
   const birthRecord = row.data.birth_record === true,
-    parentsOnly = theirs || birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
+    parentsOnly = theirs || (birthRecord || row.data.completed_test) && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
   async function followUp(row: BabyRecord) {
     const id = Crypto.randomUUID(), slot = `follow-up:${id}`;
     const visitTitle = shown.title.trim();

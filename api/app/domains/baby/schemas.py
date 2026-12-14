@@ -946,6 +946,7 @@ class EventData(DomainModel):
     medical_visit: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     # The baby's birth record, which holds the hospital papers (#986). Set when a parent adds the first paper; omitted
     # when false, so an older event keeps its creation hash.
+    completed_test: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     birth_record: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     provider_default_at: int | None = Field(default=None, ge=0, le=9999999999999, exclude_if=lambda value: value is None)
     provider_default: StrictBool = Field(default=False, exclude_if=lambda value: not value)

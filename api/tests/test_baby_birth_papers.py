@@ -146,3 +146,23 @@ async def test_the_birth_record_stays_with_its_baby(baby_api, family, upload):  
     assert kept.status_code == 200 and kept.json()["child_id"] == first
     omitted = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 2, "title": "Birth record"})
     assert omitted.status_code == 200 and omitted.json()["child_id"] == first and omitted.json()["data"]["attachment_ids"] == [paper]
+
+
+async def test_completed_test_stays_on_child_calendar_and_requires_a_parent(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    child = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia"})).json()["id"]
+    body = shared.payload("event", title="Hearing check", child_id=child, body="", occurred_at="2026-11-08T10:00:00+10:00",
+                          data={"category": "appointment", "timezone": "Pacific/Guam", "completed_test": True, "results": "Pending"})
+    assert (await c.post(f"{API}/records", headers=mine, json={**body, "child_id": None})).status_code == 422
+    await make_caregiver(baby_api, family)
+    assert (await c.post(f"{API}/records", headers=theirs, json=body)).status_code == 403
+    saved = await c.post(f"{API}/records", headers=mine, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["completed_test"] is True
+    calendar = await c.get(f"{API}/events", headers=mine, params={"from": "2026-11-07", "to": "2026-11-09"})
+    assert calendar.json()["items"][0]["completed_test"] is True
+    url = f"{API}/records/{body['id']}"
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "child_id": None})).status_code == 422
+    assert (await c.patch(url, headers=theirs, json={"revision": 1, "title": "Changed"})).status_code == 403
+    updated = await c.patch(url, headers=mine, json={"revision": 1, "data": {"category": "appointment", "timezone": "Pacific/Guam"}})
+    assert updated.status_code == 200 and updated.json()["data"]["completed_test"] is True

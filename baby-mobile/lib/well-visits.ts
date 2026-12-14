@@ -54,8 +54,8 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
       .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone)).filter((item) => item.category === "appointment"),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
-    booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
-    done: items.filter((item) => starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
+    booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
+    done: items.filter((item) => item.completed_test || starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
