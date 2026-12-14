@@ -190,6 +190,13 @@ function finishPending(s: DeviceState, decided: (one: PendingToday, state: Devic
     if (!decided(one, s)) {
       const after = anchors.get(key);
       const waiting = after ? { ...one, after } : { ...one };
+      if (after) {
+        // Keep both sides of the insertion point. If the last photo of
+        // the pick disappears, resume before the unrelated photos after it.
+        const order = chosenFor(s.bootstrap, one.child);
+        const following = order[order.indexOf(after) + 1];
+        if (following) waiting.before = following;
+      }
       if (one.batch) {
         const parts = earlier.get(key) ?? [];
         parts.push(waiting);

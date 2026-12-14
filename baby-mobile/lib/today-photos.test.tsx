@@ -1833,6 +1833,27 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(account.api.todayPhotos.mock.calls.at(-1)[1]).toMatchObject({ after: "a-file", add: ["b-file"] });
       expect(account.server.today_photos).toEqual(["a-file", "b-file"]);
     });
+  it("keeps a resumed pick together when its last confirmed photo is removed ahead of an unrelated photo", async () => {
+    const account = shared(["unrelated"]);
+    mia().today_more = [];
+    const first = landedRow("a"), last = landedRow("b");
+    const ids = Array.from({ length: 12 }, (_, i) => "picked-" + i);
+    first.data.attachment_ids = ids.slice(0, 10);
+    last.data.attachment_ids = ids.slice(10);
+    asked(account, first);
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: last, space_id: "fam", generation: 1, error: "Storage full",
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual([...ids.slice(0, 10), "unrelated"]);
+    account.server = { ...account.server, today_photos: [...ids.slice(0, 9), "unrelated"], today_revision: account.server.today_revision + 1 };
+    Object.assign(mia(), account.server);
+    account.state = { ...account.state, records: [first, last], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual([...ids.slice(0, 9), ...ids.slice(10), "unrelated"]);
+  });
   it("keeps resumed photos behind the surviving part when the last photo was removed", async () => {
     const account = shared(["a-file"]);
     mia().today_more = [];
