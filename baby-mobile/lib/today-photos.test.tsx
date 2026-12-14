@@ -1714,9 +1714,10 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, ...role === "parent" ? { today_photos: ids, today_revision: 1 } : {} }] } };
     // The API's answer: the photos named come off, and those added go first, onto the list as it is there.
-    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after, before }: { add: string[]; remove: string[]; after?: string; before?: string }) => {
+    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after, before, before_fallback = [] }: { add: string[]; remove: string[]; after?: string; before?: string; before_fallback?: string[] }) => {
       const now = account.server ?? account.state.bootstrap.children.find((one: any) => one.id === child.id);
       const kept = now.today_photos.filter((id: string) => !remove.includes(id));
+      if (before && !kept.includes(before)) before = before_fallback.find(id => kept.includes(id));
       const offset = after && kept.includes(after) ? kept.indexOf(after) + 1
         : before && kept.includes(before) ? kept.indexOf(before) : after ? kept.length : 0;
       kept.splice(offset, 0, ...add.filter(id => !kept.includes(id)));
@@ -1881,10 +1882,24 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["u-file", "x-file", "c-file"]);
     expect(account.state.todayPending).toHaveLength(1);
   });
-  it.each(["between requests", "before retry", "synced before retry", "lost first reply"])("keeps a leading pick together when another parent prepends %s", async timing => {
+  it("keeps the first anchor on a server that only understands before", async () => {
     const account = shared([]);
     mia().today_more = [];
-    const ids = Array.from({ length: 101 }, (_, i) => "picked-" + i);
+    const ids = Array.from({ length: 102 }, (_, i) => "picked-" + i);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async () => {
+      await apply(mia(), { add: ["theirs"], remove: [] });
+      throw new ApiError("Extra input", 422);
+    });
+    await changeTodayPhotos(account, () => ids.map(id => ({ id, child: "mia" })));
+    expect(send.mock.calls[1][1].before_fallback).toEqual([ids[101]]);
+    expect(send.mock.calls[2][1]).toEqual({ add: ids.slice(0, 100), remove: [], before: ids[100] });
+    expect(account.server.today_photos).toEqual(["theirs", ...ids]);
+  });
+  it.each(["between requests", "removed anchor", "before retry", "synced before retry", "lost first reply"])("keeps a leading pick together when another parent prepends %s", async timing => {
+    const account = shared([]);
+    mia().today_more = [];
+    const ids = Array.from({ length: timing === "removed anchor" ? 102 : 101 }, (_, i) => "picked-" + i);
     const entries = Array.from({ length: 11 }, (_, i) => {
       const entry = landedRow("part-" + i);
       entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
@@ -1899,21 +1914,21 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       throw Error("Lost reply.");
     });
     else send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
-      expect(account.server.today_photos).toEqual([ids[100]]);
-      await apply(mia(), { add: ["theirs"], remove: [] });
-      if (timing !== "between requests") throw Error("No signal.");
+      expect(account.server.today_photos).toEqual(ids.slice(100));
+      await apply(mia(), { add: ["theirs"], remove: timing === "removed anchor" ? [ids[100]] : [] });
+      if (timing !== "removed anchor" && timing !== "between requests") throw Error("No signal.");
       return apply(...args);
     });
     await mount(<Today />);
     await flush();
-    if (timing !== "between requests") {
+    if (timing !== "removed anchor" && timing !== "between requests") {
       expect(account.state.todayPending).toHaveLength(11);
       if (timing === "synced before retry" || timing === "lost first reply") Object.assign(mia(), account.server);
       account.changeTick = 1;
       await act(async () => { renderer!.update(<Today />); });
       await flush();
     }
-    expect(account.server.today_photos).toEqual(["theirs", ...ids]);
+    expect(account.server.today_photos).toEqual(["theirs", ...ids.filter((_, i) => timing !== "removed anchor" || i !== 100)]);
     expect(account.state.todayPending).toHaveLength(0);
   });
   it("keeps a synced tail behind a co-parent addition when the chooser adds another photo", async () => {

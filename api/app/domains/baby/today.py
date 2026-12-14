@@ -234,7 +234,7 @@ async def keep(db, access, child, photos, current):
     return Today(photos, revision)
 
 
-async def change_today(db, access, child, *, add=(), remove=(), after=None, before=None, refuse_hidden=True):
+async def change_today(db, access, child, *, add=(), remove=(), after=None, before=None, before_fallback=(), refuse_hidden=True):
     """Takes `remove` off and puts `add` first, in its order, so two parents changing it at once keep each other's
     changes. Every caller is a write, which holds the locks on the spaces it can reach (access_for) until commit, so a
     second change to this baby's list waits and starts from this one's. A photo the other parent can't see is refused,
@@ -260,6 +260,9 @@ async def change_today(db, access, child, *, add=(), remove=(), after=None, befo
         fresh = allowed
     # Resume a paused pick beside its previous batch without re-adding a
     # photo removed by another parent. Older clients still prepend.
+    # Choose under the same lock as the write, using only visible choices.
+    if before is not None and before not in existing:
+        before = next((key for key in before_fallback if key in existing), None)
     if after in existing:
         offset = kept.index(after) + 1
     elif before in existing:
@@ -406,6 +409,7 @@ def without_space(profile, babies):
 class TodayPhotosChange(DomainModel):
     after: TodayPhotoKey | None = None
     before: TodayPhotoKey | None = None
+    before_fallback: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     add: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
 
@@ -425,6 +429,7 @@ async def change_today_photos(identifier: UUID, body: TodayPhotosChange, user: U
         raise HTTPException(403, "Only a parent can change Today’s photos")
     if set(body.add).intersection(body.remove):
         raise HTTPException(422, "A photo cannot be added and removed together")
-    today = await change_today(db, access, child, add=body.add, remove=body.remove, after=body.after, before=body.before)
+    today = await change_today(db, access, child, add=body.add, remove=body.remove, after=body.after,
+                               before=body.before, before_fallback=body.before_fallback)
     await db.commit()
     return child_response(child, access, {child.id: today})

@@ -85,10 +85,18 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         // Only the landed photos of the paused part own its insertion point.
         // A manual addition to the same child still prepends normally.
         const anchors = new Map<string, string>();
+        const tails = new Map<string, string[]>();
         if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && (part.before || part.batch))) {
           for (const { one, now } of pendingGroups(state).ready) {
             if (one.child !== childId || !one.before || !old.has(one.before) || now === "drop" || !("landed" in now)) continue;
-            for (const id of now.landed) anchors.set(id, one.before);
+            for (const id of now.landed) {
+              anchors.set(id, one.before);
+              if (one.batch && old.has(id) && desired.has(id) && id !== one.before) {
+                const tail = tails.get(one.before) ?? [];
+                if (tail.length < batch) tail.push(id);
+                tails.set(one.before, tail);
+              }
+            }
           }
         }
         let after: string | undefined;
@@ -105,18 +113,22 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
           if (!last || last.after !== after || last.resume !== resume) runs.push({ after, resume, add: [] });
           runs[runs.length - 1].add.push(id);
         }
-        const requests: { add: string[]; remove: string[]; after?: string; before?: string }[] = [];
+        const requests: { add: string[]; remove: string[]; after?: string; before?: string; before_fallback?: string[] }[] = [];
         for (const run of runs) {
           const resumedBefore = run.resume && run.resume === run.before;
           if ((run.after || resumedBefore) && child.today_more !== undefined) {
+            const fallback = run.before && tails.get(run.before);
             for (let i = 0; i < run.add.length; i += batch)
-              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after, before: run.before });
+              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after,
+                before: run.before, ...(fallback ? { before_fallback: fallback } : {}) });
             continue;
           }
           for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
             // Keep the chunks together if another parent prepends between replies.
             const before = child.today_more !== undefined && run.add[(i + 1) * batch];
-            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [], ...(before ? { before } : {}) });
+            const rest = before ? run.add.slice((i + 1) * batch + 1, (i + 2) * batch) : [];
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [],
+              ...(before ? { before } : {}), ...(rest.length ? { before_fallback: rest } : {}) });
           }
         }
         for (let i = 0; i < remove.length; i += batch) {
@@ -145,15 +157,18 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         removed.set(childId, takenOff);
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
-          try {
-            children[slot] = await b.api.todayPhotos(child, request, generation);
-          } catch (error) {
-            // The first unlimited API accepts after but rejects before at
-            // validation. Retry once without that optional placement hint.
-            if (!request.before || !(error instanceof ApiError) || error.status !== 422 || error.local) throw error;
-            if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
-            const { before, ...compatible } = request;
-            children[slot] = await b.api.todayPhotos(child, compatible, generation);
+          // Older servers may support only the first anchor, or neither hint.
+          const { before_fallback, ...single } = request;
+          const { before, ...plain } = single;
+          const variants = [...(before_fallback ? [request] : []), ...(before ? [single] : []), plain];
+          for (const variant of variants) {
+            try {
+              children[slot] = await b.api.todayPhotos(child, variant, generation);
+              break;
+            } catch (error) {
+              if (variant === plain || !(error instanceof ApiError) || error.status !== 422 || error.local) throw error;
+              if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
+            }
           }
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
           for (const id of todayIds(children[slot])) accepted.add(id);
@@ -210,6 +225,7 @@ function install(s: DeviceState, saved: Saved): DeviceState {
 // Remember the last visible photo when only part of a pick could upload.
 function finishPending(s: DeviceState, decided: (one: PendingToday, state: DeviceState) => boolean) {
   const anchors = new Map<string, string>();
+        const tails = new Map<string, string[]>();
   // A later part can finish first. Remember its first photo on earlier
   // pending parts, even if the preceding photo is removed by another parent.
   const earlier = new Map<string, PendingToday[]>();
