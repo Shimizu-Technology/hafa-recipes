@@ -15,7 +15,9 @@ from app.domains.baby.stats import HER_LOG_LABELS
 
 # With no child on it, these are about nobody in particular: saved reading,
 # checklists and family-wide events. Deleted profiles can leave unassigned care logs.
-GENERAL_KINDS = ("source", "collection", "routine")
+READING = ("source", "collection")
+CATEGORY_LIMIT = 40
+GENERAL_KINDS = (*READING, "routine")
 VISIT_FLAGS = ("completed_test", "medical_visit", "birth_record")
 JOURNAL_KINDS = ("journal", "question")
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
@@ -91,10 +93,18 @@ def is_general(focus, row):
     )
 
 
+def category_posts(owner, generation, category):
+    """A focused category only grants its own unassigned reading in the same space."""
+    ids = (category.data.get("record_ids") or [])[:CATEGORY_LIMIT]
+    return records_query(owner, generation, kind="source", record_ids=ids).where(
+        BabyRecord.space_id == category.space_id, BabyRecord.child_id.is_(None)
+    ).order_by(BabyRecord.occurred_at.desc())
+
+
 def record_condition(focus):
     """What a scoped question may read: the chosen child's records and general ones."""
     if focus.source_id:
-        return and_(BabyRecord.id == focus.source_id, BabyRecord.kind == "source", BabyRecord.child_id.is_(None))
+        return and_(BabyRecord.id == focus.source_id, BabyRecord.kind.in_(READING), BabyRecord.child_id.is_(None))
     if focus.child_id:
         return or_(BabyRecord.child_id == focus.child_id, general_condition(focus))
     return general_condition(focus)
@@ -102,7 +112,7 @@ def record_condition(focus):
 
 def allows(focus, row):
     if focus.source_id:
-        return row.id == focus.source_id and row.kind == "source" and row.child_id is None
+        return row.id == focus.source_id and row.kind in READING and row.child_id is None
     return not focus.scoped or (row.child_id is not None and row.child_id == focus.child_id) or is_general(focus, row)
 
 
@@ -127,7 +137,7 @@ OFF_MESSAGE = ("Ask can't read your children's records right now. Saved posts an
 
 
 async def settle(db, readable, generation, body):
-    """The child this question may read about. An unassigned saved post is read on its own, without a child profile."""
+    """The child this question may read about. A saved post or category can be read without a child profile."""
     children = list(await db.scalars(select(BabyChild).where(
         row_scope(BabyChild, readable, generation), BabyChild.deleted_at.is_(None)).order_by(BabyChild.name)))
     if body.child_id and body.child_id not in {child.id for child in children}:
@@ -137,7 +147,8 @@ async def settle(db, readable, generation, body):
     names = tuple(child.name for child in children)
     if not body.child_id and body.record_id:
         # The mobile entry screen uses the post's child, even when Today has a selection.
-        post = await db.scalar(records_query(readable, generation, kind="source").where(
+        post = await db.scalar(records_query(readable, generation).where(
+            BabyRecord.kind.in_(READING),
             BabyRecord.id == body.record_id, BabyRecord.child_id.is_(None)))
         if post is not None:
             return Focus(None, True, source_id=post.id)

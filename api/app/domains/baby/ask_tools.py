@@ -10,7 +10,14 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.domains.baby.ask_child import UNSCOPED, allows, general_event, record_condition
+from app.domains.baby.ask_child import (
+    CATEGORY_LIMIT,
+    UNSCOPED,
+    allows,
+    category_posts,
+    general_event,
+    record_condition,
+)
 from app.domains.baby.ask_research import (
     TOOL_RULES,
     clean_query,
@@ -40,7 +47,6 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
-CATEGORY_LIMIT = 40
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Saved posts and journal entries have their own tools; a day's log is what was recorded that day.
 NOT_IN_DAY_LOG = ("source", "collection", "journal")
@@ -447,6 +453,7 @@ async def open_entry(tools, db, owner, arguments):
     if row.kind == "collection":
         # A category is its posts: what "Ask about this category" is asking about, and nothing more.
         members = list(await db.scalars(
+            category_posts(owner, tools.generation, row) if tools.focus.source_id else
             in_focus(tools, records_query(owner, tools.generation, record_ids=(row.data.get("record_ids") or [])[:CATEGORY_LIMIT]))
             .where(BabyRecord.kind.in_(SAVED_KINDS))
             .order_by(BabyRecord.occurred_at.desc())

@@ -443,3 +443,20 @@ async def test_reassigned_occurrence_cannot_register_a_sibling_citation(baby_api
     assert moved and result.status_code == 200, result.text
     assert "BEA_PRIVATE" not in provider_saw(stub) + result.text
     assert "OLD_VISIT" not in json.dumps(tool_outputs(stub))
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_focused_category_reads_only_its_unassigned_posts(baby_api, family, stub, v2):  # noqa: F811
+    home = await a_family(baby_api, family)
+    c, headers = baby_api.client, records.headers(family)
+    sibling = await add(c, headers, kind="source", title="SIBLING_ONLY", child_id=home.bea)
+    await add(c, headers, kind="source", title="OUTSIDE_CATEGORY")
+    category = await add(c, headers, kind="collection", title="Reading", data={"record_ids": [home.post, sibling]})
+    if v2:
+        stub.replies = [tool_call("open_entry", json.dumps({"record_id": category})), answered("Some reading.")]
+    response = await ask(c, home.headers, "Summarize the posts in this category.", ask_v2=v2,
+                         child_id=None, record_id=category)
+    assert response.status_code == 200, response.text
+    sent = provider_saw(stub)
+    assert "GENERAL_POST" in sent
+    assert not any(value in sent for value in ("SIBLING_ONLY", "OUTSIDE_CATEGORY", "Ana", "Bea", "ANA_LOG"))

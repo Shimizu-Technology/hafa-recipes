@@ -18,6 +18,7 @@ from app.domains.baby.ask_child import (
     UNSCOPED,
     Focus,
     allows,
+    category_posts,
     record_condition,
     scoped_history,
     settle,
@@ -514,6 +515,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         if request.scope in SCOPE_KINDS and focus.kind not in SCOPE_KINDS[request.scope]:
             raise HTTPException(422, "The selected entry is outside this conversation scope")
         rows, in_full = [focus], {focus.id}
+        if child_scope.source_id and focus.kind == "collection":
+            rows.extend(await db.scalars(category_posts(owner, generation, focus)))
     elif window:
         rows, complete, outside = await dated_rows(db, query, window, terms)
     else:
