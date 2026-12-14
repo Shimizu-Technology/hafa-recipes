@@ -336,6 +336,8 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
 
 async def child_list(tools, db, owner, *, scoped=False):
     query = select(BabyChild).where(row_scope(BabyChild, owner, tools.generation), BabyChild.deleted_at.is_(None))
+    if scoped and tools.focus.scoped and not tools.focus.child_id:
+        return []
     if scoped and tools.focus.child_id:
         query = query.where(BabyChild.id == tools.focus.child_id)
     return list(await db.scalars(query.order_by(BabyChild.name).limit(LIST_LIMIT)))
@@ -435,7 +437,7 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
-    if is_labor_record(row) or (row.id != tools.focus_id and not allows(tools.focus, row)):
+    if is_labor_record(row) or not allows(tools.focus, row):
         return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)

@@ -380,17 +380,12 @@ async def test_chat_sends_the_pack_and_range_but_cannot_cite_the_pack(baby_api, 
             json={"request_id": str(uuid4()), "message": message, **fields},
         )
 
+    # Pregnancy questions also need a choice before any profile is sent.
+    assert (await post("How far along am I?")).json()["message"].startswith("Which child")
+    assert not calls
     # Pack data is never a citation target, even if the model tries.
-    assert (await post("How far along am I?")).status_code == 503
-    # With nobody chosen among three children, who they are goes, and no care: theirs or the unassigned diaper's.
-    assert calls[0]["context_pack"] == {
-        "today": "2026-11-04",
-        "children": [
-            {"name": "Kai", "stage": "baby", "baby_age_weeks": 4, "baby_age_days": 34, "birth_date": "2026-10-01"},
-            {"name": "Lani", "stage": "unknown"},
-            {"name": "Noa", "stage": "pregnancy", "pregnancy_week": 34, "pregnancy_day": 6, "due_date": "2026-12-10"},
-        ],
-    }
+    assert (await post("How far along am I?", child_id=kai)).status_code == 503
+    assert [item["name"] for item in calls[0]["context_pack"]["children"]] == ["Kai"]
     assert "Noa" not in json.dumps(calls[0]["context"])
     assert diaper not in json.dumps(calls[0]["context"])
     assert expecting["id"] not in json.dumps(calls[0]["context_pack"])

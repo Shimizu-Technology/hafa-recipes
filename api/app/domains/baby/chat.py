@@ -16,6 +16,7 @@ from app.domains.baby.access import access_for, touch
 from app.domains.baby.ask_child import (
     CHILD_SCOPE_KEY,
     UNSCOPED,
+    allows,
     record_condition,
     scoped_history,
     settle,
@@ -499,6 +500,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
         query = query.where(BabyRecord.kind.in_(SCOPE_KINDS[request.scope]))
     outside, in_full, complete = [], set(), True
     if request.record_id:
+        child_scope = focus
         focus = await owned(db, BabyRecord, owner, generation, request.record_id)
         if is_labor_record(focus):
             raise HTTPException(404, "Item unavailable")
@@ -506,6 +508,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
             raise HTTPException(422, "The selected entry belongs to a different child")
+        if not allows(child_scope, focus):
+            raise HTTPException(404, "Item unavailable")
         if request.scope in SCOPE_KINDS and focus.kind not in SCOPE_KINDS[request.scope]:
             raise HTTPException(422, "The selected entry is outside this conversation scope")
         rows, in_full = [focus], {focus.id}
@@ -609,8 +613,8 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None, fo
     )
     if child_id:
         query = query.where(BabyChild.id == child_id)
-    # Nobody chosen among siblings: who they are goes with the question, and none of their logs.
-    with_care = with_care and not (focus.scoped and not child_id)
+    elif focus.scoped:
+        return {"children": [], "today": today.isoformat()}
     children = []
     for child in await db.scalars(query.order_by(BabyChild.name).limit(PACK_CHILDREN)):
         if tracked is not None:
@@ -1103,7 +1107,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
         focus = await owned(db, BabyRecord, readable, generation, body.record_id)
-        if is_labor_record(focus):
+        if is_labor_record(focus) or not allows(child_focus, focus):
             raise HTTPException(404, "Item unavailable")
     if not use_v2:
         context, displays, requested_range = await retrieve(

@@ -209,21 +209,13 @@ async def test_losing_the_parent_role_stops_child_reads_and_keeps_the_personal_l
     assert not [word for word in ("ANA_LOG", "GENERAL_POST", "Ana", *SECRETS) if word in sent]
 
 
-async def test_a_general_question_among_siblings_reads_no_childs_logs(baby_api, family, stub):  # noqa: F811
+async def test_no_choice_never_relies_on_recognizing_the_question(baby_api, family, stub):  # noqa: F811
     home = await a_family(baby_api, family)
-    stub.replies = [{**tool_call(), "output": [
-        tool_call("search_saved", json.dumps({"query": "GENERAL_POST"}), "call_0")["output"][1],
-        tool_call("open_entry", json.dumps({"record_id": home.ana_log}), "call_1")["output"][1],
-    ]}, answered("Swaddle snugly.")]
-    response = await ask(baby_api.client, home.headers, "Any swaddling tips from my saved posts?", ask_v2=True)
-    assert response.status_code == 200, response.text
-    outputs = tool_outputs(stub)
-    assert outputs[0]["entries"][0]["title"] == "GENERAL_POST" and outputs[1] == {"error": "not_found"}
-    pack = json.loads(stub.sent[0]["input"][0]["content"])["context_pack"]
-    assert [child["name"] for child in pack["children"]] == ["Ana", "Bea"]
-    assert "today_totals" not in json.dumps(pack) and "care_with_no_child" not in pack
-    sent = provider_saw(stub)
-    assert "ANA_LOG" not in sent and not [secret for secret in SECRETS if secret in sent]
+    for v2 in (False, True):
+        for question in ("Any swaddling tips?", "How do I add a milestone?", "And yesterday?"):
+            response = await ask(baby_api.client, home.headers, question, ask_v2=v2)
+            assert response.json()["message"].startswith("Which child")
+    assert stub.sent == [] and stub.checks == []
 
 
 async def test_turning_child_reads_off_never_widens_what_ask_reads(baby_api, family, stub, monkeypatch):  # noqa: F811
@@ -237,15 +229,28 @@ async def test_turning_child_reads_off_never_widens_what_ask_reads(baby_api, fam
     assert general.status_code == 200, general.text
     sent = provider_saw(stub)
     pack = json.loads(stub.sent[0]["input"][0]["content"])["context_pack"]
+    assert pack["children"] == []
     assert "ANA_LOG" not in sent and "today_totals" not in json.dumps(pack) and "care_with_no_child" not in pack
     assert not [secret for secret in SECRETS if secret in sent]
+
+
+async def test_focused_entry_cannot_bypass_child_selection(baby_api, family, stub):  # noqa: F811
+    home = await a_family(baby_api, family)
+    for v2 in (False, True):
+        for entry in (home.bea_log, home.unassigned):
+            response = await ask(baby_api.client, home.headers, "Explain this", ask_v2=v2,
+                                 record_id=entry, child_id=home.ana)
+            assert response.status_code in (404, 422)
+        response = await ask(baby_api.client, home.headers, "Explain this", ask_v2=v2, record_id=home.post)
+        assert response.json()["message"].startswith("Which child")
+    assert stub.sent == [] and stub.checks == []
 
 
 async def test_asking_about_one_entry_among_siblings_reads_no_childs_logs(baby_api, family, stub):  # noqa: F811
     home = await a_family(baby_api, family)
     stub.replies = [tool_call("open_entry", json.dumps({"record_id": home.post})),
                     tool_call("day_log", json.dumps({"date": DAY, "child_id": home.bea}), "call_2"), answered("It says to swaddle.")]
-    response = await ask(baby_api.client, home.headers, "How was today, per this post?", ask_v2=True, record_id=home.post)
+    response = await ask(baby_api.client, home.headers, "How was today, per this post?", ask_v2=True, record_id=home.post, child_id=home.ana)
     assert response.status_code == 200, response.text
     assert tool_outputs(stub)[-1] == {"error": NOT_THIS_CHILD}
     sent = provider_saw(stub)

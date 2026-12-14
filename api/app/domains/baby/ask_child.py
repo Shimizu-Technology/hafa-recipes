@@ -89,21 +89,20 @@ OFF_MESSAGE = ("Ask can't read your children's records right now. Saved posts an
 
 
 async def settle(db, readable, generation, body):
-    """The child this question may read about. A focused entry is asked about as it is, so it never needs a choice."""
+    """The child this question may read about. A missing selection among siblings always needs a choice, even on legacy clients."""
     children = list(await db.scalars(select(BabyChild).where(
         row_scope(BabyChild, readable, generation), BabyChild.deleted_at.is_(None)).order_by(BabyChild.name)))
     if body.child_id and body.child_id not in {child.id for child in children}:
         # Gone, or no longer this person's to read: say nothing about it.
         raise HTTPException(404, "Item unavailable")
     names = tuple(child.name for child in children)
-    asks = not body.record_id and needs_child(body.message, names)
+    if len(children) > 1 and not body.child_id:
+        return Focus(None, True, choose_message(list(names)))
     if len(children) > 1 and not child_reads_on():
-        return Focus(None, True, OFF_MESSAGE if asks else None)
+        return Focus(None, True, OFF_MESSAGE if needs_child(body.message, names) else None)
     if body.child_id:
         return Focus(body.child_id, True)
-    if len(children) < 2:
-        return UNSCOPED
-    return Focus(None, True, choose_message(list(names)) if asks else None)
+    return UNSCOPED
 
 
 def scoped_history(rows, focus, answer_id):
