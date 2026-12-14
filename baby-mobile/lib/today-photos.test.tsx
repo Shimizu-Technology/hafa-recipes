@@ -100,7 +100,7 @@ import ChooseTodayPhotos from "../app/today-photos";
 import { canChangeToday, listWith, legacyTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
 import { ApiError } from "./api";
-import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday } from "./use-today-photos";
+import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday, useTodayPhotos } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
@@ -1864,6 +1864,42 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await flush();
     expect(account.server.today_photos).toEqual([...ids.slice(0, 9), ...ids.slice(10), "unrelated"]);
   });
+  it("uses the reply for placement even when a newer list lands before the vault commit", async () => {
+    const account = shared(["c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("a"));
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      error: "Storage full", files: [] }];
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(async (...args: unknown[]) => {
+      const reply = await apply(...args);
+      account.server = { ...reply, today_photos: ["x-file", "c-file"], today_revision: reply.today_revision + 1 };
+      Object.assign(mia(), account.server);
+      return reply;
+    });
+    await mount(<Today />);
+    await flush();
+    expect(mia().today_photos).toEqual(["x-file", "c-file"]);
+    expect(account.state.todayPending).toEqual([expect.objectContaining({ record: "b", after: "a-file", before: "c-file" })]);
+    account.state = { ...account.state, records: [landedRow("a"), landedRow("b")], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "b-file", "c-file"]);
+  });
+  it("does not display an acknowledged pending part removed before vault recovery", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    asked(account, landedRow("a"));
+    account.commit.mockImplementationOnce(async () => { throw Error("storage full"); });
+    await expect(changeTodayPhotos(account, () => [{ id: "a-file", child: "mia" }], () => true)).rejects.toBeInstanceOf(SavedNotKept);
+    Object.assign(mia(), { today_photos: ["x-file"], today_revision: 5 });
+    let chosen: string[] = [];
+    function ReadChoices() { chosen = useTodayPhotos("mia").chosen; return null; }
+    await mount(<ReadChoices />);
+    expect(chosen).toEqual(["x-file"]);
+    expect(account.state.todayPending).toHaveLength(1);
+  });
   it("keeps resumed photos behind the surviving part when the last photo was removed", async () => {
     const account = shared(["a-file"]);
     mia().today_more = [];
@@ -2015,6 +2051,16 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await flush();
     expect(account.server.today_photos).toEqual(ids.slice(1));
     expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("uses the surviving next photo when the former predecessor is gone", async () => {
+    const account = shared(["x-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["x-file", "y-file", "c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "y-file", "b-file", "c-file"]);
   });
   it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {
     const account = shared(["c-file"]);
@@ -2313,7 +2359,8 @@ describe("More than twelve on Today (Dec 14)", () => {
     account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [server] }));
     account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after, before }: { add: string[]; remove: string[]; after?: string; before?: string }) => {
       const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
-      const index = after ? kept.includes(after) ? kept.indexOf(after) + 1 : kept.length : 0;
+      const index = after && kept.includes(after) ? kept.indexOf(after) + 1
+        : before && kept.includes(before) ? kept.indexOf(before) : after ? kept.length : 0;
       kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
       server = { ...server, today_photos: kept.slice(0, 12), today_more: kept.slice(12), today_revision: server.today_revision + 1 };
       return server;

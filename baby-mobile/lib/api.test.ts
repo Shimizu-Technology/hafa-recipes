@@ -357,6 +357,11 @@ describe("daily AI limit privacy boundary", () => {
     await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({
       code: "baby_storage_full", message: "Upload limit reached. Check available storage or retry tomorrow." });
   });
+  it("recognizes the daily attachment limit separately from concurrent uploads", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: "Daily file allowance reached" }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({ code: "baby_daily_files" });
+  });
   it("distinguishes storage from temporary upload limits without echoing server text", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,
       async () => Response.json({ detail: { code: "baby_storage_full", message: "private" } }, { status: 429 }));

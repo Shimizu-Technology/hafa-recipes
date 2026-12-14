@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
 import { amendCare, bottleStart, careWrite, changeUnit, endAlreadySaved, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, deleteAnyway, queueSleepEnds, keepChanged, pumpStart, pumpStep, removeCare, setEndChange, stepAmount, takeBack, undoSetEnd, withNewEnd } from "./quick-care";
-import { addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
+import { holdPhotoBatch, addMutation, advancePending, changedEndNotice, fencedState, noticeTitle, pendingRecords, producedRevision, rejectedAction, rejectedNotice, refusedEndNotice, removedEndNotice, settledDraft, withHeldReleased, withDeleteQuestion, withEndReread, withoutFamily } from "./outbox";
 import { withSessionAction } from "./session-actions";
 import { purgeEndedFamilies } from "./contacts";
 import { sanitizeFamilyAccess } from "./family-access";
@@ -369,6 +369,14 @@ describe("undoing an End that something else was built on", () => {
 });
 
 describe("leaving the app releases what waits only for Undo", () => {
+  it("keeps an Undo reservation when a background release runs first", () => {
+    const later = new Date(Date.now() + 8000).toISOString();
+    const state = { ...account().state, outbox: [{ id: "part", generation: 3, type: "save", files: [],
+      record: careWrite("diaper", "baby", { type: "wet" }), held_create: true, hold_until: later }] } as DeviceState;
+    const release = holdPhotoBatch(new Set(["part"]), later, true);
+    try { expect(withHeldReleased(state)).toBe(state); } finally { release(0); }
+    expect(withHeldReleased(state)).not.toBe(state);
+  });
   it("sends held new logs, deletes and Ends now, and leaves a retry's wait and anything already on its way", () => {
     const now = Date.parse("2026-10-20T10:00:00.000Z"), later = new Date(now + 8000).toISOString(), record = careWrite("diaper", "baby", { type: "wet" });
     const state = { ...account().state, outbox: [

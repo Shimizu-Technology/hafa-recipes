@@ -2351,7 +2351,8 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(kept).toEqual(expect.arrayContaining([5, 10, 15, 20, 25, 30, 32]));
       expect(files.freeBytes).toHaveBeenCalledTimes(8);
       expect(lines().some((line) => String(line).startsWith("Getting photos ready"))).toBe(false);
-      expect(control("Add photos. 32 added.")?.props.disabled).toBeFalsy();
+      expect(control("Add photos. 32 added.")).toBeTruthy();
+      expect(control("Add photos. 32 added.")!.props.disabled).toBeFalsy();
       await type("What happened", "Beach day");
       const writes = account.commit.mock.calls.length;
       await saveAs("Save photo");
@@ -2367,6 +2368,7 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(new Set(at.map((one: string) => one.slice(0, 10))).size).toBe(1);
       expect(account.state.drafts["new:photo-mode"]).toBeUndefined();
       expect(scope.back).toHaveBeenCalled();
+      expect(scope.toast.mock.calls.at(-1)![0]).toContain("Saved as 4 entries.");
       // Undo takes back every entry it was saved as.
       const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
       await act(async () => { await undo.onPress(); await scope.account.drain(); });
@@ -2406,6 +2408,16 @@ describe("D1: one Photo editor and one Note editor", () => {
       await settle();
       expect(draftIds(account)).toEqual(many(12));
       expect(scope.toast).toHaveBeenLastCalledWith("5 of those are already here, so they weren’t added again.");
+    });
+    it("prepares a smaller group when only two photos fit", async () => {
+      const account = family([mia]);
+      photoMode();
+      library(many(12));
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      files.freeBytes.mockResolvedValueOnce(206 * 1024 ** 2).mockResolvedValueOnce(206 * 1024 ** 2).mockResolvedValueOnce(200 * 1024 ** 2);
+      await open();
+      await settle();
+      expect(draftIds(account)).toEqual(many(2));
     });
     it("stops when the phone is nearly full, keeps what's ready, and says how many to add again", async () => {
       const account = family([mia]);

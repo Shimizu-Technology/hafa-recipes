@@ -963,6 +963,8 @@ export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceSt
   const outbox = state.outbox.map((m) => {
     // One that can't go anyway (refused, waiting on a choice, or for a family she left) keeps its hold, and its Undo.
     if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent) || m.error || m.conflict || m.left_space || m.localOnly) return m;
+    const reservation = photoWindows.get(m.id);
+    if (reservation?.undo && reservation.stamp === m.hold_until && reservation.until === Infinity) return m;
     released = true;
     return { ...m, hold_until: new Date(now).toISOString() };
   });
@@ -974,9 +976,9 @@ export const undoable = (m: Mutation | undefined, now = Date.now()) =>
 /** Still inside its Undo window; the sync loop comes back for it. */
 // Keep new parts off the wire while the vault write finishes, even when cleanup
 // takes longer than Undo. On restart the toast is gone and the stored hold applies.
-const photoWindows = new Map<string, { stamp: string; until: number }>();
-export function holdPhotoBatch(ids: Set<string>, stamp: string) {
-  const window = { stamp, until: Infinity };
+const photoWindows = new Map<string, { stamp: string; until: number; undo: boolean }>();
+export function holdPhotoBatch(ids: Set<string>, stamp: string, undo = false) {
+  const window = { stamp, until: Infinity, undo };
   for (const id of ids) photoWindows.set(id, window);
   const clear = () => {
     for (const id of ids) if (photoWindows.get(id) === window) photoWindows.delete(id);

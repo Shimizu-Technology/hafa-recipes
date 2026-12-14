@@ -1,7 +1,7 @@
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, AppState, Image, View } from "react-native";
+import { AccessibilityInfo, Alert, AppState, Image, Platform, View } from "react-native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
@@ -395,9 +395,9 @@ export default function Edit() {
             throw Error("Camera access is off. You can enable it in Settings or choose an existing photo.");
         }
         const largeLibrary = type === "photo" && photoMode && room === Infinity;
-        if (largeLibrary && roomOnPhone(await freeBytes()) < 1)
+        if (largeLibrary && Platform.OS !== "web" && roomOnPhone(await freeBytes()) < 1)
           throw Error("Free up some space on your phone before choosing photos. Your draft is still here.");
-        const picker = largeLibrary ? await import("../lib/photo-selection") : null;
+        const picker = largeLibrary && Platform.OS === "ios" ? await import("../lib/photo-selection") : null;
         if (gone.current || retired.current || !b.current()) return;
         const selection = picker ? await picker.openSelection(Crypto.randomUUID(), close => { closePicker.current = close; }) : null;
         if (selection) closePicker.current = selection.close;
@@ -431,7 +431,7 @@ export default function Edit() {
           // a time and kept on the draft a few at a time, saying how far it's got: leaving or a closed app loses only those
           // since the last few, and picking them again adds only what's missing. One that can't be made ready is passed over.
           const chosen = result.assets.slice(0, room), big = batching && photoMode && chosen.length > photoLimit;
-          let missed = 0, unready = 0;
+          let missed = 0, unready = 0, checkpoint = 0;
           const keep = async () => {
             if (!files.length) return;
             // The page has gone and kept its draft: the few made ready since aren't on it, so they aren't kept either.
@@ -449,10 +449,11 @@ export default function Edit() {
           try {
             for (const [index, picked] of chosen.entries()) {
               if (big && (gone.current || retired.current || !b.current())) return void await keep();
-              if (big && index % preparedTogether === 0) {
+              if (big && index === checkpoint) {
                 await keep();
                 setPreparing({ done: index, total: chosen.length });
-                if (roomOnPhone(await freeBytes()) < preparedTogether) { unready = chosen.length - index; break; }
+                checkpoint = index + Math.min(preparedTogether, roomOnPhone(await freeBytes()));
+                if (checkpoint === index) { unready = chosen.length - index; break; }
               }
               const library = type === "photo" && picked.type !== "video", name = library ? named(picked.assetId) : null;
               // One the library already gave this entry is known by its name, so it isn't made smaller just to be passed over.
@@ -951,7 +952,7 @@ export default function Edit() {
         const undo = parts.length === 1 ? undoSaved(b, mutation.record) : async () => {
           if (Date.now() > batchUntil) throw Error("Uploading has started. Remove photos in the album.");
           // Reserve the batch at tap time, even if another vault write is ahead of Undo.
-          const release = holdPhotoBatch(batchIds, batchStamp);
+          const release = holdPhotoBatch(batchIds, batchStamp, true);
           try {
             await b.commit(state => {
               const held = state.outbox.filter(m => batchIds.has(m.id));
@@ -965,10 +966,18 @@ export default function Edit() {
             void b.sync();
           }
         };
-        toast(entryMode === "note" ? "Saved" : today === "full" ? todayFull : today === "mine" ? `Saved. ${notShared}` : today === "on" ? (todayRoom < d.files.length
-          ? `Saved to the album. Only ${todayRoom} more ${todayRoom === 1 ? "photo fits" : "photos fit"} on Today.`
-          : parts.length > 1 ? `Saved as ${parts.length} entries. Photos appear on Today as they sync.` : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced")
-          : parts.length > 1 ? `Saved as ${parts.length} entries. Their photos upload while Håfa Baby is open.` : "Saved",
+        const split = parts.length > 1 ? `Saved as ${parts.length} entries.` : "";
+        let confirmation = "Saved";
+        if (entryMode === "photo") {
+          if (today === "full") confirmation = split ? `${split} ${todayFull}` : todayFull;
+          else if (today === "mine") confirmation = `${split || "Saved."} ${notShared}`;
+          else if (today === "on" && todayRoom < d.files.length)
+            confirmation = `${split || "Saved to the album."} Only ${todayRoom} more ${todayRoom === 1 ? "photo fits" : "photos fit"} on Today.`;
+          else if (today === "on") confirmation = split ? `${split} Photos appear on Today as they sync.`
+            : b.online ? "Saved · on Today" : "Saved · on Today once it’s synced";
+          else if (split) confirmation = `${split} Their photos upload while Håfa Baby is open.`;
+        }
+        toast(confirmation,
           entryMode === "note" ? { label: "See in Journal", onPress: () => openJournal("journal") }
           : { label: "Undo", ...(batchUntil ? { held: true, until: batchUntil } : {}), onPress: async () => { try { await undo(); toast("Undone."); } catch (e) { toast(messageFor(e)); } } },
           ...album ? [{ label: "Open album", onPress: () => router.push({ pathname: "/photos", params: { child: album } }) }] : []);

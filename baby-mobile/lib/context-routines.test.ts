@@ -273,6 +273,18 @@ describe("a visit paper taken off while it's on its way (#995)", () => {
     await act(async () => { await baby.sync(); await settle(); });
     expect(baby.state.outbox[0]).toMatchObject({ error: "Free up space", files: [file("a")] });
   });
+  it("pauses the other photo parts on one account quota response", async () => {
+    const record = { ...visit, kind: "journal", data: { moment: true }, revision: 0 };
+    vi.mocked(uploadFile).mockRejectedValue(new ApiError("Daily limit", 429, false, undefined, "baby_daily_files"));
+    mock.saved = { ...emptyState(), bootstrap, outbox: ["a", "b", "c"].map(id => ({
+      ...change, id, record: { ...record, id }, files: [file(id)],
+    })) } as unknown as DeviceState;
+    await mount();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(baby.state.outbox).toHaveLength(3);
+    expect(new Set(baby.state.outbox.map(m => "hold_until" in m && m.hold_until)).size).toBe(1);
+  });
   it("retries a photo moment after the daily allowance without losing the local file", async () => {
     const record = { ...visit, kind: "journal", data: { moment: true }, revision: 0 };
     vi.mocked(uploadFile).mockRejectedValue(new ApiError("Allowance reached", 429));

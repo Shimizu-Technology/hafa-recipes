@@ -367,6 +367,8 @@ export function createBabyApi(
             assertLease(captured);
             if (path === "/attachments" && error?.detail?.code === "baby_storage_full")
               throw new ApiError("Baby file storage is full. Free up space, then retry this upload.", 429, false, undefined, "baby_storage_full");
+            if (path === "/attachments" && error?.detail === "Daily file allowance reached")
+              throw new ApiError("Daily upload limit reached. Photos will retry later.", 429, false, undefined, "baby_daily_files");
             // Earlier servers used one response for both daily and total limits.
             if (path === "/attachments" && error?.detail === "Private file allowance reached; remove unused attachments")
               throw new ApiError("Upload limit reached. Check available storage or retry tomorrow.", 429, false, undefined, "baby_storage_full");
