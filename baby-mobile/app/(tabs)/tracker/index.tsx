@@ -109,7 +109,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
       if (child) return { title, body: "Add a due date or a birth date, and what you can log will show here.", action: <Button secondary title="Add a date" onPress={() => router.push({ pathname: "/child", params: { id: child.id } })} /> };
       return { title, body: "Set up your baby, and what you can log will show here.", action: <Button secondary title="Set up your baby" onPress={() => router.push("/child")} /> };
     })(),
-    quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
+    quickLog = logging && !future ? <QuickLog key={day} child={child!} rows={recent.all} absentFeeds={recent.absentFeeds} dayRows={care.all} now={now} pastDay={day === today ? undefined : { key: day, timezone }} tiles={onNow.filter((tracker) => tracker.opens === "quick-log")} docked={fontScale < dockBelow} /> : null;
   return (
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}

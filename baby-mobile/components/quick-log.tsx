@@ -626,6 +626,8 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
 type QuickProps = {
   child: Child;
   rows: BabyRecord[];
+  /** Exact cached rows omitted by the latest complete care response. */
+  absentFeeds?: WeakSet<BabyRecord>;
   /** Tracker can see older feeds outside the recent timer window. */
   dayRows?: BabyRecord[];
   now: Date;
@@ -638,7 +640,7 @@ type QuickProps = {
 type QuickPanelName = "breast" | "bottle" | "diaper" | "sleep";
 
 /** What the breast, bottle, diaper and sleep panels know and do, so anywhere that shows `QuickPanels` logs the same way. */
-export function useQuickLog({ child, rows, dayRows, now, pastDay, who, afterSave }: QuickProps) {
+export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, who, afterSave }: QuickProps) {
   const b = useBaby(), toast = useToast(),
     flow = useLogFlow<QuickPanelName>(pastDay, afterSave),
     { when } = flow,
@@ -683,7 +685,7 @@ export function useQuickLog({ child, rows, dayRows, now, pastDay, who, afterSave
     return save(careSummary("feeding", record.data, record.occurred_at), () => logCare(b, record, (state) => {
       // Checked in the write, with what this phone holds then: another phone may have started one since she opened this. Newer
       // than it, this would be the newest feed and end it.
-      const feed = runningFeed(pendingRecords(state).filter((row) => row.id !== record.id), child.id);
+      const feed = runningFeed(pendingRecords(state).filter(row => !absentFeeds?.has(row)), child.id);
       if (feed && Date.parse(choice.start) >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
         throw Error("A feed is running for this baby. Log this one before it started, or end that one first.");
       return state;

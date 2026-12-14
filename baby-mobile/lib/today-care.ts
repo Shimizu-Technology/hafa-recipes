@@ -71,7 +71,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; absentFeeds?: WeakSet<BabyRecord>; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -84,6 +84,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     const account = latest.current,
       arrivalVersion = account.state.laborArrivalVersion,
       capturedKey = key,
+      // Only an unbounded, single-page read can rule out a cached feed. Capture exact
+      // objects before the request so a concurrent sync or queued edit still wins.
+      cachedFeeds = childId && !occurred_from && !occurred_to && kinds.includes("feeding")
+        ? account.state.records.filter(row => row.kind === "feeding" && row.child_id === childId && !queuedSave(account.state, row.id))
+        : undefined,
       ticket = ++request.current,
       lease = account.api.lease(),
       generation = account.state.bootstrap?.generation,
@@ -161,7 +166,10 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
+        const absentFeeds = onePage && cachedFeeds
+          ? new WeakSet(cachedFeeds.filter(row => !answered.has(row.id) && !local.current.ids.has(row.id)))
+          : undefined;
+        setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
         setStaleFor(null);
       }
     } catch (failure) {
@@ -211,6 +219,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    absentFeeds: page?.key === key ? page.absentFeeds : undefined,
     /**
      * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,
      * or null from an API too old to send one. Nothing here leans on the phone's clock.

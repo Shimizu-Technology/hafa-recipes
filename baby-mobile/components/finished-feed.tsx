@@ -129,14 +129,13 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
       : !start ? `${word[side]} · when it started isn't known yet`
       : end ? `${word[side]} · ${when(start)} to ${chosen ? when(end) : "now"} · ${duration(length!)}${side === "both" ? " total" : ""}`
       : `${word[side]} · started ${when(start)} · length not known`,
-    // Saved as now minus the length at the moment she taps, so a slow tap doesn't leave a gap.
+    // Save precisely the interval checked for overlaps, even between clock ticks.
     save = async () => {
-      const at = finishedStart(chosen, length, new Date());
-      if (!ready || !at || saving.current) return;
+      if (!ready || !start || saving.current) return;
       saving.current = true;
       setSaveError("");
       setBusy(true);
-      try { await onSave({ side, start: at, ...(length ? { minutes: length } : {}) }, setSaveError); }
+      try { await onSave({ side, start, ...(length ? { minutes: length } : {}) }, setSaveError); }
       finally { saving.current = false; setBusy(false); }
     },
     cancel = () => { if (!saving.current) onCancel(); },

@@ -78,6 +78,16 @@ it("switches child scope and refuses an older child's late response", async () =
   expect(result.rows.map((row) => row.id)).toEqual(["second-care"]);
   expect(account.state.records.map((row) => row.id)).toEqual(["second-care"]);
 });
+it.each([true, false])("only excludes the original cached feed after a complete response (more: %s)", async more => {
+  const account = setup(async () => Response.json({ items: [], total: more ? 1 : 0, has_more: more }));
+  account.state.selectedChild = "child";
+  const old = care("gone", "child");
+  account.state.records = [old];
+  await mount();
+  expect(result.absentFeeds?.has(old) ?? false).toBe(!more);
+  expect(result.absentFeeds?.has({ ...old, revision: 2 }) ?? false).toBe(false);
+  expect(account.state.records).toContain(old);
+});
 it("makes latest successful IDs authoritative over cached remotely deleted care", async () => {
   const account = setup(async () => page([]));
   account.state.records = [care("deleted-remotely")];

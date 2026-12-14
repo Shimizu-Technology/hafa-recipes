@@ -2297,6 +2297,30 @@ describe("a finished breastfeed", () => {
     expect(saves()).toHaveLength(1);
   });
 
+  it("keyboard Save uses the previewed interval even when the clock advances across a duplicate boundary", async () => {
+    setup();
+    const rows = [breast("both", "both", new Date(start.getTime() + 5000).toISOString())];
+    await open(rows);
+    await press("Left", rows);
+    const input = renderer!.root.findAll(n => n.props.accessibilityLabel === "Minutes, exact")[0];
+    await act(async () => input.props.onChangeText("5"));
+    vi.setSystemTime(start.getTime() + 20000);
+    await act(async () => renderer!.root.findByProps({ id: "feed-length-done" }).props.save.onPress());
+    expect(lastSave().occurred_at).toBe(minutes(5));
+  });
+
+  it.each([false, true])("ignores only the exact timer missing from a complete care read (replaced: %s)", async replaced => {
+    const b = setup(), old = running("deleted", "baby", minutes(10));
+    await open();
+    await press("Left");
+    await press("5 minutes");
+    b.state.records = [old];
+    await act(async () => renderer!.update(<QuickLog child={child} rows={[]} now={new Date()} absentFeeds={new WeakSet([old])} />));
+    if (replaced) b.state.records = [{ ...old, revision: 2 }];
+    await act(async () => button("Save feed").props.onPress());
+    expect(saves()).toHaveLength(replaced ? 0 : 1);
+  });
+
   it("checks again in the write: a feed another phone started since won't be ended by it", async () => {
     const b = setup();
     await open();
