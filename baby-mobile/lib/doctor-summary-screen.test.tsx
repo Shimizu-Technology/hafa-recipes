@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -712,7 +713,8 @@ describe("questions and notes with no network", () => {
     mock.params = { ...(parent ? {} : { child: "baby" }), visit: "v1", visitTitle: "Checkup", at: new Date().toISOString() };
     const visit = { ...row("v1", "event", "", "Checkup"), child_id, data: parent ? { for_member: "owner" } : {} };
     mock.baby.state.records = [visit, { ...question, child_id, data: { event_id: "v1" } }];
-    mock.baby.api.record = vi.fn().mockRejectedValue(Error("offline"));
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("offline", 0));
+    mock.baby.api.record = vi.fn().mockRejectedValue(new ApiError("offline", 0));
     return visit;
   }
   it.each([false, true])("shares cached visit notes offline (parent %s)", async parent => {
@@ -720,7 +722,36 @@ describe("questions and notes with no network", () => {
     await mount();
     await send();
     expect(mock.shared[0]).toContain("Is this rash fine?");
-    expect(mock.baby.api.record).not.toHaveBeenCalled();
+    expect(mock.baby.api.record).toHaveBeenCalledTimes(1);
+  });
+  it("blocks a cached parent preview after reconnect before local sync", async () => {
+    const visit = cachedVisit(true);
+    await mount();
+    await act(async () => { await outgoing().props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    mock.baby.api.record.mockResolvedValue({ ...visit, revision: 2, data: { for_member: "other" } });
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+  });
+  it("rechecks linked notes after reconnect even if the appointment is unchanged", async () => {
+    const visit = cachedVisit();
+    await mount();
+    await act(async () => { await outgoing().props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    mock.baby.api.record.mockResolvedValue(visit);
+    mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+  });
+  it("does not treat denied access as an offline appointment", async () => {
+    const visit = cachedVisit();
+    mock.baby.api.record.mockResolvedValue(visit);
+    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", 403));
+    await mount();
+    await send();
+    expect(mock.shared).toEqual([]);
   });
   it("checks the cached appointment again at offline confirmation", async () => {
     const visit = cachedVisit();

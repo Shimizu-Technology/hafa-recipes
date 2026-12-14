@@ -1,3 +1,4 @@
+import { ApiError } from "../lib/api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, View, useWindowDimensions } from "react-native";
 import { usePreventRemove } from "expo-router/react-navigation";
@@ -168,7 +169,7 @@ export default function DoctorSummary() {
     choice = useMemo(() => (unavailable || visitOnly || rangeProblem || clinicOnly || mePage ? null : { range: "custom" as const, from, to }), [unavailable, visitOnly, rangeProblem, clinicOnly, mePage, from, to]),
     answer = useCareStats(choice, childId),
     // `server` is false for what this phone holds, up at once and kept if the API can't be read (`failed`).
-    [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; tooLong?: string } | null>(null),
+    [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; offline?: boolean; tooLong?: string } | null>(null),
     // Questions and log notes start ticked. A journal entry is private, so it's only on the page if she ticks it.
     [picks, setPicks] = useState<Record<string, boolean>>({}),
     // Legacy shared hospital lines start unchecked for every export (#1112).
@@ -239,7 +240,7 @@ export default function DoctorSummary() {
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
     void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
       (loaded) => { if (active) setEntries({ key, rows: filterDates(loaded), server: true, failed: false }); },
-      (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
+      (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, offline: e instanceof ApiError && e.status === 0, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
     return () => { active = false; };
   }, [key, queueFp, attempt]);
   useEffect(() => {
@@ -392,7 +393,7 @@ export default function DoctorSummary() {
   async function verifyRecords(snap: PreviewSnapshot, assertCurrent: () => void) {
     const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
     assertCurrent();
-    if (rowsFingerprint(filterDates(refreshed), true) !== snap.rows) {
+    if (rowsFingerprint(filterDates(refreshed), snap.heldServer) !== snap.rows) {
       setAttempt(count => count + 1);
       throw new SummaryStaleError("Your summary records changed. Review and try again.");
     }
@@ -401,11 +402,23 @@ export default function DoctorSummary() {
   // on the page. Check the subject before fitting and the revision at handoff.
   async function verifyVisit(snap: PreviewSnapshot, assertCurrent: () => void) {
     if (!params.visit || checkupZone) return;
-    // Only a phone-only preview may rely on a cached appointment. Never
-    // downgrade a server-backed preview if confirmation loses connectivity.
-    const visit = !snap.heldServer && held?.failed
-      ? liveState().records.find(row => row.id === params.visit)
-      : await b.api.record(params.visit);
+    // An offline preview may use the cache, but confirmation probes again
+    // before handoff. A denial or server error never counts as offline.
+    const cached = !snap.heldServer && held?.offline;
+    if (!snap.heldServer && !cached) {
+      throw new SummaryStaleError("Refresh the appointment notes before sharing.");
+    }
+    const confirming = snap.visitRevision !== undefined;
+    let visit: BabyRecord | undefined;
+    if (!cached || confirming) {
+      try {
+        visit = await b.api.record(params.visit);
+      } catch (error) {
+        if (!cached || !(error instanceof ApiError && error.status === 0)) throw error;
+      }
+    }
+    const reconnected = cached && !!visit;
+    if (!visit && cached) visit = liveState().records.find(row => row.id === params.visit);
     assertCurrent();
     if (!visit) throw new SummaryStaleError("Connect and reopen this appointment to verify it before sharing.");
     const member = visitMember(visit, b.owner);
@@ -417,6 +430,7 @@ export default function DoctorSummary() {
         liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
       throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");
     }
+    if (reconnected) await verifyRecords(snap, assertCurrent);
     snap.visitRevision = visit.revision;
   }
   async function share() {
