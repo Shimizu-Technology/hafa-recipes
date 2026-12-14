@@ -97,7 +97,7 @@ describe("Add", () => {
     setup([newborn]);
     await mount();
     expect(shown()).toEqual(["Track", "Breastfeed", "Bottle", "Diaper", "Sleep", "Growth", "Milestones",
-      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit",
+      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Test",
       "For Mia", "Medicine", "Temperature", "Shots",
       "For you", "Pumping", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine", "Buttons & cards"]);
   });
@@ -169,6 +169,29 @@ describe("Add", () => {
     await press("Visit");
     expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment" } });
   });
+  it("Test, after Visit, logs a done test for this baby, and only a parent of the baby has it", async () => {
+    const b = setup([{ ...newborn, space_id: "fam" }]);
+    const spaces = (role: string) => ({ ...b.state.bootstrap!, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role, generation: 1 }] }) as DeviceState["bootstrap"];
+    b.state.bootstrap = spaces("parent");
+    await mount();
+    const seen = shown();
+    expect(seen.indexOf("Test")).toBe(seen.indexOf("Visit") + 1);
+    expect(tile("Test")!.props.accessibilityHint).toBe("A test or checkup Mia has had");
+    await press("Test");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment", done: "1", child: "baby" } });
+    // Visit still opens as it did, with no baby or test on its route.
+    await press("Visit");
+    expect(scope.replace).toHaveBeenLastCalledWith({ pathname: "/edit", params: { kind: "event", category: "appointment" } });
+    b.state = { ...b.state, bootstrap: spaces("caregiver") };
+    await act(async () => renderer!.update(<Add />));
+    expect(tile("Test")).toBeUndefined();
+    expect(tile("Visit")).toBeDefined();
+  });
+  it("leaves Test out with no baby to log it for", async () => {
+    setup([]);
+    await mount();
+    expect(tile("Test")).toBeUndefined();
+  });
   it("D2: retires Journal, Moment, Journal photo, Health concern, Note and Custom from Add, at every stage", async () => {
     const retired = ["Journal", "Moment", "Journal photo", "Something I’m worried about", "Custom"];
     for (const children of [[newborn], [{ ...newborn, details: { tracking: { note: true, custom: true } } }], [expected], []]) {
@@ -221,7 +244,7 @@ describe("Add", () => {
     setup([expected]);
     await mount();
     expect(shown()).toEqual(["Track", "Kick counter", "Contraction timer", "How I’m feeling", "My weight", "Blood pressure", "My vitamins & medicine",
-      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Buttons & cards"]);
+      "Save", "Photo", "Note", ...keepItems.map((item) => item.label), "Visit", "Test", "Buttons & cards"]);
   });
   it("F5: a caregiver on the pregnancy gets its care, never the pregnant parent's own weight, blood pressure or vitamins", async () => {
     const b = setup([{ ...expected, space_id: "fam" }]);

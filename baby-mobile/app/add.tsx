@@ -95,6 +95,7 @@ function Track({ child, now, stage, opening }: { opening?: string; child: Child;
  * A caregiver gets both too: a photo or a note is their own, and a first goes to the family with its baby.
  */
 function Keep({ child }: { child?: Child }) {
+  const b = useBaby();
   return <View style={{ gap: 8 }}>
     <Copy kind="heading">Save</Copy>
     <View style={tileRow}>
@@ -108,7 +109,10 @@ function Keep({ child }: { child?: Child }) {
         onPress={() => router.replace({ pathname: "/edit", params: { kind: item.kind } })} />)}
       {/* Last, so no tile she knows moves: the calendar form as a doctor's visit, for her or a baby. */}
       <LogTile icon="medkit-outline" label="Visit" hint="A doctor’s visit, for you or your baby"
-        onPress={() => router.replace({ pathname: "/edit", params: { kind: "event", category: "appointment" } })} /></View>
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "event", category: "appointment" } })} />
+      {/* After Visit: a test or checkup that's done, for this baby, kept as its visit. Only a parent keeps a baby's visits. */}
+      {child && canChangeBaby(b.state.bootstrap, child) && <LogTile icon="flask-outline" label="Test" hint={`A test or checkup ${babyLabel(child, b.state.bootstrap)} has had`}
+        onPress={() => router.replace({ pathname: "/edit", params: { kind: "event", category: "appointment", done: "1", child: child.id } })} />}</View>
     {/* Quiet, under the tiles, so none of them moves: every photo she's kept, in one album, by its one name (#909). */}
     {child && <QuietRow title="Photos & papers" onPress={() => router.replace({ pathname: "/photos", params: { child: child.id } })} />}
     {/* Quiet, under the tiles: what she's already written is right beside them. */}

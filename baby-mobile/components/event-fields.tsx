@@ -41,10 +41,12 @@ function AllDay({ on, onPress }: { on: boolean; onPress: () => void }) {
 /**
  * The form for one event. A name and a date are enough, and they're all it opens with: suggestions fill the name and never
  * limit it, and the rest sits behind one More details, which says in a line what it holds while it's shut.
+ * `test` is Add → Test: a checkup that's happened, for the one baby it was opened for, with what came of it in sight.
  */
-export function EventFields({ draft, change, today, quick = true }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; today: string; quick?: boolean }) {
+export function EventFields({ draft, change, today, quick = true, test = false }: { draft: EditorDraft; change: (value: Partial<EditorDraft>) => void; today: string; quick?: boolean; test?: boolean }) {
   const b = useBaby(), c = useColors(), { data } = draft, zone = data.timezone, children = b.state.bootstrap!.children, scope = draft.event_edit?.scope, one = scope === "one",
-    key = recordDay(draft.occurred_at, zone), rule = data.recurrence, record = data.birth_record === true, set = (value: Partial<EditorDraft["data"]>) => change({ data: { ...data, ...value } }),
+    // A test keeps its baby, its kind and who sees it as Add opened it, like one date of a series does.
+    key = recordDay(draft.occurred_at, zone), rule = data.recurrence, record = data.birth_record === true || test, set = (value: Partial<EditorDraft["data"]>) => change({ data: { ...data, ...value } }),
     // A repeat every two weeks stays as it is until she picks something else.
     repeats = frequencies.map((frequency) => ({ label: repeatName(rule?.frequency === frequency ? rule : { frequency }), value: frequency })),
     used = useMemo(() => (quick && !draft.existing ? usedEventNames(pendingRecords(b.state)) : []), [quick, draft.existing]),
@@ -94,7 +96,7 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
   // them as she opened it, so emptying a box never takes it away under her. Builds 61 to 71 keep theirs and nothing is
   // cleared. The visit page shows them read-only.
   const kept = useRef({ results: !!data.results?.trim() || (!!data.result_status && data.result_status !== "unknown"), follow_up: !!data.follow_up?.trim(), note: !!draft.body.trim() }).current,
-    results = kept.results || !!data.results?.trim(), followUp = kept.follow_up || !!data.follow_up?.trim(), noted = !appointment || kept.note || !!draft.body.trim();
+    results = test || kept.results || !!data.results?.trim(), followUp = test || kept.follow_up || !!data.follow_up?.trim(), noted = !appointment || kept.note || !!draft.body.trim();
   // The pregnancy's weeks go on the expecting parent's own visit, or the baby's, not the other parent's (P3).
   // A visit whose maker has left (null) has nobody to tell apart, as on its page.
   const weeks = visitHasWeeks(draft, whose === undefined ? b.owner : whose, pregnancy);
@@ -111,10 +113,11 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
   }, [defaultsKey, data.category]);
   return <>
     {scope && <Notice>{one ? `This changes ${dayName(key, today)} only. The other dates stay as they are.` : `This changes ${dayName(key, today)} and every date after it. Earlier dates stay as they are.`}</Notice>}
-    <Field label="Name" value={draft.title} maxLength={240} onChange={(title) => change({ title })} placeholder="What’s happening?" />
+    <Field label={test ? "Test or checkup" : "Name"} value={draft.title} maxLength={240} onChange={(title) => change({ title })} placeholder={test ? "What was done" : "What’s happening?"} />
     {!draft.existing && quick && <FilterChips label="Suggestions" value={selectedSuggestion(draft)} options={[quickEvents[0], ...used, ...quickEvents.slice(1)].map(({ title }) => ({ label: title, value: title }))}
       onChange={(title) => change(quickEvent(draft, title, used))} />}
-    {data.category === "appointment" && <Copy kind="small" tone="muted">Keeps your questions and what the doctor said with this visit, and lets you book the next one.</Copy>}
+    {test && <Copy kind="small" tone="muted">Kept with this baby’s visits and on the calendar. Nothing is booked or reminded.</Copy>}
+    {data.category === "appointment" && !test && <Copy kind="small" tone="muted">Keeps your questions and what the doctor said with this visit, and lets you book the next one.</Copy>}
     {data.all_day
       ? <DateField label="When" dateOnly value={key} onChange={(day) => change({ occurred_at: zonedInstant(day, 0, 0, zone).toISOString() })} trailing={<AllDay on onPress={() => change(allDayChanged(draft, false))} />} />
       : <DateField label="When" timeZone={zone} value={draft.occurred_at} onChange={(start) => change(startingAt(draft, start))} trailing={<AllDay on={false} onPress={() => change(allDayChanged(draft, true))} />} />}
@@ -155,13 +158,13 @@ export function EventFields({ draft, change, today, quick = true }: { draft: Edi
       <Field label="Location (optional)" value={data.location ?? ""} maxLength={240} onChange={(location) => set({ location })} placeholder="Clinic, church, grandma’s house…" />
       <Field label="Who’s coming (optional)" capitalize="words" value={people} onChange={(typed) => { setPeople(typed); set({ attendees: attendeesFrom(typed) }); }} placeholder="Grandma, Auntie Rose" />
       {/* Only once reminders are on: a choice that does nothing yet would be a promise. One she already has is kept. */}
-      {!one && remindersOn && <Copy kind="small">Reminder</Copy>}
-      {!one && remindersOn && <FilterChips label="Reminder" value={reminderValue(reminders)} options={reminderChoices(!!data.all_day, reminders)}
+      {!one && !test && remindersOn && <Copy kind="small">Reminder</Copy>}
+      {!one && !test && remindersOn && <FilterChips label="Reminder" value={reminderValue(reminders)} options={reminderChoices(!!data.all_day, reminders)}
         onChange={(value) => { if (value !== "several") set({ reminder_minutes: value ? [Number(value)] : [] }); }} />}
       {!one && medical && noted && <Field label="Note (optional)" multiline value={draft.body} onChange={(body) => change({ body })} placeholder="Anything to remember about it" />}
       {!one && noted && <Copy kind="small" tone="muted">{eventNoteWhere(b.state, draft, row)}</Copy>}
-      {!!choice && <Copy kind="small">Who can see this</Copy>}
-      {!!choice && <FilterChips label="Who can see this" value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
+      {!!choice && !test && <Copy kind="small">Who can see this</Copy>}
+      {!!choice && !test && <FilterChips label="Who can see this" value={choice.shared ? "shared" : "just_me"} options={[{ label: "Shared with family", value: "shared" }, { label: "Just me", value: "just_me" }]}
         onChange={(value) => share(value === "shared")} />}
       {offFamilyBaby && <Copy kind="small" tone="muted">A Just me event can’t be on the family’s baby.</Copy>}
     </Disclosure>
