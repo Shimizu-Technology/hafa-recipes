@@ -52,8 +52,7 @@ vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "QuietRow", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Grouped: "Grouped", Notice: "Notice", Row: "Row", Section: "Section",
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
-import DoctorSummary, { mineLabel } from "../app/doctor-summary";
-import { trackers } from "./trackers";
+import DoctorSummary from "../app/doctor-summary";
 
 const row = (id: string, kind: BabyRecord["kind"], body: string, title = "") => ({ ...optimisticRecord({ id, kind, title, body, child_id: "baby", occurred_at: new Date(Date.now() - 3_600_000).toISOString(), data: {} }), revision: 1 });
 const secret = row("private", "journal", "So tired and scared tonight", "Tuesday night"), question = row("q", "question", "Is this rash fine?", "Rash"), note = row("n", "feeding", "Spit up after");
@@ -200,7 +199,7 @@ describe("naming the doctor", () => {
     await update(); expect(offer()!.props.selected).toBe(false);
     await share(); expect(mock.shared.at(-1)).not.toContain("For Dr. Replacement");
     await act(async () => offer()!.props.onPress());
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Baby")!.props.onChange("sister"));
+    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary")!.props.onChange("sister"));
     await settle(); expect(offer()!.props.selected).toBe(false);
     await share(); expect(mock.shared.at(-1)).not.toContain("For Dr. B");
   });
@@ -222,57 +221,51 @@ describe("naming the doctor", () => {
 });
 describe("her own logs", () => {
   const pressure = { ...optimisticRecord({ id: "bp", kind: "custom", title: "118/76", body: "", child_id: null, occurred_at: new Date(Date.now() - 3_600_000).toISOString(), data: { label: "Blood pressure" } }), revision: 1 };
-  const include = () => renderer!.root.findAll((n) => String(n.type) === "Switch").find((n) => n.props.accessibilityLabel === mineLabel);
+  const whose = () => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary");
   const sections = () => renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title);
   beforeEach(() => {
     const read = mock.baby.api.records;
     mock.baby.api.records = vi.fn(async (filters: any) => { const answer = await read(filters); return filters.kinds.includes("custom") ? { ...answer, items: [...answer.items, pressure], total: answer.total + 1 } : answer; });
   });
-  it("say what they add: every kind of log about her (#909 Q8)", async () => {
-    // Each tracker about her, by a word of its name, so a new one can't be added without the switch saying so.
-    const words: Record<string, string> = { "How I’m feeling": "how I’m feeling", "My weight": "weight", "Blood pressure": "blood pressure", "My vitamins & medicine": "vitamins and medicine" };
-    expect(trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.label).sort()).toEqual(Object.keys(words).sort());
-    for (const word of Object.values(words)) expect(mineLabel).toContain(word);
+  it("never go on a born baby's page, which says whose entries it holds (#1208)", async () => {
     await mount();
-    expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children)).toContain(mineLabel);
-    expect(JSON.stringify(renderer!.toJSON())).toContain("Entries only you can see (marked Just me) start unticked");
-  });
-  it("stay off a born baby's page until she switches them on, then go in their own Mom section", async () => {
-    await mount();
-    expect(include()!.props.value).toBe(false);
+    expect(renderer!.root.findAll((n) => String(n.type) === "Switch")).toHaveLength(0);
     expect(sections()).not.toContain("Mom");
+    expect(JSON.stringify(renderer!.toJSON())).toContain("Only Mia’s entries.");
     await share();
     expect(mock.shared[0]).not.toContain("118/76");
-    await act(async () => include()!.props.onValueChange(true));
-    expect(sections()).toContain("Mom");
-    await share();
-    expect(mock.shared[1]).toContain("<h2>Mom</h2>");
-    expect(mock.shared[1]).toContain("Blood pressure: 118/76");
-    await act(async () => include()!.props.onValueChange(false));
-    await share();
-    expect(mock.shared[2]).not.toContain("118/76");
+    expect(mock.shared[0]).not.toContain("<h2>Mom</h2>");
   });
-  it("can still leave one off with its tick", async () => {
+  it("have a page of their own, with no child's totals, and each can be left off (#1208)", async () => {
     await mount();
-    await act(async () => include()!.props.onValueChange(true));
-    await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
-    await share();
-    expect(mock.shared[0]).not.toContain("118/76");
-  });
-  it("go back off for another baby, so a pediatrician's page doesn't get them unasked", async () => {
-    mock.baby.state.bootstrap.children = [child("baby", "Mia"), child("sister", "Noa")];
-    await mount();
-    await act(async () => include()!.props.onValueChange(true));
-    await act(async () => renderer!.root.findAll((n) => String(n.type) === "Chips")[0].props.onChange("sister"));
+    expect(whose()!.props.options.map((option: { label: string }) => option.label)).toEqual(["Mia", "Me"]);
+    await act(async () => whose()!.props.onChange("me"));
     await settle();
-    expect(include()!.props.value).toBe(false);
-    expect(sections()).not.toContain("Mom");
+    expect(mock.readChoice).toBeNull();
+    expect(button("Share PDF")).toBeUndefined();
+    expect(sections()).toContain("Your own logs");
+    expect(JSON.stringify(renderer!.toJSON())).not.toContain("Only Mia’s entries.");
+    await sharePicked();
+    expect(mock.shared[0]).toContain("<h2>Her own logs</h2>");
+    expect(mock.shared[0]).toContain("Blood pressure: 118/76");
+    // Mia's question, log note and journal are hers, not her mother's.
+    expect(mock.shared[0]).not.toMatch(/Is this rash fine|Spit up after|So tired/);
+    expect(mock.shared[0]).not.toContain("Mia");
+    await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
+    expect(button("Share questions and notes")!.props.disabled).toBe(true);
+  });
+  it("aren't offered as a page to a caregiver", async () => {
+    mock.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
+    await mount();
+    expect(whose()).toBeUndefined();
   });
   it("stay as they are before the birth: no switch, ticked, and under her own heading", async () => {
     mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2026-12-10" }];
     await mount();
-    expect(include()).toBeUndefined();
+    expect(whose()).toBeUndefined();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Switch")).toHaveLength(0);
     expect(sections()).toContain("Your own logs");
+    expect(JSON.stringify(renderer!.toJSON())).toContain("Entries only you can see (marked Just me) start unticked");
     await share();
     expect(mock.shared[0]).toContain("<h2>Her own logs</h2>");
     expect(mock.shared[0]).toContain("Blood pressure: 118/76");
@@ -444,7 +437,7 @@ describe("switching babies", () => {
     });
     return hers;
   };
-  const pick = (id: string) => act(async () => { renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Baby")!.props.onChange(id); await new Promise((resolve) => setTimeout(resolve, 5)); });
+  const pick = (id: string) => act(async () => { renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary")!.props.onChange(id); await new Promise((resolve) => setTimeout(resolve, 5)); });
   it("won't share until the new baby's entries are in, and never carries the last one's words", async () => {
     const hers = twoBabies();
     await mount();
@@ -469,15 +462,19 @@ describe("switching babies", () => {
     expect(mock.shared).toEqual([]);
     hers.resolve([]);
   });
-  it("forgets her ticks, so a general entry ticked for one baby isn't private-ticked for the next", async () => {
-    const general = { ...row("general", "journal", "For both", "General note"), child_id: null };
+  it("forgets her ticks, and never offers an entry with no child on either baby's page (#1208)", async () => {
+    const general = { ...row("general", "journal", "For both", "General note"), child_id: null }, mine = row("mine", "journal", "Mia's own", "Mia note");
     mock.baby.state.bootstrap.children = [child("baby", "Mia"), child("noa", "Noa")];
-    mock.baby.api.records = vi.fn(async (filters: any) => { const items = [general].filter((item) => filters.kinds.includes(item.kind)); return { items, total: items.length, has_more: false }; });
+    mock.baby.api.records = vi.fn(async (filters: any) => { const items = [general, mine].filter((item) => filters.kinds.includes(item.kind) && (!filters.child_id || filters.include_general || item.child_id === filters.child_id)); return { items, total: items.length, has_more: false }; });
     await mount();
-    await act(async () => choices().find((n) => n.props.label === "General note")!.props.onPress());
-    expect(choices().find((n) => n.props.label === "General note")!.props.selected).toBe(true);
+    expect(choices().find((n) => n.props.label === "General note")).toBeUndefined();
+    await act(async () => choices().find((n) => n.props.label === "Mia note")!.props.onPress());
+    expect(choices().find((n) => n.props.label === "Mia note")!.props.selected).toBe(true);
     await pick("noa");
-    expect(choices().find((n) => n.props.label === "General note")!.props.selected).toBe(false);
+    expect(choices().find((n) => n.props.label === "General note")).toBeUndefined();
+    expect(choices().find((n) => n.props.label === "Mia note")).toBeUndefined();
+    await pick("baby");
+    expect(choices().find((n) => n.props.label === "Mia note")!.props.selected).toBe(false);
   });
   it.each([["a new generation", (state: any) => { state.bootstrap = { ...state.bootstrap, generation: 2 }; }], ["a new time zone", (state: any) => { state.bootstrap = { ...state.bootstrap, profile: { ...state.bootstrap.profile, timezone: "Asia/Tokyo" } }; }]])("doesn't reuse entries after %s", async (_name, change) => {
     await mount();
@@ -695,19 +692,19 @@ it("forgets a journal tick when the visit changes on the same mounted summary", 
   mock.params = { visit: "v2", at: new Date().toISOString() }; await update();
   expect(choices().find((n) => n.props.label === "Tuesday night")!.props.selected).toBe(false);
 });
-it("labels every question's baby and leaves another baby's question off this baby's PDF", async () => {
+it("leaves a sibling's and an unassigned question on the same visit off this baby's screen and PDF (#1208)", async () => {
   mock.params = { visit: "visit", child: "baby", at: new Date().toISOString() };
   mock.baby.state.bootstrap.children.push({ id: "noa", name: "Noa", revision: 1 });
-  const mia = { ...question, title: "Mia question", body: "Mia only words", data: { event_id: "visit" } }, noa = { ...question, id: "q-noa", child_id: "noa", title: "Noa question", body: "Noa only words", data: { event_id: "visit" } };
-  mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") ? [mia, noa] : [], total: 2, has_more: false }));
+  const mia = { ...question, title: "Mia question", body: "Mia only words", data: { event_id: "visit" } }, noa = { ...question, id: "q-noa", child_id: "noa", title: "Noa question", body: "Noa only words", data: { event_id: "visit" } },
+    general = { ...question, id: "q-general", child_id: null, title: "General question", body: "Nobody's words", data: { event_id: "visit" } };
+  mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") ? [mia, noa, general] : [], total: 3, has_more: false }));
   await mount();
-  const other = choices().find((n) => n.props.label === "Noa question")!;
-  expect(other.props.selected).toBe(false); expect(other.props.detail).toContain("For Noa");
+  expect(choices().map((n) => n.props.label)).not.toContain("Noa question");
+  expect(choices().map((n) => n.props.label)).not.toContain("General question");
+  expect(choices().find((n) => n.props.label === "Mia question")!.props.detail).toContain("For Mia");
   await sharePicked();
-  expect(mock.shared[0]).not.toContain("For Mia:"); expect(mock.shared[0]).not.toContain("Noa only words");
-  await act(async () => choices().find((n) => n.props.label === "Noa question")!.props.onPress());
-  await sharePicked();
-  expect(mock.shared[1]).toContain("For Noa");
+  expect(mock.shared[0]).toContain("Mia only words");
+  expect(mock.shared[0]).not.toMatch(/For Mia:|Noa|Nobody's words|General:/);
 });
 
 it.each([
@@ -725,24 +722,25 @@ it.each([
 });
 
 
-it("keeps another baby's visit question and its tick when showing other saved questions", async () => {
+it("never shows another baby's visit question, even among other saved questions (#1208)", async () => {
   const other = { ...question, id: "other-baby", child_id: "noa", title: "Noa question", data: { event_id: "visit" } };
   mock.params = { visit: "visit", child: "baby" };
   mock.baby.state.bootstrap.children.push(child("noa", "Noa"));
   mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") && (f.event_id === "visit" || !f.child_id) ? [other] : [], has_more: false }));
   await mount();
-  await act(async () => choices().find((n) => n.props.label === "Noa question")!.props.onPress());
+  expect(choices().find((n) => n.props.label === "Noa question")).toBeUndefined();
   await act(async () => choices().find((n) => n.props.label === "Show other saved questions")!.props.onPress());
-  expect(choices().find((n) => n.props.label === "Noa question")?.props.selected).toBe(true);
-  await sharePicked();
-  expect(mock.shared.at(-1)).toContain("For Noa:");
+  await settle();
+  expect(choices().find((n) => n.props.label === "Noa question")).toBeUndefined();
 });
-it("offers an unlinked private question on the upcoming visit day unticked and prints it as a question without a future time", async () => {
+it.each([true, false])("offers an unlinked private question on the upcoming visit day only on an expecting page, unticked, as a question without a future time (born %s)", async (born) => {
   const at = new Date(Date.now() + 3 * 86400000).toISOString(), kept = { ...question, id: "kept", child_id: null, title: "Question for Mia", body: "Private future question", occurred_at: at, data: { just_me: true } };
+  if (!born) mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2027-01-10" }];
   mock.params = { visit: "future", child: "baby", at };
   mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") && !f.event_id ? [kept] : [], has_more: false }));
   await mount();
   const entry = () => choices().find((n) => n.props.label === "Question for Mia");
+  if (born) return expect(entry()).toBeUndefined();
   expect(entry()).toBeDefined();expect(entry()!.props.selected).toBe(false);
   await act(async () => entry()!.props.onPress());
   await sharePicked();
@@ -750,8 +748,11 @@ it("offers an unlinked private question on the upcoming visit day unticked and p
   expect(html).toContain("<h2>Questions for the doctor</h2>"); expect(html).toContain("Private future question");
   expect(html).not.toContain("<h2>Notes</h2>");
 });
-it("leaves private questions unticked on the general summary too", async () => {
+it("leaves private questions off a born baby's summary, and unticked on an expecting one", async () => {
   mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") ? [{ ...question, data: { just_me: true } }] : [], has_more: false }));
+  await mount(); expect(choices().find((n) => n.props.label === "Rash")).toBeUndefined();
+  await act(async () => renderer!.unmount());
+  mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2027-01-10" }];
   await mount(); expect(choices().find((n) => n.props.label === "Rash")!.props.selected).toBe(false);
 });
 
@@ -763,6 +764,7 @@ describe("health concerns (#977)", () => {
     return { items: found, total: found.length, has_more: false };
   });
   it("lists a shared concern ticked, as words and a date, and says its photos stay in the app", async () => {
+    mock.baby.state.bootstrap.children[0].space_id = "fam";
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
     serve([concern("c", "Looks yellow", "fam"), secret]);
     await mount();
@@ -785,18 +787,24 @@ describe("health concerns (#977)", () => {
     ["with the flag on and no family", [{ id: "me", kind: "personal", role: "parent", generation: 1 }], "me", true],
     ["in a family, kept as Just me", [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }], "me", false],
     ["in a family, shared", [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }], "fam", true],
-  ])("starts a solo parent's concern ticked, and only a Just me one in a family unticked: %s", async (_, spaces, space, ticked) => {
+  ])("starts a solo parent's concern ticked, and leaves a Just me one in a family off a family baby's page (#1208): %s", async (_, spaces, space, shown) => {
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...(spaces ? { personal_space_id: "me", spaces } : {}) };
+    if (spaces?.length === 2) mock.baby.state.bootstrap.children[0].space_id = "fam";
     serve([concern("c", "Looks yellow", space as string | undefined)]);
     await mount();
-    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.selected).toBe(ticked);
-    expect(choices().find((n) => n.props.label === "Looks yellow")!.props.detail.includes("Just me")).toBe(!ticked);
+    const item = choices().find((n) => n.props.label === "Looks yellow");
+    if (!shown) return expect(item).toBeUndefined();
+    expect(item!.props.selected).toBe(true);
+    expect(item!.props.detail).not.toContain("Just me");
   });
-  it("leaves a concern she kept to herself unticked, like any private entry", async () => {
+  it("leaves a concern she kept to herself off a family baby's screen and PDF, online and offline", async () => {
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
-    serve([concern("c", "Just between us", "me")]);
+    mock.baby.state.bootstrap.children[0].space_id = "fam";
+    const kept = concern("c", "Just between us", "me");
+    mock.baby.state.records = [kept];
+    serve([kept]);
     await mount();
-    expect(choices().find((n) => n.props.label === "Just between us")!.props.selected).toBe(false);
+    expect(choices().find((n) => n.props.label === "Just between us")).toBeUndefined();
     await share();
     expect(mock.shared[0]).not.toContain("Just between us");
   });
@@ -819,6 +827,8 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   const ordinaryJournal: BabyRecord = { ...row("j-ord", "journal", "Walked in the park", "Park walk"), space_id: "fam", occurred_at: recent(1), data: {} };
 
   const allRecords = [sharedCheckIn, sharedCheck, sharedSentHome, privateBirthCheck, privateWater, ordinaryJournal, question];
+  // Labor checks are hers: they're offered only on the expecting page, never on a born child's (#1208).
+  const expecting = () => { mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2027-01-10" }]; };
   const serveAll = () => {
     mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
     mock.baby.state.records = allRecords;
@@ -830,8 +840,18 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   const section = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === title);
   const renderedText = () => JSON.stringify(renderer!.toJSON());
 
-  it("excludes birth entries from Your journal, leaves legacy hospital lines unchecked, shows exact preview before share, and resets opt-in on each export", async () => {
+  it("never offers legacy hospital lines on a born child's page, or puts them in its preview or PDF (#1208)", async () => {
     serveAll();
+    await mount();
+    expect(section("Hospital visits & checks")).toBeUndefined();
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(renderedText()).not.toMatch(/Last check|Return at 5-1-1|Hospital visits/);
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared[0]).not.toMatch(/Last check|Return at 5-1-1|Hospital visits|Private labor note/);
+  });
+
+  it("excludes birth entries from Your journal, leaves legacy hospital lines unchecked, shows exact preview before share, and resets opt-in on each export", async () => {
+    serveAll(); expecting();
     await mount();
 
     // Your journal contains only the ordinary journal entry, never birth entries.
@@ -884,7 +904,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   });
 
   it("applies the same exclusions, unchecked hospital opt-in, partial notice, and exact preview in offline questions-and-notes mode", async () => {
-    serveAll();
+    serveAll(); expecting();
     mock.error = "You're offline.";
     mock.stats = undefined;
     mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline.")));
@@ -927,7 +947,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   });
 
   it("does not transfer hospital ticks when cache->server or retry reorders visits or replaces the latest check", async () => {
-    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") }; expecting();
     // Start with local cache holding one visit and a 2-3 cm check.
     mock.baby.state.records = [sharedCheckIn, sharedCheck, sharedSentHome, ordinaryJournal, question];
     const serverFetch = later<any>();
