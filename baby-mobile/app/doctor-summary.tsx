@@ -79,10 +79,15 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
   });
 }
 
+function canShowMine(bootstrap: DeviceState["bootstrap"]) {
+  return !!bootstrap && bootstrap.active !== false && !isCaregiver(bootstrap) &&
+    bootstrap.children.some((one) => !!one.birth_date || !one.due_date);
+}
+
 // Whose page it is, read from the phone's latest state: a child removed, moved or born while the page is made stops it (#1208).
 function childStamp(state: DeviceState, childId: string | null) {
   const one = childId ? state.bootstrap?.children.find((known) => known.id === childId) : undefined;
-  return JSON.stringify(childId ? [childId, !!one, one?.space_id, one?.birth_date] : null);
+  return JSON.stringify(childId ? [childId, !!one, one?.space_id, one?.birth_date, one?.due_date] : canShowMine(state.bootstrap));
 }
 
 function statsFingerprint(stats: CareStats | null | undefined) {
@@ -135,9 +140,10 @@ export default function DoctorSummary() {
     visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, recordedDay ? params.eventZone ?? timezone : timezone) : undefined,
     [otherQuestions, setOtherQuestions] = useState(false), eventId = otherQuestions ? undefined : params.visit,
     // Once a baby is born their page is theirs alone, so her own logs get a page of their own.
-    offerMine = children.some((one) => !!one.birth_date) && !isCaregiver(b.state.bootstrap),
-    mePage = offerMine && chosen === herOwn, childId = chosen === herOwn ? null : chosen,
+    offerMine = canShowMine(b.state.bootstrap),
+    mePage = chosen === herOwn, childId = chosen === herOwn ? null : chosen,
     child = children.find((one) => one.id === childId) ?? null,
+    unavailable = mePage ? !offerMine : !!childId && !child,
     birthDate = child?.birth_date,
     sinceBirth = birthDate && !customProblem(birthDate, today, today, summaryMaxDays) ? { from: birthDate, to: today } : null,
     [range, setRange] = useState<"week" | "birth" | Dates>(() => params.visit || params.at || isDay(params.from) || isDay(params.to) ? linkedDates : "week"),
@@ -149,7 +155,7 @@ export default function DoctorSummary() {
     clinicOnly = !!childId && from > today && from <= recordDay(nowDate.toISOString(), "Pacific/Kiritimati"),
     rangeProblem = customProblem(from, to, clinicOnly ? from : today, summaryMaxDays),
     // Care logs with no baby aren't hers either, so her page has no totals.
-    choice = useMemo(() => (rangeProblem || clinicOnly || mePage ? null : { range: "custom" as const, from, to }), [rangeProblem, clinicOnly, mePage, from, to]),
+    choice = useMemo(() => (unavailable || rangeProblem || clinicOnly || mePage ? null : { range: "custom" as const, from, to }), [unavailable, rangeProblem, clinicOnly, mePage, from, to]),
     answer = useCareStats(choice, childId),
     // `server` is false for what this phone holds, up at once and kept if the API can't be read (`failed`).
     [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; tooLong?: string } | null>(null),
@@ -167,7 +173,7 @@ export default function DoctorSummary() {
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
     synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId]),
-    key = JSON.stringify([b.owner, generation, timezone, childId, mePage, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, mePage, unavailable, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
     problem = rangeProblem || (clinicOnly && held?.server && !rows?.logs.length ? "Choose dates that have already started" : ""),
@@ -181,7 +187,7 @@ export default function DoctorSummary() {
     selectedHospitalLines = availableHospitalLines.filter((line) => !!hospitalPicks[line.id]),
     flipHospital = (id: string) => setHospitalPicks((prior) => ({ ...prior, [id]: !prior[id] })),
     // A born baby's page never carries hers (#1208): she has her own page for that.
-    mineOnPage = !child?.birth_date,
+    mineOnPage = !child || (!child.birth_date && !!child.due_date),
     pageDoctor = summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
     doctorKey = JSON.stringify([childId, pageDoctor?.name, pageDoctor?.phone]),
     doctorOnPage = !!pageDoctor && doctorFor === doctorKey,
@@ -206,7 +212,7 @@ export default function DoctorSummary() {
   useEffect(() => { setOutcome(""); setError(""); }, [key]);
   useEffect(() => {
     let active = true;
-    if (rangeProblem) return;
+    if (unavailable || rangeProblem) return;
     const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
     void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
@@ -550,6 +556,8 @@ export default function DoctorSummary() {
     </View>,
     activeButtons = previewOpen ? previewButtons : editButtons;
 
+  if (unavailable) return <Screen title="Doctor summary" back><Notice>This summary is no longer available.</Notice></Screen>;
+
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
   return <Screen title={previewOpen ? "Preview summary" : "Doctor summary"} back footer={fontScale < 1.5 ? activeButtons : undefined}>
     <Stack.Screen options={headerActions(<CareActions />)} />
@@ -579,7 +587,7 @@ export default function DoctorSummary() {
       </View>
       {(children.length > 1 || offerMine) && <Chips scroll label="Whose summary" value={mePage ? herOwn : childId ?? ""} onChange={(id) => setChild(id || null)}
         options={[...children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id })), ...(offerMine ? [{ label: "Me", value: herOwn }] : [])]} />}
-      {!!child?.birth_date && <Copy kind="small" tone="muted">{`Only ${child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
+      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
       {mePage && <Copy kind="small" tone="muted">Your own logs, questions and notes with no child. Each child’s totals are on their own page.</Copy>}
       <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
         if (value === "week" || value === "birth") setRange(value);
@@ -635,12 +643,12 @@ export default function DoctorSummary() {
         {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
           <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
         </Section>}
-        {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
+        {mineOnPage && rows.her.length > 0 && <Section title="Your own logs">
           <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>
           {herList(rows.her)}
         </Section>}
         <Section title="Your journal">
-          <Copy kind="small" tone="muted">{child?.birth_date ? "Only what you tick goes on the page." : "Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them."}</Copy>
+          <Copy kind="small" tone="muted">{!mineOnPage ? "Only what you tick goes on the page." : "Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them."}</Copy>
           {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
         </Section>
       </>}

@@ -390,10 +390,12 @@ describe("the measurement at birth on the page", () => {
     expect(summaryHtml(page({ child: baby, atBirth: true, birth: [corrected], logs: [corrected] }))).toContain("<b>At birth.</b> 20 in");
   });
   it("reads the birth day's Growth entry when the dates leave it out, and only then", async () => {
-    const state = (records: BabyRecord[]) => ({ ...emptyState(), records });
+    const state = (records: BabyRecord[]) => ({ ...emptyState(), records, bootstrap: { active: true, children: [{ id: "baby" }] } as NonNullable<ReturnType<typeof emptyState>["bootstrap"]> });
     const entry = logged({ weight: 7.75, weight_unit: "lb" }), asked: Record<string, unknown>[] = [],
       records = vi.fn(async (filters: Record<string, unknown>) => { asked.push(filters); return { items: (filters.kinds as string[]).includes("growth") && filters.occurred_from === "2026-10-31T14:00:00.000Z" ? [entry] : [], total: 0, has_more: false }; });
     const later = await summaryEntries({ records } as never, state([]), "baby", "2026-12-01", "2026-12-07", "Pacific/Guam", undefined, undefined, undefined, "2026-11-01");
+    const hidden = localEntries(state([{ ...entry, data: { ...entry.data, just_me: true } }]), "baby", "2026-12-01", "2026-12-07", "Pacific/Guam", undefined, undefined, undefined, "2026-11-01");
+    expect(hidden.birth).toEqual([]);
     expect(later.birth.map((row) => row.id)).toEqual([entry.id]);
     expect(asked.filter((filters) => (filters.kinds as string[]).join() === "growth")).toEqual([{ kinds: ["growth"], child_id: "baby", occurred_from: "2026-10-31T14:00:00.000Z", occurred_to: "2026-11-01T14:00:00.000Z", limit: 100, offset: undefined }]);
     asked.length = 0;
@@ -928,6 +930,14 @@ describe("a born child's own page (#1208)", () => {
     // Clinic-only: the checkup's own linked logs, never a sibling's or an unassigned one on the same checkup.
     const clinic = await summaryEntries(api(records) as never, { ...state, records: [] }, "baby", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03", "2026-10-10", zone);
     expect(clinic.logs.map((item) => item.id)).toEqual(["shot-own"]);
+  });
+  it("keeps undated profiles separate from pregnancy and requires a current space", () => {
+    const bootstrap = family([{ id: "baby" }]);
+    const state = { ...emptyState(), bootstrap, records };
+    expect(ids(localEntries(state, "baby", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03"))).toEqual(own);
+    const mixed = { ...bootstrap, children: bootstrap.children.map((one: import("./models").Child) => ({ ...one, space_id: "me" })) };
+    expect(isPrivateEntry(of("x", "question", "baby", {}, "me"), "baby", mixed)).toBe(true);
+    expect(isPrivateEntry(of("x", "journal", "baby"), "baby", { ...bootstrap, spaces: [] })).toBe(true);
   });
   it("keeps a queued private entry off too, before it syncs", async () => {
     const outbox: Mutation[] = [{ id: "m", generation: 1, type: "save", files: [], record: of("q-queued", "question", "baby", { just_me: true }) }];

@@ -76,11 +76,12 @@ type ChildBootstrap = (AccessBootstrap & Partial<Pick<Bootstrap, "children">>) |
 export function isPrivateEntry(row: Pick<BabyRecord, "space_id" | "data">, childId: string, bootstrap?: ChildBootstrap) {
   if (row.data.just_me) return true;
   if (!bootstrap || bootstrap.active === false) return true;
-  if (!spacesLive(bootstrap)) return false;
+  if (!spacesLive(bootstrap)) return Array.isArray(bootstrap.spaces) || !!bootstrap.personal_space_id;
   const child = bootstrap.children?.find((one) => one.id === childId);
   if (!child) return true;
   const home = spaceOf(child, bootstrap.personal_space_id);
-  return familySpaces(bootstrap).some((space) => space.id === home) && spaceOf(row, bootstrap.personal_space_id) !== home;
+  if (familySpaces(bootstrap).length && home === bootstrap.personal_space_id) return true;
+  return !bootstrap.spaces!.some((space) => space.id === home) || spaceOf(row, bootstrap.personal_space_id) !== home;
 }
 
 /** Videos stay out of summary and report exports (#1112). */
@@ -118,7 +119,8 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     isNote = (row: BabyRecord) => trackerFor(row)?.id === "note",
     // A born child's page is theirs alone (#1208): never a sibling's, unassigned, private or maternal entry, even on a
     // matching visit or day. An expecting page, or one with no baby, is hers, and only a sibling's entries stay off it.
-    childPage = !!childId && !!birthDay,
+    profile = bootstrap?.children?.find((one) => one.id === childId),
+    childPage = !!childId && (!!birthDay || (!!profile && (!!profile.birth_date || !profile.due_date))),
     ownEntry = (row: BabyRecord) => childPage ? row.child_id === childId && !isPrivateEntry(row, childId!, bootstrap) : !row.child_id || row.child_id === childId,
     hasNonVideoPhotos = (row: BabyRecord) => {
       const clean = withoutVideos(row, waitingFiles(queue, row));
@@ -153,7 +155,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     logs: logs.filter(ownEntry).sort(newest),
     her: childPage ? [] : all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
-    birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
+    birth: childId && birthDay ? birthEntries(all.filter(ownEntry), { id: childId, birth_date: birthDay }, timezone) : [],
     // Legacy shared birth-day checks and hospital visits in these dates: parents only, never private entries or unknown access (#1112).
     // Labor checks are hers, so they stay off a born child's page (#1208).
     hospitalSteps: childId && !childPage && bootstrap && bootstrap.active !== false && !isCaregiver(bootstrap)
@@ -580,7 +582,7 @@ const stripHtml = (fragment: string) =>
 function buildSummaryDocument(page: SummaryPage, level = 0) {
   const { stats, child, timezone, prepared, visitTitle, children, atBirth, birth = [], waiting = {}, partial = false } = page,
     // A born child's page is theirs alone (#1208), whatever a screen passes: no sibling's or unassigned rows, nothing of hers.
-    childPage = !!child?.id && !!child.birth_date, own = (row: BabyRecord) => !childPage || row.child_id === child!.id,
+    childPage = !!child?.id && (!!child.birth_date || !child.due_date), own = (row: BabyRecord) => !childPage || row.child_id === child!.id,
     questions = page.questions.filter(own), notes = page.notes.filter(own), concerns = (page.concerns ?? []).filter(own),
     logs = (page.logs ?? []).filter(own), her = childPage ? [] : page.her ?? [], selectedHospitalLines = childPage ? undefined : page.hospitalLines;
   const safeNotes = notes.filter((row) => !isBirthEntry(row));

@@ -291,6 +291,19 @@ describe("her own logs", () => {
     await expectNothingAboveMoves(renderer!, find, () => act(async () => { whose()!.props.onChange("me"); await new Promise((resolve) => setTimeout(resolve, 5)); }));
     await expectNothingAboveMoves(renderer!, find, () => act(async () => { whose()!.props.onChange("baby"); await new Promise((resolve) => setTimeout(resolve, 5)); }));
   });
+  it("stops reading and sharing Me on demotion", async () => {
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    mock.baby.api.records.mockClear();
+    mock.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1, access_version: 2 }];
+    await update();
+    expect(mock.readChoice).toBeNull();
+    expect(mock.baby.api.records).not.toHaveBeenCalled();
+    expect(JSON.stringify(renderer!.toJSON())).toContain("This summary is no longer available");
+    expect(button("Share PDF")).toBeUndefined();
+    expect(button("Share questions and notes")).toBeUndefined();
+  });
   it("aren't offered as a page to a caregiver", async () => {
     mock.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
     await mount();
@@ -867,7 +880,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   // Labor checks are hers: they're offered only on the expecting page, never on a born child's (#1208).
   const expecting = () => { mock.baby.state.bootstrap.children = [{ id: "baby", name: "Mia", revision: 1, due_date: "2027-01-10" }]; };
   const serveAll = () => {
-    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent"), children: mock.baby.state.bootstrap.children.map((one: import("./models").Child) => ({ ...one, space_id: "fam" })) };
     mock.baby.state.records = allRecords;
     mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => {
       const items = allRecords.filter((item) => filters.kinds.includes(item.kind));
@@ -1016,7 +1029,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     mock.baby.state.bootstrap.children = [{ ...mock.baby.state.bootstrap.children[0], details: { doctor: { name: "Dr. Kim", phone: "555-0100" } } }];
     const manyNotes = Array.from({ length: 6 }, (_, i) => ({
       ...row(`note-${i}`, "feeding", `Long feeding note ${i} ${"detail ".repeat(25)}`),
-      occurred_at: recent(0.5 + i * 0.1),
+      space_id: "fam", occurred_at: recent(0.5 + i * 0.1),
     }));
     mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => {
       const items = [...allRecords, ...manyNotes].filter((item) => filters.kinds.includes(item.kind));
@@ -1115,7 +1128,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
   it("excludes videos from screen details, preview, and exported PDF", async () => {
     const videoConcern: BabyRecord = { ...row("c-vid", "journal", "Short cough", "Cough"), space_id: "fam", occurred_at: recent(1), data: { concern: true } };
     const videoFile = { id: "v1", uri: "file:///cough.mov", name: "cough.mov", mime_type: "video/quicktime" };
-    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent") };
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, ...familySpaces("parent"), children: mock.baby.state.bootstrap.children.map((one: import("./models").Child) => ({ ...one, space_id: "fam" })) };
     mock.baby.state.records = [videoConcern];
     mock.baby.state.outbox = [{ id: "mv", generation: 1, type: "save", record: videoConcern, files: [videoFile] }];
     mock.baby.api.records.mockImplementation(async (filters: { kinds: string[] }) => ({
