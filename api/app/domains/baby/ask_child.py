@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, or_, select
 
 from app.config import get_settings
-from app.domains.baby.access import VISIT_SIGNAL_FIELDS, medical_visit
+from app.domains.baby.access import VISIT_SIGNAL_FIELDS, an_appointment, medical_visit
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import records_query, row_scope
 from app.domains.baby.stats import HER_LOG_LABELS
@@ -59,6 +59,7 @@ def general_condition(focus):
         BabyRecord.kind.in_(GENERAL_KINDS),
         and_(BabyRecord.kind == "event",
              BabyRecord.data["category"].astext.is_distinct_from("appointment"),
+             ~BabyRecord.data.contains({"exceptions": [{"overrides": {"category": "appointment"}}]}),
              *(BabyRecord.data[key].astext.is_(None) for key in VISIT_SIGNAL_FIELDS),
              *(BabyRecord.data[key].as_boolean().is_not(True) for key in VISIT_FLAGS)),
         and_(BabyRecord.kind.in_(JOURNAL_KINDS),
@@ -72,7 +73,8 @@ def general_condition(focus):
 
 
 def general_event(row):
-    return row.child_id is None and not medical_visit(row.data) and not row.data.get("completed_test")
+    return (row.child_id is None and not medical_visit(row.data) and not an_appointment(row.data)
+            and not row.data.get("completed_test"))
 
 
 def is_general(focus, row):

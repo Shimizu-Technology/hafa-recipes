@@ -376,6 +376,13 @@ async def test_detached_tests_stay_out_of_sibling_appointments(baby_api, family,
     headers = records.headers(family)
     data = {"category": "appointment", "timezone": "Pacific/Guam"}
     await add(c, headers, kind="event", title="ANA_VISIT", child_id=home.ana, data=data)
+    series = await add(c, headers, kind="event", title="BEA_SERIES", child_id=home.bea,
+                       data={**data, "category": "reminder", "recurrence": {"frequency": "daily"}})
+    changed = await c.put(f"/api/v1/baby/events/{series}/occurrences", headers=headers, json={
+        "original_start": AT["occurred_at"], "revision": 1,
+        "overrides": {"category": "appointment", "title": "BEA_OVERRIDE"},
+    })
+    assert changed.status_code == 200, changed.text
     visit = await add(c, headers, kind="event", title="BEA_VISIT", child_id=home.bea, data=data)
     follow = await add(c, headers, kind="event", title="BEA_FOLLOW", child_id=home.bea,
                        data={**data, "category": "reminder", "from_visit": visit})
@@ -388,6 +395,10 @@ async def test_detached_tests_stay_out_of_sibling_appointments(baby_api, family,
     assert "BEA_RESULT" not in provider_saw(stub)
     assert "ANA_VISIT" in provider_saw(stub)
     assert "BEA_FOLLOW" not in provider_saw(stub)
+    assert "BEA_SERIES" not in provider_saw(stub) and "BEA_OVERRIDE" not in provider_saw(stub)
+    sent = provider_saw(stub)
+    focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=series, ask_v2=v2)
+    assert focused.status_code == 404 and provider_saw(stub) == sent
     sent = provider_saw(stub)
     focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=follow, ask_v2=v2)
     assert focused.status_code == 404 and provider_saw(stub) == sent
