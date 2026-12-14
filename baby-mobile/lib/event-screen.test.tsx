@@ -1324,12 +1324,12 @@ it("falls back to the space generation on follow-up when the visit row omits gen
   expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
 
-it.each([false, true])("hides postpartum weeks on a shared parent visit and clears its old snapshot (%s)", async (stored) => {
+it.each([[false, ""], [true, ""], [false, "1"], [true, "1"]] as const)("hides postpartum weeks and clears old snapshot (stored %s, history %s)", async (stored, history) => {
   const row = { ...event({ category: "appointment", recurrence: null, for_member: "o", clinician_age: "Clinic words", ...(stored ? { due_date_snapshot: "2026-12-10" } : {}) }, "postpartum"), child_id: null, space_id: "fam", occurred_at: "2026-12-17T00:00:00Z" };
   const b = setup([row]);b.state.bootstrap.personal_space_id = "me";
   b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", space_id: "fam", due_date: "2026-12-10", birth_date: "2026-12-10", revision: 1 }];
-  mock.params = { id: row.id };await mount(EventDetail);
+  mock.params = { id: row.id, history };await mount(EventDetail);
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Estimated from due date");
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("Clinic’s stated week");
   await act(async () => renderer!.unmount());mock.params = { kind: "event", id: row.id };await mount(Edit);
