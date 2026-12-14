@@ -62,12 +62,13 @@ export default function EventDetail() {
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
     medical = !theirs && (!medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver");
-  const appointment = shown.category === "appointment", booked = appointment && (!detached || (!history && !row.space_id && !b.state.bootstrap!.spaces))
+  const appointment = shown.category === "appointment", booked = appointment && (!detached || (!history && !row.child_id))
       ? visitAfter(upcoming.items.filter(item => {
         if (item.child_id !== row.child_id) return false;
         if (child || (!row.space_id && !b.state.bootstrap!.spaces)) return true;
         const next = b.records.find(record => record.id === item.event_id);
-        return next && next.space_id === row.space_id && next.data.for_member === row.data.for_member;
+        const parent = visitMember(row, b.owner);
+        return !!parent && next && next.space_id === row.space_id && visitMember(next, b.owner) === parent;
       }), shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.

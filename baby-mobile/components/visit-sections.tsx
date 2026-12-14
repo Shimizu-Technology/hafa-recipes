@@ -24,7 +24,7 @@ const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => rout
 const justMe = (row: BabyRecord) => row.data.own_event_id && !row.data.event_id ? "Just me" : undefined;
 import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
-import { choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
+import { babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
 import { useSaveBeforeReload } from "../lib/offline-account";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
@@ -170,25 +170,29 @@ export function VisitSections({ visit, detached = false }: { visit: Visit; detac
     // From before the form stopped asking: Results stay hers to read here, under what the doctor said.
     results = !!event?.data.results?.trim() || (!!event?.data.result_status && event.data.result_status !== "unknown");
   useVisitRecords(visit.id, true);
+  const [choosing, setChoosing] = useState(false);
+  const children = b.state.bootstrap?.children ?? [];
+  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } });
   return <>
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} drafts={questionDrafts} />
-      {detached ? <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy> : <Grouped><Row title="Doctor summary" detail="One page with your questions, notes and daily totals" icon="document-text-outline"
-        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: visit.child_id ?? undefined, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } })} /></Grouped>}
+      {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
+      {(!detached || children.length > 0) && <Grouped><Row title="Doctor summary" detail={detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
+        onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
+        {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
+      </Grouped>}
     </View>
     {!detached && loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
       <Grouped>{loose.map((row) => <Row key={row.id} title={questionWords(row)} detail={[whose(row), series ? "Tap to add to this repeating visit" : "Tap to add to this visit"].filter(Boolean).join(" · ")} icon="add-circle-outline"
         onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this repeating visit." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
-    {!detached && <>
-      {event && <VisitActions visit={visit} event={event} at={at} />}
-      <VisitMeasurements visit={visit} at={at} />
-      <VisitNumbers visit={visit} at={at} />
-      <VisitShots visit={visit} at={at} />
-    </>}
+    {event && <VisitActions visit={visit} event={event} at={at} />}
+    {!detached && <VisitMeasurements visit={visit} at={at} />}
+    <VisitNumbers visit={visit} at={at} />
+    {!detached && <VisitShots visit={visit} at={at} />}
     {notes.length + own.length + (results ? 1 : 0) > 0 && <View style={{ gap: 10 }}>
       <Copy kind="heading">What they said</Copy>
       {results && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">{`Results (${event!.data.result_status ?? "unknown"})`}</Copy>{!!event!.data.results?.trim() && <Copy>{event!.data.results}</Copy>}</Card>}
