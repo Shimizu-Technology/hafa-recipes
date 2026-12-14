@@ -334,6 +334,7 @@ export interface EventException {
 }
 /** One dated showing of an event, as `GET /events` returns it. It's identified by its event and its original start. */
 export interface EventOccurrence {
+  completed_test?: boolean;
   event_id: string;
   original_start: string;
   occurrence_start: string;
@@ -390,6 +391,7 @@ export interface LaborAssociation {
 export interface RecordData {
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
+  completed_test?: boolean;
   birth_record?: boolean;
   provider_default_at?: number | null;
   provider_default?: boolean;
@@ -411,6 +413,7 @@ export interface RecordData {
   provenance?: "caregiver_observation" | "clinician_instruction";
   /** A journal entry kept in her personal space from a family visit: that visit, read only by her own phone. */
   own_event_id?: string | null;
+  visit_time_edited?: boolean;
   /** A journal entry that's a health concern about the baby (lib/concerns.ts). */
   concern?: boolean;
   /** A journal entry that's a good moment, shared with the family (lib/moments.ts). Never a concern too. */

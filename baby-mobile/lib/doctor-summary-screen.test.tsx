@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyChanges } from "./changes";
 import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
 import { emptyState, optimisticRecord, type BabyRecord } from "./models";
@@ -299,6 +300,80 @@ it("opens on the dates and baby an appointment links with", async () => {
   expect(fields.map((n) => n.props.value)).toEqual(["2026-10-01", "2026-10-15"]);
   expect(mock.baby.api.records.mock.calls.every(([filters]: any[]) => filters.child_id === "baby")).toBe(true);
 });
+it.each([true, false])("exports only completed clinic records before the profile day starts (linked %s)", async linked => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-10", to: "2027-03-10" };
+  const records = [
+    { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Kiritimati" } },
+    { ...row("shot", "custom", "", "Clinic shot"), data: { label: "Shot", event_id: linked ? "visit" : undefined } },
+    { ...row("other", "custom", "", "Unrelated"), occurred_at: "2027-03-10T22:00:00Z", data: { label: "Shot" } },
+    question,
+  ];
+  mock.baby.api.records = vi.fn(async (filters: any) => {
+    const items = records.filter(item => filters.kinds.includes(item.kind));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  expect(totals()).toBeUndefined();
+  if (!linked) {
+    expect(notices()).toContain("Choose dates that have already started");
+    expect(footerButton().props.disabled).toBe(true);
+    return;
+  }
+  expect(footerButton().props.disabled).toBe(false);
+  await share();
+  expect(mock.shared[0]).toContain("Clinic shot</b> March 10, 2027");
+  expect(mock.shared[0]).not.toMatch(/Unrelated|Is this rash fine|<h2>Totals/);
+  expect(mock.baby.api.careStats).not.toHaveBeenCalled();
+});
+
+it.each(["fit", "handoff"].flatMap(stage => ["cached", "delete", "unlink", "delete visit"].map(change => [stage, change])))(
+  "stops a clinic PDF during %s after a synced change (%s)", async (stage, change) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-10", to: "2027-03-10" };
+  const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Kiritimati" } };
+  const shot = { ...row("shot", "custom", "", "Clinic shot"), data: { label: "Shot", event_id: "visit" } };
+  const space = "mine";
+  mock.baby.state.bootstrap.personal_space_id = space;
+  mock.baby.state.bootstrap.spaces = [{ id: space, kind: "personal", role: "parent", generation: 1, access_version: 1 }];
+  mock.baby.state.records = change === "cached" ? [visit, shot] : [];
+  mock.baby.api.records = vi.fn(async (filters: any) => {
+    const items = [visit, shot].filter(item => filters.kinds.includes(item.kind));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  const pause = later<void>(), started = later<void>();
+  const wait = { then(resolve: () => void) { started.resolve(); return pause.promise.then(resolve); } } as Promise<void>;
+  if (stage === "fit") mock.fitWait = wait;
+  else {
+    await act(async () => { await footerButton().props.onPress(); });
+    mock.exportWait = wait;
+  }
+  await act(async () => {
+    const sharing = (stage === "fit" ? footerButton() : confirmButton()!).props.onPress();
+    await started.promise;
+    if (change === "cached") mock.baby.state = { ...mock.baby.state, records: stage === "fit"
+      ? [visit, { ...shot, revision: 2, occurred_at: "2027-03-09T20:00:00Z", data: { ...shot.data, visit_time_edited: true } }]
+      : [{ ...visit, revision: 2, data: { ...visit.data, timezone: "Pacific/Honolulu" } }, shot] };
+    else {
+      const unlinked = { ...shot, data: { label: "Shot" }, revision: 2, space_id: space, seq: 2, entity: "record" as const };
+      const removed = { id: change === "delete" ? "shot" : "visit", removed: true as const, seq: 1 };
+      mock.baby.state = applyChanges(mock.baby.state, {
+        spaces: [{ id: space, generation: 1, access_version: 1, cursor: 2, has_more: false, reset: false,
+          items: change === "delete" ? [removed] : change === "unlink" ? [unlinked] : [removed, unlinked] }],
+        cursor: { [space]: 2 }, has_more: false, removed_space_ids: [],
+      }, () => "new-id").state;
+    }
+    pause.resolve();
+    await sharing;
+  });
+  expect(confirmButton()).toBeUndefined();
+  expect(mock.shared).toEqual([]);
+  expect(notices().join()).toContain("Nothing was shared");
+});
+
 describe("summary ranges", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-08T16:00:00Z") }); // November 9 in Guam.
@@ -583,7 +658,10 @@ describe("the extra logs on the screen", () => {
 it("scopes appointment questions, names the visit and lets her read before ticking", async () => {
   mock.params = { visit: "visit-a", visitTitle: "Mia’s check", at: new Date().toISOString(), child: "baby" };
   const linked = { ...question, data: { event_id: "visit-a" } }, other = { ...question, id: "other", title: "Another visit", data: { event_id: "visit-b" } };
-  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: filters.kinds.includes("question") ? [linked, other] : [secret], has_more: false }));
+  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: [
+    ...filters.kinds.includes("question") ? [linked, other] : [],
+    ...filters.kinds.includes("journal") && !filters.event_id ? [secret] : [],
+  ], has_more: false }));
   await mount();
   expect(mock.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ event_id: "visit-a", kinds: ["question"] }));
   expect(choices().some((n) => n.props.label === "Another visit")).toBe(false);
@@ -1021,4 +1099,74 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     await mount();
     expect(section("Hospital visits & checks")).toBeUndefined();
   });
+});
+
+it.each([404, 410, 503])("keeps a detached shot exportable only after a terminal checkup lookup (%s)", async status => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-15T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-09", to: "2027-03-09", visit: "visit", visitTitle: "Old checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const shot = { ...row("shot", "custom", "", "Unlinked shot"), occurred_at: mock.params.at, data: { label: "Shot" } };
+  mock.baby.api.record = vi.fn().mockRejectedValue({ status });
+  mock.baby.api.records = vi.fn(async (f: any) => ({
+    items: !f.event_id && f.kinds.includes("custom") ? [shot] : [], total: 1, has_more: false,
+  }));
+  await mount();
+  expect(footerButton().props.disabled).toBe(status === 503);
+  if (status === 503) return;
+  await share();
+  expect(mock.shared[0]).toContain("Unlinked shot</b> March 9, 2027");
+  expect(mock.shared[0]).not.toContain("Old checkup");
+});
+
+it.each([[404, true], [404, false], [503, true], [503, false], [410, true], [410, false]] as const)("rechecks a past linked summary (%s, already previewed %s)", async (status, previewed) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-15T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-09", to: "2027-03-09", visit: "visit", visitTitle: "Old checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const visit = { ...row("visit", "event", ""), occurred_at: mock.params.at, data: { completed_test: true, timezone: mock.params.eventZone } };
+  let changed = false;
+  mock.baby.api.record = vi.fn(async () => {
+    if (changed) throw { status };
+    return visit;
+  });
+  mock.baby.api.records = vi.fn(async (f: any) => {
+    // For 410 the deletion happens after the broad read but before the linked one.
+    if (changed && status === 410 && f.event_id) return { items: [], total: 0, has_more: false };
+    if (changed && status === 503) throw { status };
+    const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: changed && status !== 410 ? null : "visit" } };
+    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && !(changed && status !== 410 && (r === visit || f.event_id)));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  if (previewed) {
+    await act(async () => { await footerButton().props.onPress(); });
+    expect(confirmButton()).toBeTruthy();
+  }
+  changed = true;
+  await act(async () => { await (previewed ? confirmButton()! : footerButton()).props.onPress(); });
+  expect(mock.shared).toEqual([]);
+  expect(confirmButton()).toBeFalsy();
+});
+
+it.each(["2027-03-09", "2027-03-10"])("blocks a shot deleted between the broad and linked confirmation reads for %s", async day => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: day, to: day, visit: "visit", visitTitle: "Checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const visit = { ...row("visit", "event", ""), occurred_at: mock.params.at, data: { completed_test: true, timezone: mock.params.eventZone } };
+  const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: "visit" } };
+  let confirming = false;
+  mock.baby.api.record = vi.fn(async () => visit);
+  mock.baby.api.records = vi.fn(async (f: any) => {
+    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && (!f.event_id || !confirming));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  await act(async () => { await footerButton().props.onPress(); });
+  expect(confirmButton()).toBeTruthy();
+  confirming = true;
+  await act(async () => { await confirmButton()!.props.onPress(); });
+  expect(mock.shared).toEqual([]);
+  expect(confirmButton()).toBeFalsy();
 });

@@ -17,6 +17,22 @@ let n = 0; const uuid = () => `new-${++n}`;
 
 describe("#989: private writing whose baby moved to the family", () => {
   const babyMoved = moved({ record: { id: "baby", name: "Baby", revision: 3, space_id: family } as never });
+  it("keeps a test private for review even before the family bootstrap arrives", () => {
+    const save = edit("e", undefined, { record: write("e", "event", "baby", { category: "appointment", completed_test: true, results: "Pending" }) });
+    const bootstrap = boot();
+    bootstrap.spaces = bootstrap.spaces!.slice(0, 1);
+    const result = retargeted(state({ bootstrap, outbox: [save] }), save, babyMoved, uuid);
+    expect(result.outbox[0]).toMatchObject({ space_id: personal, error: expect.stringContaining("Retry"),
+      record: { child_id: null, data: { category: "appointment", results: "Pending" } } });
+    const stopped = result.outbox[0];
+    if (stopped.type !== "save") throw new Error();
+    expect(stopped.record.data).toMatchObject({ completed_test: true, just_me: true });
+    const copy = keepInPersonal(state({ outbox: [save] }), save, uuid).outbox[0];
+    if (copy.type !== "save") throw new Error();
+    expect(copy.record.child_id).toBeNull();
+    expect(copy.record.data).toMatchObject({ category: "appointment", results: "Pending" });
+    expect(copy.record.data).toMatchObject({ completed_test: true, just_me: true });
+  });
   const retryWords = (what: string) => `This baby is no longer available. Tap Retry to keep this ${what} just for you, without the baby link.`;
   // Only a journal entry has a Journal copy to offer in Sync; the others go on by Retry, and say so (#1001).
   it.each([["event", retryWords("event")], ["question", retryWords("question")], ["source", retryWords("saved post")], ["journal", privateBabyMessage]])(
@@ -664,4 +680,10 @@ describe("her own visit link (own_event_id) never reaches a family write or a re
     expect(sent.outbox).toHaveLength(2);
     expect(sent.outbox.map((m: any) => "own_event_id" in m.record.data)).toEqual([false, false]);
   });
+});
+
+it("keeps a pending correction to a linked measurement on the edited date", () => {
+  const record = write("g", "growth", "mine", { event_id: "visit", weight: 7 });
+  const updated = edit("g", 1, { record: { ...record, revision: 1, occurred_at: "2026-11-05T02:00:00Z" } });
+  expect(pendingRecords(state({ records: [row("g", 1, personal, record)], outbox: [updated] }))[0].data.visit_time_edited).toBe(true);
 });

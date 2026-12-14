@@ -263,6 +263,17 @@ describe("the extra logs on the page", () => {
     expect(html).toContain("<h2>Pumping</h2>");
     expect(html).toMatch(/Tue, Nov 3[^<]*<\/b> 3 sessions, 5\.5 oz, 90 mL/);
   });
+  it("prints a linked shot on the clinic day and unrelated shots on the profile day", () => {
+    const shot = row("shot", "custom", "2027-03-10T02:00:00Z", "", { title: "First", data: { label: "Shot", event_id: "visit" } });
+    const other = { ...shot, id: "other", title: "Second", data: { ...shot.data, event_id: "another" } };
+    const weight = row("weight", "growth", "2027-03-09T16:30:00Z", "", { data: { event_id: "visit", weight: 8, weight_unit: "lb" } });
+    const { logs } = localEntries({ ...emptyState(), records: [shot, other, weight] }, "baby", "2027-03-09", "2027-03-10",
+      "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam");
+    const html = summaryHtml(page({ timezone: "America/Los_Angeles", logs }));
+    expect(html).toContain("Mar 10, 2:30 AM Pacific/Guam");
+    expect(html).toContain("First</b> March 10, 2027");
+    expect(html).toContain("Second</b> March 9, 2027");
+  });
   it("says a shot by name and date alone, and a custom log by its own label, never Entry", () => {
     const html = summaryHtml(page({ logs: found().logs, notes: found().logNotes }));
     expect(html).toContain("<h2>Shots</h2>");
@@ -768,4 +779,110 @@ describe("child doctor summary hospital opt-in and privacy (#1112)", () => {
     expect(notesSection.lines[0]).toContain("…");
     expect(html).toContain("…");
   });
+});
+
+it("reads the recorded Guam day and linked checkup logs without expanding Los Angeles care totals", async () => {
+  const question = row("question", "question", "2027-03-09T16:30:00Z", "Ask", { data: { just_me: true } });
+  const note = row("note", "journal", question.occurred_at, "Private", { data: { just_me: true } });
+  // VisitShots uses the midpoint of the overlapping Guam and LA dates.
+  const shot = row("shot", "custom", "2027-03-10T11:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  const corrected = { ...shot, id: "corrected", occurred_at: "2027-03-22T19:00:00Z" };
+  // March 10 in LA but already March 11 at the clinic, even at profile noon.
+  const noon = { ...shot, id: "noon", occurred_at: "2027-03-10T20:00:00Z" };
+  const evening = { ...shot, id: "evening", occurred_at: "2027-03-11T02:00:00Z" };
+  const sibling = { ...shot, id: "other", child_id: "other" };
+  const unrelated = { ...shot, id: "different", data: { ...shot.data, event_id: "second" } };
+  const api = { records: vi.fn(async (f: any) => ({
+    items: f.event_id === "visit" && f.kinds.includes("custom") ? [shot, sibling, corrected, noon, evening] :
+      f.occurred_from === "2027-03-09T14:00:00.000Z" && f.occurred_to === "2027-03-10T14:00:00.000Z" ? [question, note] : [],
+    has_more: false, total: 2,
+  })) };
+  const args = ["baby", "2027-03-02", "2027-03-09", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
+  const cached = { ...emptyState(), records: [question, note, shot, sibling, unrelated, corrected, noon, evening] };
+  const phone = localEntries(cached, ...args);
+  const oneDay = ["baby", "2027-03-09", "2027-03-09", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
+  expect(localEntries(cached, "baby", "2027-03-01", "2027-03-08", "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam").logs).toEqual([]);
+  const server = await summaryEntries(api, emptyState(), ...args);
+  for (const result of [phone, server, localEntries(cached, ...oneDay), await summaryEntries(api, emptyState(), ...oneDay)]) {
+    expect(result.questions.map(one => one.id)).toEqual(["question"]);
+    expect(result.journal.map(one => one.id)).toEqual(["note"]);
+    expect(result.logs.map(one => one.id)).toEqual(["shot"]);
+  }
+  expect(api.records.mock.calls.find(([f]) => f.kinds.includes("feeding"))![0].occurred_to).toBe("2027-03-10T08:00:00.000Z");
+});
+
+it("respects an edited LA date even when it still falls on the Guam clinic day", async () => {
+  const shot = row("edited", "custom", "2027-03-09T20:00:00Z", "", {
+    data: { label: "Shot", event_id: "visit", visit_time_edited: true },
+  });
+  const api = { records: vi.fn(async () => ({ items: [shot], has_more: false, total: 1 })) };
+  for (const day of ["2027-03-09", "2027-03-10"]) {
+    const args = ["baby", day, day, "America/Los_Angeles", "visit", "visit", "2027-03-10", null, "Pacific/Guam"] as const;
+    for (const result of [localEntries({ ...emptyState(), records: [shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(result.logs.map(one => one.id)).toEqual(day === "2027-03-09" ? ["edited"] : []);
+    }
+  }
+});
+
+it.each([
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "2027-03-09"],
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "2027-03-10"],
+  ["Pacific/Kiritimati", "Pacific/Honolulu", "2027-03-10T22:00:00Z", "2027-03-10"],
+])("keeps linked checkup records across the date line (%s, %s, %s, %s)", async (profile, clinic, at, day) => {
+  const shot = row("shot", "custom", at, "", { data: { label: "Shot", event_id: "visit" } });
+  const weight = row("weight", "growth", at, "", { data: { weight: 7, event_id: "visit" } });
+  const records = [shot, weight];
+  const api = { records: vi.fn(async () => ({ items: records, has_more: false, total: 2 })) };
+  const args = ["baby", day, day, profile, "visit", "visit", "2027-03-10", null, clinic] as const;
+  for (const result of [localEntries({ ...emptyState(), records }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+    expect(result.logs.map(one => one.id).sort()).toEqual(["shot", "weight"]);
+  }
+});
+
+it.each([
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "March 9"],
+  ["Pacific/Kiritimati", "Pacific/Honolulu", "2027-03-10T22:00:00Z", "March 11"],
+])("uses clinic dates for standalone summaries in %s", async (profile, timezone, at, adjacent) => {
+  const records = [
+    row("visit", "event", at, "", { data: { completed_test: true, timezone } }),
+    row("shot", "custom", at, "", { title: "Example", data: { label: "Shot", event_id: "visit" } }),
+    row("other", "custom", at, "", { title: "Example", data: { label: "Shot" } }),
+  ];
+  const api = { records: vi.fn(async (f: any) => ({ items: records.filter(r => f.kinds.includes(r.kind) &&
+    Date.parse(r.occurred_at) >= Date.parse(f.occurred_from) && Date.parse(r.occurred_at) < Date.parse(f.occurred_to)), has_more: false, total: 3 })) };
+  for (const narrow of [true, false]) {
+    const args = ["baby", narrow ? "2027-03-10" : "2027-03-09", narrow ? "2027-03-10" : "2027-03-11", profile] as const;
+    for (const { logs } of [localEntries({ ...emptyState(), records }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(logs).toHaveLength(narrow ? 1 : 2);
+      const html = summaryHtml(page({ timezone: profile, logs }));
+      expect(html).toContain("Example</b> March 10, 2027");
+      if (!narrow) expect(html).toContain("Example</b> " + adjacent + ", 2027");
+    }
+  }
+});
+
+it.each(["2027-03-10T22:00:00Z", "2027-03-23T22:00:00Z"])("ignores the old clinic date after the checkup moves to %s", async at => {
+  const visit = row("visit", "event", at, "", { data: { completed_test: true, timezone: "Pacific/Kiritimati" } });
+  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { title: "Example", data: { label: "Shot", event_id: "visit" } });
+  const api = { record: vi.fn(async () => visit), records: vi.fn(async (f: any) => ({
+    items: f.kinds.includes("event") && at < f.occurred_to ? [visit, shot] : f.kinds.includes("custom") ? [shot] : [],
+    has_more: false, total: 2,
+  })) };
+  const timezone = "Pacific/Honolulu";
+  for (const day of ["2027-03-09", "2027-03-10"]) {
+    const args = ["baby", day, day, timezone, "visit", "visit", "2027-03-10", null, "Pacific/Kiritimati"] as const;
+    for (const { logs } of [localEntries({ ...emptyState(), records: [visit, shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(logs).toHaveLength(day === "2027-03-09" ? 1 : 0);
+      if (logs.length) expect(summaryHtml(page({ timezone, logs }))).toContain("Example</b> March 9, 2027");
+    }
+  }
+});
+
+it("refuses a standalone export when the wider read loses a shot from the date query", async () => {
+  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  const api = { records: vi.fn(async (f: any) => ({
+    items: f.kinds.includes("feeding") ? [shot] : [], total: 0, has_more: false,
+  })) };
+  await expect(summaryEntries(api, emptyState(), "baby", "2027-03-09", "2027-03-09", "Pacific/Honolulu"))
+    .rejects.toThrow("Records changed");
 });

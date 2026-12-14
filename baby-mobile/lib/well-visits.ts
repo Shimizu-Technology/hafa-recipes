@@ -37,7 +37,7 @@ export const visitEvent = (visit: Pick<WellVisit, "title">, childId: string, day
 export const visitOnCalendar = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) => !!calendarVisit(rows, visit, childId);
 /** The appointment this visit already is on this child's calendar, if it is. */
 export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) =>
-  rows.find((row) => row.kind === "event" && row.child_id === childId && row.title === visit.title);
+  rows.find((row) => row.kind === "event" && !row.data.completed_test && row.child_id === childId && row.title === visit.title);
 
 /**
  * This baby's doctor's visits on the calendar, from the birth on: the ones from today on soonest first (`booked`), and the
@@ -46,33 +46,44 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
 const hasAppointments = (row: BabyRecord) => row.data.category === "appointment" ||
   row.data.exceptions?.some(change => change.overrides?.category === "appointment");
 
+// A test belongs to the hospital’s calendar day even when viewed from another zone.
+export function appointmentDay(item: EventOccurrence, timeZone?: string | null) {
+  return occurrenceDays(item, item.completed_test ? item.timezone : timeZone)[0];
+}
+
 export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
   // A repeating visit is worked out over the next 400 days. One that doesn't repeat counts on its own date, however far
   // off, so a 5-year checkup booked today still shows as booked.
   const until = (row: BabyRecord) => {
-      const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day ? row.data.timezone ?? timeZone : timeZone), 1);
+      const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day || row.data.completed_test ? row.data.timezone ?? timeZone : timeZone), 1);
       return row.data.recurrence || own < year ? year : own;
     },
     items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
-      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone, true)),
-    starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
+      .flatMap((row) => eventOccurrences(row, birthDate, until(row), row.data.completed_test ? row.data.timezone ?? timeZone : timeZone, true)),
+    starts = (item: EventOccurrence) => appointmentDay(item, timeZone);
   return {
-    booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
-    done: items.filter((item) => starts(item) >= birthDate && starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
+    booked: items.filter((item) => !item.completed_test && starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
+    done: items.filter((item) => starts(item) >= birthDate && (item.completed_test || starts(item) < todayKey)).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }
 /** Include a moved occurrence even if its local day precedes the start of the series. */
-function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string) {
+function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string, birthDate?: string | null) {
   return rows.flatMap(row => {
     if (!hasAppointments(row)) return [];
-    const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
+    const zone = row.data.all_day || row.data.completed_test ? row.data.timezone ?? timeZone : timeZone;
     const first = since ?? [recordDay(row.occurred_at, zone),
       ...(row.data.exceptions ?? []).flatMap(change => change.overrides
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
+    if (row.data.completed_test) {
+      // Completed tests use the recorded birth boundary, even when the viewer’s calendar is a day behind.
+      const day = recordDay(row.occurred_at, zone);
+      if (birthDate && day >= birthDate) return [];
+      return eventOccurrences(row, day, day, zone, true);
+    }
     if (first >= end) return [];
     return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
-      .filter(item => occurrenceDays(item, timeZone)[0] < end);
+      .filter(item => appointmentDay(item, timeZone) < end);
   }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
 }
 
@@ -80,7 +91,7 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
 export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
   const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
   return pastAppointments(rows.filter(row => row.kind === "event" && row.child_id === child.id),
-    end, timeZone, child.birth_date ? addDays(end, -320) : undefined);
+    end, timeZone, child.birth_date ? addDays(end, -320) : undefined, child.birth_date);
 }
 
 /** Deleting a profile clears child_id. A due date may never have been recorded.
@@ -111,13 +122,14 @@ export function sameCheckup(title: string, visit: Pick<WellVisit, "title">) {
   const age = ageIn(title);
   return !!age && age === ageIn(visit.title) && /\b(well (visit|child|baby|check)|check ?up)\b/.test(words);
 }
-/** The visit on the calendar a suggested age already is: the next one booked, else the latest one past. */
+/** An explicit completion takes precedence on the age card. Bookings stay on the calendar. */
 export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<WellVisit, "title">) =>
+  visits.done.find(item => item.completed_test && sameCheckup(item.title, visit)) ??
   visits.booked.find((item) => sameCheckup(item.title, visit)) ?? visits.done.find((item) => sameCheckup(item.title, visit));
 /** "Booked · Jan 18", or "Done · Jan 18" once the day has passed, with the year only when it isn't this one. */
 export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {
-  const key = occurrenceDays(item, timeZone)[0];
-  return `${key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
+  const key = appointmentDay(item, timeZone);
+  return `${item.completed_test || key < todayKey ? "Done" : "Booked"} · ${keyDate(key).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(key.slice(0, 4) === todayKey.slice(0, 4) ? {} : { year: "numeric" }) })}`;
 }
 
 /** A milestone or a shot only means something for its baby: as "general" it would drop off that baby's lists and look lost. */
@@ -130,13 +142,13 @@ export const datedOnly = (row: Pick<BabyRecord, "kind" | "data"> & Partial<Pick<
  * same day counts once, the newest kept, whichever phones made it: the Birth record's Hep B and one typed on another
  * phone before it synced. Nothing is deleted.
  */
-export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null) =>
-  onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone);
+export const recordedShots = (rows: readonly BabyRecord[], childId: string | null, timeZone?: string | null, zoneFor?: (row: BabyRecord) => string) =>
+  onceEachShot(rows.filter((row) => row.kind === "custom" && row.data.label === shotLabel && row.child_id === childId), timeZone, zoneFor);
 /** Shots newest first, each name once a day for each baby. */
-export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null) {
+export function onceEachShot(shots: readonly BabyRecord[], timeZone?: string | null, zoneFor?: (row: BabyRecord) => string) {
   const seen = new Set<string>();
   return [...shots].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.created_at.localeCompare(a.created_at))
-    .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, timeZone)}`; return !seen.has(key) && !!seen.add(key); });
+    .filter((row) => { const key = `${row.child_id}:${shotName(row.title)}@${recordDay(row.occurred_at, zoneFor?.(row) ?? timeZone)}`; return !seen.has(key) && !!seen.add(key); });
 }
 /** Shots given at one visit, oldest first, as she added them. */
 /** Shot names already recorded for this baby, newest first and each once, for one-tap chips. Only what the family typed: there's no schedule. */

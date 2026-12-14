@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 from uuid import UUID
@@ -1674,6 +1674,17 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "Only a parent can choose what caregivers see")
     if caregiving and body.kind == "event" and any(body.data.get(key) is not None for key in VISIT_LINKS):
         raise HTTPException(403, "Only a parent can say whose visit this is or what it follows up")
+    if body.kind == "event" and body.data.get("completed_test"):
+        if caregiving:
+            raise HTTPException(403, "Only a parent can log a completed test")
+        if body.occurred_at > now() + timedelta(minutes=1):
+            raise HTTPException(422, "A completed test cannot be in the future")
+        # A private copy recovered after a calendar move can no longer
+        # reference the child. Its completed status still belongs to the test.
+        personal = access.enabled and access.target.id == access.personal_space_id
+        if ((not body.child_id and not personal) or body.data.get("category") != "appointment" or body.data.get("birth_record")
+                or body.data.get("recurrence") or body.data.get("reminder_minutes")):
+            raise HTTPException(422, "A completed test needs a single appointment without reminders and a child if shared")
     if caregiving and body.kind == "event" and body.data.get("birth_record"):
         raise HTTPException(403, "Only a parent can add the birth record")
     if body.kind == "event" and body.data.get("birth_record") and body.data.get("recurrence"):
@@ -1719,6 +1730,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     if body.kind == "source" and (body.data.get("url") or body.data.get("attachment_ids")) and body.data.get("user_text") is None:
         saved["data"] = {**body.data, "user_text": body.data.get("source_text")}
     if body.kind == "event":
+        if body.data.get("completed_test") and not child_id:
+            saved["data"]["just_me"] = True
         stamp_provider_default(saved["data"])
     row = BabyRecord(
         **{**saved, "child_id": child_id},
@@ -1769,7 +1782,22 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         values["data"] = source_patch_data(row.data, body.data)
     elif row.kind in PATCH_ADDITIONS and isinstance(body.data, dict):
         values["data"] = kept_additions(row.data, body.data, PATCH_ADDITIONS[row.kind])
+    # A correction belongs to the edited timestamp, even if it still
+    # falls on the appointment day in the clinic's timezone.
+    if row.kind in {"growth", "custom"} and isinstance(values["data"], dict) and values["data"].get("event_id"):
+        if row.data.get("visit_time_edited") or values["occurred_at"] != row.occurred_at:
+            values["data"]["visit_time_edited"] = True
     birth_record = row.kind == "event" and row.data.get("birth_record") is True
+    completed_test = row.kind == "event" and row.data.get("completed_test") is True
+    if completed_test:
+        if access.enabled and access.grant(row).role == "caregiver":
+            raise HTTPException(403, "Only a parent can edit a completed test")
+        if values["occurred_at"] is None or values["occurred_at"] > now() + timedelta(minutes=1):
+            raise HTTPException(422, "A completed test cannot be in the future")
+        if ("child_id" in body.model_fields_set and body.child_id != row.child_id) or (
+                isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("reminder_minutes")
+                                                or body.data.get("category") != "appointment")):
+            raise HTTPException(422, "A completed test stays with its child and cannot repeat or set reminders")
     if birth_record and access.enabled and access.grant(row).role == "caregiver":
         raise HTTPException(403, "Only a parent can change the birth record")
     if birth_record and isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("category", row.data.get("category")) != row.data.get("category")):
@@ -1838,6 +1866,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     if row.kind == "event" and isinstance(values["data"], dict):
         # Once a birth record, always: no edit makes it an ordinary event, or another event the birth record (#986).
         values["data"] = {key: value for key, value in values["data"].items() if key != "birth_record"}
+        values["data"].pop("completed_test", None)
+        if completed_test:
+            values["data"]["completed_test"] = True
         if birth_record:
             values["data"]["birth_record"] = True
     if row.kind == "event":
@@ -2153,6 +2184,8 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
+    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove a completed test")
     if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
         raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":

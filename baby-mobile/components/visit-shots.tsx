@@ -6,10 +6,24 @@ import { acceptableDay, dayOfRecord, milestoneInstant } from "@/lib/milestones";
 import { messageFor } from "@/lib/models";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { profileToday } from "@/lib/timing";
-import { dayKey } from "@/lib/tracker";
-import { heldDrafts, holdDraft, measuredBaby, visitDayOf, type Visit } from "@/lib/visits";
+import { dayKey, dayRange } from "@/lib/tracker";
+import { heldDrafts, holdDraft, measuredBaby, checkupZone, visitDayOf, type Visit } from "@/lib/visits";
 import { shotLabel, shotNames, visitShots } from "@/lib/well-visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
+
+// Shots are dates. Prefer the usual profile noon, but when that would
+// shift the date at the clinic, use the middle of the overlapping hours.
+function shotInstant(day: string, profile: string, clinic: string) {
+  const noon = milestoneInstant(day, profile);
+  if (profile === clinic) return noon;
+  const local = dayRange(day, profile), there = dayRange(day, clinic);
+  const start = Math.max(Date.parse(local.from), Date.parse(there.from));
+  const end = Math.min(Date.parse(local.to), Date.parse(there.to));
+  // Across the date line there may be no shared instant. Keep the clinic date.
+  if (start >= end) return milestoneInstant(day, clinic);
+  if (noon.getTime() >= start && noon.getTime() < end) return noon;
+  return new Date((start + end) / 2);
+}
 
 /**
  * Shots given at this visit, each a Shot entry linked to it, dated the visit's day. Well visits & shots, Tracker and the
@@ -17,7 +31,7 @@ import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "./ui";
  * On the page it lists them; `adding` is the Shots sheet, which saves one and calls `onSaved`. `arrived` says the sheet is still.
  */
 export function VisitShots({ visit, at, adding = false, arrived = true, onSaved }: { visit: Visit; at?: string; adding?: boolean; arrived?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
+  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     // A shot is given to a born baby, from the birth date to today, as Well visits & shots has it.
@@ -38,7 +52,7 @@ export function VisitShots({ visit, at, adding = false, arrived = true, onSaved 
     setBusy(true);
     setProblem("");
     try {
-      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, milestoneInstant(visitDay, timeZone)), title: typed.trim(), body: "" });
+      const undo = await logCare(b, { ...careWrite("custom", child.id, { label: shotLabel, event_id: visit.id }, shotInstant(visitDay, timeZone, checkupZone(visit.data, timeZone))), title: typed.trim(), body: "" });
       tap("success");
       // Only what was saved clears: a name typed while it saved stays.
       setName((now) => now === typed ? "" : now);

@@ -683,6 +683,17 @@ describe("whose visit it is, and the family's parents (D3b review)", () => {
   const draft = { ...visit, files: [] };
   const held = (spaces: Bootstrap["spaces"]): DeviceState => ({ ...phone(spaces), records: [own, visit], drafts: { visit: draft }, heldDrafts: [{ id: "h", draft }],
     outbox: [mutation("visit", visit)], familyParents: { "f:2": [{ id: "kami", name: "Kami" }, { id: "leon", name: "Leon" }], "gone:1": [] } });
+  it("drops completed test drafts and queued edits when a parent becomes a caregiver", () => {
+    const before = held([personal, family]);
+    const test = { ...draft, data: { ...draft.data, completed_test: true } };
+    before.drafts.visit = test;
+    before.heldDrafts = [{ id: "test", draft: test }];
+    before.outbox = [mutation("test", test)];
+    const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });
+    expect(result.drafts).toEqual({});
+    expect(result.heldDrafts).toEqual([]);
+    expect(result.outbox).toEqual([]);
+  });
   it("takes for_member off a parent made a caregiver, everywhere a queued save could send it from", () => {
     const before = held([personal, family]);
     const result = sanitizeFamilyAccess({ ...before, bootstrap: { ...before.bootstrap!, spaces: [personal, caregiver] } }, { previous: before });

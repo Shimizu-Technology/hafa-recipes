@@ -115,6 +115,7 @@ class Occurrence(NamedTuple):
             "timezone": event.timezone,
             "title": self.changes.get("title", self.row.title),
             "category": self.changes.get("category", event.category),
+            **({"completed_test": True} if event.completed_test else {}),
             "category_label": self.changes.get("category_label", event.category_label),
             "location": self.changes.get("location", event.location),
             "attendees": self.changes.get("attendees", event.attendees),
@@ -378,6 +379,8 @@ async def series_for_edit(db, access, generation, identifier, client):
     row = await owned(db, BabyRecord, access, generation, identifier)
     if row.kind != "event":
         raise HTTPException(404, "Item unavailable")
+    if row.data.get("completed_test"):
+        raise HTTPException(422, "A completed test cannot repeat")
     if row.data.get("birth_record") is True:
         # The birth record is a record, not a series: it never repeats, so it has no dates to change (#986).
         raise HTTPException(422, "The birth record doesn't repeat")
@@ -576,6 +579,8 @@ async def split_series(
     if access.enabled and access.target.role == "caregiver" and new.data.get("attachment_ids"):
         raise HTTPException(403, "Only a parent can add papers to a visit")
     # A split never makes a birth record, and never carries one's mark (#986).
+    if new.data.get("completed_test"):
+        raise HTTPException(422, "A completed test cannot repeat")
     if "birth_record" in new.data:
         raise HTTPException(422, "The birth record doesn't repeat")
     if row.data.get("paste_origin") and new.data.get("paste_origin") != row.data["paste_origin"] and row.app_user_id != access.actor:

@@ -82,10 +82,21 @@ export function withoutVideos(row: BabyRecord, waiting?: readonly Pick<LocalFile
 }
 
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
+type SummaryLog = BabyRecord & { summaryZone?: string };
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null,
-  queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: AccessBootstrap) {
+  queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: AccessBootstrap, checkupZone?: string) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
+  const current = checkupZone && visitId ? all.find(row => row.kind === "event" && row.id === visitId) : undefined;
+  if (current) {
+    checkupZone = current.data.completed_test ? current.data.timezone : undefined;
+    visitDay = recordDay(current.occurred_at, checkupZone ?? timezone);
+  }
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone),
+    // A checkup can be a day ahead of the profile. Its own linked
+    // records belong on the selected clinic date even across the date line.
+    clinicDay = checkupZone && visitDay ? dayRange(visitDay, checkupZone) : undefined,
+    includesCheckup = clinicDay && visitDay && ((first <= visitDay && visitDay <= last) ||
+      (time(clinicDay.from) < time(to) && time(clinicDay.to) > time(from))),
     inRange = (row: BabyRecord) => time(row.occurred_at) >= time(from) && time(row.occurred_at) < time(to),
     forBaby = (row: BabyRecord) => !childId ? !row.child_id : row.child_id === childId || !row.child_id,
     isNote = (row: BabyRecord) => trackerFor(row)?.id === "note",
@@ -93,42 +104,75 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
       const clean = withoutVideos(row, waitingFiles(queue, row));
       return photoCount(clean.row, clean.waiting) > 0;
     };
+  const visits = new Map(all.filter(row => row.kind === "event" && row.data.completed_test && row.child_id === childId)
+    .map(row => [row.id, row]));
+  const logs: SummaryLog[] = [];
+  for (const row of all) {
+    if (!childId || row.child_id !== childId || !moreKinds.includes(row.kind) || isNote(row)) continue;
+    const linked = !row.data.visit_time_edited && (row.kind === "growth" || trackerFor(row)?.id === "shot");
+    const visit = linked && typeof row.data.event_id === "string" ? visits.get(row.data.event_id) : undefined;
+    const zone = visit?.data.timezone;
+    if (visit && zone && visit.space_id === row.space_id && recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone)) {
+      const day = recordDay(row.occurred_at, zone);
+      if ((first <= day && day <= last) || (includesCheckup && visit.id === visitId)) logs.push({ ...row, summaryZone: zone });
+    } else if (!current && !visit && linked && includesCheckup && visitId && row.data.event_id === visitId &&
+        recordDay(row.occurred_at, checkupZone) === visitDay) {
+      logs.push({ ...row, summaryZone: checkupZone });
+    } else if (inRange(row)) logs.push(row);
+  }
   return {
-    questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, timezone) === visitDay)).sort(newest),
+    questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note. A diaper with non-video photos is worth a line too.
     logNotes: all.filter((row) => (careKinds.includes(row.kind) || isNote(row)) && row.child_id === childId && inRange(row) && (!!row.body.trim() || otherTextureNote(row) || (row.kind === "diaper" && hasNonVideoPhotos(row)))).sort(newest),
     // What she noticed about this baby, each a line of text, found the way her journal is: by the visit, or these dates. A
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
-    concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // A good moment is the family's keepsake (#988); birth/labor entries stay out of Your journal in every summary mode (#1112).
-    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, timezone) === visitDay))).sort(newest),
+    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
-    logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) && inRange(row)).sort(newest),
+    logs: logs.sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
     birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
     // Legacy shared birth-day checks and hospital visits in these dates: parents only, never private entries or unknown access (#1112).
     hospitalSteps: childId && bootstrap && bootstrap.active !== false && !isCaregiver(bootstrap)
-      ? birthSteps(all, childId).filter((row) => !isPrivateBirthEntry(row, bootstrap) && (inRange(row) || (!!visitDay && recordDay(row.occurred_at, timezone) === visitDay)))
+      ? birthSteps(all, childId).filter((row) => !isPrivateBirthEntry(row, bootstrap) && (inRange(row) || (!!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)))
       : [],
   };
 }
 
 /** The same, from only what this phone holds and has queued. It needs no network, and may not be everything. */
-export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) =>
-  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap);
+export const localEntries = (state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) =>
+  entriesIn(pendingRecords(state), childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
 
 /** More than a summary can read. Better no full page than one quietly missing a note she'd want the doctor to see. */
 export class SummaryTooLong extends Error {}
 
 /** All of it, from the API. Queued changes count, as they do on the Day view. */
-export async function summaryEntries(api: Pick<BabyApi, "records">, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null) {
+export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), rows: BabyRecord[] = [];
   const read = async (filters: Parameters<BabyApi["records"]>[0], tooLong: string) => {
+    const start = rows.length;
     for (let page = 0; page < pagesLimit; page++) {
       const response = await api.records({ ...filters, limit: pageLimit, offset: page * pageLimit || undefined });
       rows.push(...response.items);
-      if (!response.has_more) return;
+      if (response.has_more) continue;
+      // Overlapping reads must agree. For example, a co-parent can remove
+      // a shot between the date query and the query for the linked visit.
+      const latest = new Map(rows.slice(start).map(row => [row.id, row.revision]));
+      for (const row of rows.slice(0, start)) {
+        if (!filters?.kinds?.includes(row.kind)) continue;
+        if (filters.event_id) {
+          if (row.data.event_id !== filters.event_id) continue;
+        } else {
+          if (row.child_id !== filters.child_id && !(filters.include_general && !row.child_id)) continue;
+          if (filters.occurred_from && time(row.occurred_at) < time(filters.occurred_from)) continue;
+          if (filters.occurred_to && time(row.occurred_at) >= time(filters.occurred_to)) continue;
+        }
+        if (!latest.has(row.id) || latest.get(row.id) !== row.revision)
+          throw Error("Records changed. Refresh the summary and try again.");
+      }
+      return;
     }
     throw new SummaryTooLong(tooLong);
   };
@@ -138,10 +182,41 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
   if (visitId && !eventId) await read({ kinds: ["question"], event_id: visitId }, "There are more questions on this visit than a summary can hold.");
   await read({ kinds: [...careKinds, ...moreKinds, "journal"], child_id: childId, include_general: true, occurred_from: from, occurred_to: to },
     "There are more entries in these days than a summary can hold, so some notes would be left out. Choose fewer days.");
-  if (visitId) await read({ kinds: ["journal"], event_id: visitId },
+  // The clinic date can be up to 26 hours away from the profile clock.
+  // Only the linked logs and their visit metadata need the wider query.
+  if (childId) await read({ kinds: ["event", "custom", "growth"], child_id: childId,
+    occurred_from: dayRange(addDays(first, -2), timezone).from, occurred_to: dayRange(addDays(last, 2), timezone).to },
+    "There are more visits and measurements than a summary can hold. Choose fewer days.");
+  if (visitId) await read({ kinds: checkupZone ? ["journal", "custom", "growth"] : ["journal"], event_id: visitId },
     "There are more notes on this visit than a summary can hold. Choose fewer notes on the visit, then try again.");
+  // A corrected checkup can move outside the window read above. Resolve
+  // its current day before requesting private notes for that date.
+  let visitGone = false;
+  if (visitId && checkupZone) {
+    const pending = state.outbox.some(change => mutationRecordId(change) === visitId);
+    // The linked read can observe a deletion after the wider query. Never
+    // use a stale event from that query to certify a checkup for export.
+    const broad = rows.find(row => row.kind === "event" && row.id === visitId);
+    const visit = pending ? pendingRecords(state).find(row => row.id === visitId)
+      : !api.record ? broad : await api.record(visitId).catch(error => {
+        if (error?.status === 404 || error?.status === 410) return undefined;
+        throw error;
+      });
+    if (broad && !pending && (!visit || visit.revision !== broad.revision || visit.occurred_at !== broad.occurred_at))
+      throw Error("This checkup changed. Refresh the summary and try again.");
+    if (visit) {
+      rows.push(visit);
+      checkupZone = visit.data.timezone;
+      visitDay = recordDay(visit.occurred_at, checkupZone ?? timezone);
+    } else if (pending || api.record) {
+      // A deleted visit leaves the entries themselves on the profile calendar.
+      visitGone = true;
+      checkupZone = undefined;
+      visitDay = undefined;
+    }
+  }
   if (visitDay) {
-    const day = dayRange(visitDay, timezone);
+    const day = dayRange(visitDay, checkupZone ?? timezone);
     await read({ kinds: ["journal", "question"], child_id: childId, include_general: true, occurred_from: day.from, occurred_to: day.to },
       "There are more journal entries on the visit day than a summary can hold.");
   }
@@ -151,7 +226,8 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
   }
   const changed = new Set(state.outbox.map(mutationRecordId)),
     queued = pendingRecords(state).filter((row) => changed.has(row.id));
-  return entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap);
+  const entries = entriesIn([...rows.filter((row) => !changed.has(row.id)), ...queued], childId, first, last, timezone, eventId, visitId, visitDay, birthDay, state, state.bootstrap, checkupZone);
+  return { ...entries, ...(visitGone ? { visitGone } : {}) };
 }
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (mark) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[mark]!);
@@ -244,7 +320,7 @@ export interface SummaryPreview {
 }
 
 export interface SummaryPage {
-  /** None means a page of only her questions and notes, which needs no network. */
+  /** No totals for questions and notes or a clinic day ahead of the profile. */
   stats: CareStats | null;
   visitTitle?: string;
   children?: Pick<Child, "id" | "name">[];
@@ -354,9 +430,9 @@ function listSectionData<T>(title: string, rows: readonly T[], limit: number, it
 
 const loggedAt = (row: BabyRecord, timezone: string) => `${shortDay(recordDay(row.occurred_at, timezone))}, ${clockIn(new Date(row.occurred_at), timezone)}`;
 /** A logged line: when, what, and any note on it, in full words and every one escaped. */
-const logLine = (row: BabyRecord, timezone: string, letters: number, what: string) => {
+const logLine = (row: BabyRecord, timezone: string, letters: number, what: string, profileZone = timezone) => {
   const note = clipped(row.body, letters);
-  return `<li><b>${escape(loggedAt(row, timezone))}.</b> ${escape(what)}${note ? `. ${escape(note)}` : ""}</li>`;
+  return `<li><b>${escape(loggedAt(row, timezone))}${timezone !== profileZone ? " " + escape(timezone) : ""}.</b> ${escape(what)}${note ? `. ${escape(note)}` : ""}</li>`;
 };
 type LogData = Record<string, any>;
 const measures = (d: LogData) => [typeof d.weight === "number" && weightText(d.weight, d.weight_unit), typeof d.length === "number" && `${d.length} ${d.length_unit}`, typeof d.head === "number" && `head ${d.head} ${d.head_unit}`].filter(Boolean).join(", ");
@@ -375,16 +451,17 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
-    shots = onceEachShot(recorded, timezone);
+    zoneFor = (row: SummaryLog) => row.summaryZone ?? timezone,
+    shots = onceEachShot(recorded, timezone, zoneFor);
   return [
     listSectionData("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
     listSectionData("Temperature", of("temperature"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [`${d.value} °${d.unit === "c" ? "C" : "F"}`, d.method].filter(Boolean).join(", ")); }),
     // First, and past the limit: it's the one a doctor has nowhere else, and only ever one line.
     listSectionData("Growth", [...(birth.length ? [birth] : []), ...of("growth")], limit.notes + (birth.length ? 1 : 0), (row) => "kind" in row
-      ? logLine(row, timezone, limit.letters, measures(row.data as LogData)) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
+      ? logLine(row, zoneFor(row), limit.letters, measures(row.data as LogData), timezone) : `<li><b>At birth.</b> ${escape(row.join(", "))}</li>`),
     listSectionData("Pumping", pumpingDays(of("pumping"), timezone), limit.notes, (day) => `<li><b>${escape(shortDay(day.key))}.</b> ${escape([plural(day.sessions, "session"), day.oz && `${Math.round(day.oz * 10) / 10} oz`, day.ml && `${Math.round(day.ml)} mL`].filter(Boolean).join(", "))}</li>`),
     // A name and a date: its noon is only how the date is stored.
-    listSectionData("Shots", shots, limit.notes, (row) => `<li><b>${escape(row.title)}</b> ${escape(longDay(recordDay(row.occurred_at, timezone)))}</li>`),
+    listSectionData("Shots", shots, limit.notes, (row) => `<li><b>${escape(row.title)}</b> ${escape(longDay(recordDay(row.occurred_at, zoneFor(row))))}</li>`),
     listSectionData("Other logs", others, limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.label, row.title !== d.label && row.title, typeof d.value === "number" && `${d.value}${d.unit ? ` ${d.unit}` : ""}`].filter((part) => part !== false && part !== undefined && part !== "").join(": ")); }),
   ].filter((sec): sec is BuiltSection => !!sec);
 }
@@ -485,13 +562,13 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
   const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
-    tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
+    tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : logs.length ? "checkup records" : "questions and notes",
     named = new Set([...questions.map((row) => row.child_id), child?.id ?? children?.find((one) => one.name === child?.name)?.id].filter(Boolean)),
     labelChildren = named.size > 1 ? children : undefined;
 
   const heading = child?.name ? `${child.name}: ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`;
   const bornOrDue = [child?.birth_date && `Born ${longDay(child.birth_date)}`, !child?.birth_date && child?.due_date && `Due ${longDay(child.due_date)}`].filter(Boolean).join("");
-  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}.`;
+  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}${logs.some((row: SummaryLog) => row.summaryZone && row.summaryZone !== timezone) ? " unless marked" : ""}.`;
 
   const sections: BuiltSection[] = [];
   if (stats) {

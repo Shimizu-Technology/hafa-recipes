@@ -118,6 +118,12 @@ describe("doorFor (D3b)", () => {
     expect(doorFor({ kind: "event", category: "appointment" }, {})).toEqual({ slot: "new:visit" });
     expect(doorFor({ kind: "event" }, {})).toEqual({ slot: "new:event" });
     expect(doorFor({ kind: "event", category: "appointment", id: "v" }, {})).toEqual({ slot: "record:v" });
+    // Add → Test keeps one per baby, apart from a visit's and a booking's; reopened by its slot it's still a test.
+    expect(doorFor({ kind: "event", category: "appointment", done: "1", child: "mia" }, {})).toEqual({ slot: "new:test:mia", test: true });
+    expect(doorFor({ kind: "event", category: "appointment", done: "1", child: "ana" }, { "new:test:mia": {} })).toEqual({ slot: "new:test:ana", test: true });
+    expect(doorFor({ kind: "event", category: "appointment", done: "1" }, {})).toEqual({ slot: "new:visit" });
+    expect(doorFor({ kind: "event", from: "v", done: "1", child: "mia" }, {})).toEqual({ slot: "book:v" });
+    expect(doorFor({ kind: "event", draft: "new:test:mia" }, {})).toEqual({ slot: "new:test:mia", test: true });
   });
 });
 describe("doorFor (D2)", () => {

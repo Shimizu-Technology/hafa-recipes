@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BabyRecord } from "./models";
-import { babyVisits, pregnancyVisits, unlinkedVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
+import { babyVisits, bookedWords, pregnancyVisits, unlinkedVisits, recordedShots, sameCheckup, staysWithBaby, visitDay, visitEvent, visitOnCalendar, visitsFrom, visitsVisible, wellVisits } from "./well-visits";
 
 afterEach(() => vi.unstubAllGlobals());
 const shot = (id: string, at: string, over: Partial<BabyRecord> = {}): BabyRecord =>
@@ -96,6 +96,12 @@ describe("sameCheckup (#909 Q4)", () => {
 
 describe("babyVisits (#909 Q4)", () => {
   const event = (id: string, occurred_at: string, data: object = {}) => ({ id, kind: "event", title: id, body: "", child_id: "kid", occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
+  it("lists a completed test today in history and keeps tomorrow’s booking", () => {
+    const visits = babyVisits([event("test", "2027-03-10T01:00:00Z", { completed_test: true }), event("next", "2027-03-11T01:00:00Z")],
+      "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
+    expect(visits.done.map(item => item.event_id)).toEqual(["test"]);
+    expect(visits.booked.map(item => item.event_id)).toEqual(["next"]);
+  });
   it("counts a visit that doesn't repeat on its own date, however far off, and a repeating one over the next 400 days", () => {
     const visits = babyVisits([event("five-year", "2032-01-22T23:00:00Z"), event("monthly", "2027-03-20T23:00:00Z", { recurrence: { frequency: "monthly" } })], "kid", "2027-01-20", "2027-03-10", "Pacific/Guam");
     expect(visits.booked.filter((item) => item.event_id === "five-year")).toHaveLength(1);
@@ -128,6 +134,30 @@ describe("pregnancyVisits", () => {
     const sibling = { ...child, id: "sibling" };
     expect(pregnancyVisits(rows, sibling, "2027-03-10")).toEqual([]);
     expect(ids(unlinkedVisits(rows, sibling, "2027-03-10", null, "personal"))).toEqual(["scan"]);
+  });
+  it("keeps timed birth-day tests on the hospital date across time zones", () => {
+    const test = event("test", "2027-01-19T16:00:00Z", { completed_test: true });
+    const zone = "America/Los_Angeles";
+    for (const today of ["2027-01-19", "2027-01-20", "2027-01-21"]) {
+      const visits = babyVisits([test], "kid", "2027-01-20", today, zone);
+      expect(ids(visits.done)).toEqual(["test"]);
+      expect(bookedWords(visits.done[0], today, zone)).toMatch(/^Done · Jan 20/);
+      expect(pregnancyVisits([test], born, today, zone)).toEqual([]);
+    }
+  });
+  it("keeps a completed all-day checkup on its calendar day, even when detached", () => {
+    const check = event("check", "2027-01-19T14:00:00Z", { completed_test: true, all_day: true });
+    const zone = "America/Los_Angeles", today = "2027-01-19";
+    const linked = pregnancyVisits([check], { ...born, birth_date: null }, today, zone);
+    expect(ids(linked)).toEqual(["check"]);
+    expect(bookedWords(linked[0], today, zone)).toMatch(/^Done/);
+    expect(ids(unlinkedVisits([{ ...check, child_id: null }], born, today, zone))).toEqual(["check"]);
+  });
+  it("includes today's completed test immediately without duplicating it on the birth date", () => {
+    const rows = [event("test", "2027-01-20T01:00:00Z", { completed_test: true }), event("visit", "2027-01-20T02:00:00Z")];
+    expect(ids(pregnancyVisits(rows, { ...born, birth_date: null }, "2027-01-20", "Pacific/Guam"))).toEqual(["test"]);
+    expect(pregnancyVisits(rows, born, "2027-01-20", "Pacific/Guam")).toEqual([]);
+    expect(ids(babyVisits(rows, born.id, born.birth_date, "2027-01-20", "Pacific/Guam").done)).toEqual(["test"]);
   });
   it("keeps linked appointments visible even after the birth date is cleared", () => {
     const rows = [event("checkup", "2027-01-23T01:00:00Z")];

@@ -5,7 +5,7 @@ import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
 import { profileToday } from "@/lib/timing";
 import { dayKey } from "@/lib/tracker";
-import { visitDayOf, visitParts, type Visit, type VisitPart } from "@/lib/visits";
+import { checkupZone, visitDayOf, visitParts, type Visit, type VisitPart } from "@/lib/visits";
 import { ActionSheet } from "./detail-chrome";
 import { Button, Copy, Notice, type IconName } from "./ui";
 import { useVisitPapers } from "./visit-papers";
@@ -30,7 +30,7 @@ export const openVisitSheet = (part: Exclude<VisitPart, "paper">, visit: Visit, 
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
   const b = useBaby(), { fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
-    timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), timeZone)),
+    timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     when = visit.occurred_at ?? at, { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, when ? visitDayOf(when, visit.data, timeZone) : today, today, b.owner),
     stacked = fontScale >= 1.5;
   if (papers.caregiver) return null;

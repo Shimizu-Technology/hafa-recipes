@@ -23,6 +23,7 @@ vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/well-visits", () => import("./well-visits"));
 vi.mock("../components/ui", () => ({ Button: "Button", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => m.toast }));
+import { recordDay } from "./tracker";
 import { VisitShots } from "../components/visit-shots";
 import { shotNames } from "./well-visits";
 
@@ -50,6 +51,30 @@ it("the first time, offers no names, only the box, focused once the sheet is sti
   await act(async () => { renderer!.update(<VisitShots visit={event} at={event.occurred_at} adding arrived onSaved={m.saved} />); });
   expect(m.focus).toHaveBeenCalledTimes(1);
 });
+it.each(["2027-03-10T00:00:00Z", "2027-03-12T00:00:00Z"])("keeps a Guam birth-day shot on the checkup date from Los Angeles at %s", async now => {
+  vi.setSystemTime(new Date(now));
+  setup([], "2027-03-10");
+  m.baby.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  const visit = { ...event, occurred_at: "2027-03-09T16:00:00Z", data: { ...event.data, completed_test: true } };
+  await mount(undefined, visit);
+  await act(async () => { all("Field")[0].props.onChange("Example shot"); });
+  await act(async () => { await button("Add shot").props.onPress(); });
+  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" } });
+  for (const zone of [guam, "America/Los_Angeles"]) expect(recordDay(m.logged[0].occurred_at, zone)).toBe("2027-03-10");
+});
+
+it("keeps the clinic date when the two days have no hours in common", async () => {
+  vi.setSystemTime(new Date("2027-03-09T12:00:00Z"));
+  setup([], "2027-03-10");
+  m.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  const visit = { ...event, occurred_at: "2027-03-09T11:00:00Z", data: { ...event.data, completed_test: true, timezone: "Pacific/Kiritimati" } };
+  await mount(undefined, visit);
+  await act(async () => { all("Field")[0].props.onChange("Example shot"); });
+  await act(async () => { await button("Add shot").props.onPress(); });
+  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" } });
+  expect(recordDay(m.logged[0].occurred_at, "Pacific/Kiritimati")).toBe("2027-03-10");
+});
+
 it("adds a shot typed in, linked to the visit and dated its day, and closes", async () => {
   setup([]);
   await mount();

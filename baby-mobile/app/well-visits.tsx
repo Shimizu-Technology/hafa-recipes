@@ -15,9 +15,9 @@ import { keepEvents } from "@/lib/use-events";
 import { dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
-import { useVisitTitles } from "@/lib/visit-titles";
+import { shotTimeZone, useVisitInfo } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -51,7 +51,6 @@ function VisitHistory() {
     // Notes and other custom logs share this kind, so every page is read: a shot must not fall off behind months of them.
     // Growth too, for the measurements each done visit shows.
     care = useTodayCare({ kinds: ["custom", "growth"], pages: 50, limit: 5000, poll: false, child: childId }),
-    shots = recordedShots(care.all, childId, timeZone),
     [preview, setPreview] = useState(false), visible = visitsVisible(preview),
     [adding, setAdding] = useState(false), [name, setName] = useState(""), [day, setDay] = useState(todayKey), [note, setNote] = useState(""), [problem, setProblem] = useState(""), [busy, setBusy] = useState(false),
     /** Set while a shot is on its way, so a double tap can't log it twice. */
@@ -107,13 +106,19 @@ function VisitHistory() {
     } catch (e) { toast(messageFor(e)); }
   }
   // The visit each shot was given at, named beside its date.
-  const visitTitle = useVisitTitles({ records: pendingRecords(b.state), api: b.api }, shots.map((row) => row.data.event_id as string | undefined));
+  const visitInfo = useVisitInfo({ records: pendingRecords(b.state), api: b.api },
+    care.all.filter(row => row.data.label === shotLabel && row.child_id === childId).map(row => row.data.event_id as string | undefined), care.answer?.seq);
+  const shotZone = (row: BabyRecord) => shotTimeZone(row, visitInfo, timeZone);
+  const shots = recordedShots(care.all, childId, timeZone, shotZone);
   const notBorn = !child || todayStage(child, today) !== "baby",
     visits = !notBorn && visible ? visitsFrom(child.birth_date!, todayKey) : null,
     // The visits on this baby's calendar, so a checkup lives here too, booked or past (#909 Q4).
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
     history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
+    // The birth day can already have started at the hospital while the viewer is a day behind.
+    earlyTests = notBorn && child?.birth_date
+      ? babyVisits(history.filter(row => row.data.completed_test), childId, child.birth_date, todayKey, timeZone).done : [],
     pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
     unlinked = child ? unlinkedVisits(history, child, todayKey, timeZone, b.state.bootstrap!.personal_space_id) : [],
     // A family can still have visits after its last child is removed. Keep
@@ -145,7 +150,7 @@ function VisitHistory() {
       return <>
         {/* Once it's on the calendar, its saved date, read only, in the same place. */}
         {visit.id === "3-5-days" && <DateField dateOnly label="Checkup date" disabled={!!booked || !!saved}
-          value={booked ? occurrenceDays(booked, timeZone)[0] : saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
+          value={booked ? appointmentDay(booked, timeZone) : saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
           onChange={(day) => childId && setPicked({ child: childId, day })} />}
         {/* A button's height either way, so adding one never pulls the visits under it up. Once booked, it says when and opens the visit. */}
         {booked ? <Button secondary numeric icon="checkmark" title={bookedWords(booked, todayKey, timeZone)} accessibilityLabel={`${bookedWords(booked, todayKey, timeZone)}. Opens the visit.`} onPress={() => openVisit(booked)} />
@@ -188,7 +193,7 @@ function VisitHistory() {
         </Sheet>
         {shots.length ? <Grouped>
           {shots.map((row) => <Row key={row.id} numericDetail title={row.title} icon="medkit-outline"
-            detail={[dayName(dayOfRecord(row, timeZone)), row.data.event_id ? visitTitle(row.data.event_id as string) : undefined].filter(Boolean).join(" · ")}
+            detail={[dayName(dayOfRecord(row, shotZone(row))), row.data.event_id ? visitInfo(row.data.event_id as string)?.title : undefined].filter(Boolean).join(" · ")}
             onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id } })} />)}
         </Grouped> : <Copy kind="small" tone="muted">Shots you record show up here, and on that day in Tracker.</Copy>}
       </Section>
@@ -208,7 +213,7 @@ function VisitHistory() {
       </Section>}
       {calendar && looked && <Section title="Past visits">
         {calendar.done.length ? <Grouped>{calendar.done.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={[eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          detail={[item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey), measured(item) ?? (measuredAll ? "No measurements yet" : "")].filter(Boolean).join(" · ")} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
           : <Copy kind="small" tone="muted">Visits from before today show up here, with their measurements.</Copy>}
       </Section>}
     </>}
@@ -218,12 +223,16 @@ function VisitHistory() {
       return items.length ? <Section key={label} title={label}>
         <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
         <Grouped>{items.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+          detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
       </Section> : null;
     })}
+    {looked && !!earlyTests.length && <Section title="Past visits">
+      <Grouped>{earlyTests.map(item => <Row key={item.event_id} numericDetail wrapDetail title={item.title}
+        detail={bookedWords(item, todayKey, timeZone)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
     {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+        detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
     {visitError && <>
       <Notice error>Couldn’t refresh visits. Only appointments saved on this device are shown.</Notice>

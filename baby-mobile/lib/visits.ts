@@ -190,7 +190,7 @@ export function questionVisits(items: readonly EventOccurrence[], rows: readonly
   const seen = new Set<string>();
   return items.filter((item) => {
     const event = rows.find((row) => row.id === item.event_id && row.kind === "event");
-    if (item.category !== "appointment" || !event || seen.has(item.event_id)) return false;
+    if (item.completed_test || item.category !== "appointment" || !event || seen.has(item.event_id)) return false;
     seen.add(item.event_id);
     return !!item.child_id || visitMember(event, owner) === owner;
   }).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
@@ -206,7 +206,7 @@ export const visitFollowUps = (rows: readonly BabyRecord[], id: string) =>
     .sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start));
 /** The appointment after this one, for "when's your next". */
 export function visitAfter(items: readonly EventOccurrence[], shown: EventOccurrence) {
-  return items.find((item) => item.category === "appointment" && new Date(item.occurrence_start).getTime() > new Date(shown.occurrence_start).getTime());
+  return items.find((item) => !item.completed_test && item.category === "appointment" && new Date(item.occurrence_start).getTime() > new Date(shown.occurrence_start).getTime());
 }
 /** How far ahead Book next starts. She's told the real date in the room, and it's the first thing on the form to change. */
 const bookAhead = 14;
@@ -266,13 +266,15 @@ export function withVisitLink<T extends Pick<BabyRecord, "kind" | "child_id" | "
   return { ...record, data: { ...rest, event_id: on ? link : null, ...(!on && fits ? { own_event_id: link } : own ? { own_event_id: null } : {}) } };
 }
 
-/** All-day dates belong to the event zone; noon in the profile zone puts the private journal on that same day. */
+/** All-day dates belong to the event zone; completed tests also group private notes by the clinic day. */
 export function privateVisitAt(at: string, data: RecordData | undefined, profileZone: string) {
-  return data?.all_day && data.timezone ? zonedInstant(recordDay(at, data.timezone), 12, 0, profileZone).toISOString() : at;
+  return data?.all_day && data.timezone ? zonedInstant(recordDay(at, data.timezone), 12, 0, checkupZone(data, profileZone)).toISOString() : at;
 }
 
-/** The day a visit is on: an all-day one's own day on its calendar, otherwise the family's. */
-export const visitDayOf = (at: string, data: RecordData | undefined, profileZone: string) => recordDay(at, data?.all_day && data.timezone ? data.timezone : profileZone);
+/** All-day visits and completed tests keep their recorded calendar day. */
+export const checkupZone = (data: RecordData | undefined, profileZone: string) =>
+  data?.completed_test && data.timezone ? data.timezone : profileZone;
+export const visitDayOf = (at: string, data: RecordData | undefined, profileZone: string) => recordDay(at, data?.all_day && data.timezone ? data.timezone : checkupZone(data, profileZone));
 /** When a visit's measurements were taken: at the visit, or an all-day visit's midday as a private note is dated, and never ahead of now. */
 export function measuredAt(at: string, data: RecordData | undefined, profileZone: string, now = new Date()) {
   const when = new Date(privateVisitAt(at, data, profileZone));

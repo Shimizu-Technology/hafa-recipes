@@ -1352,3 +1352,18 @@ it("keeps the word Help in every tab's header at the largest text, beside anothe
   expect(word()[0].props.maxFontSizeMultiplier).toBe(1.4);
   mock.fontScale = 1;
 });
+
+it.each([
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z"],
+  ["Pacific/Kiritimati", "Pacific/Honolulu", "2027-03-10T22:00:00Z"],
+])("opens the shot on the clinic date from %s", async (profile, timezone, occurred_at) => {
+  const records = [
+    { ...row("checkup", "journal"), kind: "event", child_id: "baby", occurred_at, data: { completed_test: true, timezone } },
+    { ...row("shot", "journal"), kind: "custom", child_id: "baby", occurred_at, data: { label: "Shot", event_id: "checkup" } },
+  ];
+  mock.baby.records = records;
+  mock.baby.state = { ...mock.baby.state, records, bootstrap: { ...mock.baby.state.bootstrap, profile: { timezone: profile } } };
+  mock.params = { id: "shot" };
+  await mount(<RecordDetail />);
+  expect(renderer!.root.findAll(n => n.props.subtitle === "March 10, 2027").length).toBeGreaterThan(0);
+});

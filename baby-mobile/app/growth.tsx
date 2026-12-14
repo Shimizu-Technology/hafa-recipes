@@ -2,7 +2,7 @@ import { HealthNote } from "../components/health-note";
 import { useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { dayKey } from "../lib/tracker";
+import { dayKey, recordDay } from "../lib/tracker";
 import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
 import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
@@ -14,7 +14,7 @@ import { useMinuteClock } from "@/components/care-glance";
 import { MedicalSource } from "@/components/medical-source";
 import { useOpenOnce } from "../components/more-logs";
 import { GrowthChart } from "../components/growth-chart";
-import { useVisitTitles } from "../lib/visit-titles";
+import { useVisitInfo } from "../lib/visit-titles";
 import { canChangeBaby } from "../lib/spaces";
 
 const ageWords = (months: number) => {
@@ -36,16 +36,23 @@ export default function Growth() {
     sex = (picked?.childId === childId ? picked.sex : null) ?? profileSex,
     open = useOpenOnce(),
     tracker = trackerById("growth")!,
-    points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today)) : [],
+    visitInfo = useVisitInfo(b, care.all.map(row => row.data.event_id as string | undefined), care.answer?.seq),
+    // A recorded birth can already have happened at the clinic while this
+    // profile is a day behind. Keep the chart available across measure tabs.
+    born = child && (todayStage(child, today) === "baby" || care.all.some(row => {
+      if (!child.birth_date || row.child_id !== child.id || typeof row.data.event_id !== "string" || Date.parse(row.occurred_at) > now.getTime()) return false;
+      const visit = visitInfo(row.data.event_id);
+      return visit?.child_id === child.id && visit.data.completed_test && recordDay(visit.occurred_at, visit.data.timezone ?? timeZone) >= child.birth_date;
+    })),
+    points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today), visitInfo) : [],
     unit = chartUnit(points, measure),
     latest = points[points.length - 1],
     { cdc } = growthNotes;
   // Measured at a checkup, it says which, so the birth, the visits and what she logs read as one timeline.
   const visitOf = (point: GrowthPoint) => point.record?.data.event_id as string | null | undefined,
-    titleOf = useVisitTitles(b, points.map(visitOf)),
     visitTitle = (point: GrowthPoint) => {
       const id = visitOf(point);
-      return id ? titleOf(id) ?? "At a visit" : "";
+      return id ? visitInfo(id)?.title ?? "At a visit" : "";
     };
   // A checkup on the birth day is that checkup, never "At birth" (D7): its title says which.
   const ageOf = (point: GrowthPoint) => (visitOf(point) && !Math.round(point.months * 30.4375) ? "" : ageWords(point.months)),
@@ -59,7 +66,7 @@ export default function Growth() {
   </Section>;
   return <Screen title="Growth" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
-    {!child || todayStage(child, today) !== "baby" ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
+    {!child || !born ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
       <FilterChips label="Measurement" value={measure} onChange={(next) => setMeasure(next as Measure)} options={(["weight", "length", "head"] as const).map((one) => ({ value: one, label: measureWords[one] }))} />
       {/* One place for it: picking here adds the chart under it, and nothing she tapped moves. With the profile's answer it waits at the bottom. */}
       {!profileSex && chooser}

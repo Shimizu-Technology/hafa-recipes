@@ -128,6 +128,7 @@ function shaped(row: Series, original: number, change?: EventException): EventOc
   }
   return { event_id: row.id, original_start: iso(original), occurrence_start: iso(begin), occurrence_end: end === null ? null : iso(end), all_day: allDay,
     timezone: zone ?? "", title: changes.title ?? row.title, category: changes.category === undefined ? data.category ?? null : changes.category,
+    ...(data.completed_test ? { completed_test: true } : {}),
     category_label: changes.category_label === undefined ? data.category_label ?? null : changes.category_label,
     location: changes.location === undefined ? data.location ?? null : changes.location, attendees: changes.attendees ?? data.attendees ?? [],
     child_id: row.child_id, repeats: !!data.recurrence, changed: Object.keys(changes).length > 0, revision: row.revision };
@@ -189,22 +190,34 @@ const visitGrace = 3 * 60 * 60_000;
  */
 export function nextEvent(items: readonly EventOccurrence[], now: Date, timeZone?: string | null) {
   const today = recordDay(now.toISOString(), timeZone);
-  return items.find((item) => item.all_day || item.category === "appointment" ? occurrenceDays(item, timeZone)[1] >= today
-    : (item.occurrence_end ? ms(item.occurrence_end) : ms(item.occurrence_start) + visitGrace) > now.getTime());
+  return items.find((item) => !item.completed_test && (item.all_day || item.category === "appointment" ? occurrenceDays(item, timeZone)[1] >= today
+    : (item.occurrence_end ? ms(item.occurrence_end) : ms(item.occurrence_start) + visitGrace) > now.getTime()));
 }
 
-export function dayName(key: string, today: string) {
-  if (key === today) return "Today";
-  if (key === addDays(today, 1)) return "Tomorrow";
+export function comingUpEvents(items: readonly EventOccurrence[], now: Date, timeZone?: string | null, except: readonly EventOccurrence[] = []) {
+  const next = nextEvent(items, now, timeZone);
+  if (!next) return [];
+  return items.slice(items.indexOf(next)).filter(item => !item.completed_test &&
+    !except.some(one => one.event_id === item.event_id && one.original_start === item.original_start)).slice(0, 4);
+}
+
+export function dayName(key: string, today: string, relative = true) {
+  if (relative && key === today) return "Today";
+  if (relative && key === addDays(today, 1)) return "Tomorrow";
   return keyDate(key).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(key.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }) });
 }
 /** "Sat, Nov 21 · 10:00 AM", "Today · All day", "Sat, Nov 21 to Mon, Nov 23". */
 export function eventWhen(item: EventOccurrence, today: string, timeZone?: string | null) {
-  const [first, last] = occurrenceDays(item, timeZone);
-  if (first !== last) return `${dayName(first, today)} to ${dayName(last, today)}`;
-  if (item.all_day) return `${dayName(first, today)} · All day`;
-  const start = clockIn(new Date(item.occurrence_start), timeZone);
-  return `${dayName(first, today)} · ${item.occurrence_end ? `${start} to ${clockIn(new Date(item.occurrence_end), timeZone)}` : start}`;
+  // Completed tests keep the clinic date and clock shown in Well visits
+  // and Edit. Relative labels can be a day off for a parent abroad.
+  const zone = item.completed_test ? item.timezone ?? timeZone : timeZone;
+  const [first, last] = occurrenceDays(item, zone);
+  const label = (key: string) => dayName(key, today, !item.completed_test);
+  const suffix = item.completed_test && zone && zone !== timeZone ? ` · ${zone}` : "";
+  if (first !== last) return `${label(first)} to ${label(last)}${suffix}`;
+  if (item.all_day) return `${label(first)} · All day${suffix}`;
+  const start = clockIn(new Date(item.occurrence_start), zone);
+  return `${label(first)} · ${item.occurrence_end ? `${start} to ${clockIn(new Date(item.occurrence_end), zone)}` : start}${suffix}`;
 }
 /** What a timeline row leads with on this day. */
 export function eventClock(item: EventOccurrence, key: string, timeZone?: string | null) {

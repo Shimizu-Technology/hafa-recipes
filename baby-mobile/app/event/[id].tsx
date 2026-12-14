@@ -39,6 +39,20 @@ export default function EventDetail() {
       .catch((e) => { if (active) setError(messageFor(e)); });
     return () => { active = false; };
   }, [id, retry, !!row]);
+  // An occurrence alone cannot identify the parent or calendar. Read
+  // missing appointments before matching them to a childless visit.
+  const candidates = row && !row.child_id && row.space_id && !history ? [...new Set(upcoming.items
+    .filter(item => !item.child_id && item.category === "appointment" && !item.completed_test && item.event_id !== id).map(item => item.event_id))] : [];
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      for (const next of candidates) {
+        if (!active) return;
+        if (!b.records.some(record => record.id === next)) await readRecord(b, next, () => active).catch(() => undefined);
+      }
+    })();
+    return () => { active = false; };
+  }, [id, candidates.join()]);
   if (!row) return (
     <Screen title={error ? "Event unavailable" : "Opening this event"} back>
       {error ? <>
@@ -48,7 +62,7 @@ export default function EventDetail() {
     </Screen>
   );
   const shown = occurrenceAt(row, at), when = eventWhen(shown, today, timezone), original = shown.original_start, repeating = !!row.data.recurrence,
-    date = dayName(recordDay(shown.occurrence_start, shown.all_day ? shown.timezone : timezone), today),
+    date = dayName(recordDay(shown.occurrence_start, shown.all_day || shown.completed_test ? shown.timezone : timezone), today),
     // Mid-sentence, "Today" reads as "today": "Changes today only."
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
@@ -90,7 +104,7 @@ export default function EventDetail() {
   // The birth record never repeats, and is the parents' to change: a caregiver sees it on the calendar but has no Edit (#986).
   // A parent's own visit is the same: there for a caregiver to see, with a line saying who changes it (Dec 10).
   const birthRecord = row.data.birth_record === true,
-    parentsOnly = theirs || birthRecord && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
+    parentsOnly = theirs || (birthRecord || row.data.completed_test) && familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver";
   async function followUp(row: BabyRecord) {
     const id = Crypto.randomUUID(), slot = `follow-up:${id}`;
     const visitTitle = shown.title.trim();

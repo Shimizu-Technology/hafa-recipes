@@ -1,3 +1,4 @@
+import { testWords } from "./test-log";
 import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +78,32 @@ const editorDelete = async (params: Record<string, string>) => { mock.params = {
 // Event fixtures are in November 2026; relative labels must not depend on the run date.
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.alerts = []; mock.ids = 0; mock.nav = undefined; mock.reader = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it.each([true, false])("keeps the recorded Guam checkup date in Los Angeles detail (all day %s)", async all_day => {
+  vi.setSystemTime(new Date("2027-03-10T00:00:00Z"));
+  const row = { ...event({ category: "appointment", completed_test: true, all_day, recurrence: null, reminder_minutes: [] }),
+    child_id: "baby", occurred_at: all_day ? "2027-03-09T14:00:00Z" : "2027-03-09T16:00:00Z" };
+  const account = setup([row]);
+  account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  mock.params = { id: row.id };
+  await mount(EventDetail);
+  const when = found("Copy", p => p.numeric && String(p.children).includes("Mar 10"));
+  expect(when?.props.children).toContain(all_day ? "All day · Pacific/Guam" : "2:00 AM · Pacific/Guam");
+});
+
+it.each([true, false])("confirms the recorded checkup date on edit from Los Angeles (all day %s)", async all_day => {
+  vi.setSystemTime(new Date("2027-03-10T00:00:00Z"));
+  const row = { ...event({ category: "appointment", completed_test: true, all_day, recurrence: null, reminder_minutes: [] }),
+    child_id: "baby", occurred_at: all_day ? "2027-03-09T14:00:00Z" : "2027-03-09T16:00:00Z" };
+  const account = setup([row]);
+  account.state.bootstrap.profile.timezone = "America/Los_Angeles";
+  mock.params = { kind: "event", id: row.id };
+  await mount(Edit);
+  await press("Button", "Save changes");
+  expect(mock.toast.mock.calls[0][0]).toMatch(/saved for .*Mar 10/);
+  expect(account.state.outbox[0].record.data.timezone).toBe("Pacific/Guam");
+  expect(new Date(account.state.outbox[0].record.occurred_at).getTime()).toBe(Date.parse(row.occurred_at));
+});
 
 it("lets her retry opening an event after both reads cross an access change", async () => {
   const account = setup([]);
@@ -1770,6 +1797,20 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     mock.upcoming = { items: [] };
     expect(weeks().estimate).toBe(false);
   });
+  it("reads the next appointment before matching an uncached personal visit", async () => {
+    const row = { ...visit("o"), space_id: "me" };
+    const b = family(row);
+    for (const space of b.state.bootstrap.spaces) space.access_version = 1;
+    b.api.record.mockResolvedValue({ ...row, generation: 1, id: "later", occurred_at: "2026-11-16T00:00:00Z" });
+    mock.params = { id: row.id };
+    mock.upcoming = { items: [{ event_id: "later", category: "appointment", child_id: null, occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await mount(EventDetail);
+    expect(b.api.record).toHaveBeenCalledWith("later");
+    expect(b.state.records.map((r: BabyRecord) => r.id)).toContain("later");
+    await act(async () => renderer!.update(<EventDetail />));
+    expect(found("Row", p => p.title === "Next visit")).toBeDefined();
+    mock.upcoming = { items: [] };
+  });
   it.each([undefined, "o"])("finds the same parent’s next personal appointment without a member field (%s)", async (member) => {
     const row = { ...visit("o"), space_id: "me", data: { ...visit("o").data, for_member: member } };
     const b = family(row);
@@ -1901,4 +1942,202 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
       renderer = undefined;
     }
   });
+});
+describe("Add → Test: a done test or checkup, kept as the baby's visit", () => {
+  const withFamily = (b: any, role = "parent") => {
+    b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "me", reminders: { push: true },
+      spaces: [{ id: "me", kind: "personal", role: "owner", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 1, access_version: 1 }, { id: "other", kind: "family", role: "caregiver", generation: 1, access_version: 1 }],
+      children: [{ id: "baby", name: "Noa", revision: 1, space_id: "fam", generation: 1, birth_date: "2026-10-01" }, { id: "kid", name: "Kai", revision: 1, space_id: "other", generation: 1, birth_date: "2026-09-01" }] };
+  };
+  const route = (child = "baby") => ({ kind: "event", category: "appointment", done: "1", child });
+  const more = () => renderer!.root.findAll((n) => String(n.props.accessibilityLabel).startsWith("More details"))[0];
+  const fields = () => renderer!.root.findAll((n) => String(n.type) === "Field").map((n) => n.props.label);
+  const chips = (label: string) => found("FilterChips", (p) => p.label === label);
+  const field = (label: string) => found("Field", (p) => p.label === label);
+  const when = () => found("DateField", (p) => p.label === "When");
+  it.each(["me", "fam", "other"])("keeps a test on the child’s own calendar (%s) from an empty draft link", async space => {
+    const b = setup([]);
+    withFamily(b);
+    const boot = b.state.bootstrap;
+    boot.spaces[2].role = "parent";
+    boot.profile.new_entries_shared = space === "me";
+    boot.children[0].space_id = space;
+    mock.params = { draft: "new:test:baby" };
+    await mount(Edit);
+    await act(async () => field("Test or checkup").props.onChange("Hearing check"));
+    await press("Button", "Save test");
+    expect(b.state.outbox[0]).toMatchObject({ space_id: space, generation: 1,
+      record: { child_id: "baby", kind: "event", data: { category: "appointment", all_day: false } } });
+  });
+
+  it("keeps a pending status on its own and offers Discard", async () => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => chips("Result status").props.onChange("pending"));
+    await act(async () => renderer!.unmount());
+    await mount(Edit);
+    expect(chips("Result status").props.value).toBe("pending");
+    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
+  });
+  it.each(["role", "move", "generation", "removed"])("refuses a changed test destination during commit (%s)", async change => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Test or checkup").props.onChange("Hearing check"));
+    b.commit.mockImplementationOnce(async (write: (s: DeviceState) => DeviceState) => {
+      const boot = b.state.bootstrap;
+      if (change === "role") boot.spaces[1].role = "caregiver";
+      if (change === "move") boot.children[0].space_id = "me";
+      if (change === "generation") boot.spaces[1].generation++;
+      if (change === "removed") boot.children = [];
+      b.state = write(b.state);
+    });
+    await press("Button", "Save test");
+    expect(b.state.outbox).toEqual([]);
+    expect(mock.back).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenCalledWith(expect.stringContaining("access changed"));
+  });
+
+  it("leaves a previously personal draft alone after the baby moves to a family", async () => {
+    const b = setup([]);
+    withFamily(b);
+    b.state.bootstrap.children[0].space_id = "me";
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Results (optional)").props.onChange("Normal"));
+    await act(async () => renderer!.unmount());
+    const kept = b.state.drafts["new:test:baby"];
+    expect(kept).toMatchObject({ space_id: "me", shared: false });
+    b.state.bootstrap.children[0].space_id = "fam";
+    await mount(Edit);
+    expect(field("Results (optional)")).toBeUndefined();
+    expect(b.state.drafts["new:test:baby"]).toEqual(kept);
+    await press("Button", "Discard this draft");
+    await act(async () => { mock.alerts.at(-1)[2][1].onPress(); });
+    expect(b.state.drafts["new:test:baby"]).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    await mount(Edit);
+    expect(field("Results (optional)")).toBeDefined();
+    expect(b.state.outbox).toEqual([]);
+  });
+
+  it("opens now, for this baby only, with the doctor, results, status and follow-up in sight and no reminder, and saves as a visit", async () => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    expect(mock.title).toBe("Log a test");
+    expect(when().props.value).toBe("2026-11-08T00:00:00.000Z");
+    expect(fields()).toEqual(expect.arrayContaining(["Test or checkup", "Doctor (optional)", "Results (optional)", "Follow up (optional)"]));
+    expect(chips("Result status").props.options.map((o: any) => o.label)).toEqual(["Unknown", "Pending", "Received"]);
+    // Its baby is said, not offered: a test never moves to another baby or to her.
+    expect(chips("Who is it for?")).toBeUndefined();
+    expect(chips("Suggestions")).toBeUndefined();
+    if (!more().props.accessibilityState?.expanded) await act(async () => more().props.onPress());
+    for (const hidden of ["Reminder", "Repeat", "Category", "Who can see this"]) expect(chips(hidden), hidden).toBeUndefined();
+    // Nothing typed yet is nothing to keep.
+    expect(b.state.drafts["new:test:baby"]).toBeUndefined();
+    // A past date and time is hers to choose.
+    await act(async () => when().props.onChange("2026-10-20T22:15:00.000Z"));
+    await act(async () => field("Test or checkup").props.onChange("Hearing check"));
+    await act(async () => field("Doctor (optional)").props.onChange("Dr. Example"));
+    await act(async () => field("Follow up (optional)").props.onChange("Call clinic"));
+    await act(async () => field("Results (optional)").props.onChange("Passed both ears"));
+    await act(async () => chips("Result status").props.onChange("received"));
+    await press("Button", "Save test");
+    const saved = b.state.outbox.find((m: Mutation) => m.type === "save") as Extract<Mutation, { type: "save" }>;
+    expect(saved.space_id).toBe("fam");
+    expect(saved.record).toMatchObject({ kind: "event", title: "Hearing check", child_id: "baby", occurred_at: "2026-10-20T22:15:00.000Z",
+      data: { completed_test: true, category: "appointment", all_day: false, reminder_minutes: [], doctor: "Dr. Example", results: "Passed both ears", follow_up: "Call clinic", result_status: "received" } });
+    expect(saved.record.data.recurrence ?? null).toBeNull();
+    expect(saved.record.data.for_member ?? null).toBeNull();
+    expect(b.state.drafts["new:test:baby"]).toBeUndefined();
+    expect(mock.back).toHaveBeenCalled();
+  });
+  it("won't save one in the future, and keeps what she typed for next time", async () => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Test or checkup").props.onChange("Blood test"));
+    await act(async () => field("Results (optional)").props.onChange("Waiting on the lab"));
+    await act(async () => when().props.onChange("2026-11-09T03:00:00.000Z"));
+    await press("Button", "Save test");
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("already happened"));
+    expect(b.state.outbox).toEqual([]);
+    await act(async () => renderer!.unmount());
+    expect(b.state.drafts["new:test:baby"]).toMatchObject({ title: "Blood test", child_id: "baby", data: { results: "Waiting on the lab" } });
+  });
+  it("brings back her unfinished test for that baby as she left it, even with only results typed, and leaves Visit's draft alone", async () => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Results (optional)").props.onChange("Normal"));
+    await act(async () => chips("Result status").props.onChange("pending"));
+    await act(async () => renderer!.unmount());
+    const kept = b.state.drafts["new:test:baby"];
+    expect(kept).toMatchObject({ title: "", child_id: "baby", data: { results: "Normal", result_status: "pending", category: "appointment" } });
+    b.state.drafts["new:visit"] = { ...kept, id: "visit-draft", title: "OB checkup", child_id: null, data: { ...kept.data, results: undefined } };
+    vi.setSystemTime(new Date("2026-11-10T00:00:00Z"));
+    await mount(Edit);
+    // As she left it: the same time and words, not now.
+    expect(when().props.value).toBe(kept.occurred_at);
+    expect(field("Results (optional)").props.value).toBe("Normal");
+    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
+    await act(async () => field("Test or checkup").props.onChange("Weight check"));
+    await press("Button", "Save test");
+    expect(b.state.drafts["new:visit"]).toMatchObject({ id: "visit-draft", title: "OB checkup" });
+    expect(b.state.drafts["new:test:baby"]).toBeUndefined();
+    // Saved as the same entry she started.
+    expect((b.state.outbox[0] as Extract<Mutation, { type: "save" }>).record).toMatchObject({ id: kept.id, child_id: "baby", title: "Weight check" });
+  });
+  it("won't open for a baby she isn't a parent of, or one that isn't hers, and never moves a kept test to another baby", async () => {
+    for (const [child, role] of [["kid", "parent"], ["nobody", "parent"], ["baby", "caregiver"]] as const) {
+      const b = setup([]);
+      withFamily(b, role);
+      mock.params = route(child);
+      await mount(Edit);
+      expect(found("Notice", (p) => p.error)?.props.children).toMatch(/Only a parent can log a test/);
+      expect(field("Test or checkup")).toBeUndefined();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      expect(b.state.drafts).toEqual({});
+    }
+    // A test kept for one baby that somehow says another stays as it was, unopened and unmoved.
+    const b = setup([]);
+    withFamily(b);
+    const odd = { ...b.state.drafts, "new:test:baby": { id: "t", kind: "event", title: "Eye check", body: "", child_id: "kid", occurred_at: "2026-11-01T00:00:00.000Z", files: [], data: { category: "appointment", timezone: guam } } };
+    b.state.drafts = odd;
+    mock.params = route();
+    await mount(Edit);
+    expect(field("Test or checkup")).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    expect(b.state.drafts).toEqual(odd);
+  });
+  it("leaves Add → Visit and an existing visit's editor as they were", async () => {
+    const b = setup([{ ...event({ recurrence: null, category: "appointment", results: "Fine", result_status: "received" }, "dr"), title: "Checkup", child_id: "baby", space_id: "fam", generation: 1, created_by: "o" }]);
+    withFamily(b);
+    mock.params = { kind: "event", category: "appointment" };
+    await mount(Edit);
+    expect(mock.title).toBe("Book a visit");
+    expect(field("Name").props.value).toBe("Doctor’s appointment");
+    expect(chips("Who is it for?")).toBeDefined();
+    expect(field("Results (optional)")).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    mock.params = { kind: "event", id: "dr" };
+    await mount(Edit);
+    expect(mock.title).toBe("Edit event");
+    expect(chips("Who is it for?")).toBeDefined();
+    expect(field("Results (optional)").props.value).toBe("Fine");
+  });
+});
+
+it.each([{ clinician_age: "12w6d" }, { attendees: ["Aunt"] }])("keeps an unnamed test draft with only visit details %j", data => {
+  expect(testWords({ ...event(data), title: "", body: "", files: [] } as EditorDraft)).toBe(true);
 });

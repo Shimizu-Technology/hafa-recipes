@@ -949,6 +949,7 @@ class EventData(DomainModel):
     medical_visit: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     # The baby's birth record, which holds the hospital papers (#986). Set when a parent adds the first paper; omitted
     # when false, so an older event keeps its creation hash.
+    completed_test: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     birth_record: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     provider_default_at: int | None = Field(default=None, ge=0, le=9999999999999, exclude_if=lambda value: value is None)
     provider_default: StrictBool = Field(default=False, exclude_if=lambda value: not value)
@@ -1179,6 +1180,7 @@ class TemperatureData(DomainModel):
 
 
 class GrowthData(DomainModel):
+    visit_time_edited: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     weight: float | None = Field(default=None, gt=0, le=500)
     weight_unit: Literal["kg", "lb"] | None = None
     length: float | None = Field(default=None, gt=0, le=300)
@@ -1211,6 +1213,7 @@ class MilestoneData(DomainModel):
 
 
 class CustomData(DomainModel):
+    visit_time_edited: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     label: str | None = Field(default=None, min_length=1, max_length=80)
     value: float | None = Field(default=None, ge=-1000000, le=1000000)
     unit: str | None = Field(default=None, max_length=20)

@@ -1,4 +1,6 @@
 """#986: the hospital papers on the baby's birth record. Both parents see them, a caregiver never does, and older builds keep them."""
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from app.domains.baby.models import BabyAttachment
@@ -146,3 +148,58 @@ async def test_the_birth_record_stays_with_its_baby(baby_api, family, upload):  
     assert kept.status_code == 200 and kept.json()["child_id"] == first
     omitted = await c.patch(f"{API}/records/{body['id']}", headers=mine, json={"revision": 2, "title": "Birth record"})
     assert omitted.status_code == 200 and omitted.json()["child_id"] == first and omitted.json()["data"]["attachment_ids"] == [paper]
+
+
+async def test_private_recovered_test_keeps_its_status_without_a_child(baby_api, family):
+    c = baby_api.client
+    boot = (await c.get(f"{API}/bootstrap", headers=records.headers(family))).json()
+    mine = records.headers(boot["personal_space_id"], generation=boot["generation"])
+    body = shared.payload("event", title="Hearing check", child_id=None, occurred_at="2026-11-07T00:00:00+10:00",
+                          data={"category": "appointment", "timezone": "Pacific/Guam", "completed_test": True,
+                                "all_day": True, "results": "Pending"})
+    saved = await c.post(f"{API}/records", headers=mine, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["completed_test"] is True and saved.json()["child_id"] is None
+    assert saved.json()["data"]["just_me"] is True
+    assert saved.json()["data"]["results"] == "Pending"
+    assert (await c.get(f"{API}/records/{body['id']}", headers=records.headers(family, "other"))).status_code == 404
+
+
+async def test_completed_test_stays_on_child_calendar_and_requires_a_parent(baby_api, family):
+    c, mine, theirs = baby_api.client, records.headers(family), records.headers(family, "other")
+    child = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia"})).json()["id"]
+    body = shared.payload("event", title="Hearing check", child_id=child, body="", occurred_at="2026-11-08T10:00:00+10:00",
+                          data={"category": "appointment", "timezone": "Pacific/Guam", "completed_test": True, "results": "Pending"})
+    assert (await c.post(f"{API}/records", headers=mine, json={**body, "child_id": None})).status_code == 422
+    await make_caregiver(baby_api, family)
+    assert (await c.post(f"{API}/records", headers=theirs, json=body)).status_code == 403
+    saved = await c.post(f"{API}/records", headers=mine, json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["data"]["completed_test"] is True
+    calendar = await c.get(f"{API}/events", headers=mine, params={"from": "2026-11-07", "to": "2026-11-09"})
+    assert calendar.json()["items"][0]["completed_test"] is True
+    url = f"{API}/records/{body['id']}"
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "child_id": None})).status_code == 422
+    assert (await c.patch(url, headers=theirs, json={"revision": 1, "title": "Changed"})).status_code == 403
+    assert (await c.delete(f"{url}?revision=1", headers=theirs)).status_code == 403
+    assert (await c.get(url, headers=mine)).status_code == 200
+    missing = {"timezone": "Pacific/Guam", "results": "Received"}
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "data": missing})).status_code == 422
+    updated = await c.patch(url, headers=mine, json={"revision": 1, "data": {"category": "appointment", "timezone": "Pacific/Guam"}})
+    assert updated.status_code == 200 and updated.json()["data"]["completed_test"] is True
+
+
+@pytest.mark.parametrize("all_day", [False, True])
+async def test_completed_test_rejects_future_create_and_reschedule(baby_api, family, all_day):
+    c, mine = baby_api.client, records.headers(family)
+    child = (await c.post(f"{API}/children", headers=mine, json={"name": "Mia"})).json()["id"]
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    future = (today + timedelta(days=14)).isoformat()
+    past = (today - timedelta(days=1)).isoformat()
+    body = shared.payload("event", title="Checkup", child_id=child, occurred_at=future,
+                          data={"category": "appointment", "timezone": "UTC", "completed_test": True, "all_day": all_day})
+    assert (await c.post(f"{API}/records", headers=mine, json=body)).status_code == 422
+    assert (await c.post(f"{API}/records", headers=mine, json={**body, "occurred_at": past})).status_code == 200
+    url = f"{API}/records/{body['id']}"
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "occurred_at": future})).status_code == 422
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "title": "Updated"})).status_code == 200

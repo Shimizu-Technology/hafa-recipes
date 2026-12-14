@@ -2,6 +2,7 @@ import type { Bootstrap, Child, DeviceState, EditorDraft } from "./models";
 import { milestoneInstant } from "./milestones";
 import { familySpaces, spaceForNew, stampedDraft } from "./spaces";
 import { recordDay } from "./tracker";
+import { isTestSlot, testSlot } from "./test-log";
 
 /**
  * The two ways to keep something (Batch D): a Photo (a moment, or a first when First is on) and a Note (a journal entry,
@@ -100,7 +101,7 @@ export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<E
 }
 
 /** What a route to `/edit` says, as far as choosing its draft goes. */
-export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string }
+export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string; done?: string }
 /** Where a route kept its new draft before D2. Those slots still hold what she left in them. */
 export const oldSlot = (route: EditRoute) =>
   "new:" + (route.concern ? `concern:${route.child ?? ""}` : route.moment ? (route.born ? "moment:born" : route.photo ? "moment:photos" : "moment") : route.photo ? "photo" : route.kind ?? "journal");
@@ -110,12 +111,14 @@ export const oldSlot = (route: EditRoute) =>
  * one is a Photo (a first, from Add a first) or a Note (a worry, from a concern). A draft already kept in the old slot
  * opens there as it was, so nothing she started is stranded. A plain journal route still opens the journal composer.
  */
-export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknown>>): { slot: string; mode?: EntryMode; first?: true; concern?: true } {
-  if (route.draft) return { slot: route.draft, mode: route.mode ?? slotMode(route.draft) };
+export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknown>>): { slot: string; mode?: EntryMode; first?: true; concern?: true; test?: true } {
+  if (route.draft) return isTestSlot(route.draft) ? { slot: route.draft, test: true } : { slot: route.draft, mode: route.mode ?? slotMode(route.draft) };
   if (route.from) return { slot: "book:" + route.from };
   if (route.scope) return { slot: `event:${route.id}:${route.scope}:${route.at}` };
   if (route.id) return { slot: "record:" + route.id };
   if (route.mode) return { slot: route.born && keptFor(drafts, "new:photo-mode:born", route.child) ? "new:photo-mode:born" : modeSlot(route.mode, !!route.born, route.child), mode: route.mode };
+  // Add → Test keeps one per baby, apart from a visit's and a booking's, so a half-logged test stays that baby's.
+  if (route.kind === "event" && route.category === "appointment" && route.done && route.child) return { slot: testSlot(route.child), test: true };
   // Add → Visit keeps its own draft, so a half-made calendar entry never opens as a visit.
   if (route.kind === "event" && route.category === "appointment") return { slot: "new:visit" };
   const kind = route.kind ?? "journal", old = oldSlot(route),

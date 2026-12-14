@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allDayChanged, attendeesFrom, eventKindName, herCategories, chooseCategory, categoryChoices, dayName, dayTimeline, detailsLine, detailsSet, doctorVisit, reminderChoices, reminderName, selectedSuggestion, usedEventNames, eventOccurrences, eventsByDay, eventWhen, eventWrite, newEvent, nextEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startingAt, visibleEvents, withEventRows, withoutDate, withoutFuture , movesAwayFromDateChanges } from "./events";
+import { comingUpEvents, allDayChanged, attendeesFrom, eventKindName, herCategories, chooseCategory, categoryChoices, dayName, dayTimeline, detailsLine, detailsSet, doctorVisit, reminderChoices, reminderName, selectedSuggestion, usedEventNames, eventOccurrences, eventsByDay, eventWhen, eventWrite, newEvent, nextEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startingAt, visibleEvents, withEventRows, withoutDate, withoutFuture , movesAwayFromDateChanges } from "./events";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type EditorDraft, type EventOccurrence, type Mutation, type RecordData } from "./models";
 import { advancePending, pendingRecords, producedRevision, queuedChain, settledDraft, settledSplit, waitingForEarlier, withoutChain } from "./outbox";
 import { recordDay } from "./tracker";
@@ -120,6 +120,9 @@ describe("what a screen shows", () => {
   it("keeps a doctor's visit on Today until the end of its day on the family's clock, then moves on", () => {
     // 9:00 in Guam, with an end at 9:30.
     const visit = { ...remote("v", "2026-11-30T23:00:00Z"), category: "appointment" as const, occurrence_end: "2026-11-30T23:30:00Z" }, later = remote("l", "2026-12-08T00:00:00Z");
+    const bookings = [visit, { ...visit, completed_test: true }, later, later, later];
+    expect(comingUpEvents(bookings, new Date("2026-12-01T05:00:00Z"), guam)).toEqual([visit, later, later, later]);
+    expect(nextEvent([{ ...visit, completed_test: true }, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("l");
     // 3 PM and 11:59 PM the same day.
     expect(nextEvent([visit, later], new Date("2026-12-01T05:00:00Z"), guam)?.event_id).toBe("v");
     expect(nextEvent([visit, later], new Date("2026-12-01T13:59:00Z"), guam)?.event_id).toBe("v");

@@ -533,6 +533,10 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
   const caregiverKeepsImport = (job: ImportJob) =>
     !inCaregiverSpace(job.space_id) && !inCaregiverSpace(job.baseline?.space_id) &&
     !(job.record_id && inCaregiverSpace(recordSpaces.get(job.record_id)));
+  const keepsDraft = (draft: DeviceState["drafts"][string]) => {
+    const space = draft.space_id ?? recordSpaces.get(draft.id);
+    return caregiverKeepsKind(draft.kind, space) && !(draft.data.completed_test && inCaregiverSpace(space));
+  };
   const caregiverKeepsMutation = (m: Mutation) => {
     const space = m.space_id ?? m.left_space;
     if (m.type === "import") {
@@ -540,6 +544,7 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
         !(m.record_id && inCaregiverSpace(recordSpaces.get(m.record_id)));
     }
     if (m.type === "save" || m.type === "delete") {
+      if (m.record.data.completed_test && inCaregiverSpace(space ?? m.record.space_id)) return false;
       return caregiverKeepsKind(m.record.kind, space ?? m.record.space_id) && caregiverKeepsKind(m.record.kind, m.record.space_id) &&
         caregiverKeepsKind(m.record.kind, m.left_space);
     }
@@ -576,11 +581,11 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
       .map((row) => hide(row)),
     drafts: Object.fromEntries(
       Object.entries(state.drafts)
-        .filter(([, draft]) => caregiverKeepsKind(draft.kind, draft.space_id ?? recordSpaces.get(draft.id)))
+        .filter(([, draft]) => keepsDraft(draft))
         .map(([slot, draft]) => [slot, redactCaregiverDraft(draft, caregiverSpaces, draft.space_id ?? recordSpaces.get(draft.id))]),
     ),
     ...(heldDrafts ? { heldDrafts: heldDrafts
-      .filter((held) => caregiverKeepsKind(held.draft.kind, held.draft.space_id ?? recordSpaces.get(held.draft.id)) && (held.followups ?? []).every(caregiverKeepsMutation))
+      .filter((held) => keepsDraft(held.draft) && (held.followups ?? []).every(caregiverKeepsMutation))
       .map((held) => ({
         ...held,
         draft: redactCaregiverDraft(held.draft, caregiverSpaces, held.draft.space_id ?? recordSpaces.get(held.draft.id)),

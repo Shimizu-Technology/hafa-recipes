@@ -13,6 +13,7 @@ import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
 import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section, useColors } from "@/components/ui";
+import { mutationRecordId } from "../lib/outbox";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
@@ -23,7 +24,7 @@ import { careLogs } from "../lib/use-open-journal";
 import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } from "../lib/medical-wording";
 
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
-type Entries = ReturnType<typeof localEntries>;
+type Entries = ReturnType<typeof localEntries> & { visitGone?: boolean };
 type Dates = { from: string; to: string };
 /** What "my own logs" adds to a baby's page: her vitamins and medicine, weight, blood pressure and how she's feeling. */
 export const mineLabel = "Add my own vitamins and medicine, weight, blood pressure and how I’m feeling";
@@ -33,6 +34,19 @@ class SummaryStaleError extends Error {}
 
 function rowStamp(row: Pick<BabyRecord, "id" | "occurred_at" | "kind" | "space_id" | "child_id" | "title" | "body" | "data"> & { revision?: number; updated_at?: string }) {
   return [row.id, row.revision, row.updated_at, row.occurred_at, row.kind, row.space_id, row.child_id, row.title, row.body, row.data];
+}
+
+// A sync can correct a linked log or its clinic date without touching this
+// phone's queue. Invalidate the fetched rows and any PDF built from them.
+function checkupFingerprint(state: DeviceState, childId: string | null) {
+  if (!childId) return "";
+  // Summary reads can include rows never cached on this phone. A deletion
+  // or unlink can advance the feed without leaving any linked row to compare.
+  const space = state.bootstrap?.children.find(child => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id;
+  const cursor = space ? state.changes?.cursor[space] : state.changes?.cursor;
+  return JSON.stringify([cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
+    (row.kind === "event" ? row.data.completed_test : (row.kind === "growth" || row.kind === "custom") && row.data.event_id))
+    .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited])]);
 }
 
 function pendingFingerprint(state: Pick<DeviceState, "outbox" | "fileUploads">) {
@@ -53,11 +67,12 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
   if (!rows) return "";
   return JSON.stringify({
     server,
+    visitGone: rows.visitGone,
     questions: rows.questions.map(rowStamp),
     logNotes: rows.logNotes.map(rowStamp),
     concerns: rows.concerns.map(rowStamp),
     journal: rows.journal.map(rowStamp),
-    logs: rows.logs.map(rowStamp),
+    logs: rows.logs.map(row => [rowStamp(row), row.summaryZone]),
     her: rows.her.map(rowStamp),
     birth: rows.birth.map(rowStamp),
     hospitalSteps: rows.hospitalSteps.map(rowStamp),
@@ -98,13 +113,15 @@ interface FrozenPreview {
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
   const b = useBaby(), c = useColors(), navigation = useNavigation(),
-    params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; eventZone?: string }>(),
+    params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
-    linked = visitSummaryRange(params.at, today, timezone, params.eventZone, params.allDay === "1"),
+    checkupZone = params.completedTest === "1" ? params.eventZone : undefined,
+    recordedDay = params.allDay === "1" || params.completedTest === "1",
+    linked = visitSummaryRange(params.at, today, timezone, params.eventZone, recordedDay),
     linkedDates = { from: isDay(params.from) ? params.from! : linked.from, to: isDay(params.to) ? params.to! : linked.to },
-    visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, params.allDay === "1" ? params.eventZone ?? timezone : timezone) : undefined,
+    visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, recordedDay ? params.eventZone ?? timezone : timezone) : undefined,
     [otherQuestions, setOtherQuestions] = useState(false), eventId = otherQuestions ? undefined : params.visit,
     [childId, setChild] = useState<string | null>(params.child || (timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
     child = children.find((one) => one.id === childId) ?? null,
@@ -114,8 +131,11 @@ export default function DoctorSummary() {
     dates = typeof range === "object" ? range : range === "birth" && sinceBirth ? sinceBirth : week,
     selectedRange = typeof range === "object" ? "custom" : range === "birth" && sinceBirth ? "birth" : "week",
     { from, to } = dates,
-    problem = customProblem(from, to, today, summaryMaxDays),
-    choice = useMemo(() => (problem ? null : { range: "custom" as const, from, to }), [problem, from, to]),
+    // A clinic day may have started before the profile day. Only confirmed
+    // checkup logs can be exported then. Profile totals have no interval yet.
+    clinicOnly = !!childId && from > today && from <= recordDay(nowDate.toISOString(), "Pacific/Kiritimati"),
+    rangeProblem = customProblem(from, to, clinicOnly ? from : today, summaryMaxDays),
+    choice = useMemo(() => (rangeProblem || clinicOnly ? null : { range: "custom" as const, from, to }), [rangeProblem, clinicOnly, from, to]),
     answer = useCareStats(choice, childId),
     // `server` is false for what this phone holds, up at once and kept if the API can't be read (`failed`).
     [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; tooLong?: string } | null>(null),
@@ -134,9 +154,11 @@ export default function DoctorSummary() {
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
     accessStamp = accessKey(b.state.bootstrap),
-    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
-    held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = answer.stats,
+    held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
+    problem = rangeProblem || (clinicOnly && held?.server && !rows?.logs.length ? "Choose dates that have already started" : ""),
     // A concern was written for the doctor, so it starts ticked. Only one kept as Just me inside a family she parents in
     // starts unticked, like any private entry; with no family there's nobody it's private from.
     privateRow = (row: BabyRecord) => visibilityWord(row, b.state.bootstrap) === "Just me",
@@ -158,14 +180,24 @@ export default function DoctorSummary() {
     current = useRef({ key, queue: queueFp, rows: rowsFp, selections: selectionsFp, baseSelections: baseSelectionsFp, heldServer: !!held?.server, stats: statsFp, state: b.state, refresh: answer.refresh });
   current.current = { key, queue: queueFp, rows: rowsFp, selections: selectionsFp, baseSelections: baseSelectionsFp, heldServer: !!held?.server, stats: statsFp, state: b.state, refresh: answer.refresh };
 
+  function filterDates(data: Entries): Entries {
+    if (!clinicOnly) return data;
+    const logs = data.logs.filter(row => {
+      if (!row.summaryZone) return false;
+      const day = recordDay(row.occurred_at, row.summaryZone);
+      return from <= day && day <= to && day <= recordDay(nowDate.toISOString(), row.summaryZone);
+    });
+    return { logs, visitGone: data.visitGone, questions: [], concerns: [], journal: [], logNotes: [], hospitalSteps: [], her: [], birth: [] };
+  }
+
   useEffect(() => { setOutcome(""); setError(""); }, [key]);
   useEffect(() => {
     let active = true;
-    if (problem) return;
-    const phone = localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date);
+    if (rangeProblem) return;
+    const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
-    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date).then(
-      (loaded) => { if (active) setEntries({ key, rows: loaded, server: true, failed: false }); },
+    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
+      (loaded) => { if (active) setEntries({ key, rows: filterDates(loaded), server: true, failed: false }); },
       (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
     return () => { active = false; };
   }, [key, queueFp, attempt]);
@@ -213,8 +245,8 @@ export default function DoctorSummary() {
       preview.snapshot.rows !== rowsFp ||
       preview.snapshot.selections !== selectionsFp ||
       preview.snapshot.heldServer !== !!held?.server ||
-      (preview.mode === "full" && (
-        waitingEntries(live, childId, preview.page.stats!, timezone) > 0 ||
+      (preview.mode === "full" && preview.page.stats && (
+        waitingEntries(live, childId, preview.page.stats, timezone) > 0 ||
         (!!statsFp && statsFp !== preview.snapshot.stats && statsFp !== preview.snapshot.baseStats)
       ))
     ) {
@@ -225,13 +257,17 @@ export default function DoctorSummary() {
   useEffect(() => { setDoctorFor(null); }, [doctorKey]);
 
   const picked = rows ? { questions: rows.questions.filter(on), concerns: rows.concerns.filter(on), notes: [...rows.journal, ...rows.logNotes].filter(on) } : null,
+    clinicPending = clinicOnly && rows?.logs.some(row => b.state.outbox.some(change => {
+      const id = mutationRecordId(change);
+      return id === row.id || id === row.data.event_id;
+    })),
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     // Why the totals can't go on a page right now. A wrong total is worse than no page.
-    why = problem ? "" : held?.tooLong ? held.tooLong : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
+    why = problem ? "" : clinicPending ? "Sync these checkup records before sharing." : held?.tooLong ? held.tooLong : clinicOnly && held?.failed ? "Connect to check the clinic records before sharing." : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
       : stats && !stats.complete ? "There are more logs in these days than a summary can add up at once, so its totals wouldn’t be right. Choose fewer days."
       : waiting === 1 ? "1 entry is still waiting to sync, so the totals would leave it out. You can share the full page once it’s synced, or your questions and notes now."
       : waiting ? `${waiting} entries are still waiting to sync, so the totals would leave them out. You can share the full page once they’ve synced, or your questions and notes now.` : "",
-    ready = !problem && !why && answer.queueCurrent && !!stats && !!held?.server,
+    ready = !problem && !why && (clinicOnly || (answer.queueCurrent && !!stats)) && !!held?.server,
     list = (items: BabyRecord[], detail: (row: BabyRecord) => string, title: (row: BabyRecord) => string) => <Grouped separatorInset={16}>
       {items.map((row) => <View key={row.id} style={{ paddingHorizontal: 16 }}>
         <Choice label={title(row) || "Untitled"} detail={detail(row)} selected={on(row)} onPress={() => flip(row)} />
@@ -249,7 +285,7 @@ export default function DoctorSummary() {
     return {
       stats: numbers,
       children,
-      visitTitle: params.visit ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
+      visitTitle: params.visit && !rows?.visitGone ? `${params.visitTitle || "This appointment"}${params.series === "1" ? " · Repeating visit" : ""}` : undefined,
       child,
       timezone,
       prepared,
@@ -260,7 +296,7 @@ export default function DoctorSummary() {
       // What she ticked herself goes first, so a full page never drops it for a log note.
       notes: picked!.notes,
       // The full page only: the API has them all, and this phone may not.
-      logs: numbers ? rows!.logs : [],
+      logs: numbers || clinicOnly ? rows!.logs : [],
       her: numbers && mineOnPage ? rows!.her.filter(on) : [],
       atBirth: !!numbers,
       birth: rows!.birth,
@@ -290,6 +326,7 @@ export default function DoctorSummary() {
       : cur.selections !== snap.selections;
     if (
       cur.key !== snap.key ||
+      checkupFingerprint(live, childId) !== synced ||
       pendingFingerprint(live) !== snap.queue ||
       cur.rows !== snap.rows ||
       selectionsChanged ||
@@ -306,6 +343,16 @@ export default function DoctorSummary() {
       }
     }
   }
+  // A co-parent's edit can reach the server before our next sync. Care
+  // totals alone cannot confirm the dates or links on individual records.
+  async function verifyRecords(snap: PreviewSnapshot, assertCurrent: () => void) {
+    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
+    assertCurrent();
+    if (rowsFingerprint(filterDates(refreshed), true) !== snap.rows) {
+      setAttempt(count => count + 1);
+      throw new SummaryStaleError("Your checkup records changed. Review and try again.");
+    }
+  }
   async function share() {
     if (!rows || !picked) return;
     setBusy("full"); setError(""); setOutcome("");
@@ -314,18 +361,18 @@ export default function DoctorSummary() {
     const startStatsFp = statsFp;
     const startSnap = makeSnapshot(startStatsFp, startStatsFp);
     try {
-      const latest = await answer.refresh();
+      await verifyRecords(startSnap, () => assertFresh(check, startSnap, "full", null));
+      const latest = clinicOnly ? null : (await answer.refresh()) || null;
       if (current.current.key !== startSnap.key) return;
       check();
       const live = liveState();
       if (
-        !latest ||
-        !latest.complete ||
+        (!clinicOnly && !latest?.complete) ||
         pendingFingerprint(live) !== startSnap.queue ||
         current.current.rows !== startSnap.rows ||
         current.current.selections !== startSnap.selections ||
         !current.current.heldServer ||
-        waitingEntries(live, childId, latest, timezone) > 0
+        (latest && waitingEntries(live, childId, latest, timezone) > 0)
       ) {
         setOutcome("Nothing was shared, because the totals couldn’t be confirmed just now.");
         return;
@@ -431,6 +478,7 @@ export default function DoctorSummary() {
     try {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
+      if (preview.mode === "full") await verifyRecords(preview.snapshot, assertConfirmFresh);
       const result = await shareOnePagePdf(preview.html, b.owner, preview.fileName, assertConfirmFresh);
       setPreview(null);
       if (!result.fits) {
@@ -474,7 +522,7 @@ export default function DoctorSummary() {
     previewButtons = previewOpen ? <View style={{ gap: 8 }}>
       {!!outcome && <Notice>{outcome}</Notice>}
       {!!error && <Notice error>{error}</Notice>}
-      <Button title="Confirm & share PDF" busy={!!busy} disabled={!!busy || (!preview.page.stats && !hasPickedContent)} onPress={() => void confirmShare()} />
+      <Button title="Confirm & share PDF" busy={!!busy} disabled={!!busy || (preview.mode === "picked" && !hasPickedContent)} onPress={() => void confirmShare()} />
       <Button secondary title="Back to edit" disabled={!!busy} onPress={() => { setError(""); setPreview(null); }} />
     </View> : null,
     editButtons = <View style={{ gap: 8 }}>
@@ -482,7 +530,7 @@ export default function DoctorSummary() {
       {!!outcome && <Notice>{outcome}</Notice>}
       {!!error && <Notice error>{error}</Notice>}
       <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />
-      <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!hasPickedContent || !!busy} onPress={() => void sharePicked()} />
+      {!clinicOnly && <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!hasPickedContent || !!busy} onPress={() => void sharePicked()} />}
     </View>,
     activeButtons = previewOpen ? previewButtons : editButtons;
 
@@ -506,7 +554,8 @@ export default function DoctorSummary() {
       </Section>
     </> : <>
       <Copy kind="small" tone="muted">One page with daily totals, your questions, health concerns and the notes you choose.</Copy>
-      {!!params.visit && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
+      {rows?.visitGone && <Notice>This checkup is no longer available. The summary uses your selected dates.</Notice>}
+      {!!params.visit && !rows?.visitGone && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
       {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
       <View>
         <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
@@ -532,7 +581,7 @@ export default function DoctorSummary() {
         {waiting > 0 && <SyncStatus />}
         <Button secondary title="Try again" busy={retrying} onPress={() => void retry()} />
       </>}
-      {ready && stats ? <Section title="Totals">
+      {ready && clinicOnly ? <Notice>Only completed checkup records are included. These dates haven’t started in your time zone, so there are no care totals yet.</Notice> : ready && stats ? <Section title="Totals">
         <Card>
           <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
           <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
@@ -550,7 +599,8 @@ export default function DoctorSummary() {
           </PressTarget>
         </>}
       </Section> : !problem && !why && <Copy kind="small" tone="muted">Adding up your logs…</Copy>}
-      {!!rows && <>
+      {ready && clinicOnly && rows && <Copy>{logCounts(rows.logs)}</Copy>}
+      {!!rows && !clinicOnly && <>
         <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
           {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
           {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}

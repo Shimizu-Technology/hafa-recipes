@@ -18,7 +18,7 @@ import { DateField } from "@/components/date-field";
 import { EventFields } from "@/components/event-fields";
 import { QuestionVisit } from "@/components/visit-sections";
 import { doctorVisit, eventWrite, movesAwayFromDateChanges, newEvent, occurrenceAt, occurrenceDraft, onNewDay, quickEvent, seriesFull, splitEvent, startsBeforeSplit, dayName } from "@/lib/events";
-import { nextVisitDraft, parentsVisit, parentsVisitLine, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
+import { nextVisitDraft, parentsVisit, parentsVisitLine, visitDayOf, visitMember, withFittingVisit, withFollowedVisit, withVisitLink } from "@/lib/visits";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { sendsCareDetails, seriesLimitMessage } from "../lib/api";
@@ -51,6 +51,7 @@ import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
+import { matchesTest, testDraft, testTarget, testTimeProblem, testWords } from "../lib/test-log";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
@@ -82,7 +83,7 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -94,6 +95,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
     [babyNotice, setBabyNotice] = useState(""),
     [busy, setBusy] = useState(false),
@@ -163,7 +165,7 @@ export default function Edit() {
       {deleteEntry.sheet}
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
-  const keeps = (d: EditorDraft) => keepDraft(d, changed.current) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
+  const keeps = (d: EditorDraft) => (keepDraft(d, changed.current) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
   useEffect(() => {
     let active = true;
@@ -190,7 +192,17 @@ export default function Edit() {
         if (d && params.kind === "event" && params.day && !d.existing) d = onNewDay(d, params.day);
         // Add from a day that shows one baby means that baby, whichever is selected everywhere else.
         const linkedBaby = params.child && b.state.bootstrap!.children.some((known) => known.id === params.child) ? params.child : undefined;
-        if (d && linkedBaby && !d.existing && d.child_id !== linkedBaby) {
+        // A test is logged for the parent's own baby, the one its draft was kept for, and never moves to another.
+        const target = door.test ? testTarget(b.state.bootstrap, openedSlot) : undefined;
+        if (door.test && (!target || params.from || (params.child && params.child !== target.child_id) || (d && !matchesTest(d, target)))) {
+          retired.current = true;
+          if (target && d && !params.from && !params.id && (!params.child || params.child === target.child_id) && !matchesTest(d, target)) {
+            staleTest.current = b.state.drafts[openedSlot];
+            if (active) setError("This draft no longer matches this calendar. Discard it to start a new test from Add.");
+          } else if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
+          return;
+        }
+        if (d && linkedBaby && !d.existing && d.child_id !== linkedBaby && !door.test) {
           // Another baby than the draft was kept for: it's placed for that baby afresh, as choosing them on the page does. A
           // first was that baby's, and a choice of who sees it only ever narrows: Just me stays, and Shared follows the new
           // baby's start, so a baby who's only hers isn't sent to the family.
@@ -200,7 +212,7 @@ export default function Edit() {
           const keptPrivate = d.shared === false || choiceFor(boot, d)?.shared === false;
           d = { ...moved, shared: keptPrivate ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
         }
-        const kind = entryMode ? "journal" : params.kind ?? "journal",
+        const kind = door.test ? "event" : entryMode ? "journal" : params.kind ?? "journal",
           child = linkedBaby ?? defaultChild(kind, b.state.selectedChild, b.state.bootstrap!.children, dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))),
           lastFeed = b.records
             .filter((r) => r.kind === "feeding" && r.child_id === child)
@@ -231,7 +243,8 @@ export default function Edit() {
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
-        if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
+        if (made && target) d = { ...testDraft(d, target.child_id), ...target };
+        else if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
         // A first she can't keep here (a baby on the way, or Me) is a moment again, so nothing hidden decides what Save sends.
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
@@ -542,7 +555,9 @@ export default function Edit() {
     const long = tooLong(d.kind === "event" ? "" : d.title, d.body);
     if (long) throw Error(long);
     if (d.kind === "event") {
-      if (!d.title.trim()) throw Error("Give this event a name.");
+      if (!d.title.trim()) throw Error(door.test ? "Name the test or checkup." : "Give this event a name.");
+      const late = d.data.completed_test ? testTimeProblem(d) : "";
+      if (late) throw Error(late);
       if (d.data.recurrence?.until && d.data.recurrence.until < recordDay(d.occurred_at, d.data.timezone)) throw Error("A repeat can’t end before the event starts.");
       if (startsBeforeSplit(d)) throw Error("These changes can’t start before the date you’re changing. To move only this date, edit just this one.");
       if (seriesFull(b.records, d)) throw Error(seriesLimitMessage);
@@ -650,6 +665,13 @@ export default function Edit() {
           // Kept to herself, a note from a family visit still shows there on her phone.
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
+        // Runs before Save and again inside the serialized commit. A changed destination
+        // must never turn a child's test into an unlinked appointment.
+        if (door.test) {
+          const target = testTarget(state.bootstrap, slotRef.current);
+          if (!from || !matchesTest(kept, target) || !matchesTest(from, target))
+            throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
+        }
         if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
@@ -761,7 +783,7 @@ export default function Edit() {
       if (d.kind === "event") {
         const timezone = b.state.bootstrap!.profile.timezone, today = dayKey(profileToday(new Date(), timezone));
         toast(d.event_edit?.scope === "future" ? "Saved. This date and later ones changed."
-          : `${d.title.trim()} saved for ${dayName(recordDay(d.occurred_at, d.data.all_day ? d.data.timezone : timezone), today)}.`);
+          : `${d.title.trim()} saved for ${dayName(visitDayOf(d.occurred_at, d.data, timezone), today, !d.data.completed_test)}.`);
         void b.sync();
         // A split leaves the screen behind this one showing a date its series no longer has.
         if (splitEvent(d, splitId)) router.dismissTo("/(tabs)/tracker");
@@ -850,7 +872,16 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              await b.saveDraft(slotRef.current, null);
+              if (staleTest.current) {
+                await b.commit(s => {
+                  const slot = slotRef.current;
+                  if (!testTarget(s.bootstrap, slot) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(staleTest.current))
+                    throw new Error("The draft changed. Open it again from Add.");
+                  const drafts = { ...s.drafts };
+                  delete drafts[slot];
+                  return { ...s, drafts };
+                });
+              } else await b.saveDraft(slotRef.current, null);
             } catch (error) {
               retired.current = false;
               throw error;
@@ -913,21 +944,24 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
+        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
         {deleteButton}
       </Screen>
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
+    return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
   if (draft.kind === "event") return (
-    <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
-      footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
-      <EventFields draft={draft} change={change} quick={!params.from} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
+    <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
+      footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
+      <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing || !!params.from || !!draft.title.trim()) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+      {(draft.existing || !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );
