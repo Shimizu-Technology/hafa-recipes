@@ -1851,7 +1851,7 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["u-file", "x-file", "c-file"]);
     expect(account.state.todayPending).toHaveLength(1);
   });
-  it("resumes after a confirmed hundred rather than starting again at the original photo", async () => {
+  it.each([true, false])("resumes after a confirmed hundred and respects a shared removal (%s)", async removed => {
     const account = shared(["anchor"]);
     mia().today_more = [];
     const ids = Array.from({ length: 101 }, (_, i) => "resumed-" + i);
@@ -1868,9 +1868,13 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     await flush();
     expect(account.server.today_photos).toEqual(["anchor", ...ids.slice(0, 100)]);
     expect(account.state.todayPending).toHaveLength(11);
+    if (removed) {
+      account.server = { ...account.server, today_photos: account.server.today_photos.filter((id: string) => id !== ids[30]), today_revision: account.server.today_revision + 1 };
+      Object.assign(mia(), account.server);
+    }
     await act(async () => { renderer!.update(<Today />); });
     await flush();
-    expect(account.server.today_photos).toEqual(["anchor", ...ids]);
+    expect(account.server.today_photos).toEqual(["anchor", ...ids.filter(id => !removed || id !== ids[30])]);
     expect(account.state.todayPending).toHaveLength(0);
   });
   it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {

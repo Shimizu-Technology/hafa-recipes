@@ -1286,6 +1286,16 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
       expect(grid(renderer!.root).props.picked).toHaveLength(16);
       expect(leftBtn().props.title).toBe("Take off Today");
+      const [removed, ...remaining] = mock.baby.state.bootstrap.children[0].today_photos;
+      let current = remaining;
+      mock.baby.api.todayPhotos.mockImplementation(async (_: unknown, { add }: { add: string[] }) => {
+        current = [...add, ...current];
+        return { ...server, today_photos: current.slice(0, 12), today_more: current.slice(12), today_revision: 4 };
+      });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(current).not.toContain(removed);
+      expect(current).toHaveLength(104);
+      expect(mock.baby.state.todayPending).toEqual([]);
     });
 
     it.each([true, false])("keeps the selection after a partial Today change and a dropped retry (adding %s)", async adding => {

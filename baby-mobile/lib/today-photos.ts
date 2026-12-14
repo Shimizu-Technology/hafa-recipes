@@ -115,7 +115,7 @@ export const listWith = (list: readonly TodayPhoto[], childId: string, ids: read
  * the outbox, so its photos are only on this phone: they show from there, and join her choices once the save has gone.
  */
 export type PendingToday = NonNullable<DeviceState["todayPending"]>[number];
-type Queue = Pick<DeviceState, "outbox" | "records" | "todayPending" | "fileUploads">;
+type Queue = Partial<Pick<DeviceState, "bootstrap">> & Pick<DeviceState, "outbox" | "records" | "todayPending" | "fileUploads">;
 /**
  * Where one stands. `waiting`: its changes are still queued, with the photos this phone holds (none if its save failed
  * or a delete is queued, which counts as deleted). `landed`: nothing is queued for it any more, with the ids it holds as
@@ -141,7 +141,11 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
   if (isLaborRecord(row)) return "drop";
   const hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
-  return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id) && !hidden.has(id)) };
+  // A confirmed photo missing from a later shared list was taken off.
+  // Keep surviving confirmations in place as anchors for unfinished parts.
+  const current = pending.confirmed?.length ? chosenFor(state.bootstrap, pending.child) : undefined;
+  return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id) && !hidden.has(id)
+    && (!pending.confirmed?.includes(id) || current?.includes(id))) };
 }
 /** The server prepends each addition. Decide a whole pick at once, including
  * when Save in the chooser races the last upload. */
