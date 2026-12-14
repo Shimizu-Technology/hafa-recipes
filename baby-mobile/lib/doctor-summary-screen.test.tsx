@@ -658,7 +658,10 @@ describe("the extra logs on the screen", () => {
 it("scopes appointment questions, names the visit and lets her read before ticking", async () => {
   mock.params = { visit: "visit-a", visitTitle: "Mia’s check", at: new Date().toISOString(), child: "baby" };
   const linked = { ...question, data: { event_id: "visit-a" } }, other = { ...question, id: "other", title: "Another visit", data: { event_id: "visit-b" } };
-  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: filters.kinds.includes("question") ? [linked, other] : [secret], has_more: false }));
+  mock.baby.api.records = vi.fn(async (filters: any) => ({ items: [
+    ...filters.kinds.includes("question") ? [linked, other] : [],
+    ...filters.kinds.includes("journal") && !filters.event_id ? [secret] : [],
+  ], has_more: false }));
   await mount();
   expect(mock.baby.api.records).toHaveBeenCalledWith(expect.objectContaining({ event_id: "visit-a", kinds: ["question"] }));
   expect(choices().some((n) => n.props.label === "Another visit")).toBe(false);
@@ -1142,6 +1145,28 @@ it.each([[404, true], [404, false], [503, true], [503, false], [410, true], [410
   }
   changed = true;
   await act(async () => { await (previewed ? confirmButton()! : footerButton()).props.onPress(); });
+  expect(mock.shared).toEqual([]);
+  expect(confirmButton()).toBeFalsy();
+});
+
+it.each(["2027-03-09", "2027-03-10"])("blocks a shot deleted between the broad and linked confirmation reads for %s", async day => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: day, to: day, visit: "visit", visitTitle: "Checkup",
+    completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
+  const visit = { ...row("visit", "event", ""), occurred_at: mock.params.at, data: { completed_test: true, timezone: mock.params.eventZone } };
+  const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: "visit" } };
+  let confirming = false;
+  mock.baby.api.record = vi.fn(async () => visit);
+  mock.baby.api.records = vi.fn(async (f: any) => {
+    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && (!f.event_id || !confirming));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  await act(async () => { await footerButton().props.onPress(); });
+  expect(confirmButton()).toBeTruthy();
+  confirming = true;
+  await act(async () => { await confirmButton()!.props.onPress(); });
   expect(mock.shared).toEqual([]);
   expect(confirmButton()).toBeFalsy();
 });

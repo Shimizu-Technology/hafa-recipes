@@ -877,3 +877,12 @@ it.each(["2027-03-10T22:00:00Z", "2027-03-23T22:00:00Z"])("ignores the old clini
     }
   }
 });
+
+it("refuses a standalone export when the wider read loses a shot from the date query", async () => {
+  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  const api = { records: vi.fn(async (f: any) => ({
+    items: f.kinds.includes("feeding") ? [shot] : [], total: 0, has_more: false,
+  })) };
+  await expect(summaryEntries(api, emptyState(), "baby", "2027-03-09", "2027-03-09", "Pacific/Honolulu"))
+    .rejects.toThrow("Records changed");
+});

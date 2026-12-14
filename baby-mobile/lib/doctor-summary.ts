@@ -152,10 +152,27 @@ export class SummaryTooLong extends Error {}
 export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string) {
   const { from } = dayRange(first, timezone), { to } = dayRange(last, timezone), rows: BabyRecord[] = [];
   const read = async (filters: Parameters<BabyApi["records"]>[0], tooLong: string) => {
+    const start = rows.length;
     for (let page = 0; page < pagesLimit; page++) {
       const response = await api.records({ ...filters, limit: pageLimit, offset: page * pageLimit || undefined });
       rows.push(...response.items);
-      if (!response.has_more) return;
+      if (response.has_more) continue;
+      // Overlapping reads must agree. For example, a co-parent can remove
+      // a shot between the date query and the query for the linked visit.
+      const latest = new Map(rows.slice(start).map(row => [row.id, row.revision]));
+      for (const row of rows.slice(0, start)) {
+        if (!filters?.kinds?.includes(row.kind)) continue;
+        if (filters.event_id) {
+          if (row.data.event_id !== filters.event_id) continue;
+        } else {
+          if (row.child_id !== filters.child_id && !(filters.include_general && !row.child_id)) continue;
+          if (filters.occurred_from && time(row.occurred_at) < time(filters.occurred_from)) continue;
+          if (filters.occurred_to && time(row.occurred_at) >= time(filters.occurred_to)) continue;
+        }
+        if (!latest.has(row.id) || latest.get(row.id) !== row.revision)
+          throw Error("Records changed. Refresh the summary and try again.");
+      }
+      return;
     }
     throw new SummaryTooLong(tooLong);
   };
