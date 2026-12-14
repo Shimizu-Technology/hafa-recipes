@@ -71,6 +71,7 @@ export interface LaborCheckTransportDeps {
   lease: () => number;
   /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
   rejectedGrants: Set<string>;
+  refusals: Map<string, number>;
   versionFloor: (space: string, generation: number, observed?: number) => number;
   writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
@@ -138,6 +139,9 @@ export async function sendLaborCheck(
   const leased = deps.lease();
   const personalGrant = `personal:${body.personal_space_id}:${body.personal_generation}`;
   const familyGrant = body.membership_key;
+  const targetGrant = familyGrant ?? personalGrant;
+  const refusals = () => deps.refusals.get(targetGrant) ?? 0;
+  const startedAt = refusals();
   const operation = [personalGrant, familyGrant, body.operation_id, body.record.id].join(":").toLowerCase();
   const currentLease = () => deps.current() && deps.lease() === leased;
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
@@ -149,6 +153,7 @@ export async function sendLaborCheck(
     const floor = deps.versionFloor(space, generation, version);
     if (deps.rejectedGrants.has(personalGrant) || deps.rejectedGrants.has(operation) ||
         (familyGrant && deps.rejectedGrants.has(familyGrant))) return held("stale");
+    if (refusals() !== startedAt) return retry("access_changed");
     const snapshot = state();
     // PostgreSQL returns canonical UUIDs. Keep the original spelling in the signed request.
     const gone = (scope: string, id: string) => removedFrom(snapshot, scope, id.toLowerCase()) ||
@@ -224,23 +229,27 @@ export async function sendLaborCheck(
     }
     // An answer for an earlier account or space is never applied. A resend replays it under a fresh recheck.
     if (!currentLease()) return retry("access_changed");
-    // Only the route's two definitive grant refusals apply to other operations.
+    // A confirmed change of membership or library invalidates the captured grant.
     // A payload conflict or a transient access race says nothing about their grants.
     if (response.status === 409 && isObject(reply)) {
-      if (familyGrant && reply.detail === "Family membership changed after this check was queued") {
-        deps.rejectedGrants.add(familyGrant);
+      if (reply.detail === "Baby data changed; refresh before saving" ||
+          (familyGrant && reply.detail === "Family membership changed after this check was queued")) {
+        deps.rejectedGrants.add(targetGrant);
         return held("conflict");
       }
-      if (reply.detail === "Baby data was reset after this check was queued") {
+      if (reply.detail === "Baby data was reset after this check was queued" ||
+          reply.detail === "Open Baby and deliberately start a new library before saving" ||
+          reply.detail === "Open Baby to initialize your personal space") {
         deps.rejectedGrants.add(personalGrant);
         return held("conflict");
       }
     }
-    // An unavailable target or a retired receipt invalidates concurrent acknowledgments
-    // of this operation, without withdrawing the whole family's access.
+    // The route hides which space, child or arrival became unavailable. Settle this operation
+    // and require other in-flight replies under this grant to be revalidated by the server.
     if (isObject(reply) && ((response.status === 404 && reply.detail === "Item unavailable") ||
         (response.status === 409 && reply.detail === "This check changed since it was saved"))) {
       deps.rejectedGrants.add(operation);
+      deps.refusals.set(targetGrant, refusals() + 1);
       return refusalOutcome(response.status, reply.detail);
     }
     const saved = response.ok && expectedReply(reply, body, author) ? reply : undefined;

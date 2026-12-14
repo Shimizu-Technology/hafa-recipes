@@ -383,7 +383,12 @@ describe("sendLaborCheck (#1114)", () => {
     expect(await older).toMatchObject({ status: "retry", reason: "access_changed" });
   });
 
-  it.each(["Family membership changed after this check was queued", "Baby data was reset after this check was queued"])(
+  it.each([
+    "Family membership changed after this check was queued",
+    "Baby data was reset after this check was queued",
+    "Open Baby and deliberately start a new library before saving",
+    "Open Baby to initialize your personal space",
+  ])(
     "blocks delayed replies and further sends after the server confirms %s", async (detail) => {
       const phone = await ready();
       const queued = queue(phone.state);
@@ -405,6 +410,39 @@ describe("sendLaborCheck (#1114)", () => {
         expect((await phone.send(fresh)).status).toBe("saved");
       }
     });
+
+  it.each([[404, "Item unavailable"], [409, "Baby data changed; refresh before saving"]] as const)(
+    "a family %i leaves an in-flight personal Check alone", async (status, detail) => {
+      const phone = await ready();
+      const own = queue(phone.state, draft({ childId: ownChildId, visitId: null }));
+      const other = queue(phone.state, draft({ recordId: operationId, operationId: recordId }));
+      let release!: (value: Response) => void;
+      const delayed = new Promise<Response>(resolve => { release = resolve; });
+      phone.answer(() => delayed, json({ detail }, status));
+      const pending = phone.send(own);
+      expect((await phone.send(other)).status).toBe("held");
+      release(Response.json(reply(own)));
+      expect((await pending).status).toBe("saved");
+      expect((await phone.send(other)).status).toBe("held");
+      expect(phone.sends()).toHaveLength(2);
+    });
+
+  it("rechecks other in-flight saves for the same family after an unavailable arrival", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const second = queue(phone.state, draft({ recordId: operationId, operationId: recordId }));
+    let release!: (value: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    phone.answer(() => delayed, json({ detail: "Item unavailable" }, 404));
+    const older = phone.send(queued);
+    expect(await phone.send(second)).toMatchObject({ status: "held", reason: "unavailable" });
+    release(Response.json(reply(queued)));
+    expect(await older).toMatchObject({ status: "retry", reason: "access_changed" });
+    // The 404 does not identify which grant, child or visit changed. Let the server decide on replay.
+    phone.answer(json({ detail: "Item unavailable" }, 404));
+    expect(await phone.send(queued)).toMatchObject({ status: "held", reason: "unavailable" });
+    expect(phone.sends()[0][1]?.body).toBe(phone.sends()[2][1]?.body);
+  });
 
   it.each([[404, "Item unavailable"], [409, "This check changed since it was saved"]] as const)(
     "holds a delayed success after a definitive %i on the same operation", async (status, detail) => {

@@ -221,6 +221,7 @@ export function createBabyApi(
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
   const rejectedCheckGrants = new Set<string>();
+  const checkRefusals = new Map<string, number>();
   const lease = () => epoch;
   const assertLease = (captured: number) => {
     if (captured !== epoch)
@@ -726,6 +727,7 @@ export function createBabyApi(
         getToken, current, transport, lease, clerkRefused, onSignInRequired,
         writable: canWriteLaborCheck,
         rejectedGrants: rejectedCheckGrants,
+        refusals: checkRefusals,
         versionFloor: (space, generation, observed) => {
           const key = `${space}:${generation}`;
           const floor = Math.max(accessVersions.get(key) ?? 0, checkVersions.get(key) ?? 0);
