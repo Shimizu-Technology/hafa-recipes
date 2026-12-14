@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type DeviceState, type Mutation } from "./models";
 
 const scope = vi.hoisted(() => ({ account: null as any, toast: vi.fn() }));
-vi.mock("react-native", () => ({ View: "View", Modal: "Modal", Platform: { OS: "ios" }, useColorScheme: () => "light", Alert: { alert: vi.fn() },
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
+vi.mock("react-native", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView", Pressable: "Pressable", ScrollView: "ScrollView", View: "View", Modal: "Modal", Platform: { OS: "ios" }, useColorScheme: () => "light", Alert: { alert: vi.fn() },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `id-${++id}` }; });
@@ -13,7 +14,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
 vi.mock("@/lib/feed-reducer", () => import("./feed-reducer"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
-vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", useColors: () => ({}), useToast: () => scope.toast }));
+vi.mock("../components/ui", () => ({ sectionHeadingLimit: 2, radii: {}, Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", useColors: () => ({}), useToast: () => scope.toast }));
 import { FeedEnded, noLength } from "../components/feed-ended";
 
 const start = new Date("2026-11-04T17:00:00.000Z");

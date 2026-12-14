@@ -267,9 +267,9 @@ it("past the hour asks whether the feed ended, offers ending it now with its len
   expect(button("It ended at…").props.secondary).toBe(false);
   await act(async () => button("It ended at…").props.onPress());
   const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
-  expect(copy()).toContain("That makes a 20 min feed.");
+  expect(copy()).toContain("Feed length: 20 min");
   await act(async () => renderer!.root.findAll((node) => String(node.type) === "DateField")[0].props.onChange(new Date(start.getTime() + 45 * 60_000).toISOString()));
-  expect(copy()).toContain("That makes a 45 min feed.");
+  expect(copy()).toContain("Feed length: 45 min");
   await act(async () => button("Still feeding / Cancel").props.onPress());
   await press("Done — ended now");
   expect(feedActions()).toMatchObject([{ action: { action: "finish", at: new Date(Date.now()).toISOString() } }]);

@@ -6,6 +6,7 @@ import { duration, friendlyTime } from "@/lib/care-format";
 import { feedLengthAt, instant, suggestedFeedEnd, validFeedEnd } from "@/lib/feed-reducer";
 import { endFeedAt, undoGrace, undoShown } from "../lib/running-feed";
 import { holdLonger } from "../lib/quick-care";
+import { Sheet } from "./sheet";
 import { DateField } from "./date-field";
 import { Button, Copy, Notice, useToast } from "./ui";
 
@@ -57,13 +58,13 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
     finally { saving.current = false; setBusy(false); }
   }
   if (!at) return <Button secondary={!strong && !quiet} variant={quiet ? "ghost" : undefined} title={label} onPress={() => { setError(""); setAt(suggestedFeedEnd(record)); }} />;
-  return <>
-    <Copy>When this running timer really stopped. Suggested time; change it if it’s wrong, then save.</Copy>
-    <Copy kind="small">{`${since} The end can be from then until now. A minute fix that doesn’t fit is greyed.`}</Copy>
+  const cancel = () => { setError(""); setAt(null); };
+  return <Sheet visible title="When did the feed end?" busy={busy} onClose={cancel}>
+    <Copy kind="small">{`${since} Choose an end time after the start and no later than now. Only steps that fit are available.`}</Copy>
     <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switched ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
-    {length != null && <Copy kind="label" numeric>{empty ? noLength : `That makes a ${duration(length)} feed.`}</Copy>}
+    {length != null && <Copy kind="label" numeric>{empty ? noLength : `Feed length: ${duration(length)}`}</Copy>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Save end time" busy={busy} disabled={empty} onPress={() => void save()} />
-    <Button secondary title="Still feeding / Cancel" disabled={busy} onPress={() => { setError(""); setAt(null); }} />
-  </>;
+    <Button secondary title="Still feeding / Cancel" disabled={busy} onPress={cancel} />
+  </Sheet>;
 }
