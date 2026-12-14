@@ -534,6 +534,23 @@ async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(
     assert await listed(fam, child, fam.h) == [i for i in chosen[1:] if i != chosen[5]]
 
 
+async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(13)]
+    assert (await change(fam, child, add=ids)).status_code == 200
+    for start in (0, 1):
+        profile = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]
+        assert "today_legacy_visible" not in profile
+        assert [one["id"] for one in profile["today_photos"]] == ids[start:start + 12]
+        if not start:
+            assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
+    stale = [ids[0], *ids[2:12]]
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
+    assert saved.status_code == 200
+    assert await listed(fam, child, fam.ho) == ids[2:]
+    assert without_space({"today_legacy_visible": {child: ids}}, [child]) == {"today_legacy_visible": {}}
+
+
 async def test_one_change_takes_up_to_the_limit_and_no_more(fam):
     child = await baby(fam)
     ids = [str(uuid4()) for _ in range(101)]

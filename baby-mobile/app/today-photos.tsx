@@ -52,8 +52,11 @@ export default function TodayPhotos() {
     // ticks count as shown: one left off for want of room was never hers to untick, so her Save leaves it on Today.
     const joined = keep(onToday.filter((id) => !had.includes(id) && !picked.includes(id))).slice(0, Math.max(0, room - keep(picked).length - waiting.length));
     setHad(onToday);
+    // A committed tail of an interrupted save was already ticked here.
+    // Remember it as removable without reselecting anything she unticked.
+    const committed = onToday.filter(id => picked.includes(id));
+    setEver(now => [...new Set([...now, ...joined, ...committed])]);
     if (joined.length) {
-      setEver((now) => [...new Set([...now, ...joined])]);
       setPicked((now) => [...joined.filter((id) => !now.includes(id)), ...now]);
     }
   }

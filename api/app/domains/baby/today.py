@@ -20,9 +20,9 @@ she parents. The copy a client-3 bootstrap POST or one of those builds' Today sa
 bootstrap's isn't), so a save from one of those builds is merged against what it last read: it adds what it added and
 removes what it removed, and nothing the other parent did since is undone. `today_seen` (never sent) also remembers
 every photo a stored copy held, for as long as its file is saved, so one of those builds on a second phone that read
-the list before a photo came off can't put it back. What's left: such a build can't put back a photo that came off
-since one of her phones read it, and a save from a phone that hasn't read the list since her other phone did can take
-off a photo it never showed. Both last only until she updates (docs/hafa-baby/ROADMAP.md).
+the list before a photo came off can't put it back.
+When the shared list overflows, today_legacy_visible limits implicit removals to the intersection of snapshots.
+An older phone may need an updated app to remove a photo after the visible window changes.
 """
 
 from dataclasses import replace
@@ -255,7 +255,7 @@ async def her_babies(db, access, *, lock=False):
 
 def mirrored(children, lists):
     """Her babies' lists as builds 61 to 76 read `profile.today_photos`: one list, at most 12 across every baby. What's
-    past it isn't in her stored copy, so their saves never take it off (`older_save` removes only what that copy held)."""
+    past it never counts as an implicit removal when a different phone refreshes the profile."""
     return [{"id": identifier, "child": str(child.id)} for child in children
             for identifier in (lists[child.id].photos if child.id in lists else [])][:LEGACY_TODAY_PHOTOS]
 
@@ -281,15 +281,27 @@ async def mirror_into(db, access, member, children):
         if not lists[child.id].revision:
             lists[child.id] = await keep(db, access, child, lists[child.id].photos, current[child.id])
     photos = mirrored(children, lists)
+    # Legacy profile writes have no device identifier or list revision. Once a
+    # rotation overflows, only omissions common to every visible window are
+    # unambiguous. A refresh on another phone cannot widen this set.
+    safe = dict(member.profile.get("today_legacy_visible") or {})
+    previous = by_baby(grouped(own_list(member.profile)))
+    visible = grouped(own_list({"today_photos": photos}))
+    for child in children:
+        key = str(child.id)
+        ids = visible.get(key, [])
+        if key in safe or len(lists[child.id].photos) > len(ids):
+            prior = safe.get(key, previous.get(key, ids))
+            safe[key] = [i for i in ids if i in prior]
     seen = seen_lists(member.profile)
     for photo in photos:
         seen[photo["child"]] = list(dict.fromkeys([photo["id"], *seen.get(photo["child"], [])]))
     # Never cut to a size, which would let a stale phone put back the oldest: only a file that's gone for good, which
     # can't go on Today again, is let go.
     there = {str(identifier) for identifier in await db.scalars(select(BabyAttachment.id).where(
-        BabyAttachment.id.in_(as_uuids({identifier for ids in seen.values() for identifier in ids}))))}
+        BabyAttachment.id == any_(cast(as_uuids({identifier for ids in seen.values() for identifier in ids}), ARRAY(PGUUID)))))}
     seen = {child: kept for child, ids in seen.items() if (kept := [i for i in ids if i in there])}
-    member.profile = {**member.profile, "today_photos": photos, "today_seen": seen}
+    member.profile = {**member.profile, "today_photos": photos, "today_seen": seen, "today_legacy_visible": safe}
     return lists
 
 
@@ -329,8 +341,9 @@ async def older_save(db, access, member, body):
         if str(child.id) not in sent:
             continue
         had, ids = held.get(str(child.id), []), sent[str(child.id)]
+        safe = (member.profile.get("today_legacy_visible") or {}).get(str(child.id), had)
         await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
-                           remove=[i for i in had if i not in ids], refuse_hidden=False)
+                           remove=[i for i in had if i in safe and i not in ids], refuse_hidden=False)
 
 
 async def carried(db, access, children, before, file_map):
@@ -354,6 +367,8 @@ def without_space(profile, babies):
     result = dict(profile or {})
     if isinstance(photos, list):
         result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and str(photo.get("child")).lower() in babies)]
+    if isinstance(safe := result.get("today_legacy_visible"), dict):
+        result["today_legacy_visible"] = {child: ids for child, ids in safe.items() if str(child).lower() not in babies}
     if isinstance(seen, dict):
         result["today_seen"] = {child: ids for child, ids in seen.items() if str(child).lower() not in babies}
     return result

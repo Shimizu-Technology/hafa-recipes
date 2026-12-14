@@ -32,7 +32,14 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   return changed;
 }
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
-type Saved = { profile: Profile } | { children: Child[] };
+type Saved = { profile: Profile } | { children: Child[]; valid: (s: DeviceState, child: Child) => boolean };
+
+function todayGrant(state: DeviceState, child: Child) {
+  const boot = state.bootstrap, space = boot?.spaces?.find(one => one.id === child.space_id);
+  if (!boot || !sharedToday(boot) || !canChangeToday(boot, child) || child.today_photos === undefined) return null;
+  return JSON.stringify([boot.personal_space_id, boot.generation, child.space_id, child.generation,
+    space?.generation, space?.access_version, space?.membership_key]);
+}
 const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) ? e
   : new ApiError(todayRefusal(e.message), 422);
 /**
@@ -53,7 +60,15 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       throw todayError(e);
     }
   }
-  const children: Child[] = [], batch = 100;
+  const children: Child[] = [], batch = 100, lease = b.api.lease();
+  const grants = new Map(state.bootstrap!.children.map(one => [one.id, todayGrant(state, one)]));
+  const valid = (s: DeviceState, child: Child) => {
+    if (b.current?.() === false) return false;
+    try { b.api.assertLease(lease); } catch { return false; }
+    const known = s.bootstrap?.children.find(one => one.id === child.id);
+    return !!known && !!grants.get(child.id) && grants.get(child.id) === todayGrant(s, known) &&
+      known.space_id === child.space_id && known.generation === child.generation;
+  };
   try {
     for (const [childId, ids] of Object.entries(changed)) {
       const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id),
@@ -65,13 +80,13 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         // The server prepends each group. Send the tail first so a retry can
         // prepend the missing prefix without disturbing already saved choices.
         const slot = children.length, count = Math.ceil(Math.max(add.length, remove.length) / batch);
-        const lease = count > 1 ? b.api.lease() : undefined;
         for (let i = count - 1; i >= 0; i--) {
-          if (lease !== undefined) b.api.assertLease(lease);
+          if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403);
           const start = i * batch;
           children[slot] = await b.api.todayPhotos(child, {
             add: add.slice(start, start + batch), remove: remove.slice(start, start + batch),
           }, generation);
+          if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403);
         }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
@@ -80,10 +95,10 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) Object.assign(e as Error, { saved: { children } });
+    if (children.length) Object.assign(e as Error, { saved: { children, valid } });
     throw e;
   }
-  return { children };
+  return { children, valid };
 }
 /** The babies' shared lists from a save's answer, over what this phone has unless it already has a newer one. */
 export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceState {
@@ -93,7 +108,7 @@ export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceStat
     return one ? withToday(known, mergeChildToday(known, one, sharedToday(s.bootstrap))) : known;
   }) } };
 }
-const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children);
+const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children.filter(one => saved.valid(s, one)));
 
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
@@ -127,7 +142,7 @@ async function reconcile(b: Baby) {
  * save took off. A shared list carries its own order, so it's kept unless this phone has a newer one.
  */
 function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): DeviceState {
-  if ("children" in held.saved) return withTodayOf(s, held.saved.children);
+  if ("children" in held.saved) return install(s, held.saved);
   return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
 
@@ -178,7 +193,7 @@ export function useTodayPhotos(childId: string) {
     heldPending = !!held && ("children" in held.saved
       ? held.saved.children.some((one) => {
         const known = state.bootstrap?.children.find((child) => child.id === one.id);
-        return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
+        return one.id === childId && !!known && "children" in held.saved && held.saved.valid(state, one) && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
   return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };

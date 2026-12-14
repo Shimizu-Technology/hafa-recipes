@@ -2048,6 +2048,49 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(badge()).toBe("1 of 40");
   });
 
+  it.each(["role", "generation", "lease"])("discards the committed tail after a %s change", async loss => {
+    const account = many(103, []);
+    const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
+    const send = account.api.todayPhotos;
+    send.mockImplementationOnce(send.getMockImplementation()).mockImplementationOnce(async () => {
+      const boot = account.state.bootstrap;
+      if (loss === "role") {
+        boot.spaces[1].role = "caregiver";
+        delete boot.children[0].today_photos;
+        delete boot.children[0].today_more;
+      } else if (loss === "generation") boot.children[0].generation++;
+      else account.api.assertLease = () => { throw Error("changed"); };
+      throw new ApiError("Access changed", 403);
+    });
+    await expect(changeTodayPhotos(account, list => listWith(list, "mia", ids))).rejects.toThrow();
+    expect(mia().today_photos ?? []).toEqual([]);
+    expect(mia().today_more ?? []).toEqual([]);
+  });
+  it("removes even the committed tail when she clears an interrupted pick", async () => {
+    const account = many(103, []);
+    const send = account.api.todayPhotos;
+    send.mockImplementationOnce(send.getMockImplementation()).mockRejectedValueOnce(new Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    for (let page = 0; page < 4; page++) await act(async () => {
+      all("Button").find(n => n.props.title === "Show more")!.props.onPress();
+    });
+    const toggleAll = async () => act(async () => {
+      for (let i = 0; i < 103; i++) renderer!.root.findAll(one =>
+        one.props.id === id(i) + "-file" && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await toggleAll();
+    await save();
+    expect(mia().today_photos).toHaveLength(3);
+    await toggleAll();
+    await save();
+    expect(send.mock.calls[2][1].remove).toHaveLength(3);
+    expect(mia().today_photos).toEqual([]);
+  });
   it("keeps a committed tail on interruption and retries only the missing prefix", async () => {
     const account = many(103, []);
     const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
