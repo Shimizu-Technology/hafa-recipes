@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field, StrictInt, ValidationError, field_validator
@@ -249,9 +250,14 @@ async def create_private_labor_check(
     try:
         fence = LaborCheckFence.model_validate({name: body[name] for name in CHECK_FENCE_FIELDS})
         # Validate before taking any lock. The helper re-parses against the locked membership.
-        link = parse_labor_check_create(
+        parsed = parse_labor_check_create(
             submitted, actor_id=actor, personal_space_id=fence.personal_space_id,
-            personal_generation=fence.personal_generation, key=key).association
+            personal_generation=fence.personal_generation, key=key)
+        link = parsed.association
+        # Older Journal readers render every timestamp as exact. Allow approximate
+        # saves only once unsupported projections are hidden across all read paths.
+        if link.time_precision != "exact":
+            raise HTTPException(422, "Approximate check times are not supported yet")
     except LaborCheckInputRejected as rejected:
         raise HTTPException(422, str(rejected)) from None
     except (ValidationError, ValueError):
@@ -282,9 +288,12 @@ async def create_private_labor_check(
             except LaborWriteTargetRejected as rejected:
                 raise _refused("unavailable_writes" if rejected.reason == "storage_unavailable"
                                else "unavailable") from None
-            # Reply from the stored row, as a replay will, not the zoned value just inserted.
+            # The receipt binds the named zone to the original request, including
+            # on replay. Project the persisted instant in that zone on both paths.
             await db.refresh(saved.original)
             reply = await _check_reply(db, saved.original, access, request.headers)
+            reply["event_timezone"] = parsed.event_timezone
+            reply["occurred_at"] = saved.original.occurred_at.astimezone(ZoneInfo(parsed.event_timezone))
             if saved.outcome == "created":
                 await db.commit()
             return reply

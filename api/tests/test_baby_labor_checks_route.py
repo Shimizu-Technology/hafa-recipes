@@ -45,6 +45,7 @@ async def _fence(baby_api, actor="owner"):
 
 async def _queued(baby_api, record_id, child_id, family_id, actor="owner", **changes):
     """A check as the phone queues it: the four create fields and the personal fence it saw."""
+    changes.setdefault("time_precision", "exact")
     return {**check_request(record_id, child_id, family_id, body=NOTE, **changes), **await _fence(baby_api, actor)}
 
 
@@ -105,7 +106,11 @@ async def test_create_then_lost_reply_replays_once_with_the_current_association(
     assert (reply["id"], reply["space_id"], reply["child_id"], reply["revision"]) == (
         str(record_id), personal, None, 1)
     assert reply["data"]["just_me"] is True and reply["body"] == NOTE
+    assert reply["event_timezone"] == "Pacific/Guam"
+    assert reply["occurred_at"] == "2026-12-14T00:30:00+10:00"
+    assert "event_timezone" not in reply["data"]
     link = reply[LABOR_ASSOCIATION_FIELD]
+    assert link["time_precision"] == "exact"
     assert (link["child_id"], link["child_space_id"], link["visit_id"], link["phase"]) == (
         str(child_id), str(family_id), str(arrival_id), "pre_delivery")
 
@@ -117,7 +122,7 @@ async def test_create_then_lost_reply_replays_once_with_the_current_association(
     assert await _state(baby_api, family_id, record_id) == after
 
     # Reusing the operation for anything else is refused without content or a write.
-    for changed in ({**queued, "event_timezone": "Asia/Tokyo"},
+    for changed in ({**queued, "event_timezone": "Australia/Brisbane"},
                     {**queued, "record": {**queued["record"], "body": "Different synthetic note"}}):
         conflict = await c.post(PATH, json=changed, headers=capable())
         assert conflict.status_code == 409, conflict.text
@@ -257,7 +262,7 @@ async def test_check_queued_before_erase_cannot_return_after_rejoining_the_same_
 
     # A fresh operation queued after re-enrolling saves once.
     new_id = uuid4()
-    renewed = {**check_request(new_id, child_id, family_id, body=NOTE), **fresh}
+    renewed = {**check_request(new_id, child_id, family_id, body=NOTE, time_precision="exact"), **fresh}
     saved = await c.post(PATH, json=renewed, headers=capable())
     assert saved.status_code == 200, saved.text
     assert saved.json()["space_id"] == fresh["personal_space_id"] and saved.json()[LABOR_ASSOCIATION_FIELD]
@@ -292,3 +297,20 @@ async def test_pause_recovers_only_an_authorized_exact_reply(writes_on):
     assert await _feeds(api) == feeds
     assert await _state(api, family, original) == before
     assert await _state(api, family, pending) == absent
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_approximate_check_never_reaches_a_legacy_reader_as_an_exact_time(writes_on):
+    api = writes_on
+    family, child, _ = await _family(api)
+    record_id = uuid4()
+    queued = await _queued(api, record_id, child, family, time_precision="approximate")
+    before = await _state(api, family, record_id)
+    refused = await api.client.post(PATH, json=queued, headers=capable())
+    assert refused.status_code == 422
+    _content_free(refused)
+    assert await _state(api, family, record_id) == before
+    legacy = await api.client.get(f"/api/v1/baby/records/{record_id}", headers={
+        "X-Baby-Client": "3", "X-Baby-Space": queued["personal_space_id"],
+        "X-Baby-Generation": str(queued["personal_generation"])})
+    assert legacy.status_code == 404
