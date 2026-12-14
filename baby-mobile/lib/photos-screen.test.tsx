@@ -1326,6 +1326,29 @@ describe("The album (Leon, Dec 9)", () => {
       expect(grid(renderer!.root).props.picked).toHaveLength(101);
     });
 
+    it("limits a mixed selection retry to the original Take off Today targets", async () => {
+      const items = Array.from({ length: 102 }, (_, i) => row("album-" + i, "journal", { moment: true }));
+      parent("parent", items);
+      const ids = items.map(item => item.id + "-file");
+      let photos = ids.slice(0, 101), revision = 1;
+      const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.todayPhotos = vi.fn(async (_, { remove }) => {
+        if (++revision === 3) throw Error("offline");
+        photos = photos.filter(id => !remove.includes(id));
+        return server();
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(ids); });
+      await act(async () => { rightBtn().props.onPress(); });
+      await act(async () => { removeSheet().findAll((n: any) => n.props.accessibilityLabel === "Take off Today (101)")[0].props.onPress(); });
+      expect(photos).toEqual([ids[100]]);
+      photos.unshift(ids[101]);
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toEqual([ids[101]]);
+    });
+
     it.each([true, false])("keeps a co-parent addition between the first two replies on manual album retry unless reselected (%s)", async reselect => {
       const items = Array.from({ length: 201 }, (_, i) => row("album-" + i, "journal", { moment: true }));
       parent("parent", items);
