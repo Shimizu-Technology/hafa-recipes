@@ -319,7 +319,7 @@ export const privateBabyMessage = `${privateBabyPrefix} Keep your note privately
  * event's or question's save goes on by Retry, for her alone, without the baby. A delete queued after it finishes by Retry.
  */
 const privateBabyWords = (kind: Kind, type: Mutation["type"]) => {
-  const what = kind === "source" ? "saved post" : kind === "event" ? "event" : kind === "journal" ? "entry" : "question";
+  const what = kind === "routine" ? "checklist" : kind === "source" ? "saved post" : kind === "event" ? "event" : kind === "journal" ? "entry" : "question";
   if (type === "delete") return `${privateBabyPrefix} Tap Retry to finish deleting this ${what}.`;
   if (type !== "save") return `${privateBabyPrefix} Tap Retry to send this change without the baby link.`;
   return kind === "journal" ? privateBabyMessage : `${privateBabyPrefix} Tap Retry to keep this ${what} just for you, without the baby link.`;
@@ -424,6 +424,16 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     from = seen && moved.revision && onlyMoved(seen, moved.record, moved.revision) ? seen.revision : undefined,
     follow = <T extends { revision?: number }>(row: T): T => (from !== undefined && moved.revision && row.revision === from ? { ...row, revision: moved.revision } : row),
     fileUploads = { ...state.fileUploads };
+  // A personal checklist may contain offline lines nobody saw in the family move preview.
+  const personalList = change.type === "save" && change.record.kind === "routine" && change.record.data.routine_type === "checklist" &&
+    change.space_id === state.bootstrap?.personal_space_id && moved.space_id !== change.space_id;
+  if (personalList && !isRow) {
+    return { ...state, outbox: state.outbox.map((m): Mutation => {
+      if (!chain.has(m.id)) return m;
+      const stopped = { ...m, error: privateBabyWords("routine", m.type), conflict: false };
+      return stopped.type === "save" ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
+    }) };
+  }
   // Private writing whose baby moved to a family stops for her to review in Sync, without the baby, rather than follow it
   // there: a journal entry, or a post, event or question she kept Just me while in a family (#989).
   const keptPrivate = change.type === "save" && change.space_id === state.bootstrap?.personal_space_id &&
@@ -442,6 +452,9 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
     const retargets = (m.retargets ?? 0) + 1,
       restamp = <T extends { space_id?: string; generation?: number }>(row: T): T => ({ ...row, space_id: moved.space_id, generation: moved.generation }),
       next: Mutation = { ...m, space_id: moved.space_id, generation: moved.generation, retargets, ...(retargets > bounces ? { error: unavailableMessage } : {}) };
+    if (isRow && personalList && next.type === "save") {
+      next.error = "This checklist moved to a family. Tap Retry to share your changes with its parents and caregivers, or discard them.";
+    }
     if (next.type === "delete") return { ...next, record: restamp(follow(next.record)) };
     if (next.type === "event_split") return { ...next, series: restamp(follow(next.series)), event: restamp(next.event) };
     if (next.type !== "save" && next.type !== "import") return next;

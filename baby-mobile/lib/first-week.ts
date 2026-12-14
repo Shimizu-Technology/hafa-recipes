@@ -21,9 +21,9 @@ export const starterItems = (): WeekItem[] => starterWeek.map(([key, label]) => 
 
 export const isFirstWeek = (record: BabyRecord) => record.kind === "routine" && record.data.routine_type === "checklist" &&
   ((record.data.items ?? []).some((item) => item.id.startsWith("week:")) || record.title === firstWeekTitle);
-/** This baby's list, the newest first. Records include what's still queued on this phone, so offline it's found too. */
+/** This baby's list, newest by creation day and time, independent of pending edits. Records include what's still queued on this phone, so offline it's found too. */
 export const findFirstWeek = (records: BabyRecord[], childId: string) =>
-  records.filter((record) => record.child_id === childId && isFirstWeek(record)).sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))[0];
+  records.filter((record) => record.child_id === childId && isFirstWeek(record)).sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at) || b.id.localeCompare(a.id))[0];
 
 /** Babies a list can be started for: ones this account parents. A caregiver ticks a list a parent started. */
 export const startableBabies = (bootstrap: Bootstrap | null | undefined) =>

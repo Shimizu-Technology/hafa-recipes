@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addMutation, pendingRecords } from "./outbox";
+import { addMutation, pendingRecords, retargeted, retryMutation } from "./outbox";
 import { audienceLine, doneLine, findFirstWeek, isFirstWeek, startableBabies, starterItems, starterWeek, weekRecord, weekTarget } from "./first-week";
 import { emptyState, type BabyRecord, type Bootstrap, type DeviceState, type Mutation } from "./models";
 
@@ -169,4 +169,29 @@ describe("the preview sheet", () => {
     await act(async () => { view = create(<FirstWeekSheet child="a" onClose={onClose} />); });
     expect(view.root.findAll((node) => String(node.type) === "Button" && String(node.props.title).startsWith("Add list"))).toHaveLength(0);
   });
+});
+
+it("keeps an offline personal checklist private when the baby moves on another phone", () => {
+  const bootstrap = boot({ spaces: [personal] });
+  const record = weekRecord(weekTarget(bootstrap, "b")!, [{ id: "week:own:x", label: "Personal line", done: false }], "w", new Date());
+  const save: Mutation = { type: "save", id: "first", generation: 1, space_id: "me", record, files: [] };
+  const state = { ...emptyState(), bootstrap, outbox: [save] };
+  const moved = { space_id: "fam", generation: 4, revision: 2, record: { ...bootstrap.children[1], space_id: "fam", revision: 2 } };
+  const next = retargeted(state, save, moved, () => "new");
+  expect(next.outbox[0].error).toContain("checklist just for you");
+  expect(retryMutation(next.outbox[0])).toMatchObject({ space_id: "me", record: { child_id: null, data: { items: record.data.items } } });
+  const edit = retargeted(state, save, { ...moved, record: list({ child_id: "b" }) }, () => "new");
+  expect(edit.outbox[0].error).toContain("parents and caregivers");
+});
+
+it("keeps the same shortcut across an offline toggle when two phones started lists", () => {
+  const older = list({ id: "other", occurred_at: "2026-11-30T20:00:00Z", updated_at: "2026-12-02T00:00:00Z" });
+  const latest = list({ updated_at: "2026-12-03T00:00:00Z" });
+  const toggle: Mutation = { id: "toggle", type: "save", space_id: "fam", generation: 4, files: [],
+    record: { ...latest, data: { ...latest.data, items: starterItems().map((item, i) => ({ ...item, done: i === 0 })) } } };
+  const records = [older, latest];
+  expect(findFirstWeek(records, "a")?.id).toBe("w");
+  const chosen = findFirstWeek(pendingRecords({ ...emptyState(), bootstrap: boot(), records, outbox: [toggle] }), "a")!;
+  expect(chosen.id).toBe("w");
+  expect(doneLine(chosen)).toContain("1 of");
 });
