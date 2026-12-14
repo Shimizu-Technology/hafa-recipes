@@ -143,14 +143,14 @@ const byStart = (a: EventOccurrence, b: EventOccurrence) =>
   ms(a.occurrence_start) - ms(b.occurrence_start) || a.event_id.localeCompare(b.event_id) || ms(a.original_start) - ms(b.original_start);
 
 /** One event's occurrences on these days, worked out as the API does. For queued changes, and for when the API can't be reached. */
-export function eventOccurrences(row: Series, first: string, last: string, timeZone?: string | null) {
+export function eventOccurrences(row: Series, first: string, last: string, timeZone?: string | null, appointmentsOnly = false) {
   const lo = midnight(first, timeZone), hi = midnight(addDays(last, 1), timeZone), { data } = row,
     reach = (data.end ? ms(data.end) - ms(row.occurred_at) : 0) + 2 * day,
     inRange = (item: EventOccurrence) => { const [a, b] = occurrenceDays(item, timeZone); return a <= last && b >= first; },
     changes = data.exceptions ?? [],
-    regular = startsBetween(row.occurred_at, data, lo - reach, hi + 2 * day).filter((at) => !changeAt(data, at)).map((at) => shaped(row, at)),
-    moved = changes.filter((item) => item.overrides && isStart(row.occurred_at, data, ms(item.original_start))).map((item) => shaped(row, ms(item.original_start), item));
-  return [...regular, ...moved].filter(inRange).sort(byStart);
+    regular = appointmentsOnly && data.category !== "appointment" ? [] : startsBetween(row.occurred_at, data, lo - reach, hi + 2 * day).filter((at) => !changeAt(data, at)).map((at) => shaped(row, at)),
+    moved = changes.filter((item) => item.overrides && (!appointmentsOnly || (item.overrides.category ?? data.category) === "appointment") && isStart(row.occurred_at, data, ms(item.original_start))).map((item) => shaped(row, ms(item.original_start), item));
+  return [...regular, ...moved].filter(item => (!appointmentsOnly || item.category === "appointment") && inRange(item)).sort(byStart);
 }
 /** The showing she opened. A date the event no longer has falls back to its start. */
 export function occurrenceAt(row: Series, at?: string | null) {

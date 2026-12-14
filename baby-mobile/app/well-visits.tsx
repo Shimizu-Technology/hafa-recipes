@@ -130,8 +130,8 @@ function VisitHistory() {
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
     measuredAll = !!care.read && !care.incomplete;
-  const openVisit = (item: EventOccurrence, unlinked = false) => router.push({ pathname: "/event/[id]", params: {
-    id: item.event_id, at: item.original_start, ...(unlinked ? { unlinked: "1" } : {}),
+  const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: {
+    id: item.event_id, at: item.original_start, history: "1",
   } });
   /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
   const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
@@ -218,7 +218,7 @@ function VisitHistory() {
       return items.length ? <Section key={label} title={label}>
         <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
         <Grouped>{items.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item, true)} />)}</Grouped>
+          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
       </Section> : null;
     })}
     {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>

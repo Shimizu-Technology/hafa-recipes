@@ -88,7 +88,7 @@ it("adds a visit to the calendar in one tap, and then says it's there", async ()
   expect(booked.props).toMatchObject({ secondary: true });
   expect(booked.props.disabled).toBeFalsy();
   await act(async () => booked.props.onPress());
-  expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "new", at: "2027-03-19T14:00:00.000Z" } });
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "new", history: "1", at: "2027-03-19T14:00:00.000Z" } });
 });
 
 it("records a shot as a custom entry labelled Shot, with its name, date and note", async () => {
@@ -257,7 +257,7 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(rows("Booked visits").map(([title]) => title)).toEqual(["2 month checkup", "4-month well visit"]);
     expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · 9 lb 8 oz · 21 in$/)], ["First-week well visit", expect.stringMatching(/Jan 24 · No measurements yet$/)]]);
     await act(async () => section("Past visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "two-week", at: "2027-02-03T23:00:00.000Z" } });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "two-week", history: "1", at: "2027-02-03T23:00:00.000Z" } });
     // A suggested age with its checkup booked says so, by the same name or the same age and a checkup's words.
     expect(button("Booked · Mar 21")).toBeDefined();
     expect(button("Booked · May 21")).toBeDefined();
@@ -356,7 +356,7 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title).at(-1)).toBe("Pregnancy visits");
     expect(rows("Unlinked visits")).toEqual([["Glucose test", expect.stringMatching(/Oct 21, 2026$/)]]);
     await act(async () => section("Unlinked visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", unlinked: "1", at: "2026-10-20T23:00:00.000Z" } });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", history: "1", at: "2026-10-20T23:00:00.000Z" } });
   });
 
   it.each([false, "offline"] as const)("offers retry when visits are unavailable (%s)", async result => {

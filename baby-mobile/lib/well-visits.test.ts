@@ -138,6 +138,11 @@ describe("pregnancyVisits", () => {
     const rows = [event("scan", "2026-07-10T01:00:00Z", { due_date_snapshot: born.due_date })];
     expect(ids(pregnancyVisits(rows, { ...born, birth_date: null }, "2027-05-27"))).toEqual(["scan"]);
   });
+  it("includes only the appointment exception in a long series of reminders", () => {
+    const row = event("scan", "2021-01-10T01:00:00Z", { category: "family", recurrence: { frequency: "daily" },
+      exceptions: [{ original_start: "2027-01-10T01:00:00Z", cancelled: false, overrides: { category: "appointment" } }] });
+    expect(ids(unlinkedVisits([{ ...row, child_id: null }], born, "2027-01-20", "Pacific/Guam"))).toEqual(["scan"]);
+  });
   it("uses the viewer day for a timed exception to an all-day Guam appointment", () => {
     const start = "2027-01-19T14:00:00.000Z";
     const row = event("scan", start, { all_day: true, recurrence: { frequency: "weekly" },

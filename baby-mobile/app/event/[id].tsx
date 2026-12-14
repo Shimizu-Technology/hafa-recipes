@@ -26,7 +26,7 @@ import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine 
 
 /** One event, on the date she opened. A repeating event says which dates a change reaches before making it. */
 export default function EventDetail() {
-  const { id, at, unlinked } = useLocalSearchParams<{ id: string; at?: string; unlinked?: string }>(), b = useBaby(), toast = useToast(),
+  const { id, at, history } = useLocalSearchParams<{ id: string; at?: string; history?: string }>(), b = useBaby(), toast = useToast(),
     [error, setError] = useState(""), [retry, setRetry] = useState(0), [asking, setAsking] = useState(false), [menu, setMenu] = useState(false),
     row = b.records.find((item) => item.id === id && item.kind === "event"), timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(new Date(), timezone)), children = b.state.bootstrap!.children, upcoming = useUpcomingEvents(row?.child_id ?? null, today);
@@ -53,7 +53,7 @@ export default function EventDetail() {
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
-  const pregnancy = unlinked && !row.child_id ? undefined : pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
+  const pregnancy = history ? child : pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
   // A parent's own visit, which a caregiver sees with nothing to change, its visit buttons too: even a date of a series
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),

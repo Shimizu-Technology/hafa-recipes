@@ -54,7 +54,7 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
       return row.data.recurrence || own < year ? year : own;
     },
     items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
-      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone)).filter((item) => item.category === "appointment"),
+      .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone, true)),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
     booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
@@ -71,8 +71,8 @@ function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: s
         ? [recordDay(change.overrides.start ?? change.original_start,
           (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
     if (first >= end) return [];
-    return eventOccurrences(row, first, addDays(end, -1), timeZone)
-      .filter(item => item.category === "appointment" && occurrenceDays(item, timeZone)[0] < end);
+    return eventOccurrences(row, first, addDays(end, -1), timeZone, true)
+      .filter(item => occurrenceDays(item, timeZone)[0] < end);
   }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
 }
 
