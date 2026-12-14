@@ -68,8 +68,9 @@ export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, today
       // pediatric visit can also give it a due-date snapshot.
       const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
       const first = child.birth_date ? addDays(end, -320) : [recordDay(row.occurred_at, zone),
-        ...(row.data.exceptions ?? []).flatMap(change => change.overrides?.start
-          ? [recordDay(change.overrides.start, zone)] : [])].sort()[0];
+        ...(row.data.exceptions ?? []).flatMap(change => change.overrides
+          ? [recordDay(change.overrides.start ?? change.original_start,
+            (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone : timeZone)] : [])].sort()[0];
       if (first >= end) return [];
       return eventOccurrences(row, first, addDays(end, -1), timeZone).filter(item => {
         const day = occurrenceDays(item, timeZone)[0];
@@ -80,7 +81,7 @@ export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, today
 }
 
 /** Separate calendar history, scoped to the current space. Never infer a link from a matching date. */
-export function unlinkedVisits(rows: readonly BabyRecord[], child: Child, todayKey: string,
+export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { space_id: string }, todayKey: string,
   timeZone?: string | null, personalSpaceId?: string) {
   return rows.flatMap(row => {
     const due = row.data.due_date_snapshot;

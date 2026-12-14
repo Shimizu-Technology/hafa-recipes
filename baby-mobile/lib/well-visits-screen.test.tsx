@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, care
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: [m.child, ...m.others], profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -366,6 +366,17 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(words()).toContain("These start after birth");
     expect(rows("Past appointments").map(([title]) => title)).toEqual(["28-week visit"]);
     expect(section("Pregnancy visits")).toBeUndefined();
+  });
+
+  it.each(["none", "personal", "caregiver"])("keeps unlinked family history for parents after the last child is removed (%s)", async mode => {
+    m.child = mode === "personal" ? { id: "other", name: "Other", space_id: "mine" } : null;
+    m.spaces = [{ id: "fam", kind: "family", role: mode === "caregiver" ? "caregiver" : "parent" }];
+    m.rows = ["mom", "dad"].map(created_by => ({ ...visit(created_by, created_by, "2026-12-10T01:00:00Z",
+      { due_date_snapshot: "2027-01-25" }), space_id: "fam", child_id: null, created_by }));
+    await mount();
+    expect(section("Pregnancy visits")).toBeUndefined();
+    if (mode === "caregiver") expect(section("Unlinked family visits")).toBeUndefined();
+    else expect(rows("Unlinked family visits").map(([title]) => title)).toEqual(["mom", "dad"]);
   });
 
   it("leaves the pregnancy's visits off a caregiver's page", async () => {

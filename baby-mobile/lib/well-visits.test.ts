@@ -128,6 +128,12 @@ describe("pregnancyVisits", () => {
     const rows = [event("scan", "2026-07-10T01:00:00Z", { due_date_snapshot: born.due_date })];
     expect(ids(pregnancyVisits(rows, { ...born, birth_date: null }, "2027-05-27"))).toEqual(["scan"]);
   });
+  it("uses the viewer day for a timed exception to an all-day Guam appointment", () => {
+    const start = "2027-01-19T14:00:00.000Z";
+    const row = event("scan", start, { all_day: true, recurrence: { frequency: "weekly" },
+      exceptions: [{ original_start: start, cancelled: false, overrides: { start: "2027-01-19T23:00:00.000Z", all_day: false } }] });
+    expect(ids(pregnancyVisits([row], { ...born, birth_date: null }, "2027-01-20", "America/Los_Angeles"))).toEqual(["scan"]);
+  });
   it("counts an overnight appointment only on the side of birth where it started", () => {
     const rows = [event("night", "2027-01-19T13:00:00Z", { end: "2027-01-19T18:00:00Z" })];
     expect(ids(pregnancyVisits(rows, born, "2027-03-10", "Pacific/Guam"))).toEqual(["night"]);

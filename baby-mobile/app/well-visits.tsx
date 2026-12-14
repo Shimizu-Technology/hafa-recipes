@@ -18,7 +18,7 @@ import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
 import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
-import { canChangeBaby } from "../lib/spaces";
+import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { DateField } from "@/components/date-field";
@@ -101,6 +101,13 @@ export default function WellVisits() {
     history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
     pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
     unlinked = child ? unlinkedVisits(history, child, todayKey, timeZone, b.state.bootstrap!.personal_space_id) : [],
+    // A family can still have visits after its last child is removed. Keep
+    // that history separate from the selected baby and any personal visits.
+    orphanSpaces = familySpaces(b.state.bootstrap).filter(space => space.role === "parent" &&
+      !b.state.bootstrap!.children.some(one => one.space_id === space.id)),
+    familyHistory = orphanSpaces.flatMap(space => unlinkedVisits(pendingRecords(b.state),
+      { space_id: space.id }, todayKey, timeZone, b.state.bootstrap!.personal_space_id))
+      .sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start)),
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
@@ -186,6 +193,11 @@ export default function WellVisits() {
       </Section>}
     </>}
     {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
+    {looked && !!familyHistory.length && <Section title="Unlinked family visits">
+      <Copy kind="small">These family calendar appointments aren’t linked to a child.</Copy>
+      <Grouped>{familyHistory.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
     {looked && !!unlinked.length && <Section title="Unlinked visits">
       <Copy kind="small">These calendar visits have a saved due date but no baby linked.</Copy>
       <Grouped>{unlinked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
