@@ -33,6 +33,9 @@ export const appPlaces: readonly AppPlace[] = [
   { title: "Well visits & shots", detail: "Visits, tests and recorded shots", href: "/well-visits",
     words: ["well", "visits", "checkup", "appointment", "shots", "vaccines", "immunizations", "immunisations", "dentist", "dental", "screening", "hearing", "blood spot", "test", "results", "prenatal", "pediatrician"] },
   { title: "Growth", detail: "Weight, length and head size", href: "/growth", words: ["growth", "weight", "length", "height", "head", "measurements", "chart"] },
+  // A parent's to start for the baby Today shows; the list itself is in Lists & routines for everyone it's shared with.
+  { title: "First week list", detail: "A starter list for coming home", href: (child) => ({ pathname: "/routines", params: { start: "first-week", child: child.id } }),
+    words: ["first week", "coming home", "discharge papers", "checklist", "visitors"], shown: (bootstrap, child) => !!child && canChangeBaby(bootstrap, child) },
   { title: "Milestones", detail: "CDC’s list, and your keepsakes", href: "/milestones", words: ["milestones", "firsts", "smile", "rolling", "crawling", "walking"] },
   // As Today opens it, on all her writing, so her doctor questions are there too.
   { title: "Journal", detail: "Your entries and doctor questions", href: journalHome, words: ["journal", "notes", "diary", "questions", "concerns", "worries"] },

@@ -188,10 +188,23 @@ it("sends Doctor questions to the one-page summary, for the selected baby", asyn
   expect(mock.stack.at(-1)!.pathname).toBe("/doctor-summary");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["question"]);
 });
+it("rejects a late detail tap after private recovery replaces the checklist", async () => {
+  const list = { ...row("week", "journal"), kind: "routine", data: { routine_type: "checklist", items: [{ id: "week:a", label: "Papers", done: false }] } };
+  const copy = { ...list, id: "copy" };
+  mock.baby.records = [list];
+  mock.baby.state.records = [list];
+  mock.baby.commit = async (write: (state: any) => any) => { mock.baby.state = write({ ...mock.baby.state, records: [copy] }); };
+  mock.params = { id: list.id };
+  await mount(<RecordDetail />);
+  await act(async () => renderer!.root.findAll(n => n.props.label === "Papers" && typeof n.props.onPress === "function")[0].props.onPress());
+  expect(mock.toasts.at(-1)![0]).toContain("This list changed");
+  expect(mock.baby.state.outbox).toEqual([]);
+});
+
 describe("an entry's own words and failures", () => {
   it("says a failed change in a toast, with nothing new above what she tapped (UI-07, #1009)", async () => {
     const list = { ...row("bag", "journal"), kind: "routine" as const, data: { routine_type: "checklist" as const, items: [{ id: "a", label: "Diapers", done: false }] } };
-    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, queue: async () => { throw Error("This phone is full. Free up some space and try again."); } };
+    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, commit: async () => { throw Error("This phone is full. Free up some space and try again."); } };
     mock.params = { id: "bag" };
     await mount(<RecordDetail />);
     const before = renderer!.root.findAllByType(Notice).length;
