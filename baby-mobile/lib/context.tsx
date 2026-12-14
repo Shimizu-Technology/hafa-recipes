@@ -713,7 +713,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
       // Prioritize ready care inside this pass. A second pass can be blocked by routine reads
       // or iOS suspension. Resume interrupted uploads from the IDs already committed locally.
       const work = careFirst(ref.current.outbox);
-      const tried = new Set<string>(), careWaiting = () => readyCare(latest, tried);
+      const tried = new Set<string>(), moved = new Set<string>();
+      const firstAttempt = () => readyCare(latest, moved.size ? new Set([...tried, ...moved]) : tried);
+      const careWaiting = () => firstAttempt() ?? (moved.size ? readyCare(latest, tried) : undefined);
       for (let index = 0; ; index++) {
         // An upload can reject while another worker yields. Check for care that became
         // ready even when the failing album was the last item in the original queue.
@@ -734,7 +736,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
         const quick = quickCare(next);
-        const priority = !quick && careWaiting();
+        const priority = quick ? moved.has(next.id) && firstAttempt() : careWaiting();
         if (priority) {
           work.splice(index, 0, priority);
           index--;
@@ -1078,8 +1080,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // retargeted bounds repeated moves and preserves the original action ID.
             await commit((s) => { const held = s.outbox.find((m) => m.id === next.id); return held ? retargeted(s, held, e.moved, Crypto.randomUUID) : s; });
             if (quick && e.moved.generation === generationOf(latest, e.moved.space_id)) {
-              // Let other ready care take its first turn. The normal queue slot or
-              // careWaiting picks this retry up before uploads and maintenance.
+              // Prioritize every first attempt even when an upload yielded mid-pass.
+              moved.add(next.id);
               tried.delete(next.id);
             } else rerun.current = true;
             continue;

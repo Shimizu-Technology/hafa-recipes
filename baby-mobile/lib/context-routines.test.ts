@@ -3012,15 +3012,22 @@ describe("a family's protocol, through the sync loop", () => {
       expect(baby.state.outbox.some(m => m.id === tap.id)).toBe(false);
     } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
-  it("sends other released finishes before retrying a moved feed on lock", async () => {
+  it.each([true, false])("sends other released finishes before retrying a moved feed on lock (upload %s)", async uploading => {
     const hold_until = new Date(Date.now() + 8500).toISOString();
     const other = { ...tap, id: "second", record_id: "other", action: { ...tap.action, id: "second" }, hold_until };
     const feedAction = vi.fn().mockRejectedValueOnce(movedError()).mockImplementation(() => new Promise(() => {}));
-    setup(live, { records: [feed(), { ...feed(), id: "other" }], outbox: [{ ...tap, hold_until }, other] }, { feedAction });
+    const uploads: (() => void)[] = [];
+    const album = { ...feed(), id: "album", kind: "journal" as const, data: {} };
+    const files = ["a", "b"].map(id => ({ id, uri: "file:///" + id, name: id + ".jpg", mime_type: "image/jpeg" }));
+    const photos = { id: "photos", type: "save" as const, generation: 1, space_id: personal, record: album, files };
+    vi.mocked(uploadFile).mockReset().mockImplementation((_, f) => new Promise(done => uploads.push(() => done({ id: "saved-" + f.id } as never))));
+    setup(live, { records: [feed(), { ...feed(), id: "other" }, album], outbox: [...(uploading ? [photos] : []), { ...tap, hold_until }, other] }, { feedAction });
     await mount(); await flush();
+    expect(uploads).toHaveLength(uploading ? 2 : 0);
     (AppState as { currentState: string }).currentState = "background";
     try {
       await act(async () => { mock.foreground!("background"); await settle(); });
+      await act(async () => { uploads.forEach(land => land()); await settle(); });
       await flush();
       expect(feedAction.mock.calls.map(([id]) => id)).toEqual(["feed", "other"]);
     } finally { (AppState as { currentState: string }).currentState = "active"; }
