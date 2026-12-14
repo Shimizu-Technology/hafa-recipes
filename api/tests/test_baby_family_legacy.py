@@ -130,6 +130,9 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     children = await call("GET", "/api/v1/baby/children")
     assert {item["id"] for item in children["items"]} == {child_id}
     assert hidden_child["id"] not in str(children)
+    # Only the personal list these builds already read, and nothing at all without family spaces.
+    roster = await call("GET", "/api/v1/baby/children/roster", expected=200 if enabled else 422)
+    assert not enabled or [item["id"] for item in roster["items"]] == [child_id]
     await call("PATCH", f"/api/v1/baby/children/{child_id}", json={"revision": 1, "name": "Edited child"})
     # Shared Today belongs to builds that read the family's changes; these keep their own list in the profile.
     await call("POST", f"/api/v1/baby/children/{child_id}/today-photos", expected=404, json={"add": []})
