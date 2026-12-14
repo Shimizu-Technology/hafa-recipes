@@ -21,6 +21,7 @@ from app.domains.baby.dependencies import Database, Generation, User
 from app.domains.baby.invites import membership_keys
 from app.domains.baby.labor_check_create import LaborCheckCreateRejected, create_labor_check
 from app.domains.baby.labor_check_input import LaborCheckInputRejected, parse_labor_check_create
+from app.domains.baby.labor_check_time import attach_labor_check_time, resolve_labor_check_times
 from app.domains.baby.labor_projection import (
     _active_personal_grant,
     _is_eligible_personal_original,
@@ -150,17 +151,29 @@ async def refresh_labor_links(
                 # also require parent access for pre-association child and visit IDs.
                 links = await parent_labor_links(db, eligible_rows, locked_access, request.headers)
                 hidden_attachments = await caregiver_labor_attachments(db, eligible_rows, locked_access)
+                # Saved zone, local time and precision, kept even after the child or visit link is lost.
+                labor_times = await resolve_labor_check_times(
+                    db,
+                    eligible_rows,
+                    locked_access,
+                    headers=request.headers,
+                    storage_available=True,
+                )
                 records = [
-                    attach_labor_association(
-                        record_response(
+                    attach_labor_check_time(
+                        attach_labor_association(
+                            record_response(
+                                row,
+                                locked_access,
+                                links.children,
+                                links.visits,
+                                hidden_attachments,
+                            ),
                             row,
-                            locked_access,
-                            links.children,
-                            links.visits,
-                            hidden_attachments,
+                            labor_associations,
                         ),
                         row,
-                        labor_associations,
+                        labor_times,
                     )
                     for row in eligible_rows
                 ]

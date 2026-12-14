@@ -250,3 +250,145 @@ async def test_before_migration_074_no_labor_table_is_read(baby_api):
         with statements(baby_api) as sent:
             assert await resolve_labor_check_times(db, [row], access, headers=LABOR_HEADERS) == {}
     assert sent and all("to_regclass" in statement for statement, _ in sent)
+
+
+# The capable reads that carry the saved time (#1114): list, one record, changes and labor link refresh.
+ROUTE_HEADERS = {**LABOR_HEADERS, "X-Baby-Generation": "1"}
+ORDINARY_HEADERS = {"X-Baby-Client": "3", "X-Baby-Generation": "1"}
+GUAM = {"event_timezone": "Pacific/Guam", "occurred_at": "2026-12-14T00:30:00+10:00",
+        "time_precision": "approximate"}
+BRISBANE = {"event_timezone": "Australia/Brisbane", "occurred_at": "2026-12-14T00:30:00+10:00",
+            "time_precision": "exact"}
+
+
+def _without(item, *fields):
+    return {key: value for key, value in item.items() if key not in fields}
+
+
+async def _route_reads(baby_api, record_ids, headers, *, owner="owner"):
+    """Each route's projection of ``record_ids``, keyed by route then record ID."""
+    who = {**headers, "X-Test-Owner": owner}
+    listed = await baby_api.client.get("/api/v1/baby/records", params={"limit": 100}, headers=who)
+    assert listed.status_code == 200, listed.text
+    reads = {"list": {item["id"]: item for item in listed.json()["items"] if item["id"] in map(str, record_ids)}}
+    reads["record"] = {}
+    for record_id in record_ids:
+        one = await baby_api.client.get(f"/api/v1/baby/records/{record_id}", headers=who)
+        if one.status_code == 200:
+            reads["record"][str(record_id)] = one.json()
+    if headers.get("X-Baby-Client") == "3":
+        changed = await baby_api.client.get("/api/v1/baby/changes", headers=who)
+        assert changed.status_code == 200, changed.text
+        reads["changes"] = {item["id"]: item for space in changed.json()["spaces"] for item in space["items"]
+                            if item["id"] in map(str, record_ids)}
+    if headers.get("X-Baby-Labor") == "1":
+        refreshed = await baby_api.client.post("/api/v1/baby/labor/links/refresh", headers=who,
+                                               json={"record_ids": [str(value) for value in record_ids]})
+        if refreshed.status_code == 200:
+            reads["refresh"] = {item["id"]: item for item in refreshed.json()["records"]}
+    return reads
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_capable_author_reads_saved_time_on_every_route_and_nothing_else_changes(baby_api):
+    family_id, child_id, arrival_id = await checks._family(baby_api)
+    guam = await _check(baby_api, family_id, child_id, visit_id=arrival_id)
+    brisbane = await _check(baby_api, family_id, child_id, zone="Australia/Brisbane", precision="exact")
+    expected = {str(guam): GUAM, str(brisbane): BRISBANE}
+
+    capable = await _route_reads(baby_api, [guam, brisbane], ROUTE_HEADERS)
+    assert set(capable) == {"list", "record", "changes", "refresh"}
+    for route, items in capable.items():
+        assert {key: item.get("labor_check_time") for key, item in items.items()} == expected, route
+        # The association still holds the visit link; the time is separate and holds no identifier.
+        if route != "list":
+            assert items[str(guam)]["labor_association"]["visit_id"] == str(arrival_id), route
+        assert all(str(value) not in repr(item["labor_check_time"]) for item in items.values()
+                   for value in (child_id, family_id, arrival_id))
+    # Other records on the same pages keep their shape.
+    listed = await baby_api.client.get("/api/v1/baby/records", params={"limit": 100}, headers=ROUTE_HEADERS)
+    assert all("labor_check_time" not in item for item in listed.json()["items"]
+               if item["id"] not in expected)
+
+    # Without the capability every existing read is exactly what it was, field for field.
+    ordinary = await _route_reads(baby_api, [guam, brisbane], ORDINARY_HEADERS)
+    assert set(ordinary) == {"list", "record", "changes"}
+    for route, items in ordinary.items():
+        assert items and all("labor_check_time" not in item for item in items.values()), route
+        assert {key: _without(item, "labor_check_time", "labor_association")
+                for key, item in capable[route].items()} == items, route
+    legacy = await _route_reads(baby_api, [guam, brisbane], {"X-Baby-Client": "2", "X-Baby-Labor": "1",
+                                                             "X-Baby-Generation": "1"})
+    assert all("labor_check_time" not in item for items in legacy.values() for item in items.values())
+
+    # The partner never reads the author's private checks, or their time, on any route.
+    partner = await _route_reads(baby_api, [guam, brisbane], ROUTE_HEADERS, owner="other")
+    assert partner["list"] == partner["record"] == partner["changes"] == {}
+    assert partner.get("refresh", {}) == {}
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_saved_time_survives_link_loss_on_every_route(baby_api):
+    family_id, child_id, arrival_id = await checks._family(baby_api)
+    record_id = await _check(baby_api, family_id, child_id, visit_id=arrival_id)
+    async with baby_api.sessions() as db:
+        assert await clear_visit_anchor(db, visit_id=arrival_id) == 1
+        assert await detach_space_associations(db, app_user_id="owner", child_space_id=family_id) == 1
+        await db.commit()
+
+    after = await _route_reads(baby_api, [record_id], ROUTE_HEADERS)
+    assert set(after) == {"list", "record", "changes", "refresh"}
+    for route, items in after.items():
+        item = items[str(record_id)]
+        assert item["labor_check_time"] == GUAM, route
+        # Without the link no child, visit or association comes back with it.
+        assert "labor_association" not in item and item["child_id"] is None, route
+        assert "own_event_id" not in item["data"] and "event_id" not in item["data"], route
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_batched_reads_issue_one_revision_query_per_route(baby_api):
+    family_id, child_id, _ = await checks._family(baby_api)
+    record_ids = [await _check(baby_api, family_id, child_id) for _ in range(5)]
+
+    for route, call in (
+        ("list", lambda: baby_api.client.get("/api/v1/baby/records", params={"limit": 100},
+                                             headers=ROUTE_HEADERS)),
+        ("changes", lambda: baby_api.client.get("/api/v1/baby/changes", headers=ROUTE_HEADERS)),
+        ("refresh", lambda: baby_api.client.post("/api/v1/baby/labor/links/refresh", headers=ROUTE_HEADERS,
+                                                 json={"record_ids": [str(value) for value in record_ids]})),
+    ):
+        with statements(baby_api) as sent:
+            reply = await call()
+        assert reply.status_code == 200, (route, reply.text)
+        revision_reads = [statement for statement, _ in sent if "baby_labor_revisions" in statement]
+        assert len(revision_reads) == 1, route
+        body = reply.json()
+        items = body.get("items") or body.get("records") or [
+            item for space in body["spaces"] for item in space["items"]]
+        assert {item["id"] for item in items if item.get("labor_check_time") == GUAM} == set(map(str, record_ids))
+
+
+@pytest.mark.parametrize("baby_api", [73], indirect=True)
+@pytest.mark.asyncio
+async def test_routes_before_migration_074_read_no_labor_table_and_keep_their_shape(baby_api):
+    baby_api.settings.baby_family_enabled = True
+    async with baby_api.sessions() as db:
+        personal = (await access_for(db, "owner", client="2", write=True)).target
+        row = BabyRecord(
+            id=uuid4(), app_user_id="owner", space_id=personal.id, generation=personal.generation, kind="journal",
+            title="Check", body="", occurred_at=datetime(2026, 12, 13, 14, 30, tzinfo=UTC),
+            creation_hash=f"check-time-{uuid4()}", data={"birth_step": "check", "check": {}, "just_me": True})
+        await touch(row, personal)
+        await db.commit()
+
+    with statements(baby_api) as sent:
+        capable = await _route_reads(baby_api, [row.id], ROUTE_HEADERS)
+    assert not any("baby_labor_" in statement for statement, _ in sent)
+    ordinary = await _route_reads(baby_api, [row.id], ORDINARY_HEADERS)
+    # Refresh needs 074 and still refuses; every other read is unchanged.
+    assert "refresh" not in capable
+    assert {route: items for route, items in capable.items()} == ordinary

@@ -290,10 +290,16 @@ class _FakeChangesDB:
 
     async def execute(self, stmt):
         # No membership links here, so no membership keys; test_baby_membership_key.py covers them on PostgreSQL.
-        return []
+        # No saved Check revisions either; test_baby_labor_check_time.py covers those on PostgreSQL.
+        return _NoRows()
 
     async def rollback(self):
         self.rolled_back = True
+
+
+class _NoRows(list):
+    def all(self):
+        return []
 
 
 def _patch_non_labor_helpers(monkeypatch):

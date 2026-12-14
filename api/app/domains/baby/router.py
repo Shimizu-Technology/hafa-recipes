@@ -66,6 +66,7 @@ from app.domains.baby.feeds import instant, retimed, same_action
 from app.domains.baby.imports import router as imports_router
 from app.domains.baby.labor_build85_dispatch import build85_create, build85_delete, build85_edit
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
+from app.domains.baby.labor_check_time import attach_labor_check_time, resolve_labor_check_times
 from app.domains.baby.labor_projection import (
     attach_labor_association,
     can_resolve_labor_associations,
@@ -1202,6 +1203,7 @@ async def record_list(
     order=None,
     extra=None,
     client=None,
+    headers=None,
 ):
     if kind is not None and kinds is not None:
         raise HTTPException(422, "Choose kind or kinds, not both")
@@ -1259,8 +1261,11 @@ async def record_list(
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     hidden = await caregiver_labor_attachments(db, rows, owner)
+    # Only a capable author's own private Checks gain a saved time; every other item is unchanged.
+    times = await resolve_labor_check_times(db, rows, owner, headers=headers) if headers is not None else {}
     return {
-        "items": [record_response(row, owner, readable, links, hidden) for row in rows],
+        "items": [attach_labor_check_time(record_response(row, owner, readable, links, hidden), row, times)
+                  for row in rows],
         # Raised only by a page that has rows: an empty one past the end says nothing about how many there are.
         "total": max(total, offset + len(rows) + has_more) if rows else total,
         "has_more": has_more,
@@ -1323,6 +1328,7 @@ async def timing_context(db, owner, member, child_id, pregnancy_week, baby_age_w
 async def records(
     user: User,
     db: Database,
+    request: Request,
     client: Client = None,
     kind: Kind | None = None,
     kinds: KindsFilter = None,
@@ -1399,6 +1405,7 @@ async def records(
         order=order,
         extra=extra,
         client=client,
+        headers=request.headers,
     )
     if files and page.get("items"):
         # Linked media: strip any attachment ID also linked to a live labor entry so Photos & papers never surfaces it (#1111).
@@ -1556,13 +1563,19 @@ async def _get_labor_record(
                 locked_visible,
                 await parent_labor_links(db, [locked_visible], locked_access, headers),
             )
+            # One migration 074 check for both projections.
+            available = await labor_storage_available(db)
             projections = await resolve_labor_associations(
                 db,
                 [locked_visible],
                 locked_access,
                 headers=headers,
+                storage_available=available,
             )
-            return attach_labor_association(result, locked_visible, projections)
+            times = await resolve_labor_check_times(
+                db, [locked_visible], locked_access, headers=headers, storage_available=available)
+            return attach_labor_check_time(
+                attach_labor_association(result, locked_visible, projections), locked_visible, times)
         except AccessChanged:
             if attempt == 1:
                 raise

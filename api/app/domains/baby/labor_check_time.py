@@ -1,8 +1,9 @@
 """Batched author-only read of a private Check's event zone, local time and precision (#1114).
 
-No route calls this yet, and nothing here reads a flag. A future capable ``X-Baby-Labor: 1`` read passes the
-rows it already loaded with the caller's ``access`` and gets back, per record ID, the named ``event_timezone``,
-the local ``occurred_at`` in that zone, and the ``time_precision`` saved with the check.
+Nothing here reads a flag. A capable ``X-Baby-Labor: 1`` read (list, one record, changes and labor link refresh)
+passes the rows it already loaded with the caller's ``access`` and gets back, per record ID, the named
+``event_timezone``, the local ``occurred_at`` in that zone, and the ``time_precision`` saved with the check. The
+route adds it as a separate top-level ``labor_check_time`` beside the unchanged record fields.
 
 The time comes only from the author's immutable personal revision written by ``create_labor_check``, never from
 the profile timezone, the record's UTC instant alone or the child association. So it survives a detach or lost
@@ -45,6 +46,7 @@ from app.domains.baby.labor_storage import (
 
 # This single-timestamp projection cannot show a range or an unknown clock time.
 PROJECTED_PRECISIONS = frozenset({"exact", "approximate"})
+LABOR_CHECK_TIME_FIELD = "labor_check_time"
 
 
 @dataclass(frozen=True)
@@ -177,3 +179,15 @@ async def resolve_labor_check_times(
         if projected is not None:
             times[record_id] = projected
     return times
+
+
+def attach_labor_check_time(
+    result: Mapping[str, Any],
+    row: Any,
+    times: Mapping[UUID, LaborCheckTime] | None,
+) -> dict[str, Any]:
+    """Add a separate top-level ``labor_check_time`` without mutating ``result`` or ``row``; never anything else."""
+    projected = times.get(getattr(row, "id", None)) if times else None
+    if projected is None:
+        return {key: value for key, value in result.items() if key != LABOR_CHECK_TIME_FIELD}
+    return {**result, LABOR_CHECK_TIME_FIELD: projected.to_dict()}

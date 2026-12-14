@@ -11,6 +11,7 @@ from app.domains.baby.attachments import attachment_visibility, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.imports import import_response
+from app.domains.baby.labor_check_time import attach_labor_check_time, resolve_labor_check_times
 from app.domains.baby.labor_projection import (
     attach_labor_association,
     narrow_labor_links,
@@ -116,6 +117,11 @@ async def changes(db: Database, access: ChangesAccess,
             if live_personal_records
             else {}
         )
+        labor_times = (
+            await resolve_labor_check_times(db, live_personal_records, access, headers=headers)
+            if live_personal_records
+            else {}
+        )
         labor_links = await parent_labor_links(db, live_personal_records, access, headers)
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
@@ -132,14 +138,18 @@ async def changes(db: Database, access: ChangesAccess,
             if removed:
                 payload = {"id": str(row.record_id if entity == "removed" else row.id), "removed": True}
             elif entity == "record":
-                payload = attach_labor_association(
-                    narrow_labor_links(
-                        record_response(row, access, journal_children, visit_links, hidden_attachments),
+                payload = attach_labor_check_time(
+                    attach_labor_association(
+                        narrow_labor_links(
+                            record_response(row, access, journal_children, visit_links, hidden_attachments),
+                            row,
+                            labor_links,
+                        ),
                         row,
-                        labor_links,
+                        labor_associations,
                     ),
                     row,
-                    labor_associations,
+                    labor_times,
                 )
             elif entity == "child":
                 payload = child_response(row, access, today)
