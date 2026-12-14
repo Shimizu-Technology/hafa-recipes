@@ -33,7 +33,7 @@ const pageSize = 24;
 /** One baby's photos and papers as one album. Opened to choose for Today (`today=1`), it's Photos for Today. */
 export default function Photos() {
   const { child, today } = useLocalSearchParams<{ child?: string; today?: string }>();
-  return today ? <TodayPhotos /> : <Album childId={child} />;
+  return today ? <TodayPhotos /> : <Album key={child} childId={child} />;
 }
 
 /**
@@ -47,7 +47,7 @@ function Album({ childId }: { childId?: string }) {
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
-    [retryToday, setRetryToday] = useState<{ selection: string[] | null; adding: boolean }>(),
+    selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
     [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
@@ -98,7 +98,9 @@ function Album({ childId }: { childId?: string }) {
   // Multiple requests may commit independently. Keep the selection for a retry.
   // After partial success the remaining request may be small. Keep the
   // original selection in control until every change has a confirmed reply.
-  const largeSelection = (picking?.length ?? 0) > todayChangeSize;
+  const session = selectionSession.current;
+  const retrySelection = picking && retryToday?.session === session ? retryToday : undefined;
+  const largeSelection = !!retrySelection || (picking?.length ?? 0) > todayChangeSize;
   const interrupted = "Some changes may already be on Today. Check Photos for Today before trying again.";
   function finishLarge(words: string) {
     setPicking(current => current === picking ? null : current);
@@ -124,37 +126,39 @@ function Album({ childId }: { childId?: string }) {
       // What her changes still on their way will do to the list this phone holds now: one coming takes room, one going frees it.
       kept = new Set([...chosenFor(latest.bootstrap, child!.id), ...today.chosen, ...today.waiting.flatMap((file) => file.uploaded_id ? [file.id, file.uploaded_id] : [file.id])]),
       pending = Object.entries(flips).reduce((n, [id, one]) => n + (one.on === kept.has(id) ? 0 : one.on ? 1 : -1), 0);
-    if (!ids.length) { setPicking(null); return say("Already on Today."); }
+    if (!ids.length && !retrySelection) { setPicking(null); return say("Already on Today."); }
     // Just me, or full, she keeps her choice, to change it.
     if (adding.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
     if (ids.length > roomOnToday(latest, child!.id) - pending) return say(todayFull);
     const large = largeSelection || ids.length > todayChangeSize;
     if (!large) setPicking(null);
+    const attempted = new Set([...(retrySelection?.attempted ?? []), ...ids]);
+    const ordered = new Set(list.map(item => item.id).filter(id => attempted.has(id)));
     const settle = flip(ids, true);
     if (!large && !open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
     let answer = "none" as "added" | "none" | "full";
     return changeTodayPhotos(b, (now, state) => {
-      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), fresh = ids.filter((id) => !mine.includes(id)),
-        next = listWith(now, child!.id, [...fresh, ...mine]);
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), fresh = [...ordered].filter((id) => !mine.includes(id)),
+        next = listWith(now, child!.id, [...ordered, ...mine.filter(id => !ordered.has(id))]);
       if (!fresh.length) return null;
       if (fresh.length > roomOnToday({ ...state, bootstrap: holdingList(state.bootstrap!, now) }, child!.id)
         || next.length !== now.length + fresh.length) { answer = "full"; return null; }
       answer = "added";
       return next;
-    }).then(() => {
+    }, undefined, retrySelection ? child!.id : undefined).then(() => {
       settle();
       if (answer === "full") say(todayFull);
       else if (large) finishLarge("Photos added to Today.");
     }, (e) => {
       settle();
-      if (large) setRetryToday({ selection: picking, adding: true });
+      if (large && picking && session === selectionSession.current) setRetryToday({ session, adding: true, attempted });
       say(large ? interrupted : unchanged(e));
     });
   }
   // Removing a tile can also publish the other photos on a pending entry.
   // That can span multiple requests even for a small selection.
   const pendingForChild = b.state.todayPending?.some(one => one.child === child?.id);
-  const carefulRemoval = largeSelection || pendingForChild || retryToday?.selection === picking && !!picking;
+  const carefulRemoval = largeSelection || pendingForChild;
 
   function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
     const ids = [...new Set(list.map((item) => item.id))];
@@ -185,10 +189,10 @@ function Album({ childId }: { childId?: string }) {
       const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id)),
         { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
       return listWith(now, child!.id, [...extra, ...mine]);
-    }, (one, state) => pendingDrop(state).records.has(one.record))
+    }, (one, state) => pendingDrop(state).records.has(one.record), retrySelection ? child!.id : undefined)
       .then(() => { settle(); if (large) finishLarge(words); }, (e) => {
       settle();
-      if (large) setRetryToday({ selection: picking, adding: false });
+      if (large && picking && exitPicking && session === selectionSession.current) setRetryToday({ session, adding: false, attempted: new Set() });
       say(large ? interrupted : unchanged(e));
     });
   }
@@ -285,12 +289,11 @@ function Album({ childId }: { childId?: string }) {
     known: typeRead,
   };
   const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking),
-    retrySelection = picking && retryToday?.selection === picking ? retryToday : undefined,
     allOnToday = retrySelection ? !retrySelection.adding : showable.length > 0 && showableOffToday.length === 0,
     someOnToday = showableOnToday.length > 0 && showableOffToday.length > 0,
     todayTitle = allOnToday ? "Take off Today" : someOnToday ? "Show all on Today" : "Show on Today",
     applyToday = () => allOnToday
-      ? showableOnToday.length ? takeOffToday(showableOnToday) : finishLarge("Already off Today.")
+      ? takeOffToday(retrySelection ? showable : showableOnToday)
       : showOnToday(showable),
     todayPress = () => (allOnToday ? carefulRemoval : largeSelection) ? run(async () => applyToday()) : applyToday(),
     removeActions: MenuAction[] = [
@@ -301,7 +304,7 @@ function Album({ childId }: { childId?: string }) {
     ];
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
-    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => setPicking(picking ? null : [])} /> : undefined}
+    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
       <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
       <View style={{ flexDirection: "row", gap: 8 }}>

@@ -1298,8 +1298,8 @@ describe("The album (Leon, Dec 9)", () => {
       mock.baby.api.todayPhotos = vi.fn(async (_, { add, remove }) => {
         if (++sent === 2) throw new Error("No signal.");
         photos = [...add, ...photos.filter(id => !remove.includes(id))];
-        if (sent === 3) throw new Error("Lost reply.");
-        return { ...server(), today_revision: 2 };
+        if (sent === 4) throw new Error("Lost reply.");
+        return { ...server(), today_revision: sent + 1 };
       });
       await mount();
       await act(async () => { header().props.onPress(); });
@@ -1314,6 +1314,30 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenCalledTimes(1);
       expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
       expect(grid(renderer!.root).props.picked).toHaveLength(101);
+    });
+
+    it.each([true, false])("refreshes after a lost reply and keeps the action when editing a selection (adding %s)", async adding => {
+      const items = Array.from({ length: 102 }, (_, i) => row("album-" + i, "journal", { moment: true }));
+      parent("parent", items);
+      const ids = items.map(item => item.id + "-file");
+      let photos = adding ? [] : ids.slice(0, 101), revision = 1;
+      const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.todayPhotos = vi.fn(async (_, { add, remove, after }) => {
+        photos = photos.filter(id => !remove.includes(id));
+        photos.splice(after ? photos.indexOf(after) + 1 : 0, 0, ...add.filter((id: string) => !photos.includes(id)));
+        if (++revision === 2) throw new Error("Lost reply.");
+        return server();
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(ids.slice(0, 101)); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(adding ? ids : ids.slice(1, 101)); });
+      if (!adding) expect(leftBtn().props.title).toBe("Take off Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.todayPhotos.mock.calls[1][1]).toEqual({ add: [], remove: [] });
+      expect(photos).toEqual(adding ? ids : []);
     });
 
     it("shows more on a Today of 30 from an API that keeps more, including past 100 (Dec 14)", async () => {
@@ -1335,14 +1359,16 @@ describe("The album (Leon, Dec 9)", () => {
       expect([...server.today_photos, ...server.today_more]).toHaveLength(33);
       // Crossing 100 is still one small change.
       const full = Array.from({ length: 99 }, (_, n) => `other-${n}`);
-      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap,
-        children: [{ ...server, today_photos: full.slice(0, 12), today_more: full.slice(12), today_revision: 9 }] } };
+      server = { ...server, today_photos: full.slice(0, 12), today_more: full.slice(12), today_revision: 9 };
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, children: [server] } };
       mock.baby.api.todayPhotos.mockClear();
       await act(async () => { renderer!.update(<Photos />); });
       await act(async () => { header().props.onPress(); });
       await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); });
       await act(async () => { await leftBtn().props.onPress(); });
       expect(mock.toast).toHaveBeenLastCalledWith("2 photos on Today.");
+      const saved = mock.baby.state.bootstrap.children[0];
+      expect([...saved.today_photos, ...saved.today_more]).toEqual(["moment-file", "journal-file", ...full]);
       expect(mock.baby.api.todayPhotos).toHaveBeenCalledTimes(1);
     });
   });

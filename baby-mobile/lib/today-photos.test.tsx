@@ -2008,7 +2008,7 @@ describe("More than twelve on Today (Dec 14)", () => {
     let server = account.state.bootstrap.children[0];
     account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
       const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
-      const index = after ? kept.indexOf(after) + 1 : 0;
+      const index = after ? kept.includes(after) ? kept.indexOf(after) + 1 : kept.length : 0;
       kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
       server = { ...server, today_photos: kept.slice(0, 12), today_more: kept.slice(12), today_revision: server.today_revision + 1 };
       return server;
@@ -2072,6 +2072,24 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(badge()).toBe("1 of 40");
   });
 
+  it("appends after a missing anchor without restoring it", async () => {
+    const account = many(2, [id(0)]);
+    const answer = await account.api.todayPhotos(mia(), { add: ["new"], remove: [], after: "gone" });
+    expect(answer.today_photos).toEqual([id(0) + "-file", "new"]);
+  });
+
+  it("keeps an independent personal save when the family refuses the next change", async () => {
+    const account = many(2, []);
+    const boot = account.state.bootstrap;
+    const personal = { ...mia(), id: "leo", space_id: boot.personal_space_id };
+    boot.children.unshift(personal);
+    account.api.todayPhotos.mockResolvedValueOnce({ ...personal, today_photos: ["private"], today_revision: 2 })
+      .mockRejectedValueOnce(new ApiError("Access changed", 403));
+    await expect(changeTodayPhotos(account, () => [{ id: "private", child: "leo" }, { id: "shared", child: "mia" }])).rejects.toThrow();
+    expect(account.state.bootstrap.children.find((c: any) => c.id === "leo").today_photos).toEqual(["private"]);
+    expect(mia().today_photos).toEqual([]);
+  });
+
   it.each(["role", "generation", "lease", "server"])("discards the committed tail after a %s change", async loss => {
     const account = many(103, []);
     const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
@@ -2084,7 +2102,8 @@ describe("More than twelve on Today (Dec 14)", () => {
         delete boot.children[0].today_more;
       } else if (loss === "generation") boot.children[0].generation++;
       else if (loss === "lease") account.api.assertLease = () => { throw Error("changed"); };
-      throw new ApiError("Access changed", 403);
+      else throw new ApiError("Access changed", 403);
+      return { ...boot.children[0], today_photos: ids.slice(0, 12), today_more: ids.slice(12), today_revision: 3 };
     });
     await expect(changeTodayPhotos(account, list => listWith(list, "mia", ids))).rejects.toThrow();
     expect(mia().today_photos ?? []).toEqual([]);

@@ -413,6 +413,8 @@ async def change_today_photos(identifier: UUID, body: TodayPhotosChange, user: U
     child = await owned(db, BabyChild, access, generation, identifier)
     if not is_parent(access, child):
         raise HTTPException(403, "Only a parent can change Today’s photos")
+    if set(body.add).intersection(body.remove):
+        raise HTTPException(422, "A photo cannot be added and removed together")
     today = await change_today(db, access, child, add=body.add, remove=body.remove, after=body.after)
     await db.commit()
     return child_response(child, access, {child.id: today})
