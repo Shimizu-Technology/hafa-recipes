@@ -123,7 +123,8 @@ export interface RunningFeed extends ReducedFeed { record: BabyRecord; started_a
  */
 export function runningFeed(rows: readonly BabyRecord[], childId: string | null, now = new Date()): RunningFeed | undefined {
   const latest = (now.getTime() + startTolerance) * 1000,
-    newest = rows.filter((record) => record.kind === "feeding" && record.child_id === childId && record.data.method === "breast" && instant(record.occurred_at) <= latest).sort(newestFirst)[0];
+    // Until the server accepts a backfill, it cannot supersede another phone's running feed.
+    newest = rows.filter((record) => !record.preserve_running_feed && record.kind === "feeding" && record.child_id === childId && record.data.method === "breast" && instant(record.occurred_at) <= latest).sort(newestFirst)[0];
   if (!newest) return undefined;
   const reduced = reduceFeed(newest.data.actions);
   if (reduced?.state !== "running" || !reduced.segments.length || !reduced.started_at) return undefined;

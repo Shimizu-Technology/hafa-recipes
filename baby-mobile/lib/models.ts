@@ -497,6 +497,8 @@ export interface RecordData {
   [key: string]: unknown;
 }
 export interface BabyRecord {
+  /** Local finished-feed create only. A pending backfill must not hide a live timer. */
+  preserve_running_feed?: true;
   cache_partial?: boolean;
   id: string;
   kind: Kind;
@@ -520,7 +522,7 @@ export interface BabyRecord {
   /** Optional author-only labor association projection for capable readers (#1114). Never sent in generic `RecordWrite`. */
   labor_association?: LaborAssociation | null;
 }
-export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
+export type RecordWrite = Pick<BabyRecord, "preserve_running_feed" | "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;
   space_id?: string;
   generation?: number;

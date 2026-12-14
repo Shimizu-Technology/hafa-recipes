@@ -2321,6 +2321,17 @@ describe("a finished breastfeed", () => {
     expect(saves()).toHaveLength(replaced ? 0 : 1);
   });
 
+  it("keeps a timer visible when it arrives after an offline finished feed was queued", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await press("5 minutes");
+    await tapButton("Save feed");
+    expect(lastSave().preserve_running_feed).toBe(true);
+    b.state.records = [running("other-phone", "baby", minutes(10))];
+    expect(runningFeed(pendingRecords(b.state), "baby")?.record.id).toBe("other-phone");
+  });
+
   it("checks again in the write: a feed another phone started since won't be ended by it", async () => {
     const b = setup();
     await open();

@@ -12,6 +12,14 @@ const row = optimisticRecord({
   data: {},
 });
 describe("Baby wire boundaries", () => {
+  it("preserves a live timer on finished-feed creates and surfaces a conflict without an unguarded retry", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail: { code: "feed_running" } }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.save({ ...row, revision: undefined, kind: "feeding", data: { method: "breast", side: "both" },
+      preserve_running_feed: true }, 1)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("A feed is running") });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body)).preserve_running_feed).toBe(true);
+  });
   it("sends all of an event's data on an edit, because PATCH replaces it", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(row)),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport),

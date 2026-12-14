@@ -682,6 +682,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
   /** A finished feed in one write: no timer, and a length only when she gave one. It can't end the feed that's running. */
   function finished(choice: FinishedChoice, onError: (message: string) => void) {
     const record = careWrite("feeding", child.id, { method: "breast", side: choice.side, ...(choice.minutes ? { duration_minutes: choice.minutes } : {}) }, new Date(choice.start));
+    record.preserve_running_feed = true;
     return save(careSummary("feeding", record.data, record.occurred_at), () => logCare(b, record, (state) => {
       // Checked in the write, with what this phone holds then: another phone may have started one since she opened this. Newer
       // than it, this would be the newest feed and end it.

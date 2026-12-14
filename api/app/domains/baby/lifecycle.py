@@ -280,7 +280,7 @@ async def own_visit(db, access, data, stored=None, *, kind, child_id=None, edite
 FEED_START_TOLERANCE = timedelta(minutes=5)
 
 
-async def settle_running_feeds(db, owner, generation, child_id, *, changed=None):
+async def settle_running_feeds(db, owner, generation, child_id, *, changed=None, preserve_running=False):
     """Per child, only the newest breastfeed can be running; ties go to the higher record ID.
 
     Worked out from the live feeds each time, so arrival order cannot matter and undoing the
@@ -306,6 +306,10 @@ async def settle_running_feeds(db, owner, generation, child_id, *, changed=None)
     for row in {item.id: item for item in (*running, newest)}.values():
         if row.occurred_at > latest:
             continue
+        # An offline backfill must never stop another phone's timer. Reject the whole
+        # transaction under the same lock and ordering as ordinary feed settlement.
+        if preserve_running and newest.id == changed and row.id != changed and row.data.get("state") == "running":
+            raise HTTPException(409, {"code": "feed_running"})
         wanted = "running" if row.id == newest.id else "unknown_end"
         if row.data.get("state") in {"running", "unknown_end"} and row.data["state"] != wanted:
             row.data = {**row.data, "state": wanted}

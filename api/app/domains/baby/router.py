@@ -140,6 +140,7 @@ from app.domains.baby.schemas import (
     Profile,
     ProfilePatch,
     RecordCreate,
+    RecordCreateRequest,
     RecordPatch,
     SessionActionRequest,
     SetEndRequest,
@@ -1638,7 +1639,7 @@ async def visit_defaults(user: User, db: Database, generation: Generation, acces
 
 @router.post("/records")
 async def create_record(
-    body: RecordCreate,
+    body: RecordCreateRequest,
     request: Request,
     user: User,
     db: Database,
@@ -1649,10 +1650,11 @@ async def create_record(
     # A private birth-day step from Build 85 becomes its author's own, once labor writes are on (#1114).
     if (replied := await build85_create(db, access, generation, body, request)) is not None:
         return replied
-    return await save_record(db, body, user.id, generation, client, access)
+    return await save_record(db, body, user.id, generation, client, access, preserve_running=body.preserve_running_feed)
 
 
-async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False, *, replay_only=False):
+async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False, *,
+                      replay_only=False, preserve_running=False):
     """A new record, idempotent by its ID. The care token's log route saves through this too.
 
     A care token passes its child: a retry then returns the row only while it is still that child's and the token
@@ -1747,7 +1749,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     await touch(row, access.target)
     await refresh_labor_media_access(db, row)
     if row.kind == "feeding":
-        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id)
+        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id,
+                                   preserve_running=preserve_running)
     await db.commit()
     return await record_reply(db, row, access)
 
