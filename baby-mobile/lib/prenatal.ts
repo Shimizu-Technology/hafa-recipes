@@ -31,9 +31,10 @@ export function visitHasWeeks(visit: Pick<EditorDraft, "child_id">, parent: stri
   return !!visit.child_id || !parent || !expecting || expecting === parent;
 }
 /** Recover the pregnancy behind a babyless visit's due-date snapshot, including after birth. */
-export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data">, children: Child[], space?: string): Child | undefined {
+export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data" | "existing">, children: Child[], space?: string): Child | undefined {
   const linked = children.find((child) => child.id === visit.child_id);
   if (linked) return linked;
+  if (visit.child_id) return undefined;
   const scoped = space ? children.filter((child) => child.space_id === space) : children;
   const samePregnancy = (matches: Child[]) => matches.length && matches.every((child) => child.birth_date === matches[0].birth_date) ? matches[0] : undefined;
   if (visit.data.due_date_snapshot) {
@@ -42,6 +43,13 @@ export function pregnancyForVisit(visit: Pick<EditorDraft, "child_id" | "data">,
     // Personal pasted visits may have borrowed the due date from a family pregnancy.
     const matched = children.filter((child) => child.due_date === visit.data.due_date_snapshot);
     if (matched.length) return samePregnancy(matched);
+  }
+  // A deleted profile leaves no child link. Keep the postpartum cutoff for
+  // an older clinic note, but never infer a due date from a remaining sibling.
+  if (visit.existing && !visit.data.for_member) {
+    const only = scoped.length === 1 && scoped[0];
+    return only && only.birth_date && !visit.data.due_date_snapshot && visit.data.clinician_age
+      ? { ...only, due_date: null } : undefined;
   }
   // A baby born since keeps the due date it had, so the one still on the way is the pregnancy when there's only one.
   const pregnancies = scoped.filter((child) => child.due_date), expecting = pregnancies.filter((child) => !child.birth_date);
