@@ -151,12 +151,16 @@ function Album({ childId }: { childId?: string }) {
       say(large ? interrupted : unchanged(e));
     });
   }
-  /** Off Today in one write: off at once on screen, back on (with the reason) if the write fails. */
+  // Removing a tile can also publish the other photos on a pending entry.
+  // That can span multiple requests even for a small selection.
+  const pendingForChild = b.state.todayPending?.some(one => one.child === child?.id);
+  const carefulRemoval = largeSelection || pendingForChild || retryToday?.selection === picking && !!picking;
+
   function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
     const ids = [...new Set(list.map((item) => item.id))];
     if (!ids.length) return;
     const drop = new Set(ids);
-    const large = largeSelection || ids.length > todayChangeSize;
+    const large = carefulRemoval || ids.length > todayChangeSize;
     if (exitPicking && !large) setPicking(null);
     const settle = flip(ids, false);
     // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
@@ -288,7 +292,7 @@ function Album({ childId }: { childId?: string }) {
     applyToday = () => allOnToday
       ? showableOnToday.length ? takeOffToday(showableOnToday) : finishLarge("Already off Today.")
       : showOnToday(showable),
-    todayPress = () => largeSelection ? run(async () => applyToday()) : applyToday(),
+    todayPress = () => (allOnToday ? carefulRemoval : largeSelection) ? run(async () => applyToday()) : applyToday(),
     removeActions: MenuAction[] = [
       ...showableOnToday.length ? [{ title: `Take off Today (${showableOnToday.length})`, icon: "remove-circle-outline" as const, now: true, disabled: busy,
         onPress: () => void run(async () => takeOffToday(showableOnToday)) }] : [],

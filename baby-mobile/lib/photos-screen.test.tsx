@@ -1263,6 +1263,31 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
     });
 
+    it("keeps a small removal selection when keeping the other pending photos takes multiple requests", async () => {
+      const moments = Array.from({ length: 15 }, (_, i) => {
+        const item = row("album-" + i, "journal", { moment: true });
+        item.data.attachment_ids = Array.from({ length: 8 }, (_, j) => "file-" + i + "-" + j);
+        return item;
+      });
+      parent("parent", [row("shared", "journal", { moment: true }), ...moments]);
+      const server = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: ["shared-file"], today_more: [], today_revision: 1 };
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server] };
+      mock.baby.state.todayPending = moments.map(item => ({ record: item.id, child: "mia" }));
+      mock.baby.api.todayPhotos = vi.fn().mockImplementationOnce(async (_, { add }) => ({ ...server, today_photos: add, today_revision: 2 }))
+        .mockRejectedValueOnce(new Error("No signal."));
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(["shared-file", ...moments.map(item => item.data.attachment_ids![0])]); });
+      expect(leftBtn().props.title).toBe("Take off Today");
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.todayPhotos).toHaveBeenCalledTimes(2);
+      expect(mock.baby.state.bootstrap.children[0].today_photos).toHaveLength(5);
+      expect(mock.toast).toHaveBeenCalledTimes(1);
+      expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
+      expect(grid(renderer!.root).props.picked).toHaveLength(16);
+      expect(leftBtn().props.title).toBe("Take off Today");
+    });
+
     it.each([true, false])("keeps the selection after a partial Today change and a dropped retry (adding %s)", async adding => {
       const items = Array.from({ length: 101 }, (_, i) => row("large-" + i, "journal", { moment: true }));
       parent("parent", items);
