@@ -588,18 +588,83 @@ describe("as a caregiver", () => {
   });
 });
 
+it("shows saved profile measurements in both units without a Growth entry", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 51 } })];
+  await open();
+  const savedLines = () => {
+    const rendered = JSON.stringify(view.toJSON());
+    expect(rendered).toContain("About 7 lb 8 oz · 3,402 g");
+    expect(rendered).toContain("About 20.1 in · 51 cm");
+  };
+  savedLines();
+  await type("and oz", "9");
+  expect(field("and oz").props.value).toBe("9");
+  savedLines();
+  await type("Length, in", "2");
+  expect(field("Length, in").props.value).toBe("2");
+  savedLines();
+});
+
+it("keeps weeks and the due-date picker mounted when another phone adds the birth date", async () => {
+  const child = saved({ due_date: "2026-12-10", details: { feeding: "both" } });
+  f.params = { edit: "1", id: "kid" };
+  f.children = [child];
+  await open();
+  await choose("here");
+  const due = () => view.root.find((n) => (n.type as unknown) === "DateField" && n.props.label === "Due date");
+  const weeks = field("Weeks pregnant at birth"), picker = due();
+  await type("Weeks pregnant at birth", "3");
+  f.children = [{ ...child, revision: 5, birth_date: "2026-11-05" }];
+  for (const read of [false, true]) {
+    f.read = read;
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(field("Weeks pregnant at birth") === weeks).toBe(true);
+    expect(weeks.props.value).toBe("3");
+    expect(due() === picker).toBe(true);
+  }
+});
+
+it("keeps synced profile summaries below the editable fields while typing", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { length_at_birth_cm: 51 } })];
+  await open();
+  const ounces = field("and oz");
+  await type("and oz", "9");
+  f.children = [saved({ birth_date: "2026-11-01", revision: 5, details: { weight_at_birth_g: 3402 } })];
+  await act(async () => { view.update(<ChildEditor />); });
+  expect(field("and oz")).toBe(ounces);
+  expect(ounces.props.value).toBe("9");
+  const rendered = JSON.stringify(view.toJSON());
+  expect(rendered).toContain("3,402 g");
+  expect(rendered).not.toContain("20.1 in · 51 cm");
+  expect(rendered.indexOf("3,402 g")).toBeGreaterThan(rendered.indexOf("Weeks pregnant at birth"));
+});
+
 it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {
   f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 50.8 } })];
   f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { weight: 7.5, weight_unit: "lb", head: 13.5, head_unit: "in" }, revision: 1 }];
   await open();
   const entry = view.root.find((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
-  expect(entry.props.title).toBe("7 lb 8 oz · Head 13.5 in");
+  expect(entry.props.title).toBe("7 lb 8 oz · about 3,400 g\nHead 13.5 in · about 34.3 cm");
+  expect(entry.props.wrap).toBe(true);
+  expect(JSON.stringify(view.toJSON())).toContain("About 20 in · 50.8 cm");
+  expect(JSON.stringify(view.toJSON())).not.toContain("3,402 g");
   expect(view.root.findAll((n) => (n.type as unknown) === "Field" && n.props.label === "Weight, lb")).toHaveLength(0);
   // Length isn't on the entry, so it's still here to fill.
   expect(field("Length, in").props.value).toBe("20");
   await act(async () => entry.props.onPress());
   expect(f.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: "at-birth" } });
+});
+
+it("reads a metric birth entry in both systems, pounds and inches first, with its own centimetres as stored", async () => {
+  f.params = { edit: "1", id: "kid" };
+  f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402 } })];
+  f.growth = [{ id: "at-birth", kind: "growth", title: "Growth", body: "", child_id: "kid", occurred_at: "2026-11-01T13:40:00.000Z", data: { length: 49.5, length_unit: "cm" }, revision: 1 }];
+  await open();
+  const entries = view.root.findAll((n) => (n.type as unknown) === "Row" && n.props.detail === "At birth, in Growth");
+  expect(entries.map((entry) => entry.props.title)).toEqual(["About 19.5 in · 49.5 cm"]);
 });
 
 it("holds the birth boxes back until Growth has answered, so they don't show and then go, and shows them with no signal", async () => {

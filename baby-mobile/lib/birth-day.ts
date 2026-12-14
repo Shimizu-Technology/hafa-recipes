@@ -53,10 +53,9 @@ export {
 } from "./hospital-visit";
 import { birthSteps, isFalseAlarm, isWaterStep, waterTitle } from "./hospital-visit";
 import { birthInstant } from "./birth";
-import { growthWords, weightText } from "./care-format";
+import { bothUnits } from "./care-format";
 import { ownContractions, sessions } from "./contractions";
 import { birthEntries } from "./growth-chart";
-import { startingUnit } from "./child-setup";
 
 /**
  * The birth day, timed as it happens (Kami, Dec 9): when they left, checked in, checks, outcomes and labor started,
@@ -159,14 +158,20 @@ export function birthDayLines(steps: readonly BabyRecord[], born: Date | null, n
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * What the hospital measured, as she gave it at the birth: the birth's own growth entry, or the baby's details, in the
- * units she uses (her bottles' unit, as setup reads it).
+ * What the hospital measured at the birth, one line a measure in both systems (`bothUnits`): the birth's own growth
+ * entry as she gave it, or the baby's details, which keep grams and centimetres.
  */
-export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, timeZone: string | null | undefined) {
+export function bornMeasures(records: readonly BabyRecord[], child: Pick<Child, "id" | "birth_date" | "details">, timeZone: string | null | undefined): string[] {
   // The birth day's growth entries, never the going-home weight on that day (`birthEntries`).
-  const growth = birthEntries(records, child, timeZone)[0];
-  if (growth) return growthWords(growth.data);
+  const entries = birthEntries(records, child, timeZone);
   const grams = child.details?.weight_at_birth_g, cm = child.details?.length_at_birth_cm;
-  if (startingUnit([...records]) === "metric") return [grams && `${Math.round(grams / 10) / 100} kg`, cm && `${Math.round(cm * 10) / 10} cm`].filter(Boolean).join(" · ");
-  return [grams && weightText(grams / 453.59237, "lb"), cm && `${Math.round((cm / 2.54) * 10) / 10} in`].filter(Boolean).join(" · ");
+  return (["weight", "length", "head"] as const).flatMap((measure) => {
+    for (const { data } of entries) {
+      const value = data[measure];
+      if (typeof value === "number" && value > 0) return [bothUnits(measure, value, data[`${measure}_unit`])];
+    }
+    if (measure === "weight" && grams) return [bothUnits("weight", grams / 1000, "kg")];
+    if (measure === "length" && cm) return [bothUnits("length", cm, "cm")];
+    return [];
+  });
 }

@@ -221,9 +221,9 @@ describe("At birth stays the birth measurement", () => {
     expect(measuredOn([logged, ...rows], child, "girls", "weight", "UTC").some((point) => point.atBirth)).toBe(false);
   });
   it("the birth day's measurement on Today's welcome is the birth's, not the going-home weight (review #6)", () => {
-    expect(bornMeasures(rows, child, "UTC")).toBe("7 lb 8 oz");
+    expect(bornMeasures(rows, child, "UTC")).toEqual(["About 7 lb 8 oz · 3,402 g"]);
     const logged = optimisticRecord({ id: "logged", kind: "growth", title: "Growth", body: "", child_id: child.id, occurred_at: "2026-12-08T14:00:00.000Z", data: { weight: 3.4, weight_unit: "kg" } });
-    expect(bornMeasures([...rows, logged], child, "UTC")).toBe("3.4 kg");
+    expect(bornMeasures([...rows, logged], child, "UTC")).toEqual(["About 7 lb 8 oz · 3,400 g"]);
   });
   it("is in the outbox like any entry", () => {
     const state = addMutation(phone("UTC"), { id: "m", generation: 4, type: "save", record: goingHomeWrite(child, sameDay, "UTC"), files: [] });

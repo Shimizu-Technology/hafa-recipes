@@ -504,7 +504,17 @@ describe("the timeline on the birth record", () => {
       step("labor", "2026-11-01T17:15:00Z", "Labor started", "labor"), growth]);
     await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
     expect(all("Copy").map((node) => node.props.children)).toEqual(["Nov 1, 10:40 PM · Left for the hospital", "Nov 1, 11:30 PM · Checked in", "Nov 2, 3:15 AM · Labor started",
-      "Nov 2, 12:45 PM · Mia was born · 7 lb 8 oz · 20 in", "About 14 hours from leaving home to meeting Mia", "Labor: about 9½ hours"]);
+      "Nov 2, 12:45 PM · Mia was born", "7 lb 8 oz · about 3,400 g", "20 in · about 50.8 cm", "About 14 hours from leaving home to meeting Mia", "Labor: about 9½ hours"]);
+  });
+  it("keeps a metric birth's own numbers under the birth, pounds and inches first, each line whole at any size", async () => {
+    const born = { ...expecting, birth_date: "2026-11-02", details: { birth_time: "12:45", weight_at_birth_g: 3402 } } as unknown as Child,
+      growth = { id: "g", kind: "growth", title: "Growth", body: "", child_id: "c", occurred_at: "2026-11-02T02:45:00Z", data: { weight: 3.25, weight_unit: "kg", head: 33.5, head_unit: "cm" }, revision: 1, created_at: "", updated_at: "" } as BabyRecord;
+    setup("parent", born, [growth]);
+    await act(async () => { renderer = create(<Live>{() => <BirthTimeline child={born} />}</Live>); });
+    const copies = all("Copy");
+    // The entry, not the details: one record, said once.
+    expect(copies.map((node) => node.props.children)).toEqual(["Nov 2, 12:45 PM · Mia was born", "About 7 lb 3 oz · 3,250 g", "Head about 13.2 in · 33.5 cm"]);
+    expect(copies.slice(1).map((node) => node.props.lines)).toEqual([undefined, undefined]);
   });
   it("puts a step after the birth when it was, whatever offset its phone wrote (#1023)", async () => {
     const born = { ...expecting, birth_date: "2026-11-02", details: { birth_time: "12:45" } } as unknown as Child,

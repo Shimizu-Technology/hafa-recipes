@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
+import { birthMeasureLines, bothUnits, careSummary, defaultChild, duration, friendlyDate, friendlyTime, timeAgo } from "./care-format";
 
 const now = new Date(2026, 9, 20, 18, 30);
 const at = (day: number, hour: number, min = 0) => new Date(2026, 9, day, hour, min).toISOString();
@@ -100,4 +100,31 @@ it("says times and days on the family's clock when it has one", () => {
   expect(friendlyTime("2026-11-03T15:30:00.000Z", new Date("2026-11-03T16:00:00.000Z"), "Asia/Tokyo")).toMatch(/^12:30.AM$/);
   expect(friendlyTime("2026-11-03T14:00:00.000Z", moment, "Asia/Tokyo")).toMatch(/^Yesterday 11:00.PM$/);
   expect(friendlyTime("2026-11-04T02:00:00.000Z", moment, "Not/AZone")).not.toBe("");
+});
+
+it("says a birth measurement in both systems, pounds and inches first, with the value she gave exactly as stored", () => {
+  expect(birthMeasureLines({ weight: 7.5, weight_unit: "lb", length: 20, length_unit: "in", head: 13.5, head_unit: "in" }))
+    .toEqual(["7 lb 8 oz · about 3,400 g", "20 in · about 50.8 cm", "Head 13.5 in · about 34.3 cm"]);
+  // A tenth of an ounce, as she typed it, stays; the grams worked out from it go to the nearest 10.
+  expect(bothUnits("weight", 7.99375, "lb")).toBe("7 lb 15.9 oz · about 3,630 g");
+  expect(bothUnits("weight", 7.5025, "lb")).toBe("7 lb 8.04 oz · about 3,400 g");
+  expect(bothUnits("weight", 7.9999, "lb")).toContain("7 lb 15.9984 oz");
+  expect(bothUnits("weight", 8, "lb")).toContain("8 lb 0 oz");
+  // Kilograms read back as the grams the hospital wrote, to the gram; the pounds beside them are whole ounces.
+  expect(bothUnits("weight", 3.45674, "kg")).toContain("3,456.74 g");
+  expect(bothUnits("weight", 4.015, "kg")).toContain("4,015 g");
+  expect(bothUnits("weight", 3.456, "kg")).toBe("About 7 lb 10 oz · 3,456 g");
+  expect(bothUnits("length", 50.5, "cm")).toBe("About 19.9 in · 50.5 cm");
+});
+
+it("carries a worked-out 16th ounce into the pound, never 7 lb 16 oz", () => {
+  // 3.615 kg is 127.5 oz.
+  expect(bothUnits("weight", 3.615, "kg")).toBe("About 8 lb 0 oz · 3,615 g");
+  expect(bothUnits("weight", 3.6, "kg")).toBe("About 7 lb 15 oz · 3,600 g");
+});
+
+it("leaves out what wasn't measured, and works out nothing for a unit it doesn't know", () => {
+  expect(birthMeasureLines({ length: 51, length_unit: "cm" })).toEqual(["About 20.1 in · 51 cm"]);
+  expect(birthMeasureLines({ weight: 0, weight_unit: "lb", head: null })).toEqual([]);
+  expect(bothUnits("head", 13, "mm")).toBe("Head 13 mm");
 });

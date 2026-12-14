@@ -10,7 +10,7 @@ import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/
 import { mergeChildToday, sharedToday } from "../lib/child-today";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { birthEntries } from "../lib/growth-chart";
-import { growthWords } from "../lib/care-format";
+import { birthMeasureLines, bothUnits } from "../lib/care-format";
 import { useTodayCare } from "@/lib/today-care";
 import { profileToday } from "@/lib/timing";
 import {
@@ -37,14 +37,15 @@ type AtBirthTaken = { weight: boolean; length: boolean };
  * here and as the first Growth entry (#978); once that entry has one, it's the one place to change it, so the two can't differ.
  */
 function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthTaken) => React.ReactNode }) {
-  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = dayRange(child.birth_date!, timeZone),
-    care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day.from, occurred_to: day.to, poll: false }),
-    entries = birthEntries(care.all, child, timeZone),
+  const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, day = child.birth_date ? dayRange(child.birth_date, timeZone) : null,
+    care = useTodayCare({ kinds: ["growth"], child: child.id, occurred_from: day?.from, occurred_to: day?.to, poll: false, skip: !day }),
+    entries = day ? birthEntries(care.all, child, timeZone) : [],
     // Until the first read answers, the boxes wait rather than show and then go. With no signal, they show.
-    settled = care.read || !!care.error,
+    settled = !day || care.read || !!care.error,
     has = (measure: "weight" | "length") => !settled || entries.some((entry) => typeof entry.data[measure] === "number");
   return <>
-    {entries.map((entry) => <Row key={entry.id} numericTitle title={growthWords(entry.data)} detail="At birth, in Growth" icon="trending-up-outline"
+    {/* One line a measure in both systems, every line shown, so none is cut at large text. */}
+    {entries.map((entry) => <Row key={entry.id} numericTitle wrap title={birthMeasureLines(entry.data).join("\n")} detail="At birth, in Growth" icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: entry.id } })} />)}
     {children({ weight: has("weight"), length: has("length") })}
   </>;
@@ -147,6 +148,22 @@ function ChildEditor() {
       <Half><Field label="and oz" numeric value={form.oz} maxLength={6} onChange={(oz) => edit("weight", (current) => ({ ...current, ...typedWeight(form), oz, grams: null }))} /></Half>
     </Pair> : <Field label="Weight, kg" numeric value={form.kg} maxLength={6} onChange={(kg) => edit("weight", (current) => ({ ...current, ...typedWeight(form), kg, grams: null }))} />)}
     {!taken.length && <Field label={form.unit === "imperial" ? "Length, in" : "Length, cm"} numeric value={form.length} maxLength={6} onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />}
+  </>;
+
+  // Live profile summaries can appear, wrap or disappear during sync. Keep them below all inputs.
+  const birthDetails = (taken: AtBirthTaken) => <>
+    {measures(taken)}
+    <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
+    <View style={{ gap: 8 }}>
+      <Copy kind="small">How are you feeding?</Copy>
+      <Chips label="How are you feeding" value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
+        options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
+    </View>
+    {!!form.due && <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />}
+    {!taken.weight && !!details.weight_at_birth_g &&
+      <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg")}</Copy>}
+    {!taken.length && !!details.length_at_birth_cm &&
+      <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
   </>;
 
   /** A first try can land with its answer lost. If she changed something since, the same id now conflicts, so it becomes an edit of just that. */
@@ -272,14 +289,8 @@ function ChildEditor() {
         </View>}
         {sex}
         {here && <Disclosure title={hasMore ? "More details" : "Add more details"} startOpen={hasMore}>
-          {child?.birth_date ? <AtBirth child={child}>{measures}</AtBirth> : measures({ weight: false, length: false })}
-          <Field label="Weeks pregnant at birth" numeric value={form.weeksAtBirth} maxLength={4} onChange={(weeksAtBirth) => edit("weeksAtBirth", (current) => ({ ...current, weeksAtBirth }))} />
-          <View style={{ gap: 8 }}>
-            <Copy kind="small">How are you feeding?</Copy>
-            <Chips label="How are you feeding" value={form.feeding || "unsure"} onChange={(value) => edit("feeding", (current) => ({ ...current, feeding: value === "unsure" ? "" : value as ChildForm["feeding"] }))}
-              options={[{ label: "Nursing", value: "nursing" }, { label: "Bottle", value: "bottle" }, { label: "Both", value: "both" }, { label: "Not sure", value: "unsure" }]} />
-          </View>
-          {!!form.due && <DateField label="Due date" value={form.due} onChange={(due) => edit("due", (current) => chooseDue(current, due, today))} dateOnly optional />}
+          {/* Keep the controls mounted if another parent sets or clears the birth date. */}
+          {child ? <AtBirth child={child}>{birthDetails}</AtBirth> : birthDetails({ weight: false, length: false })}
         </Disclosure>}
         {/* Saved on its own screen, not by this one's Save. */}
         {here && !!child?.birth_date && <Row title="Birth record" detail="Hospital papers and photos, Apgar, blood type and going home"

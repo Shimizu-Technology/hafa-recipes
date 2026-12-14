@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router } from "expo-router";
@@ -615,13 +615,17 @@ const whenWords = (iso: string, timeZone: string) => `${dayWords(recordDay(iso, 
 export function BirthTimeline({ child }: { child: Child }) {
   const b = useBaby(), timeZone = b.state.bootstrap!.profile.timezone, steps = birthSteps(b.records, child.id), born = bornAt(child, timeZone),
     measures = bornMeasures(b.records, child, timeZone), name = child.name.trim() || "Your baby",
-    birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: [`${name} was born`, measures].filter(Boolean).join(" · ") }] : [],
+    birth = child.birth_date ? [{ id: "born", at: born?.toISOString() ?? null, title: `${name} was born` }] : [],
     // A birth with no time known goes last: everything else that day was before it.
     entries = [...steps.map((row) => ({ id: row.id, at: row.occurred_at as string | null, title: [stepTitle(row, born), row.data.sent_home?.instructions?.trim() && `What they said to do: ${row.data.sent_home.instructions.trim()}`, row.body.trim()].filter(Boolean).join(" · ") })), ...birth]
       .sort((one, two) => (one.at && two.at ? byInstant(one.at, two.at) : Number(!one.at) - Number(!two.at)));
   if (!entries.length) return <Copy kind="small" tone="muted">When you left, checked in and labor started, as you log them.</Copy>;
   return <View style={{ gap: 6 }}>
-    {entries.map((entry) => <Copy key={entry.id} numeric>{`${entry.at ? whenWords(entry.at, timeZone) : dayWords(child.birth_date!)} · ${entry.title}`}</Copy>)}
+    {entries.map((entry) => <Fragment key={entry.id}>
+      <Copy numeric>{`${entry.at ? whenWords(entry.at, timeZone) : dayWords(child.birth_date!)} · ${entry.title}`}</Copy>
+      {/* Each measure on its own line, pounds and inches first, so both systems wrap whole at any text size. */}
+      {entry.id === "born" && measures.map((line) => <Copy key={line} kind="small" numeric>{line}</Copy>)}
+    </Fragment>)}
     {birthDayLines(steps, born, child.name).map((line) => <Copy key={line} kind="label">{line}</Copy>)}
   </View>;
 }
