@@ -1,3 +1,5 @@
+import { removedFrom } from "./changes";
+import { effectiveLaborBootstrap } from "./labor-link-refresh";
 import { isValidLaborAssociationShape } from "./labor-association";
 import { isQueuedLaborCheck, recheckLaborCheckRequest, type LaborCheckWire, type QueuedLaborCheck } from "./labor-check-request";
 import type { BabyRecord, DeviceState } from "./models";
@@ -68,6 +70,7 @@ export interface LaborCheckTransportDeps {
   transport: (input: string, init?: RequestInit) => Promise<Response>;
   lease: () => number;
   /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
+  liveVersion: (space: string, generation: number) => number | undefined;
   writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
   onSignInRequired: (required: boolean) => void;
@@ -133,13 +136,26 @@ export async function sendLaborCheck(
   }
   const leased = deps.lease();
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
-  const gate = (): LaborCheckSendResult | undefined => {
+  const gate = (replyVersion?: number): LaborCheckSendResult | undefined => {
     if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
-    const recheck = recheckLaborCheckRequest(state(), captured);
+    const snapshot = state();
+    const { child_space_id: space, child_generation: generation, child_id, visit_id } = body.association;
+    const gone = (scope: string, id: string) => removedFrom(snapshot, scope, id) || snapshot.removed?.includes(id);
+    if (gone(space, child_id) || (visit_id && gone(space, visit_id)) || gone(body.personal_space_id, body.record.id)) {
+      return held("stale");
+    }
+    const recheck = recheckLaborCheckRequest(snapshot, captured);
     if (recheck.status === "invalid") return held("invalid");
     if (recheck.status === "stale") return held("stale");
     if (recheck.status === "unresolved") return retry(recheck.reason === "writes_unavailable" ? "writes_unavailable" : "pending");
     if (!deps.writable(body)) return retry("writes_unavailable");
+    if (replyVersion !== undefined) {
+      const effective = effectiveLaborBootstrap(snapshot.bootstrap, snapshot.changes, snapshot.laborGrantFloor);
+      const current = effective?.spaces?.find(item => item.id === space)?.access_version;
+      if (current !== replyVersion || replyVersion < Math.max(captured.access_version, deps.liveVersion(space, generation) ?? 0)) {
+        return retry("access_changed");
+      }
+    }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function attempt(options?: { skipCache: boolean }): Promise<Response | LaborCheckSendResult> {
@@ -149,19 +165,21 @@ export async function sendLaborCheck(
     try {
       token = await deps.getToken(options);
     } catch (error) {
+      const changed = gate();
+      if (changed) return changed;
       if (deps.clerkRefused(error)) {
         deps.onSignInRequired(true);
         return retry("sign_in");
       }
-      return gate() ?? retry("offline");
-    }
-    if (token === null) {
-      deps.onSignInRequired(true);
-      return retry("sign_in");
+      return retry("offline");
     }
     // A bootstrap, changes page or account switch can land while the token was pending.
     const after = gate();
     if (after) return after;
+    if (token === null) {
+      deps.onSignInRequired(true);
+      return retry("sign_in");
+    }
     const abort = new AbortController();
     clearTimeout(timer);
     timer = setTimeout(() => abort.abort(), 45000);
@@ -197,9 +215,8 @@ export async function sendLaborCheck(
     deps.onSignInRequired(false);
     // A garbled body may follow a commit. Resending the same operation replays it.
     if (reply === undefined) return retry("server");
-    const changed = gate();
-    if (changed) return changed;
-    return expectedReply(reply, body, author) ? { status: "saved", record: reply } : held("mismatch");
+    if (!expectedReply(reply, body, author)) return held("mismatch");
+    return gate(reply.labor_association!.access_version) ?? { status: "saved", record: reply };
   } catch {
     return !deps.current() || deps.lease() !== leased ? retry("access_changed") : retry("offline");
   } finally {

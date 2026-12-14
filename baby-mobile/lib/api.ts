@@ -722,6 +722,7 @@ export function createBabyApi(
         url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
         getToken, current, transport, lease, clerkRefused, onSignInRequired,
         writable: canWriteLaborCheck,
+        liveVersion: (space, generation) => accessVersions.get(`${space}:${generation}`),
       }, queued, state, author),
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>

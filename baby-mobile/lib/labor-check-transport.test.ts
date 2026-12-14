@@ -56,7 +56,7 @@ const reply = (queued: QueuedLaborCheck, patch: Record<string, unknown> = {}) =>
     occurred_at: "2026-12-14T00:30:00+10:00", event_timezone, revision: 1,
     created_at: "2026-12-13T14:31:00Z", updated_at: "2026-12-13T14:31:00Z",
     space_id: personal_space_id, generation: personal_generation, created_by: author,
-    labor_association: { access_version: 3, revision: 1, ...association },
+    labor_association: { access_version: queued.access_version, revision: 1, ...association },
     ...patch,
   };
 };
@@ -282,6 +282,44 @@ describe("sendLaborCheck (#1114)", () => {
     const messages = status === "retry" ? laborCheckRetryMessages : laborCheckHeldMessages;
     expect(result).toEqual({ status, reason, message: messages[reason as keyof typeof messages] });
     if ("message" in result) expect(result.message).not.toContain(detail);
+  });
+
+  it.each(["null", "refusal"])("ignores a late %s token result after switching accounts", async (failure) => {
+    const phone = await ready();
+    phone.signIn.mockClear();
+    phone.token.mockImplementationOnce(async () => {
+      phone.signOut();
+      if (failure === "refusal") throw { clerkError: true, status: 401 };
+      return null;
+    });
+    expect(await phone.send(queue(phone.state))).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect(phone.signIn).not.toHaveBeenCalled();
+    expect(phone.sends()).toHaveLength(0);
+  });
+
+  it.each([familyId + ":" + arrivalId, arrivalId, familyId + ":" + familyChildId, personalId + ":" + recordId])(
+    "holds an in-flight reply after removal of %s", async (removed) => {
+      const phone = await ready();
+      const queued = queue(phone.state);
+      phone.answer(async () => {
+        phone.set({ ...phone.state, removed: [removed] });
+        return Response.json(reply(queued));
+      });
+      expect(await phone.send(queued)).toMatchObject({ status: "held", reason: "stale" });
+      expect(await phone.send(queued)).toMatchObject({ status: "held", reason: "stale" });
+      expect(phone.sends()).toHaveLength(1);
+    });
+
+  it("retries an older association after a same-membership reset and accepts the current replay", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(async () => {
+      phone.set({ ...phone.state, changes: { cursor: {}, access: { [familyId]: 4 }, memberships: { [familyId]: key } } });
+      return Response.json(reply(queued));
+    }, json(reply(queued, { labor_association: { ...queued.body.association, revision: 1, access_version: 4 } })));
+    expect(await phone.send(queued)).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect((await phone.send(queued)).status).toBe("saved");
+    expect(phone.sends()[0][1]?.body).toBe(phone.sends()[1][1]?.body);
   });
 
   it("asks to sign in again after a second 401", async () => {
