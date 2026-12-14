@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Text, TextInput, View, useWindowDimensions } from "react-native";
 import { duration, friendlyTime } from "@/lib/care-format";
 import type { FeedSide } from "@/lib/feed-timer";
+import { Sheet } from "./sheet";
 import { DateField } from "./date-field";
-import { Button, Copy, KeyboardDone, Notice, PressTarget, fonts, radii, tap, useColors } from "./ui";
+import { Button, Copy, KeyboardDone, Notice, PressTarget, fonts, tap, useColors } from "./ui";
 
 const word = { left: "Left", right: "Right", both: "Both" } as const;
 /** Usual feed lengths, in minutes. Anything else is typed. */
@@ -107,25 +108,22 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
         alignItems: "center", justifyContent: "center", backgroundColor: on ? c.action : c.tile, opacity: disabled ? 0.45 : 1 }}>
       <Text key={fontScale} maxFontSizeMultiplier={1.6} style={{ fontFamily: fonts.semibold, fontSize: 16, lineHeight: 21, textAlign: "center", color: on ? c.onAction : c.text }}>{label}</Text>
     </PressTarget>;
-  return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10 }}>
-    <Text key={fontScale} maxFontSizeMultiplier={2} style={{ fontFamily: fonts.semibold, fontSize: 15, lineHeight: 19, color: c.text, paddingHorizontal: 2 }}>
-      Log a finished feed{detail ? <Text style={{ fontFamily: fonts.regular, fontSize: 13, color: c.muted }}>{`  ${detail}`}</Text> : null}
-    </Text>
-    <Copy kind="small">No timer runs. Nothing saves until you tap Save.</Copy>
+  return <Sheet visible title="Log a finished feed" onClose={onCancel}>
+    {detail && <Copy kind="label">{detail}</Copy>}
     <View accessibilityRole="radiogroup" accessibilityLabel="Side" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {(["left", "right", "both"] as const).map((choice) => chip(choice === next ? `${word[choice]} · Next` : word[choice], side === choice, false,
         choice === next ? `${word[choice]}, Next` : word[choice], () => setSide(choice)))}
     </View>
     <Copy kind="small">{side === "both" ? "How long, both sides together?" : "How long?"}</Copy>
     <View accessibilityRole="radiogroup" accessibilityLabel="How long" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {feedLengths.map((value) => chip(duration(value), !typed.trim() && minutes === value, !fits(value),
+      {feedLengths.map((value) => chip(duration(value), !typed.trim() && minutes === value, minutes !== value && !fits(value),
         fits(value) ? `${value} minutes` : `${value} minutes, would end after now`,
         () => { setTyped(""); setMinutes(minutes === value ? undefined : value); }))}
     </View>
-    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed} onChangeText={setTyped} placeholder="Or type minutes" placeholderTextColor={c.muted}
+    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed} onChangeText={(value) => { setMinutes(undefined); setTyped(value); }} placeholder="Or type minutes" placeholderTextColor={c.muted}
       keyboardType="number-pad" maxLength={4} returnKeyType="done" inputAccessoryViewID={lengthDone} selectionColor={c.accentText} maxFontSizeMultiplier={2}
       style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
-    <KeyboardDone id={lengthDone} save={ready ? { label: "Save feed", onPress: save } : null} />
+    <KeyboardDone id={lengthDone} save={ready ? { label: twice ? "Save anyway" : "Save feed", onPress: save } : null} />
     {chosen
       ? <>
         <DateField label="Started" value={chosen} timeZone={timeZone} onChange={setChosen} />
@@ -137,9 +135,9 @@ export function FinishedFeed({ side: firstSide, start: firstStart = null, now, t
       </>}
     {!!start && !length && !problem && <Copy kind="small">Length not known: it's saved with its start only, never as zero.</Copy>}
     <Copy kind="label" numeric>{preview}</Copy>
-    {!!problem && <Notice error>{problem}</Notice>}
+    {!!problem && (!!start || !!entered.problem) && <Notice error>{problem}</Notice>}
     {!!twice && <Notice>{`Already logged: ${twice.label}, ${when(twice.start)}. Save only if this is a different feed.`}</Notice>}
     <Button title={twice ? "Save anyway" : "Save feed"} disabled={!ready} onPress={save} />
     <Button secondary title="Cancel" onPress={onCancel} />
-  </View>;
+  </Sheet>;
 }

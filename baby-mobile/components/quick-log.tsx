@@ -688,7 +688,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
       // Checked in the write, with what this phone holds then: another phone may have started one since she opened this. Newer
       // than it, this would be the newest feed and end it.
       const feed = runningFeed(pendingRecords(state).filter((row) => row.id !== record.id), child.id);
-      if (feed && Date.parse(choice.start) >= Date.parse(feed.started_at))
+      if (feed && Date.parse(choice.start) >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
         throw Error("A feed is running for this baby. Log this one before it started, or end that one first.");
       return state;
     }, undefined, flow.hold()), { recordId: record.id });
@@ -805,7 +805,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
-    {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running} pastDay={!!pastDay}
+    {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
       logged={loggedFeeds(rows, child.id, now, running)} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={(choice) => void finished(choice)} />}
     {panel === "breast" && !finishing && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

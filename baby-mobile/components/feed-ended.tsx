@@ -60,7 +60,7 @@ export function FeedEnded({ record, timeZone, strong, label = "It ended at…", 
   return <>
     <Copy>When this running timer really stopped. Suggested time; change it if it’s wrong, then save.</Copy>
     <Copy kind="small">{`${since} The end can be from then until now. A minute fix that doesn’t fit is greyed.`}</Copy>
-    <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: lastTap, latest: new Date(), exact: true })} />
+    <DateField label="It ended at" value={at} onChange={(iso) => setAt(exact(iso))} timeZone={timeZone} maximumDate={new Date()} nudges={() => ({ earliest: switched ? lastTap : new Date(lastTap.getTime() + 1), latest: new Date(), exact: true })} />
     {length != null && <Copy kind="label" numeric>{empty ? noLength : `That makes a ${duration(length)} feed.`}</Copy>}
     {!!error && <Notice error>{error}</Notice>}
     <Button title="Save end time" busy={busy} disabled={empty} onPress={() => void save()} />

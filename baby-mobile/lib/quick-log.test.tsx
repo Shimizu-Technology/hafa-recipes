@@ -6,7 +6,9 @@ import { pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" }, KeyboardAvoidingView: "KeyboardAvoidingView", Modal: "Modal",
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: { alert() {} },
@@ -42,7 +44,7 @@ vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "Ke
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, quickTarget, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
@@ -2065,13 +2067,31 @@ describe("a finished breastfeed", () => {
     await open();
     await press("Right");
     expect(button("Save feed").props.disabled).toBe(true);
-    expect(words("Notice")).toContain("Choose how long it lasted, or when it started.");
+    expect(words("Notice")).not.toContain("Choose how long it lasted, or when it started.");
     await tapButton("Set when it started");
     await pick(minutes(40));
     expect(words("Copy")).toContain("Length not known: it's saved with its start only, never as zero.");
     await tapButton("Save feed");
     expect(lastSave()).toMatchObject({ occurred_at: minutes(40), data: { method: "breast", side: "right" } });
     expect("duration_minutes" in lastSave().data).toBe(false);
+  });
+
+  it("keeps the form scrollable with the keyboard and lets her clear a length after moving the start", async () => {
+    setup();
+    await open();
+    const sheet = renderer!.root.findAll(n => String(n.type) === "KeyboardAvoidingView")[0];
+    const scroll = sheet.findAll(n => String(n.type) === "ScrollView")[0];
+    expect(scroll.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(scroll.findAll(n => n.props.title === "Save feed").length).toBeGreaterThan(0);
+    await press("Left");
+    await press("10 minutes");
+    await tapButton("Set when it started");
+    await pick(minutes(3));
+    expect(button("Save feed").props.disabled).toBe(true);
+    expect(target("10 minutes, would end after now")?.props.disabled).toBe(false);
+    await press("10 minutes, would end after now");
+    await tapButton("Save feed");
+    expect(lastSave().data.duration_minutes).toBeUndefined();
   });
 
   it("from a start she chose, greys a length that would end after now, and takes an exact one typed", async () => {

@@ -71,6 +71,14 @@ it("on a 69-second timer, greys every fix, and won't save an end at its start", 
   expect(scope.account.state.outbox).toEqual([]);
 });
 
+it.each([5, 15, 30])("does not offer a step that erases all %i minutes", async (minutes) => {
+  const record = { ...feed, data: { ...feed.data, actions: feed.data.actions!.slice(0, 1) } };
+  vi.setSystemTime(start.getTime() + minutes * 60_000);
+  await act(async () => { view = create(<FeedEnded record={record} timeZone="UTC" />); });
+  await act(async () => button("It ended at…").props.onPress());
+  expect(button(`${minutes} minutes earlier`).props.disabled).toBe(true);
+});
+
 it("on a 20-minute timer, −30 is greyed and −15 moves exactly 15", async () => {
   const record = { ...feed, id: "twenty", data: { method: "breast", side: "left", state: "running", actions: [{ id: "s1", action: "start", at: start.toISOString(), side: "left" }] } } as BabyRecord;
   vi.setSystemTime(start.getTime() + 20 * 60_000);
