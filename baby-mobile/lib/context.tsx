@@ -912,7 +912,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 return holds(s) || uploadedReferences(after).has(uploaded.id) ? after
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
               });
-            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 });
+            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" });
             const holding = ref.current.outbox.find((m) => m.id === next.id);
             if (holding && "files" in holding) files = files.filter((f) => holding.files.some((one) => one.id === f.id));
             sentFiles = files;
@@ -1084,7 +1084,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
           // Large photo selections can span the daily file allowance. Keep the
           // same file IDs and resume on a later pass, without blocking care.
-          if (status === 429 && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
+          if (status === 429 && !(e instanceof ApiError && e.code === "baby_storage_full") && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
             await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save" ? retryLater(m) : m) }));
             continue;
           }
@@ -1193,7 +1193,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
-      const held = ref.current.outbox.map((change) => heldUntil(change)).filter(Boolean);
+      const held = ref.current.outbox.map((change) => heldUntil(change)).filter(until => until > 0 && Number.isFinite(until));
       clearTimeout(heldSync.current);
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);

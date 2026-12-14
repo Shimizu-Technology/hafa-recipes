@@ -40,12 +40,15 @@ public final class HafaBabyShareModule: Module {
     AsyncFunction("pending") { () throws -> [String: Any]? in try self.safely { try self.snapshot() } }
     Function("acknowledge") { (token: String) throws -> Bool in try self.safely { try self.store().acknowledge(token) } }
     Function("clear") { (keepWaiting: Bool?, recoveringOwner: String?) throws in
+      DispatchQueue.main.async { self.photos.reset() }
       try self.safely { _ = try BabyShareSession.disable(storage: self.store(), preserveUnassigned: keepWaiting ?? false, recoveringOwner: recoveringOwner) }
     }
     AsyncFunction("suspendSession") { () async throws in
+      await MainActor.run { self.photos.reset() }
       try await BabyShareSession.clear(storage: self.store(), lapse: true)
     }
     AsyncFunction("clearSession") { (preserveUnassigned: Bool?) async throws in
+      await MainActor.run { self.photos.reset() }
       try await BabyShareSession.clear(storage: self.store(), preserveUnassigned: preserveUnassigned ?? false)
     }
     AsyncFunction("sessionOwner") { () throws -> String? in

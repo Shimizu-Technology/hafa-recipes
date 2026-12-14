@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
@@ -156,8 +156,9 @@ async function saved(b: Baby, save: Promise<Saved | null>, state: DeviceState) {
  */
 export function useTodayPhotos(childId: string) {
   const b = useBaby(), state = b.state, landed: string[] = [], held = unkept.get(b.api);
-  for (const one of state.todayPending ?? []) {
-    const now = one.child === childId ? pendingStatus(state, one) : "drop";
+  const { ready, deferred } = pendingGroups(state);
+  for (const { one, now } of ready) {
+    if (one.child !== childId) continue;
     // One the next settle lets go (kept Just me since, or she's no longer its parent) isn't shown as on its way.
     if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
@@ -170,7 +171,7 @@ export function useTodayPhotos(childId: string) {
         return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
-  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
+  return { deferred, chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**
@@ -203,12 +204,8 @@ function settle(b: Baby) {
     const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
     // A multi-entry pick is one ordered addition. Earlier parts can land while
     // later ones still upload, and each separate addition would prepend itself.
-    const pending = (state.todayPending ?? []).map(one => ({ one, now: pendingStatus(state, one) }));
-    const waiting = new Set(pending.flatMap(({ one, now }) =>
-      one.batch && now !== "drop" && "waiting" in now && now.waiting.length ? [one.batch] : []));
     const groups = new Map<string, string[]>();
-    for (const { one, now } of pending) {
-      if (one.batch && waiting.has(one.batch)) continue;
+    for (const { one, now } of pendingGroups(state).ready) {
       // One kept Just me since she asked can't go on a shared Today, and the API would turn the rest away with it.
       if (now === "drop") { done.push(one.record); continue; }
       if (!("landed" in now)) continue;

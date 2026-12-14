@@ -8,7 +8,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -782,6 +782,7 @@ export default function Edit() {
         reader = newEnd || parts.length > 1 ? await (async () => AccessibilityInfo.isScreenReaderEnabled())().catch(() => false) : false;
       const batchIds = new Set([id, ...partIds]);
       let batchUntil = 0;
+      let armBatch: ((until: number) => void) | undefined;
       let ended = false,
         // A Photo's "Show on Today", written with the entry itself, so there's no second write that could fail after it saved.
         today: "on" | "full" | "mine" | undefined;
@@ -836,6 +837,7 @@ export default function Edit() {
           if (parts.length > 1) {
             batchUntil = Date.now() + undoShown(reader);
             const hold_until = new Date(batchUntil + undoGrace).toISOString();
+            armBatch = holdPhotoBatch(batchIds, hold_until);
             queued = { ...queued, outbox: queued.outbox.map(m => m.type === "save" && batchIds.has(m.id)
               ? { ...m, held_create: true, hold_until } : m) };
           }
@@ -850,8 +852,13 @@ export default function Edit() {
             ...(today === "on" ? { todayPending: [...(s.todayPending ?? []).filter((one) => one.record !== d.id), ...parts.map(part => ({ record: part.id, child: child!, ...(parts.length > 1 ? { batch: d.id } : {}) }))] } : {}) });
         });
       } catch (failure) {
+        armBatch?.(0);
         retired.current = false;
         throw failure;
+      }
+      if (armBatch) {
+        batchUntil = Date.now() + undoShown(reader);
+        armBatch(batchUntil + undoGrace);
       }
       if (dropped) {
         latest.current = null;
@@ -916,7 +923,7 @@ export default function Edit() {
         const undo = parts.length === 1 ? undoSaved(b, mutation.record) : async () => {
           await b.commit(state => {
             const held = state.outbox.filter(m => batchIds.has(m.id));
-            if (held.length !== parts.length || held.some(m => m.type !== "save" || !m.held_create || !heldUntil(m) || m.sent))
+            if (held.length !== parts.length || held.some(m => m.type !== "save" || !m.held_create || !heldUntil(m) || m.sent || m.attempts))
               throw Error("Uploading has started. Remove photos in the album.");
             const next = held.reduce((s, m) => withoutChain(s, m), state);
             return { ...next, todayPending: next.todayPending?.filter(one => one.batch !== d.id) };

@@ -334,6 +334,12 @@ describe("daily AI limit privacy boundary", () => {
       async () => Response.json(body, { status: 429 }));
     await expect(api.records()).rejects.toMatchObject({ status: 429, message: "Please wait a moment before trying again." });
   });
+  it("distinguishes storage from temporary upload limits without echoing server text", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: { code: "baby_storage_full", message: "private" } }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({
+      code: "baby_storage_full", message: "Baby file storage is full. Free up space, then retry this upload." });
+  });
   it("keeps malformed 429 bodies private", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,
       async () => new Response("not JSON", { status: 429 }));

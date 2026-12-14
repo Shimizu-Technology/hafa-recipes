@@ -937,9 +937,26 @@ export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceSt
 export const undoable = (m: Mutation | undefined, now = Date.now()) =>
   !!m && m.type !== "import" && !!heldUntil(m, now) && !("sent" in m && m.sent) && !("attempts" in m && m.attempts) && !m.error && !m.conflict;
 /** Still inside its Undo window; the sync loop comes back for it. */
+// Keep new parts off the wire while the vault write finishes, even when cleanup
+// takes longer than Undo. On restart the toast is gone and the stored hold applies.
+const photoWindows = new Map<string, { stamp: string; until: number }>();
+export function holdPhotoBatch(ids: Set<string>, stamp: string) {
+  const window = { stamp, until: Infinity };
+  for (const id of ids) photoWindows.set(id, window);
+  const clear = () => {
+    for (const id of ids) if (photoWindows.get(id) === window) photoWindows.delete(id);
+  };
+  return (until: number) => {
+    window.until = until;
+    if (!until) clear();
+    else setTimeout(clear, Math.max(0, until - Date.now()) + 1);
+  };
+}
+
 export function heldUntil(change: Mutation, now = Date.now()) {
   if (change.type === "import" || !change.hold_until) return 0;
-  const until = new Date(change.hold_until).getTime();
+  const batch = change.type === "save" && change.held_create && !change.sent && !change.attempts ? photoWindows.get(change.id) : undefined;
+  const until = batch?.stamp === change.hold_until ? batch.until : new Date(change.hold_until).getTime();
   return until > now ? until : 0;
 }
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {

@@ -1799,6 +1799,19 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   const asked = (account: any, ...landed: BabyRecord[]) => {
     account.state = { ...account.state, todayPending: landed.map((one) => ({ record: one.id, child: "mia" })), records: landed };
   };
+  it("keeps a partially landed pick together through a chooser save", async () => {
+    const account = shared([], [landedRow("a")]);
+    asked(account, landedRow("a"));
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "a" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    expect(all("SavedThumb").map(n => n.props.id)).not.toContain("a-file");
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); await flush(); });
+    expect(account.api.todayPhotos).not.toHaveBeenCalled();
+    expect(account.state.todayPending).toHaveLength(2);
+  });
   it("adds all parts of a pick in their original order", async () => {
     const account = shared([], [landedRow("a"), landedRow("b")]);
     asked(account, landedRow("a"), landedRow("b"));

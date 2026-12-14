@@ -881,6 +881,7 @@ async def test_quota_reconciliation_commits_each_bounded_batch_even_if_still_ful
         )
     first = await quota_upload(baby_api, monkeypatch)
     assert first.status_code == 429
+    assert first.json()["detail"] == {"code": "baby_storage_full"}
     states = await attachment_states(baby_api, *identifiers)
     assert list(states.values()).count("deleted") == 100
     second = await quota_upload(baby_api, monkeypatch)

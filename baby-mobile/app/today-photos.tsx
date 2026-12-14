@@ -11,7 +11,7 @@ import { sourceWords } from "../lib/gallery";
 import { laborAttachmentIds } from "../lib/labor-media";
 import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingStatus, sharedToday, waitingFor } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, listWith, maxTodayPhotos, notShared, pendingGroups, sharedToday, waitingFor } from "../lib/today-photos";
 import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -28,14 +28,14 @@ const pageSize = 24;
 export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
+    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting, deferred } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
-  const photos = useMemo(() => items.filter(canShow), [items, known]),
+  const photos = useMemo(() => items.filter(item => canShow(item) && (!deferred.has(item.id) || onToday.includes(item.id))), [items, known, deferred, onToday]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
@@ -73,9 +73,8 @@ export default function TodayPhotos() {
       // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
       // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
       // Decided from what this page showed: one that lands while the save is out wasn't hers to untick, so it stays waiting.
-      const shown = b.state, landed = (shown.todayPending ?? []).flatMap((one) => {
-        const now = one.child === childId && pendingStatus(shown, one);
-        return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
+      const shown = b.state, landed = pendingGroups(shown).ready.flatMap(({ one, now }) => {
+        return one.child === childId && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
       }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
         off = new Set(ever.filter((id) => !kept.includes(id))), shared = sharedToday(shown.bootstrap);
       await changeTodayPhotos(b, (list) => {

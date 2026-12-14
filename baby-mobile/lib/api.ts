@@ -339,6 +339,8 @@ export function createBabyApi(
             const error = await response.json();
             check();
             assertLease(captured);
+            if (path === "/attachments" && error?.detail?.code === "baby_storage_full")
+              throw new ApiError("Baby file storage is full. Free up space, then retry this upload.", 429, false, undefined, "baby_storage_full");
             dailyLimit = error?.detail?.code === "baby_ai_daily_limit";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
           } catch (failure) {

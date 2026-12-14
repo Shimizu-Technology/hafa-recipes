@@ -52,7 +52,7 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
     laborIds = laborAttachmentIds(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
   const sorted = rows.filter((row) => !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
-    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
   for (const record of sorted) {
     const source = sourceOf(record);
     if (!source) continue;

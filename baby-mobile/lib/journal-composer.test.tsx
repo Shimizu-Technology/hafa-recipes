@@ -2208,6 +2208,22 @@ describe("D1: one Photo editor and one Note editor", () => {
       expect(saves).toHaveLength(11);
       expect(account.state.todayPending).toEqual(saves.map((m: { record: BabyRecord }) => ({ record: m.record.id, child: "mia", batch: saves[0].record.id })));
     });
+    it("allows a full Undo window after a slow vault write", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(11));
+      await open(); await settle();
+      const original = account.commit.getMockImplementation();
+      account.commit.mockImplementationOnce(async (...args: unknown[]) => {
+        await original(...args);
+        vi.setSystemTime(Date.now() + 9000);
+      });
+      await saveAs("Save photo");
+      const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
+      expect(undo.until - Date.now()).toBeGreaterThanOrEqual(7900);
+      await act(async () => { await undo.onPress(); await scope.account.drain(); });
+      expect(account.state.outbox).toEqual([]);
+    });
     it("takes 32 at once, keeps them a few at a time, and saves them in order as entries of ten in one write", async () => {
       const account = family([mia]);
       photoMode();

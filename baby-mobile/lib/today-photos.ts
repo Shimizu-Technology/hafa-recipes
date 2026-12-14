@@ -137,6 +137,20 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   const hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
   return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id) && !hidden.has(id)) };
 }
+/** The server prepends each addition. Decide a whole pick at once, including
+ * when Save in the chooser races the last upload. */
+export function pendingGroups(state: Queue) {
+  const pending = (state.todayPending ?? []).map(one => ({ one, now: pendingStatus(state, one) }));
+  const waiting = new Set(pending.flatMap(({ one, now }) =>
+    one.batch && now !== "drop" && "waiting" in now ? [one.batch] : []));
+  const deferred = new Set<string>();
+  const ready = pending.filter(({ one, now }) => {
+    if (!one.batch || !waiting.has(one.batch)) return true;
+    if (now !== "drop" && "landed" in now) for (const id of now.landed) deferred.add(id);
+    return false;
+  });
+  return { ready, deferred };
+}
 /** Whether an entry waiting to go on Today can: its entry is in the baby's own space, as this phone has it now, and not a labor entry. */
 export const pendingShares = (state: DeviceState, pending: PendingToday) => {
   const row = pendingRecords(state).find((one) => one.id === pending.record);
