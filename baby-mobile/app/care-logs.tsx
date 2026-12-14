@@ -17,7 +17,9 @@ const empty: Record<string, string> = {
 /** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
 export default function CareLogs() {
   const params = useLocalSearchParams<{ filter?: string; child?: string }>();
-  const b = useBaby(), child = params.child || b.state.selectedChild,
+  const b = useBaby(),
+    scoped = b.state.bootstrap?.children.find((one) => one.id === params.child)?.id,
+    child = scoped ?? b.state.selectedChild,
     [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
     [q, setQ] = useState("");
   useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);
@@ -27,7 +29,7 @@ export default function CareLogs() {
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
       <SyncStatus reserve />
-      <ChildFilter scroll only={params.child || undefined} onChoose={params.child ? (id) => router.setParams({ child: id }) : undefined} />
+      <ChildFilter scroll only={scoped} onChoose={scoped ? (id) => router.setParams({ child: id }) : undefined} />
       <FilterChips
         value={filter}
         label="Show"

@@ -5,7 +5,7 @@ import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
-import { visitHasWeeks } from "./prenatal";
+import { pregnancyForVisit, visitHasWeeks } from "./prenatal";
 import { visitMember } from "./visits";
 
 export { shotLabel };
@@ -57,7 +57,7 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
     booked: items.filter((item) => starts(item) >= todayKey).sort((a, b) => a.occurrence_start.localeCompare(b.occurrence_start)),
-    done: items.filter((item) => starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
+    done: items.filter((item) => starts(item) >= birthDate && starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }
 /**
@@ -65,10 +65,25 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
  * so they don't drop off Past visits once the baby is here. The baby's own, and her own visits for no baby saved with this
  * pregnancy's due date, never the other parent's once the family has said who's expecting.
  */
-export function pregnancyVisits(rows: readonly BabyRecord[], child: Pick<Child, "id" | "due_date" | "birth_date" | "details">, todayKey: string, owner: string, timeZone?: string | null) {
+export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, owner: string,
+  timeZone?: string | null, children: Child[] = [child], personalSpaceId?: string) {
   const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey,
-    ours = (row: BabyRecord) => row.child_id === child.id || (!row.child_id && !!child.due_date && row.data.due_date_snapshot === child.due_date && visitHasWeeks(row, visitMember(row, owner), child)),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
+  function ours(row: BabyRecord) {
+    if (row.child_id) return row.child_id === child.id;
+    const snapshot = row.data.due_date_snapshot;
+    if (!snapshot || !child.due_date || !visitHasWeeks(row, visitMember(row, owner), child)) return false;
+    // A personal note can borrow a family due date. A family appointment stays in its own space.
+    const space = row.space_id ?? personalSpaceId;
+    const candidates = space === personalSpaceId ? children : children.filter(one => one.space_id === space);
+    if (snapshot === child.due_date) {
+      const local = candidates.filter(one => one.space_id === space && one.due_date === snapshot);
+      if (local.length) return local.some(one => one.id === child.id);
+    }
+    // Use the visit detail resolver for a corrected due date. Exclude snapshots from older pregnancies.
+    if (snapshot < addDays(end, -320) || snapshot > addDays(end, 320)) return false;
+    return pregnancyForVisit(row, candidates, space)?.id === child.id;
+  }
   // A pregnancy is never this long, so a repeating visit is worked out over these days only.
   return rows.filter((row) => row.kind === "event" && ours(row))
     .flatMap((row) => eventOccurrences(row, addDays(end, -320), addDays(end, -1), timeZone))

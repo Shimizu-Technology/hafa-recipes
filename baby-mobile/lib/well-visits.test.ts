@@ -107,9 +107,25 @@ describe("babyVisits (#909 Q4)", () => {
 
 describe("pregnancyVisits", () => {
   const event = (id: string, occurred_at: string, data: object = {}, child_id: string | null = "kid", created_by = "mom") => ({ id, kind: "event", title: id, body: "", child_id, created_by, occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } }) as unknown as BabyRecord;
-  const born = { id: "kid", due_date: "2027-01-25", birth_date: "2027-01-20", details: {} };
+  const born = { id: "kid", name: "A", revision: 1, due_date: "2027-01-25", birth_date: "2027-01-20", details: {} };
   const ids = (items: ReturnType<typeof pregnancyVisits>) => items.map((item) => item.event_id);
 
+  it("keeps a visit after the due date is corrected", () => {
+    const visit = event("check", "2026-12-03T01:00:00Z", { due_date_snapshot: born.due_date }, null);
+    expect(ids(pregnancyVisits([visit], { ...born, due_date: "2027-02-02" }, "2027-03-10", "mom"))).toEqual(["check"]);
+  });
+  it("keeps a family visit off a personal pregnancy with the same due date", () => {
+    const personal = { ...born, space_id: "p" }, family = { ...born, id: "other", space_id: "f" };
+    const visit = { ...event("check", "2026-12-03T01:00:00Z", { due_date_snapshot: born.due_date }, null), space_id: "f" };
+    const list = (child: typeof personal) => ids(pregnancyVisits([visit], child, "2027-03-10", "mom", "Pacific/Guam", [personal, family], "p"));
+    expect(list(personal)).toEqual([]);
+    expect(list(family)).toEqual(["check"]);
+  });
+  it("counts an overnight appointment only on the side of birth where it started", () => {
+    const rows = [event("night", "2027-01-19T13:00:00Z", { end: "2027-01-19T18:00:00Z" })];
+    expect(ids(pregnancyVisits(rows, born, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["night"]);
+    expect(babyVisits(rows, born.id, born.birth_date, "2027-03-10", "Pacific/Guam").done).toEqual([]);
+  });
   it("keeps the visits from before the birth after it, newest first, and leaves the baby's own checkups to Past visits", () => {
     const rows = [event("twelve-week", "2026-07-10T23:00:00Z"), event("thirty-six-week", "2027-01-02T23:00:00Z"), event("twenty-week", "2026-09-04T23:00:00Z"),
       event("newborn", "2027-01-23T23:00:00Z"), event("shower", "2026-12-10T23:00:00Z", { category: "family" }), event("twin", "2026-11-10T23:00:00Z", {}, "other")];
@@ -127,7 +143,7 @@ describe("pregnancyVisits", () => {
   });
 
   it("lists the ones already past while she's still expecting, and none from today on", () => {
-    const expecting = { id: "kid", due_date: "2027-04-01", birth_date: null, details: {} };
+    const expecting = { id: "kid", name: "B", revision: 1, due_date: "2027-04-01", birth_date: null, details: {} };
     const rows = [event("done", "2027-02-01T23:00:00Z"), event("today", "2027-03-10T01:00:00Z"), event("next", "2027-03-20T23:00:00Z")];
     expect(ids(pregnancyVisits(rows, expecting, "2027-03-10", "mom", "Pacific/Guam"))).toEqual(["done"]);
   });

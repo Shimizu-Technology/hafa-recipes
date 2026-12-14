@@ -1228,6 +1228,18 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
 });
 
+it("drops an unavailable child from Care logs requests and links", async () => {
+  mock.params = { child: "gone" };
+  mock.baby.state.bootstrap.children = [{ id: "available", name: "Ana" }];
+  mock.baby.state.selectedChild = "available";
+  const records = mock.baby.api.records = vi.fn(async () => ({ items: [], has_more: false }));
+  await mount(<CareLogs />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(records).toHaveBeenCalledWith(expect.objectContaining({ child_id: "available" }));
+  await press("Doctor summary");
+  expect(mock.stack.at(-1)?.params).toEqual({ child: "available" });
+});
+
 it("lists care logs newest first across pages, and opens the doctor summary and visits for the baby shown", async () => {
   const feed = (id: string, occurred_at: string) => ({ ...optimisticRecord({ id, kind: "feeding", title: id, body: "", child_id: "baby", data: {}, occurred_at }) });
   const newest = feed("newest", "2026-10-30T05:00:00Z"), middle = feed("middle", "2026-10-29T05:00:00Z"), oldest = feed("oldest", "2026-10-20T05:00:00Z");
