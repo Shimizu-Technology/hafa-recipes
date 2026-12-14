@@ -437,6 +437,25 @@ describe("a new baby in a family is checked against the family's babies first (#
     expect(f.back).toHaveBeenCalledOnce();
   });
 
+  it("never patches yesterday's landed birth date after upgrading and retrying offline", async () => {
+    const landed = { ...bean, id: "old-id", birth_date: "2026-11-04" };
+    f.spaces = family;
+    f.drafts = { new: { form: { stage: "here", name: "Bean", birth: "", due: "", unit: "imperial" },
+      touched: ["stage", "name"], attempted: true, since: [], creation_id: landed.id, generation: 3 } };
+    f.roster.mockResolvedValueOnce(list(1, [landed]));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0)).mockRejectedValueOnce(new ApiError("conflict", 409));
+    f.request.mockResolvedValueOnce({ items: [landed] });
+    await open();
+    await save();
+    await act(async () => { button("Finish saving")[0].props.onPress(); });
+    act(() => view.unmount());
+    await open();
+    await save();
+    expect(f.request).toHaveBeenCalledWith("/children");
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
   it("personal creates and ordinary edits never read the family", async () => {
     f.spaces = [family[0]]; f.params = { stage: "expecting" };
     await open();

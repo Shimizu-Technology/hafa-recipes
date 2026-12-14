@@ -263,7 +263,9 @@ function ChildEditor() {
     if (working.current) return;
     // Once confirmed, today's suggested birth date is a specific date, even after midnight.
     if (here && !edits.touched.includes("birth")) {
-      const pinned = touch(edits, "birth", (current) => ({ ...current, birth: form.birth }));
+      // Remember the suggested value for create replay. Only a deliberate edit
+      // belongs in "since" and can be applied to an already saved profile.
+      const pinned = { ...touch(edits, "birth", (current) => ({ ...current, birth: form.birth })), since: edits.since };
       latest.current = { ...latest.current, edits: pinned };
       setEdits(pinned);
     }
