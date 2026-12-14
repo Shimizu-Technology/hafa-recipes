@@ -988,8 +988,6 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
     # Which child, settled here: before history, records or the question reach a model.
     child_focus = await settle(db, readable, generation, await asked_child(db, body, private, generation, access))
-    if child_focus.reply and not await db.get(BabyMessage, answer_id):
-        return await fixed_reply(body, user, db, generation, access, child_focus.reply, None, roster=True)
     prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     if prior:
         if access.enabled and (
@@ -1106,6 +1104,11 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     )
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
+    if child_focus.reply:
+        # Clarification still belongs to a conversation. Check ownership, replay
+        # identity and access above before storing the local reply on this turn.
+        await db.flush()
+        return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True)
     zone = parent_zone(member.profile.get("timezone"))
     if body.conversation_id and not body.child_id and not child_focus.source_id:
         # A deletion can clear the conversation link itself. Never silently
