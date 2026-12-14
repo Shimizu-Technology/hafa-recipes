@@ -1851,6 +1851,28 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     expect(account.server.today_photos).toEqual(["u-file", "x-file", "c-file"]);
     expect(account.state.todayPending).toHaveLength(1);
   });
+  it("resumes after a confirmed hundred rather than starting again at the original photo", async () => {
+    const account = shared(["anchor"]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 101 }, (_, i) => "resumed-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick", after: "anchor" }));
+    const send = account.api.todayPhotos, original = send.getMockImplementation();
+    send.mockImplementationOnce(original).mockRejectedValueOnce(new Error("No signal."));
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["anchor", ...ids.slice(0, 100)]);
+    expect(account.state.todayPending).toHaveLength(11);
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["anchor", ...ids]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
   it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {
     const account = shared(["c-file"]);
     mia().today_more = [];

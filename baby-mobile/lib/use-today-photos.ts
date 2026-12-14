@@ -203,15 +203,31 @@ function positionResumed(state: DeviceState, list: TodayPhoto[]) {
     groups.set(key, group);
   }
   for (const { child, after, before, ids } of groups.values()) {
-    for (const id of chosenFor(state.bootstrap, child)) ids.delete(id);
-    const move = (photo: TodayPhoto) => photo.child === child && ids.has(photo.id);
+    // A previous request may have committed only a prefix of this pick.
+    // Keep every confirmed photo in place and insert each missing run beside it.
+    const chosen = new Set(chosenFor(state.bootstrap, child));
+    const move = (photo: TodayPhoto) => photo.child === child && ids.has(photo.id) && !chosen.has(photo.id);
     const rest = list.filter(photo => !move(photo));
-    const index = rest.findIndex(photo => photo.child === child && photo.id === after);
-    // A co-parent may have removed the preceding photo. Append after the
-    // surviving choices without restoring it or jumping ahead of earlier parts.
-    const next = rest.findIndex(photo => photo.child === child && photo.id === before);
-    const slot = index >= 0 ? index + 1 : next >= 0 ? next : after ? rest.length : 0;
-    rest.splice(slot, 0, ...list.filter(move));
+    const additions = new Map(list.filter(move).map(photo => [photo.id, photo]));
+    let preceding = after;
+    const run: TodayPhoto[] = [];
+    function insert(following?: string) {
+      if (!run.length) return;
+      const index = rest.findIndex(photo => photo.child === child && photo.id === preceding);
+      const next = rest.findIndex(photo => photo.child === child && photo.id === following);
+      const slot = index >= 0 ? index + 1 : next >= 0 ? next : preceding ? rest.length : 0;
+      rest.splice(slot, 0, ...run);
+      run.length = 0;
+    }
+    for (const id of ids) {
+      const addition = additions.get(id);
+      if (addition) run.push(addition);
+      else if (chosen.has(id)) {
+        insert(id);
+        preceding = id;
+      }
+    }
+    insert(before);
     list = rest;
   }
   return list;
