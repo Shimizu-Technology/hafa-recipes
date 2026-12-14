@@ -1897,13 +1897,17 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(account.api.todayPhotos).not.toHaveBeenCalled();
       expect(account.state.todayPending).toEqual([]);
     });
-    it("retries pending choices after an access update that leaves the parent in place", async () => {
+    it.each(["reply", "commit"])("retries pending choices after an access update at %s that leaves the parent in place", async timing => {
       const account = shared([], [landedRow("a")]);
       asked(account, landedRow("a"));
       const send = account.api.todayPhotos, apply = send.getMockImplementation();
       send.mockImplementationOnce(async (...args: unknown[]) => {
         const reply = await apply(...args);
-        account.state.bootstrap.spaces[1].access_version++;
+        if (timing === "reply") account.state.bootstrap.spaces[1].access_version++;
+        else account.commit.mockImplementationOnce(async (write: (state: any) => any) => {
+          account.state.bootstrap.spaces[1].access_version++;
+          account.state = write(account.state);
+        });
         return reply;
       });
       await mount(<Today />);

@@ -572,6 +572,20 @@ async def test_legacy_save_after_overflow_between_two_mirrors(fam):
     assert await listed(fam, child, fam.ho) == [ids[12], *ids[1:12]]
 
 
+async def test_small_mirrors_before_and_after_temporary_overflow(fam):
+    child = await baby(fam)
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[:1])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=ids[1:13])).status_code == 200
+    assert (await change(fam, child, fam.ho, remove=ids[2:13])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = {child: [ids[-1], ids[0]]}
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": stale})
+    assert saved.status_code == 409
+    assert await listed(fam, child, fam.ho) == [ids[1], ids[0]]
+
+
 async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
     child = await baby(fam)
     assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
