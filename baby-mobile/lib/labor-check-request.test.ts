@@ -192,6 +192,24 @@ describe("recheckLaborCheckRequest", () => {
     expect(restored).toEqual(queued);
   });
 
+  it("normalizes Guam case at queue time and refuses a changed spelling at restore", () => {
+    const queued = built(phone(), draft({ eventTimezone: "pacific/guam" }));
+    expect(queued.body.event_timezone).toBe("Pacific/Guam");
+    queued.body.event_timezone = "pacific/guam";
+    expect(recheckLaborCheckRequest(phone(), queued)).toEqual({ status: "invalid" });
+  });
+
+  it("waits for the child across a partial reset of the same grant", () => {
+    const queued = deepFreeze(built());
+    const changes = { cursor: {}, access: { [familyId]: 4 }, memberships: { [familyId]: key } };
+    const partial = phone({ children: [] }, { changes: { ...changes, resync: [familyId] } });
+    expect(recheckLaborCheckRequest(partial, queued)).toEqual({ status: "unresolved", reason: "no_snapshot" });
+    expect(recheckLaborCheckRequest(phone({}, { changes }), queued)).toEqual({ status: "ready" });
+    expect(recheckLaborCheckRequest({ ...partial, removed: [familyId + ":" + familyChildId] }, queued).status).toBe("stale");
+    expect(recheckLaborCheckRequest(phone({ children: [] }, { changes: { ...changes, more: true,
+      moreSpaces: [personalId] } }), queued).status).toBe("stale");
+  });
+
   it("waits through a write pause without changing the queued request", () => {
     const queued = deepFreeze(built());
     expect(recheckLaborCheckRequest(phone({ labor_writes_available: false }), queued))

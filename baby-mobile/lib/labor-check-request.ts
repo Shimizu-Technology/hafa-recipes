@@ -1,3 +1,4 @@
+import { removedFrom } from "./changes";
 import { birthGrant, waitingForBirthGrant } from "./family-access";
 import { isVisibleLaborArrival, resolveAuthorizedLaborChildScope } from "./labor-association";
 import { effectiveLaborBootstrap } from "./labor-link-refresh";
@@ -99,7 +100,7 @@ export type LaborCheckRecheck =
   | { status: "unresolved"; reason: "no_snapshot" | "membership_pending" | "writes_unavailable" }
   | { status: "invalid" };
 
-type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor">;
+type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "removed">;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -108,18 +109,21 @@ const isGeneration = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= maxGeneration;
 
 /** A named IANA zone the phone can resolve. Rejects the server's refused aliases and fixed offsets. */
-export function isEventTimezone(value: unknown): value is string {
-  if (typeof value !== "string" || !value || value.length > 80) return false;
+function canonicalZone(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value || value.length > 80) return undefined;
   if (value === "localtime" || value === "posixrules" || value.startsWith("posix/") || value.startsWith("right/")) {
-    return false;
+    return undefined;
   }
-  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value)) return false;
+  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(value)) return undefined;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value });
-    return true;
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+export function isEventTimezone(value: unknown): value is string {
+  return typeof value === "string" && canonicalZone(value) === value;
 }
 
 function validCheck(value: unknown): value is CheckDetails {
@@ -151,7 +155,7 @@ function validInstant(value: unknown): value is string {
 
 function validDraft(draft: LaborCheckDraft) {
   return isObject(draft) && isUuid(draft.operationId) && isUuid(draft.recordId) && isUuid(draft.childId) &&
-    isEventTimezone(draft.eventTimezone) && validInstant(draft.occurredAt) &&
+    validInstant(draft.occurredAt) &&
     validText(draft.title, 240, true) && validText(draft.body, 100000, false) && validCheck(draft.check) &&
     (draft.provenance === undefined || provenances.has(draft.provenance)) &&
     phases.has(draft.phase) && draft.timePrecision === "exact" &&
@@ -168,7 +172,8 @@ export function buildLaborCheckRequest(
   records: readonly BabyRecord[],
 ): LaborCheckBuild {
   if (state.bootstrap?.labor_writes_available !== true) return { ok: false, reason: "writes_unavailable" };
-  if (!validDraft(draft)) return { ok: false, reason: "invalid" };
+  const zone = canonicalZone(draft?.eventTimezone);
+  if (!zone || !validDraft(draft)) return { ok: false, reason: "invalid" };
   const effective = effectiveLaborBootstrap(state.bootstrap, state.changes, state.laborGrantFloor);
   const scope = resolveAuthorizedLaborChildScope(effective, draft.childId);
   if (!scope || !isUuid(scope.childSpaceId) || !isUuid(scope.personalSpaceId) ||
@@ -192,7 +197,7 @@ export function buildLaborCheckRequest(
   if (draft.provenance !== undefined) data.provenance = draft.provenance;
   const body: LaborCheckWire = {
     operation_id: draft.operationId,
-    event_timezone: draft.eventTimezone,
+    event_timezone: zone,
     record: {
       id: draft.recordId,
       kind: "journal",
@@ -266,6 +271,19 @@ export function recheckLaborCheckRequest(state: LaborCheckState, queued: unknown
   }
   const effective = effectiveLaborBootstrap(bootstrap, state.changes, state.laborGrantFloor);
   const scope = resolveAuthorizedLaborChildScope(effective, body.association.child_id);
+  const { child_space_id: space, child_id: child, child_generation: generation } = body.association;
+  const { resync, more, moreSpaces } = state.changes ?? {};
+  const paging = resync?.includes(space) || (more && (!moreSpaces || moreSpaces.includes(space)));
+  const grant = effective?.spaces?.find(item => item.id === space);
+  if (!scope && paging && grant?.role === "parent" && grant.generation === generation &&
+      !effective?.children.some(item => item.id === child) && !removedFrom(state, space, child) &&
+      !state.removed?.includes(child)) {
+    const key = birthGrant(state as DeviceState, space);
+    if (body.membership_key && typeof key === "string" && key !== body.membership_key) {
+      return { status: "stale", reason: "rejoined" };
+    }
+    return { status: "unresolved", reason: "no_snapshot" };
+  }
   if (!scope || scope.personalSpaceId !== body.personal_space_id ||
       scope.personalGeneration !== body.personal_generation) {
     return { status: "stale", reason: "child_unavailable" };
