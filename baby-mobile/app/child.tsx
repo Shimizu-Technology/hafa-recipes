@@ -53,13 +53,13 @@ function AtBirth({ child, children }: { child: Child; children: (taken: AtBirthT
 
 /**
  * A saved baby opens on their overview (D7). The form is Edit details (`edit=1`), a new baby, a stage chosen on Today, and a
- * parent's baby with no date yet, which has nothing to show but its setup.
+ * parent's baby with no date yet, which has nothing to show but its setup. A switch to a sibling draws their page afresh.
  */
 export default function ChildScreen() {
   const { id, stage, edit } = useLocalSearchParams<{ id?: string; stage?: string; edit?: string }>(), b = useBaby(),
     child = b.state.bootstrap!.children.find((one) => one.id === id),
     setup = !!child && !child.birth_date && !child.due_date && canChangeBaby(b.state.bootstrap, child);
-  return child && !edit && !stage && !setup ? <BabyOverview child={child} /> : <ChildEditor />;
+  return child && !edit && !stage && !setup ? <BabyOverview key={child.id} child={child} /> : <ChildEditor />;
 }
 
 function ChildEditor() {

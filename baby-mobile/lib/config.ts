@@ -16,4 +16,6 @@ export const configuration = {
   clerkKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "",
   clerkEnvironment: process.env.EXPO_PUBLIC_CLERK_ENVIRONMENT,
   environment: process.env.EXPO_PUBLIC_APP_ENV ?? "development",
+  /** Each child's home: the sibling switch and every place for that child (#1205). A build with this set to "off" keeps one baby's overview, as before. */
+  childHomes: process.env.EXPO_PUBLIC_BABY_CHILD_HOMES !== "off",
 };
