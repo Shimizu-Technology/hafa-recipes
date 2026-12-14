@@ -376,6 +376,9 @@ async def test_detached_tests_stay_out_of_sibling_appointments(baby_api, family,
     headers = records.headers(family)
     data = {"category": "appointment", "timezone": "Pacific/Guam"}
     await add(c, headers, kind="event", title="ANA_VISIT", child_id=home.ana, data=data)
+    visit = await add(c, headers, kind="event", title="BEA_VISIT", child_id=home.bea, data=data)
+    follow = await add(c, headers, kind="event", title="BEA_FOLLOW", child_id=home.bea,
+                       data={**data, "category": "reminder", "from_visit": visit})
     await add(c, headers, kind="event", title="BEA_RESULT", child_id=home.bea, data={**data, "completed_test": True})
     deleted = await c.delete(f"/api/v1/baby/children/{home.bea}?revision=1", headers=headers)
     assert deleted.status_code == 204
@@ -384,6 +387,10 @@ async def test_detached_tests_stay_out_of_sibling_appointments(baby_api, family,
     assert result.status_code == 200, result.text
     assert "BEA_RESULT" not in provider_saw(stub)
     assert "ANA_VISIT" in provider_saw(stub)
+    assert "BEA_FOLLOW" not in provider_saw(stub)
+    sent = provider_saw(stub)
+    focused = await ask(c, home.headers, "Explain this", child_id=home.ana, record_id=follow, ask_v2=v2)
+    assert focused.status_code == 404 and provider_saw(stub) == sent
 
 
 async def test_reassigned_occurrence_cannot_register_a_sibling_citation(baby_api, family, stub, monkeypatch):  # noqa: F811
