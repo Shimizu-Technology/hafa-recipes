@@ -153,15 +153,22 @@ function finishPending(s: DeviceState, decided: (one: PendingToday, state: Devic
 
 function positionResumed(state: DeviceState, list: TodayPhoto[]) {
   if (!state.todayPending?.some(one => one.after)) return list;
-  for (const { one, now } of pendingGroups(state).ready.reverse()) {
+  const groups = new Map<string, { child: string; after: string; ids: Set<string> }>();
+  for (const { one, now } of pendingGroups(state).ready) {
     if (!one.after || now === "drop" || !("landed" in now)) continue;
-    const existing = new Set(chosenFor(state.bootstrap, one.child));
-    const ids = new Set(now.landed.filter(id => !existing.has(id)));
-    const move = (photo: TodayPhoto) => photo.child === one.child && ids.has(photo.id);
+    const key = JSON.stringify([one.child, one.after]);
+    const group = groups.get(key) ?? { child: one.child, after: one.after, ids: new Set<string>() };
+    for (const id of now.landed) group.ids.add(id);
+    groups.set(key, group);
+  }
+  for (const { child, after, ids } of groups.values()) {
+    for (const id of chosenFor(state.bootstrap, child)) ids.delete(id);
+    const move = (photo: TodayPhoto) => photo.child === child && ids.has(photo.id);
     const rest = list.filter(photo => !move(photo));
-    const index = rest.findIndex(photo => photo.child === one.child && photo.id === one.after);
-    if (index < 0) continue;
-    rest.splice(index + 1, 0, ...list.filter(move));
+    const index = rest.findIndex(photo => photo.child === child && photo.id === after);
+    // A co-parent may have removed the preceding photo. Append after the
+    // surviving choices without restoring it or jumping ahead of earlier parts.
+    rest.splice(index < 0 ? rest.length : index + 1, 0, ...list.filter(move));
     list = rest;
   }
   return list;

@@ -1831,6 +1831,15 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       expect(account.api.todayPhotos.mock.calls.at(-1)[1]).toMatchObject({ after: "a-file", add: ["b-file"] });
       expect(account.server.today_photos).toEqual(["a-file", "b-file"]);
     });
+  it("keeps resumed photos behind the surviving part when the last photo was removed", async () => {
+    const account = shared(["a-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"), landedRow("c"));
+    account.state.todayPending = ["b", "c"].map(record => ({ record, child: "mia", batch: "a", after: "gone-file" }));
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
+  });
   it("adds all parts of a pick in their original order", async () => {
     const account = shared([], [landedRow("a"), landedRow("b")]);
     asked(account, landedRow("a"), landedRow("b"));

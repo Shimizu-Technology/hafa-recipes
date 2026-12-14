@@ -17,7 +17,7 @@ import { withHospital } from "./birth";
 import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
-    b.occurred_at.localeCompare(a.occurred_at)
+    Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
   );
 }
 /** Who logged what's being changed, as the API last said: `undefined` would read as her own (logged-by.ts). */

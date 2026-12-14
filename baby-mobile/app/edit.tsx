@@ -397,7 +397,9 @@ export default function Edit() {
         const largeLibrary = type === "photo" && photoMode && room === Infinity;
         if (largeLibrary && roomOnPhone(await freeBytes()) < 1)
           throw Error("Free up some space on your phone before choosing photos. Your draft is still here.");
-        const selection = largeLibrary ? await (await import("../lib/photo-selection")).openSelection(Crypto.randomUUID()) : null;
+        const picker = largeLibrary ? await import("../lib/photo-selection") : null;
+        if (gone.current || retired.current || !b.current()) return;
+        const selection = picker ? await picker.openSelection(Crypto.randomUUID()) : null;
         if (selection) closePicker.current = selection.close;
         try {
           if (gone.current || retired.current || !b.current()) return;

@@ -2269,6 +2269,17 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => { await undo.onPress(); await scope.account.drain(); });
       expect(account.state.outbox).toEqual([]);
     });
+    it("does not open Photos after leaving during the storage check", async () => {
+      const account = family([mia]);
+      photoMode();
+      let resume!: (bytes: number) => void;
+      files.freeBytes.mockImplementationOnce(() => new Promise<number>(done => { resume = done; }));
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      await act(async () => { resume(2_000_000_000); await account.drain(); });
+      expect(openSelection).not.toHaveBeenCalled();
+    });
     it("releases the native picker before a stalled export finishes", async () => {
       const account = family([mia]);
       photoMode();

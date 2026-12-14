@@ -351,7 +351,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         ? { removalHistoryVersion: (next.removalHistoryVersion ?? 0) + 1 } : {}),
       ...(calendarChanged || retained.length > removedKept ? { calendarVersion: (next.calendarVersion ?? 0) + 1 } : {}),
       ...(removed.length || arrivalChanged ? { laborArrivalVersion: (next.laborArrivalVersion ?? 0) + 1 } : {}),
-      records: changed ? [...rows.values()].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)) : next.records,
+      records: changed ? [...rows.values()].sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)) : next.records,
       ...(next.bootstrap && children !== next.bootstrap.children ? { bootstrap: { ...next.bootstrap, children } } : {}),
   };
   const resumed = retryVisitLinks(refreshed, state);
