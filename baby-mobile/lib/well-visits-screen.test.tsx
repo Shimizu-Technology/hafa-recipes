@@ -387,10 +387,11 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     m.spaces = [{ id: "fam", kind: "family", role: mode === "caregiver" ? "caregiver" : "parent" }];
     m.rows = ["mom", "dad"].map(created_by => ({ ...visit(created_by, created_by, "2026-12-10T01:00:00Z",
       { due_date_snapshot: "2027-01-25" }), space_id: "fam", child_id: null, created_by }));
+    m.rows.push({ ...visit("scan", "Ultrasound", "2026-12-15T01:00:00Z"), space_id: "fam", child_id: null });
     await mount();
     expect(section("Pregnancy visits")).toBeUndefined();
     if (mode === "caregiver") expect(section("Unlinked family visits")).toBeUndefined();
-    else expect(rows("Unlinked family visits").map(([title]) => title)).toEqual(["mom", "dad"]);
+    else expect(rows("Unlinked family visits").map(([title]) => title)).toEqual(["Ultrasound", "mom", "dad"]);
   });
 
   it("leaves the pregnancy's visits off a caregiver's page", async () => {

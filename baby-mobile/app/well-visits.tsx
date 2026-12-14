@@ -205,7 +205,7 @@ export default function WellVisits() {
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}
     {looked && !!unlinked.length && <Section title="Unlinked visits">
-      <Copy kind="small">These calendar visits have a saved due date but no baby linked.</Copy>
+      <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
       <Grouped>{unlinked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
     </Section>}

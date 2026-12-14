@@ -119,6 +119,16 @@ describe("pregnancyVisits", () => {
       expect(unlinkedVisits(rows, { ...other, space_id: "family" }, "2027-03-10", null, "personal")).toEqual([]);
     }
   });
+  it("keeps an ultrasound without a due date separate after its profile is deleted", () => {
+    const scan = { ...event("scan", "2027-01-10T01:00:00Z"), space_id: "family" };
+    const child = { ...born, space_id: "family", due_date: null };
+    expect(ids(pregnancyVisits([scan], child, "2027-03-10"))).toEqual(["scan"]);
+    const rows = [{ ...scan, child_id: null }, { ...scan, id: "private", child_id: null, space_id: "personal" },
+      { ...scan, id: "future", child_id: null, occurred_at: "2027-03-11T01:00:00Z" }];
+    const sibling = { ...child, id: "sibling" };
+    expect(pregnancyVisits(rows, sibling, "2027-03-10")).toEqual([]);
+    expect(ids(unlinkedVisits(rows, sibling, "2027-03-10", null, "personal"))).toEqual(["scan"]);
+  });
   it("keeps linked appointments visible even after the birth date is cleared", () => {
     const rows = [event("checkup", "2027-01-23T01:00:00Z")];
     for (const due_date of [null, "2027-02-03"])
@@ -150,9 +160,9 @@ describe("pregnancyVisits", () => {
       his = event("his", "2026-12-02T23:00:00Z", { due_date_snapshot: "2027-01-25" }, null, "dad"),
       dentist = event("dentist", "2026-12-03T23:00:00Z", {}, null, "mom"),
       older = event("older", "2026-12-04T23:00:00Z", { due_date_snapshot: "2024-05-01" }, null, "mom");
-    expect(ids(unlinkedVisits([mine, his, dentist, older], born, "2027-03-10", "Pacific/Guam"))).toEqual(["his", "mine"]);
+    expect(ids(unlinkedVisits([mine, his, dentist, older], born, "2027-03-10", "Pacific/Guam"))).toEqual(["older", "dentist", "his", "mine"]);
     const stated = { ...born, details: { expecting_member: "mom", expecting_confirmed: true } };
-    expect(ids(unlinkedVisits([mine, his, dentist, older], stated, "2027-03-10", "Pacific/Guam"))).toEqual(["his", "mine"]);
+    expect(ids(unlinkedVisits([mine, his, dentist, older], stated, "2027-03-10", "Pacific/Guam"))).toEqual(["older", "dentist", "his", "mine"]);
   });
 
   it("lists the ones already past while she's still expecting, and none from today on", () => {

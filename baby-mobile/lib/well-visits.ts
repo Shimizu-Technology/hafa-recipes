@@ -5,7 +5,6 @@ import { eventOccurrences, midnight, occurrenceDays } from "./events";
 import { addDays, dayKey, keyDate, recordDay } from "./tracker";
 import { isGoingHome, shotName } from "./birth-sync";
 import { shotLabel } from "./trackers";
-import { estimatedAge } from "./prenatal";
 
 export { shotLabel };
 
@@ -59,38 +58,34 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
     done: items.filter((item) => starts(item) >= birthDate && starts(item) < todayKey).sort((a, b) => b.occurrence_start.localeCompare(a.occurrence_start)),
   };
 }
-/** A due date survives unlinking a deleted child. It cannot identify a baby. */
-export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
-  const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
-  return rows.filter(row => row.kind === "event" && row.child_id === child.id)
-    .flatMap(row => {
-      // Without a birth date these are just past appointments. Editing a
-      // pediatric visit can also give it a due-date snapshot.
-      const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
-      const first = child.birth_date ? addDays(end, -320) : [recordDay(row.occurred_at, zone),
-        ...(row.data.exceptions ?? []).flatMap(change => change.overrides
-          ? [recordDay(change.overrides.start ?? change.original_start,
-            (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone : timeZone)] : [])].sort()[0];
-      if (first >= end) return [];
-      return eventOccurrences(row, first, addDays(end, -1), timeZone).filter(item => {
-        const day = occurrenceDays(item, timeZone)[0];
-        return item.category === "appointment" && day < end;
-      });
-    })
-    .sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
+/** Include a moved occurrence even if its local day precedes the start of the series. */
+function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string) {
+  return rows.flatMap(row => {
+    const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
+    const first = since ?? [recordDay(row.occurred_at, zone),
+      ...(row.data.exceptions ?? []).flatMap(change => change.overrides
+        ? [recordDay(change.overrides.start ?? change.original_start,
+          (change.overrides.all_day ?? row.data.all_day) ? row.data.timezone ?? timeZone : timeZone)] : [])].sort()[0];
+    if (first >= end) return [];
+    return eventOccurrences(row, first, addDays(end, -1), timeZone)
+      .filter(item => item.category === "appointment" && occurrenceDays(item, timeZone)[0] < end);
+  }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
 }
 
-/** Separate calendar history, scoped to the current space. Never infer a link from a matching date. */
+/** With no birth date, show linked past appointments under a neutral heading. */
+export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, todayKey: string, timeZone?: string | null) {
+  const end = child.birth_date && child.birth_date < todayKey ? child.birth_date : todayKey;
+  return pastAppointments(rows.filter(row => row.kind === "event" && row.child_id === child.id),
+    end, timeZone, child.birth_date ? addDays(end, -320) : undefined);
+}
+
+/** Deleting a profile clears child_id. A due date may never have been recorded.
+ * Keep these appointments in their own calendar section without guessing a child. */
 export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { space_id: string }, todayKey: string,
   timeZone?: string | null, personalSpaceId?: string) {
-  return rows.flatMap(row => {
-    const due = row.data.due_date_snapshot;
-    if (row.kind !== "event" || row.child_id || !due || (row.space_id ?? personalSpaceId) !== (child.space_id ?? personalSpaceId)) return [];
-    return eventOccurrences(row, addDays(due, -280), addDays(due, 34), timeZone).filter(item => {
-      const day = occurrenceDays(item, timeZone)[0];
-      return item.category === "appointment" && day < todayKey && estimatedAge(day, due) !== null;
-    });
-  }).sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start));
+  const space = child.space_id ?? personalSpaceId;
+  return pastAppointments(rows.filter(row => row.kind === "event" && !row.child_id &&
+    (row.space_id ?? personalSpaceId) === space), todayKey, timeZone);
 }
 /** Lower case, words only, with "2.5", "2,5" and "2 1/2" written as "2½", so "2.5 year" is never read as "5 year". */
 const plain = (title: string) => title.toLocaleLowerCase().replace(/(\d)(?:[.,]5|\s*1\/2)(?!\d)/g, "$1½").replace(/[^\p{L}\p{N}½]+/gu, " ").trim();
