@@ -20,7 +20,7 @@ export const laborCheckRequestVersion = 1 as const;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const membershipKey = /^mk1_[0-9a-f]{64}$/;
 // An instant needs its own offset. A bare local time would silently take the phone's zone.
-const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const phases: ReadonlySet<string> = new Set<LaborPhase>(["pre_delivery", "delivery", "postpartum", "unclassified"]);
 const checkNumbers = new Set(["dilation_cm", "dilation_to_cm", "effacement_pct", "station", "weight"]);
 const provenances: ReadonlySet<string> = new Set(["caregiver_observation", "clinician_instruction"]);
@@ -96,7 +96,7 @@ export type LaborCheckBuild = { ok: true; queued: QueuedLaborCheck } | { ok: fal
 export type LaborCheckRecheck =
   | { status: "ready" }
   | { status: "stale"; reason: "reset" | "rejoined" | "moved" | "child_unavailable" }
-  | { status: "unresolved"; reason: "no_snapshot" | "membership_pending" }
+  | { status: "unresolved"; reason: "no_snapshot" | "membership_pending" | "writes_unavailable" }
   | { status: "invalid" };
 
 type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor">;
@@ -124,15 +124,30 @@ export function isEventTimezone(value: unknown): value is string {
 
 function validCheck(value: unknown): value is CheckDetails {
   if (!isObject(value)) return false;
-  return Object.entries(value).every(([key, item]) =>
-    key === "weight_unit" ? item === "lb" || item === "kg" : checkNumbers.has(key) && typeof item === "number" && Number.isFinite(item));
+  if (!Object.entries(value).every(([key, item]) =>
+    key === "weight_unit" ? item === "lb" || item === "kg" : checkNumbers.has(key) && typeof item === "number" && Number.isFinite(item))) {
+    return false;
+  }
+  const { dilation_cm: low, dilation_to_cm: high, station, effacement_pct, weight, weight_unit } = value as CheckDetails;
+  const halfStep = (n: number) => n >= 0 && n <= 10 && Number.isInteger(n * 2);
+  return (low === undefined || halfStep(low)) &&
+    (high === undefined || (low !== undefined && halfStep(high) && high > low)) &&
+    (station === undefined || (Number.isInteger(station) && Math.abs(station) <= 5)) &&
+    (effacement_pct === undefined || (Number.isInteger(effacement_pct) && effacement_pct >= 0 && effacement_pct <= 100)) &&
+    (weight === undefined ? weight_unit === undefined : weight > 0 && weight <= 1000 && weight_unit !== undefined);
 }
 
 const validText = (value: unknown, max: number, required: boolean): value is string =>
   typeof value === "string" && value.length <= max && !value.includes("\0") && (!required || !!value.trim());
 
-const validInstant = (value: unknown): value is string =>
-  typeof value === "string" && instant.test(value) && !Number.isNaN(Date.parse(value));
+function validInstant(value: unknown): value is string {
+  if (typeof value !== "string" || !instant.test(value) || Number.isNaN(Date.parse(value))) return false;
+  // Date.parse can roll an impossible day or 24:00 forward. Check the entered date before applying its offset.
+  const day = value.slice(0, 10);
+  const utcYear = new Date(value).getUTCFullYear();
+  return utcYear >= 1 && utcYear <= 9999 && !day.startsWith("0000") && value.slice(11, 13) < "24" &&
+    new Date(day + "T00:00:00Z").toISOString().slice(0, 10) === day;
+}
 
 function validDraft(draft: LaborCheckDraft) {
   return isObject(draft) && isUuid(draft.operationId) && isUuid(draft.recordId) && isUuid(draft.childId) &&
@@ -260,12 +275,15 @@ export function recheckLaborCheckRequest(state: LaborCheckState, queued: unknown
       scope.isFamilyChild !== (body.membership_key !== undefined)) {
     return { status: "stale", reason: "moved" };
   }
-  if (!scope.isFamilyChild) return { status: "ready" };
+  const eligible = bootstrap.labor_writes_available === true
+    ? { status: "ready" } as const
+    : { status: "unresolved", reason: "writes_unavailable" } as const;
+  if (!scope.isFamilyChild) return eligible;
   if (waitingForBirthGrant(state as DeviceState, scope.childSpaceId)) {
     return { status: "unresolved", reason: "membership_pending" };
   }
   const current = birthGrant(state as DeviceState, scope.childSpaceId);
   // A bare version means no key is known at the newest version yet. Never send the old key on a guess.
   if (typeof current !== "string") return { status: "unresolved", reason: "membership_pending" };
-  return current === body.membership_key ? { status: "ready" } : { status: "stale", reason: "rejoined" };
+  return current === body.membership_key ? eligible : { status: "stale", reason: "rejoined" };
 }

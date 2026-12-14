@@ -125,6 +125,16 @@ describe("buildLaborCheckRequest", () => {
     ["posix alias", { eventTimezone: "posix/Pacific/Guam" }],
     ["unknown zone", { eventTimezone: "Pacific/Nowhere" }],
     ["local time without offset", { occurredAt: "2026-12-14T00:30:00" }],
+    ["calendar rollover", { occurredAt: "2026-02-30T10:10:00Z" }],
+    ["next day rollover", { occurredAt: "2026-02-28T24:00:00Z" }],
+    ["lost precision", { occurredAt: "2026-02-28T10:10:00.123456Z" }],
+    ["reversed range", { check: { dilation_cm: 5, dilation_to_cm: 4 } }],
+    ["missing lower", { check: { dilation_to_cm: 4 } }],
+    ["quarter step", { check: { dilation_cm: 4.25 } }],
+    ["over maximum", { check: { dilation_cm: 11 } }],
+    ["fractional station", { check: { station: 1.5 } }],
+    ["effacement out of range", { check: { effacement_pct: 101 } }],
+    ["missing unit", { check: { weight: 80 } }],
     ["date only", { occurredAt: "2026-12-14" }],
     ["approximate precision", { timePrecision: "approximate" }],
     ["unknown phase", { phase: "labor" }],
@@ -180,6 +190,13 @@ describe("recheckLaborCheckRequest", () => {
     expect(isQueuedLaborCheck(restored)).toBe(true);
     expect(recheckLaborCheckRequest(phone(), restored)).toEqual({ status: "ready" });
     expect(restored).toEqual(queued);
+  });
+
+  it("waits through a write pause without changing the queued request", () => {
+    const queued = deepFreeze(built());
+    expect(recheckLaborCheckRequest(phone({ labor_writes_available: false }), queued))
+      .toEqual({ status: "unresolved", reason: "writes_unavailable" });
+    expect(recheckLaborCheckRequest(phone(), queued)).toEqual({ status: "ready" });
   });
 
   it("stays ready after an ordinary access_version bump that keeps the same key", () => {
