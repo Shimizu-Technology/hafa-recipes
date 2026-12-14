@@ -305,3 +305,46 @@ async def test_deleted_child_chat_never_switches_to_remaining_sibling(baby_api, 
                              conversation_id=first.json()["conversation_id"])
         assert response.status_code == 200, response.text
     assert not any(key in provider_saw(stub) for key in ("Ana", "ANA_LOG", "BEA_SECRET", "UNASSIGNED_SECRET"))
+
+
+async def test_unassigned_trackers_are_not_a_siblings_history(baby_api, family, stub):  # noqa: F811
+    home, c = await a_family(baby_api, family), baby_api.client
+    baby_api.settings.baby_new_kinds_enabled = True
+    for kind, data in (("pumping", {"side": "both", "amount": 90, "unit": "ml"}), ("contraction", {}), ("kick_session", {})):
+        await add(c, records.headers(family), kind=kind, title="UNASSIGNED_SECRET", data=data, child_id=home.bea)
+    deleted = await c.delete(f"/api/v1/baby/children/{home.bea}?revision=1", headers=records.headers(family))
+    assert deleted.status_code == 204
+    for v2 in (False, True):
+        stub.replies = [tool_call("day_log", json.dumps({"date": DAY, "child_id": "none"})), answered()]
+        response = await ask(c, home.headers, "How was today?", ask_v2=v2, child_id=home.ana)
+        assert response.status_code == 200, response.text
+        assert "UNASSIGNED_SECRET" not in provider_saw(stub)
+
+
+async def test_retry_cannot_switch_to_a_replacement_child(baby_api, family, stub, monkeypatch):  # noqa: F811
+    from app.domains.baby import chat
+
+    c = baby_api.client
+    async with baby_api.sessions() as db:
+        personal = (await db.get(BabyMembership, "owner")).personal_space_id
+    mine, shared_headers = records.headers(personal, generation=1), records.headers(family)
+    await consent(c, mine)
+    ana = await add_child(c, shared_headers, "Ana")
+    original = chat.BabyProvider.answer
+    calls = 0
+
+    async def replace_during_answer(self, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await add_child(c, shared_headers, "Bea")
+            deleted = await c.delete(f"/api/v1/baby/children/{ana}?revision=1", headers=shared_headers)
+            assert deleted.status_code == 204
+        return await original(self, **kwargs)
+
+    monkeypatch.setattr(chat.BabyProvider, "answer", replace_during_answer)
+    request = {"request_id": str(uuid4()), "message": "How was today?"}
+    for _ in range(2):
+        response = await c.post("/api/v1/baby/chat", headers=mine, json=request)
+        assert response.status_code == 409, response.text
+        assert calls == 1 and "Bea" not in provider_saw(stub)

@@ -13,8 +13,8 @@ from app.domains.baby.queries import records_query, row_scope
 from app.domains.baby.stats import HER_LOG_LABELS
 
 # With no child on it, these are about nobody in particular: saved reading, questions,
-# checklists, family-wide events, and her own pregnancy and pumping logs.
-GENERAL_KINDS = ("source", "collection", "routine", "question", "event", "contraction", "kick_session", "pumping")
+# checklists and family-wide events. Deleted profiles can leave unassigned care logs.
+GENERAL_KINDS = ("source", "collection", "routine", "question", "event")
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
 CHILD_SCOPE_KEY = "child_scope"
 NO_CHILD = "none"

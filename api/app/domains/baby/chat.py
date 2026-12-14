@@ -1119,6 +1119,11 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         ).order_by(BabyMessage.created_at.desc()).limit(1))
         if conversation.child_id or (previous and (not child_focus.scoped or previous != child_focus.marker)):
             child_focus = Focus(None, True, personal_space=access.personal_space_id)
+    # The request ID survives automatic and client retries. A different sole
+    # child must never inherit the earlier question, even on a brand-new chat.
+    scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
+    if prior.content.get(CHILD_SCOPE_KEY, scope_marker) != scope_marker:
+        raise HTTPException(409, "The child changed. Choose a child and ask again.")
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus,
                               **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
@@ -1154,6 +1159,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of(history_rows)
     prior.content = {
         **prior.content,
+        CHILD_SCOPE_KEY: scope_marker,
         **({"focus_date": focus_day} if focus_day else {}),
         "status": "processing",
         "attempts": prior.content.get("attempts", 0) + 1,
