@@ -50,6 +50,7 @@ import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, ch
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
+import { openSelection } from "../lib/photo-selection";
 import { preparedTogether, roomOnPhone, splitPhotoDraft } from "../lib/photo-batch";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
 import { matchesTest, testDraft, testTarget, testTimeProblem, testWords } from "../lib/test-log";
@@ -410,9 +411,11 @@ export default function Edit() {
         const largeLibrary = type === "photo" && photoMode && room === Infinity;
         if (largeLibrary && Platform.OS !== "web" && roomOnPhone(await freeBytes()) < 1)
           throw Error("Free up some space on your phone before choosing photos. Your draft is still here.");
-        const picker = largeLibrary && Platform.OS === "ios" ? await import("../lib/photo-selection") : null;
         if (gone.current || retired.current || !b.current()) return;
-        const selection = picker ? await picker.openSelection(Crypto.randomUUID(), close => { closePicker.current = close; }) : null;
+        const selection = largeLibrary && Platform.OS === "ios" ? await openSelection(
+          Crypto.randomUUID(), close => { closePicker.current = close; },
+          () => !gone.current && !retired.current && b.current() && navigation.isFocused()
+        ) : null;
         if (selection) closePicker.current = selection.close;
         try {
           if (gone.current || retired.current || !b.current()) return;

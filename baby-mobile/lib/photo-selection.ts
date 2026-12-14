@@ -1,4 +1,3 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
 import type { ImagePickerAsset } from "expo-image-picker";
 
 type Picker = {
@@ -7,13 +6,37 @@ type Picker = {
   closePhotos(token: string): Promise<void>;
 };
 
-export async function openSelection(token: string, register: (close: () => Promise<void>) => void) {
-  const picker = requireOptionalNativeModule<Picker>("HafaBabyShare");
+// Load the bridge only for a library pick. Keep it in the app bundle even with lazy Metro.
+function nativePicker() {
+  const { requireOptionalNativeModule } = require("expo-modules-core") as typeof import("expo-modules-core");
+  return requireOptionalNativeModule<Picker>("HafaBabyShare");
+}
+
+export async function openSelection(
+  token: string,
+  register: (close: () => Promise<void>) => void,
+  current: () => boolean,
+  picker = nativePicker(),
+) {
   if (!picker?.pickPhotos) return null;
   let closed: Promise<void> | undefined;
   const close = () => closed ??= picker.closePhotos(token);
   register(close);
-  const ids = await picker.pickPhotos(token).catch(async error => {
+  // The editor can finish its transition while Add is still dismissing.
+  // iOS rejects this particular attempt before presenting or claiming the token.
+  async function present(native: Picker) {
+    for (const wait of [0, 150, 300, 500, 750]) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      if (closed || !current()) return [];
+      try {
+        return await native.pickPhotos(token);
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code !== "ERR_PHOTOS_BUSY") throw error;
+      }
+    }
+    throw Error("Photos couldn’t open. Tap Add photos to try again.");
+  }
+  const ids = await present(picker).catch(async error => {
     await close().catch(() => undefined);
     throw error;
   });
