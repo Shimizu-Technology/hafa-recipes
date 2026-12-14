@@ -1763,7 +1763,11 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     await mount(EventDetail);
     b.state.bootstrap.children = b.state.bootstrap.children.slice(1);
     row.child_id = null;
+    mock.upcoming = { items: [{ event_id: "sibling-visit", category: "appointment", child_id: "bump", occurrence_start: "2026-11-16T00:00:00Z" }] };
     await act(async () => { renderer!.update(<EventDetail />); });
+    expect(found("Row", p => p.title === "Next visit")).toBeUndefined();
+    expect(found("VisitSections", () => true).props.detached).toBe(true);
+    mock.upcoming = { items: [] };
     expect(weeks().estimate).toBe(false);
   });
   it("does not infer a sibling’s pregnancy from an unlinked history row", async () => {
