@@ -86,7 +86,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -101,6 +101,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   moment?: boolean;
   /** Opened by Add's Photo, with her photos on top: no keyboard comes up behind them, so Save is in sight when she's picked one. */
   photoFirst?: boolean;
+  /** As many photos as a Photo takes: Add's takes a big pick, saved as entries of `photoLimit`. */
+  photoMax?: number;
   /** Shared with family or Just me, on the page above the writing, so who'll read it is never behind a menu (#989). */
   sharing?: React.ReactNode;
   /** Whether caregivers see it too, on the page under its name, so the choice is never behind a menu. */
@@ -242,7 +244,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         {photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
           contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}>
           {tiles()}
-          {count < photoLimit && <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+          {count < photoMax && <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
             style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
             <Icon name="add" size={26} />
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
@@ -276,8 +278,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
       {!!(tooMuch || error) && <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 6 }}><Notice error>{tooMuch || error}</Notice></ScrollView>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingTop: 6, paddingBottom: keyboard ? 6 : Math.max(6, safeArea.bottom),
         borderTopWidth: 0.5, borderColor: c.border, backgroundColor: c.background, width: "100%", maxWidth: 720, alignSelf: "center" }}>
-        <DockButton icon="image-outline" badge={count} onPress={attach} disabled={photo && count >= photoLimit}
-          label={photo ? count >= photoLimit ? `${count} photos, as many as one entry holds` : count ? `Add photos. ${count} added.` : "Add photos"
+        <DockButton icon="image-outline" badge={count} onPress={attach} disabled={photo && count >= photoMax}
+          label={photo ? count >= photoMax ? `${count} photos, as many as ${photoMax > photoLimit ? "one Photo takes" : "one entry holds"}` : count ? `Add photos. ${count} added.` : "Add photos"
             : count ? `Add a photo or file. ${count} added.` : "Add a photo or file"} />
         {roomy
           ? <PressTarget accessibilityRole="button" accessibilityLabel={`Date and time, ${when}`} onPress={pickDate} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center" }}>
