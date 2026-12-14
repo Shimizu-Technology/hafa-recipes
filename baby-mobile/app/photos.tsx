@@ -158,7 +158,10 @@ function Album({ childId }: { childId?: string }) {
     }, (e) => {
       settle();
       if (large && picking && session === selectionSession.current) {
-        for (const id of confirmedToday(b, e, child!.id)) if (attempted.has(id)) confirmed.current.add(id);
+        // A mixed selection also contains photos that were already on
+        // Today. Their removal by another parent is not an unfinished add.
+        const acknowledged = new Set([...onToday, ...confirmedToday(b, e, child!.id)]);
+        for (const item of list) if (acknowledged.has(item.id)) confirmed.current.add(item.id);
         setRetryToday({ session, adding: true, attempted });
       }
       say(large ? interrupted : unchanged(e));
