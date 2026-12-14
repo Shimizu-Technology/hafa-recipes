@@ -1352,6 +1352,29 @@ describe("The album (Leon, Dec 9)", () => {
       expect(photos).toEqual(reselect ? [] : [ids[0]]);
     });
 
+    it("respects a co-parent removal after the entire album save succeeds but the local write fails", async () => {
+      const items = Array.from({ length: 101 }, (_, i) => row("album-" + i, "journal", { moment: true }));
+      parent("parent", items);
+      const ids = items.map(item => item.id + "-file");
+      let photos: string[] = [], revision = 1;
+      const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.todayPhotos = vi.fn(async (_, { add, after }) => {
+        revision++;
+        photos.splice(after ? photos.indexOf(after) + 1 : 0, 0, ...add);
+        return server();
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(ids); });
+      mock.baby.commit.mockImplementationOnce(async () => { throw Error("storage full"); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toEqual(ids);
+      photos = photos.slice(1);
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toEqual(ids.slice(1));
+    });
+
     it.each([[true, false], [false, false], [true, true], [false, true]])("keeps a co-parent removal between the first two replies on manual album retry unless reselected (%s, mixed %s)", async (reselect, mixed) => {
       const items = Array.from({ length: mixed ? 202 : 201 }, (_, i) => row("album-" + i, "journal", { moment: true }));
       parent("parent", items);
