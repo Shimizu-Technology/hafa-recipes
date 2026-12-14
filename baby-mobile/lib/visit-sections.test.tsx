@@ -101,6 +101,16 @@ it("keeps the doctor summary off a detached history page", async () => {
   await mount(<VisitSections detached visit={{ id: "visit", child_id: null }} />);
   expect(row("Doctor summary")).toBeUndefined();
 });
+it("asks which child to include before opening a summary without a child link", async () => {
+  setup([]);
+  mock.baby.state.bootstrap.children = [{ id: "mia", name: "Mia" }];
+  await mount(<VisitSections detached visit={{ id: "visit", child_id: null }} />);
+  mock.push.mockClear();
+  await act(async () => row("Doctor summary").props.onPress());
+  expect(mock.push).not.toHaveBeenCalled();
+  await act(async () => row("Mia").props.onPress());
+  expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ child: "mia" }) }));
+});
 it("opens this baby's doctor summary from the appointment", async () => {
   await mount(<VisitSections visit={{ id: "visit", child_id: "mia" }} />);
   await act(async () => { renderer!.root.findAll((n) => String(n.type) === "Row").find((n) => n.props.title === "Doctor summary")!.props.onPress(); });

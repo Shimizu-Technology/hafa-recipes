@@ -1324,8 +1324,8 @@ it("falls back to the space generation on follow-up when the visit row omits gen
   expect(draft).toMatchObject({ space_id: "fam", generation: 4, shared: true });
 });
 
-it.each([false, true])("hides postpartum weeks on an unattached shared visit and clears its old snapshot (%s)", async (stored) => {
-  const row = { ...event({ category: "appointment", recurrence: null, clinician_age: "Clinic words", ...(stored ? { due_date_snapshot: "2026-12-10" } : {}) }, "postpartum"), child_id: null, space_id: "fam", occurred_at: "2026-12-17T00:00:00Z" };
+it.each([false, true])("hides postpartum weeks on a shared parent visit and clears its old snapshot (%s)", async (stored) => {
+  const row = { ...event({ category: "appointment", recurrence: null, for_member: "o", clinician_age: "Clinic words", ...(stored ? { due_date_snapshot: "2026-12-10" } : {}) }, "postpartum"), child_id: null, space_id: "fam", occurred_at: "2026-12-17T00:00:00Z" };
   const b = setup([row]);b.state.bootstrap.personal_space_id = "me";
   b.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "parent", generation: 1 }];
   b.state.bootstrap.children = [{ id: "baby", name: "Noa", space_id: "fam", due_date: "2026-12-10", birth_date: "2026-12-10", revision: 1 }];
@@ -1770,6 +1770,24 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     mock.upcoming = { items: [] };
     expect(weeks().estimate).toBe(false);
   });
+  it.each([undefined, "o"])("finds the same parent’s next personal appointment without a member field (%s)", async (member) => {
+    const row = { ...visit("o"), space_id: "me", data: { ...visit("o").data, for_member: member } };
+    const b = family(row);
+    b.state.records.push({ ...row, id: "later", data: { ...row.data, for_member: undefined } });
+    mock.params = { id: row.id };
+    mock.upcoming = { items: [{ event_id: "later", category: "appointment", child_id: null, occurrence_start: "2026-11-16T00:00:00Z" }] };
+    await mount(EventDetail);
+    expect(found("Row", p => p.title === "Next visit")).toBeDefined();
+    mock.upcoming = { items: [] };
+  });
+  it("keeps the clinic week without borrowing the only remaining child’s birth date", async () => {
+    const row = { ...visit("", "mia"), child_id: null };
+    const b = family(row, false, true);
+    b.state.bootstrap.children = [{ ...b.state.bootstrap.children[0], due_date: null }];
+    mock.params = { id: row.id };
+    await mount(EventDetail);
+    expect(weeks()).toMatchObject({ estimate: false, stated: true });
+  });
   it("keeps the visit tools on an explicitly assigned parent appointment", async () => {
     const row = visit("kami");
     family(row);
@@ -1778,7 +1796,7 @@ describe("the pregnancy's weeks on a parent's own visit (P3)", () => {
     expect(found("VisitSections", () => true).props.detached).toBe(false);
   });
   it("keeps a detached appointment’s saved estimate when a sibling with the same due date is born", async () => {
-    const row = { ...visit("", "mia"), child_id: null, data: { category: "appointment" as const, timezone: guam, due_date_snapshot: "2027-01-20" } };
+    const row = { ...visit("", "mia"), child_id: null, data: { category: "appointment" as const, timezone: guam, due_date_snapshot: "2027-01-20", clinician_age: "28w" } };
     const b = family(row, false);
     mock.params = { id: row.id };
     await mount(EventDetail);
