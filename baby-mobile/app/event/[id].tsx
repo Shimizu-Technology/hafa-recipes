@@ -53,13 +53,17 @@ export default function EventDetail() {
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
-  const detached = !!history && !child;
-  const pregnancy = history ? child : pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
+  const detached = !child;
+  // Calendar and links from notes can reopen the same detached appointment.
+  // Only an explicit parent visit may borrow a due date without a linked child.
+  const pregnancy = pregnancyForVisit({ child_id: row.child_id, existing: true,
+    data: history && !child ? { ...row.data, for_member: null } : row.data }, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
   // A parent's own visit, which a caregiver sees with nothing to change, its visit buttons too: even a date of a series
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
     medical = !theirs && (!medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver");
-  const appointment = shown.category === "appointment", booked = appointment && !detached ? visitAfter(history ? upcoming.items.filter(item => item.child_id === child?.id) : upcoming.items, shown) : undefined,
+  const appointment = shown.category === "appointment", booked = appointment && (child || (!history && !row.child_id))
+      ? visitAfter(upcoming.items.filter(item => item.child_id === row.child_id), shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
     whose = visitMember(row, b.owner),
@@ -154,7 +158,7 @@ export default function EventDetail() {
     {appointment && medical && <View style={{ gap: 10 }}>
       <Copy kind="heading">Next steps</Copy>
       {!!row.data.follow_up?.trim() && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">Follow up</Copy><Copy>{row.data.follow_up}</Copy></Card>}
-      {!detached && <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
+      {(!detached || (!history && !row.child_id)) && <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
       {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
       {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
       {/* Under the button, so a new one adds a row below her finger. */}
