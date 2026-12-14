@@ -9,12 +9,12 @@ from sqlalchemy import and_, or_, select
 
 from app.config import get_settings
 from app.domains.baby.models import BabyChild, BabyRecord
-from app.domains.baby.queries import row_scope
+from app.domains.baby.queries import records_query, row_scope
 from app.domains.baby.stats import HER_LOG_LABELS
 
-# With no child on it, these are about nobody in particular: saved reading, notes, questions,
+# With no child on it, these are about nobody in particular: saved reading, questions,
 # checklists, family-wide events, and her own pregnancy and pumping logs.
-GENERAL_KINDS = ("source", "collection", "routine", "question", "journal", "event", "contraction", "kick_session", "pumping")
+GENERAL_KINDS = ("source", "collection", "routine", "question", "event", "contraction", "kick_session", "pumping")
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
 CHILD_SCOPE_KEY = "child_scope"
 NO_CHILD = "none"
@@ -22,14 +22,18 @@ READS = {"logs", "journal"}
 
 
 class Focus(NamedTuple):
-    """``scoped`` is False only where nothing changes: one child or none, and nobody chosen."""
+    """Keep the selected or sole child fixed for the entire answer."""
 
     child_id: UUID | None
     scoped: bool
     reply: str | None = None  # A local answer instead of any model call.
+    source_id: UUID | None = None
+    personal_space: UUID | None = None
 
     @property
     def marker(self):
+        if self.source_id:
+            return f"source:{self.source_id}"
         return str(self.child_id) if self.child_id else NO_CHILD
 
 
@@ -41,15 +45,29 @@ def child_reads_on():
     return bool(getattr(get_settings(), "baby_ask_child_reads_enabled", True))
 
 
-def general_condition():
+# Plain personal notes can describe the parent. An unassigned family journal,
+# photo, concern or visit note is never evidence about a selected child.
+JOURNAL_LINKS = ("event_id", "own_event_id", "birth_step")
+
+
+def general_condition(focus):
     """No child on it, and not a child's log that was never assigned to one."""
     return and_(BabyRecord.child_id.is_(None), or_(
         BabyRecord.kind.in_(GENERAL_KINDS),
+        and_(BabyRecord.kind == "journal",
+             BabyRecord.space_id == focus.personal_space if focus.personal_space else True,
+             BabyRecord.data["moment"].as_boolean().is_not(True),
+             BabyRecord.data["concern"].as_boolean().is_not(True),
+             or_(BabyRecord.data["attachment_ids"].astext.is_(None), BabyRecord.data["attachment_ids"] == []),
+             *(BabyRecord.data[key].astext.is_(None) for key in JOURNAL_LINKS)),
         and_(BabyRecord.kind == "custom", BabyRecord.data["label"].astext.in_(sorted(HER_LOG_LABELS))),
     ))
 
 
-def is_general(row):
+def is_general(focus, row):
+    if row.kind == "journal":
+        return (row.child_id is None and (not focus.personal_space or row.space_id == focus.personal_space)
+                and not any(row.data.get(key) for key in ("moment", "concern", "attachment_ids", *JOURNAL_LINKS)))
     return row.child_id is None and (
         row.kind in GENERAL_KINDS or (row.kind == "custom" and (row.data or {}).get("label") in HER_LOG_LABELS)
     )
@@ -57,13 +75,17 @@ def is_general(row):
 
 def record_condition(focus):
     """What a scoped question may read: the chosen child's records and general ones."""
+    if focus.source_id:
+        return and_(BabyRecord.id == focus.source_id, BabyRecord.kind == "source", BabyRecord.child_id.is_(None))
     if focus.child_id:
-        return or_(BabyRecord.child_id == focus.child_id, general_condition())
-    return general_condition()
+        return or_(BabyRecord.child_id == focus.child_id, general_condition(focus))
+    return general_condition(focus)
 
 
 def allows(focus, row):
-    return not focus.scoped or (row.child_id is not None and row.child_id == focus.child_id) or is_general(row)
+    if focus.source_id:
+        return row.id == focus.source_id and row.kind == "source" and row.child_id is None
+    return not focus.scoped or (row.child_id is not None and row.child_id == focus.child_id) or is_general(focus, row)
 
 
 def names_a_child(message, names):
@@ -78,10 +100,8 @@ def needs_child(message, names):
     return bool(permissions_for(message) & READS) or names_a_child(message, names)
 
 
-def choose_message(names):
-    listed = " or ".join([", ".join(names[:-1]), names[-1]] if len(names) > 2 else names)
-    return (f"Which child is this about: {listed}? Switch to that child in Håfa Baby, then ask again. "
-            "I won't look at anyone's records until you choose.")
+CHOOSE_MESSAGE = ("Which child is this about? Switch to that child in Håfa Baby, then ask again. "
+                  "I won't look at anyone's records until you choose.")
 
 
 OFF_MESSAGE = ("Ask can't read your children's records right now. Saved posts and general questions still work, "
@@ -89,20 +109,27 @@ OFF_MESSAGE = ("Ask can't read your children's records right now. Saved posts an
 
 
 async def settle(db, readable, generation, body):
-    """The child this question may read about. A missing selection among siblings always needs a choice, even on legacy clients."""
+    """The child this question may read about. An unassigned saved post is read on its own, without a child profile."""
     children = list(await db.scalars(select(BabyChild).where(
         row_scope(BabyChild, readable, generation), BabyChild.deleted_at.is_(None)).order_by(BabyChild.name)))
     if body.child_id and body.child_id not in {child.id for child in children}:
         # Gone, or no longer this person's to read: say nothing about it.
         raise HTTPException(404, "Item unavailable")
+    personal = getattr(readable, "personal_space_id", None)
     names = tuple(child.name for child in children)
+    if not body.child_id and body.record_id:
+        # The mobile entry screen uses the post's child, even when Today has a selection.
+        post = await db.scalar(records_query(readable, generation, kind="source").where(
+            BabyRecord.id == body.record_id, BabyRecord.child_id.is_(None)))
+        if post is not None:
+            return Focus(None, True, source_id=post.id)
     if len(children) > 1 and not body.child_id:
-        return Focus(None, True, choose_message(list(names)))
+        return Focus(None, True, CHOOSE_MESSAGE)
     if len(children) > 1 and not child_reads_on():
-        return Focus(None, True, OFF_MESSAGE if needs_child(body.message, names) else None)
+        return Focus(None, True, OFF_MESSAGE if needs_child(body.message, names) else None, personal_space=personal)
     if body.child_id:
-        return Focus(body.child_id, True)
-    return UNSCOPED
+        return Focus(body.child_id, True, personal_space=personal)
+    return Focus(children[0].id, True, personal_space=personal) if children else UNSCOPED
 
 
 def scoped_history(rows, focus, answer_id):

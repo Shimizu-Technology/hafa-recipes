@@ -193,6 +193,8 @@ class AskTools:
         return chat_scopes(access)[0] if access.enabled else self.user_id
 
     async def call(self, db, owner, call):
+        if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:
+            return unavailable(NOT_AVAILABLE)
         tool = TOOLS.get(call.get("name"))
         if tool is None:
             return unavailable("unknown_tool")

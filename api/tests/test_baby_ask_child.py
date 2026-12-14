@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.domains.baby import ask_child
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION
-from app.domains.baby.ask_tools import NOT_THIS_CHILD
+from app.domains.baby.ask_tools import NOT_AVAILABLE, NOT_THIS_CHILD, AskTools
 from app.domains.baby.models import BabyMembership, BabyMessage, BabySpaceMember
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
@@ -66,7 +66,10 @@ async def a_family(baby_api, family):
     shared_headers, mine = records.headers(family), records.headers(personal, generation=1)
     await consent(c, mine)
     ana, bea = await add_child(c, shared_headers, "Ana"), await add_child(c, shared_headers, "Bea")
+    concern = await add(c, shared_headers, kind="journal", title="Concern", body="UNASSIGNED_SECRET", data={"concern": True})
+    moment = await add(c, shared_headers, kind="journal", title="Moment", body="UNASSIGNED_SECRET", data={"moment": True})
     ids = {
+        "moment": moment, "concern": concern,
         "ana_log": await add(c, shared_headers, kind="diaper", title="Diaper", body="ANA_LOG", child_id=ana, data={"type": "wet"}),
         "bea_log": await add(c, shared_headers, kind="diaper", title="Diaper", body="BEA_SECRET", child_id=bea, data={"type": "dirty"}),
         "bea_journal": await add(c, shared_headers, kind="journal", title="Bea", body="BEA_JOURNAL", child_id=bea),
@@ -93,7 +96,7 @@ async def test_siblings_with_no_child_get_a_plain_question_and_nothing_is_sent(b
     response = await ask(c, headers, "When did she last eat?", **fields)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["message"].startswith("Which child is this about: Ana or Bea?")
+    assert body["message"].startswith("Which child is this about?")
     assert body["citations"] == [] and body["proposal"] is None and body["help"] is None
     assert stub.sent == [] and stub.checks == []
     # Kept in the chat like any answer, so the question isn't lost.
@@ -107,7 +110,7 @@ async def test_build_88_family_siblings_with_no_child_are_asked_and_urgent_help_
     for v2 in (False, True):
         response = await ask(baby_api.client, home.headers, "How many diapers today?", ask_v2=v2, child_id=None)
         assert response.status_code == 200, response.text
-        assert response.json()["message"].startswith("Which child is this about: Ana or Bea?")
+        assert response.json()["message"].startswith("Which child is this about?")
     urgent = await ask(baby_api.client, home.headers, "My baby is not breathing", ask_v2=True)
     assert urgent.json()["help"] == "baby_unwell" and urgent.json()["message"].startswith("Call 911 now.")
     assert stub.sent == [] and stub.checks == []
@@ -190,10 +193,16 @@ async def test_a_switch_never_carries_the_other_childs_history(baby_api, family,
 async def test_losing_the_parent_role_stops_child_reads_and_keeps_the_personal_library(baby_api, family, stub):  # noqa: F811
     home, c = await a_family(baby_api, family), baby_api.client
     await add(c, home.headers, kind="source", title="MY_OWN_POST", data={"source_text": "swaddle tips"})
+    clarification = (await ask(c, home.headers, "When did she eat?")).json()
+    assert "Ana" not in clarification["message"]
     first = (await ask(c, home.headers, "How is she?", ask_v2=True, child_id=home.ana)).json()
     async with baby_api.sessions() as db:
         (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
         await db.commit()
+    detail = await c.get(f"/api/v1/baby/conversations/{clarification['conversation_id']}", headers=home.headers)
+    assert detail.status_code == 404
+    denied = await ask(c, home.headers, "And today?", ask_v2=True, conversation_id=clarification["conversation_id"])
+    assert denied.status_code == 404
     asked = len(stub.sent)
     for v2 in (False, True):
         follow = await ask(c, home.headers, "And today?", ask_v2=v2, child_id=home.ana, conversation_id=first["conversation_id"])
@@ -237,11 +246,11 @@ async def test_turning_child_reads_off_never_widens_what_ask_reads(baby_api, fam
 async def test_focused_entry_cannot_bypass_child_selection(baby_api, family, stub):  # noqa: F811
     home = await a_family(baby_api, family)
     for v2 in (False, True):
-        for entry in (home.bea_log, home.unassigned):
+        for entry in (home.bea_log, home.unassigned, home.moment, home.concern):
             response = await ask(baby_api.client, home.headers, "Explain this", ask_v2=v2,
                                  record_id=entry, child_id=home.ana)
             assert response.status_code in (404, 422)
-        response = await ask(baby_api.client, home.headers, "Explain this", ask_v2=v2, record_id=home.post)
+        response = await ask(baby_api.client, home.headers, "Explain this", ask_v2=v2, record_id=home.unassigned)
         assert response.json()["message"].startswith("Which child")
     assert stub.sent == [] and stub.checks == []
 
@@ -250,9 +259,49 @@ async def test_asking_about_one_entry_among_siblings_reads_no_childs_logs(baby_a
     home = await a_family(baby_api, family)
     stub.replies = [tool_call("open_entry", json.dumps({"record_id": home.post})),
                     tool_call("day_log", json.dumps({"date": DAY, "child_id": home.bea}), "call_2"), answered("It says to swaddle.")]
-    response = await ask(baby_api.client, home.headers, "How was today, per this post?", ask_v2=True, record_id=home.post, child_id=home.ana)
+    response = await ask(baby_api.client, home.headers, "How was today, per this post?", ask_v2=True, record_id=home.post, child_id=None)
     assert response.status_code == 200, response.text
-    assert tool_outputs(stub)[-1] == {"error": NOT_THIS_CHILD}
+    assert tool_outputs(stub)[-1] == {"error": NOT_AVAILABLE}
     sent = provider_saw(stub)
     assert "GENERAL_POST" in sent and "ANA_LOG" not in sent
     assert not [secret for secret in SECRETS if secret in sent]
+
+    assert "Ana" not in sent and "Bea" not in sent
+    old = await ask(baby_api.client, home.headers, "Summarize this", ask_v2=False, record_id=home.post)
+    assert old.status_code == 200 and old.json()["message"] == "Old path answer"
+    assert "Ana" not in provider_saw(stub) and "Bea" not in provider_saw(stub)
+
+
+async def test_sibling_added_during_tool_call_stays_out_of_profile(baby_api, stub, monkeypatch):  # noqa: F811
+    c = baby_api.client
+    await consent(c, PERSONAL)
+    await add_child(c, PERSONAL, "Ana")
+    original = AskTools.call
+
+    async def add_before_read(self, db, owner, call):
+        await add_child(c, PERSONAL, "Bea")
+        return await original(self, db, owner, call)
+
+    monkeypatch.setattr(AskTools, "call", add_before_read)
+    stub.replies = [tool_call("baby_profile", "{}"), answered("Only Ana.")]
+    response = await ask(c, PERSONAL, "How old is she?", ask_v2=True)
+    assert response.status_code == 200, response.text
+    assert [item["name"] for item in tool_outputs(stub)[0]["children"]] == ["Ana"]
+    assert "Bea" not in provider_saw(stub)
+
+
+@pytest.mark.parametrize("stale", [True, False])
+async def test_deleted_child_chat_never_switches_to_remaining_sibling(baby_api, family, stub, stale):  # noqa: F811
+    home, c = await a_family(baby_api, family), baby_api.client
+    stub.replies = [answered("BEA_SECRET")]
+    first = await ask(c, home.headers, "How is she?", ask_v2=True, child_id=home.bea)
+    deleted = await c.delete(f"/api/v1/baby/children/{home.bea}?revision=1",
+                             headers=records.headers(family, "other" if stale else "owner"))
+    assert deleted.status_code == 204, deleted.text
+    stub.sent.clear()
+    stub.checks.clear()
+    for v2 in (False, True):
+        response = await ask(c, home.headers, "And today?", ask_v2=v2, child_id=home.bea if stale and not v2 else None,
+                             conversation_id=first.json()["conversation_id"])
+        assert response.status_code == 200, response.text
+    assert not any(key in provider_saw(stub) for key in ("Ana", "ANA_LOG", "BEA_SECRET", "UNASSIGNED_SECRET"))

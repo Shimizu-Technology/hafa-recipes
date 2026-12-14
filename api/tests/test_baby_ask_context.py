@@ -394,7 +394,7 @@ async def test_chat_sends_the_pack_and_range_but_cannot_cite_the_pack(baby_api, 
     # A recap among siblings asks which child, and nothing is sent.
     response = await post("What has happened?")
     assert response.status_code == 200, response.text
-    assert response.json()["message"].startswith("Which child is this about: Kai, Lani or Noa?")
+    assert response.json()["message"].startswith("Which child is this about?")
     assert response.json()["citations"] == [] and len(calls) == 1
 
     # Kai's recap never carries the diaper nobody was given.

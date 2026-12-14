@@ -16,6 +16,7 @@ from app.domains.baby.access import access_for, touch
 from app.domains.baby.ask_child import (
     CHILD_SCOPE_KEY,
     UNSCOPED,
+    Focus,
     allows,
     record_condition,
     scoped_history,
@@ -884,7 +885,7 @@ async def readable_or_none(db, model, scope, generation, identifier):
         return None
 
 
-async def save_fixed_reply(body, user, db, generation, access, reply):
+async def save_fixed_reply(body, user, db, generation, access, reply, *, roster=False):
     access.check_generation(generation)
     readable, private = chat_scopes(access) if access.enabled else (user.id, user.id)
     if access.enabled and access.target.id != access.personal_space_id:
@@ -924,7 +925,12 @@ async def save_fixed_reply(body, user, db, generation, access, reply):
             content={"hash": question_identity(body), "message": body.message, "attempts": 0, "status": "ready"},
         )
         db.add(prior)
+    if access.enabled and roster:
+        # A clarification is based on the family roster, even without reading a log.
+        spaces = sorted(set(conversation.context_space_ids or []) | {str(g.id) for g in readable.spaces})
+        conversation.context_space_ids = prior.context_space_ids = spaces
     answer = BabyMessage(
+        context_space_ids=conversation.context_space_ids or [],
         id=answer_id, app_user_id=user.id, space_id=access.member.personal_space_id, generation=generation,
         conversation_id=conversation.id, role="assistant",
         content={**reply, LABOR_SAFE_HISTORY_KEY: True}, created_at=now(),
@@ -938,11 +944,11 @@ async def save_fixed_reply(body, user, db, generation, access, reply):
     return conversation.id
 
 
-async def fixed_reply(body, user, db, generation, access, message, help_kind):
+async def fixed_reply(body, user, db, generation, access, message, help_kind, *, roster=False):
     """Say it first. Keeping it in the chat comes second: a reason it can't be saved doesn't stop the reply."""
     reply = {"message": message, "citations": [], "proposal": None, "sources": [], "help": help_kind}
     try:
-        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply)
+        conversation_id = await save_fixed_reply(body, user, db, generation, access, reply, roster=roster)
     except Exception:
         await db.rollback()
         conversation_id = None
@@ -983,7 +989,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     # Which child, settled here: before history, records or the question reach a model.
     child_focus = await settle(db, readable, generation, await asked_child(db, body, private, generation, access))
     if child_focus.reply and not await db.get(BabyMessage, answer_id):
-        return await fixed_reply(body, user, db, generation, access, child_focus.reply, None)
+        return await fixed_reply(body, user, db, generation, access, child_focus.reply, None, roster=True)
     prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     if prior:
         if access.enabled and (
@@ -1101,6 +1107,15 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
     zone = parent_zone(member.profile.get("timezone"))
+    if body.conversation_id and not body.child_id and not child_focus.source_id:
+        # A deletion can clear the conversation link itself. Never silently
+        # transfer that conversation to the remaining sibling.
+        previous = await db.scalar(select(BabyMessage.content[CHILD_SCOPE_KEY].astext).where(
+            BabyMessage.conversation_id == conversation.id, BabyMessage.role == "assistant",
+            BabyMessage.content[CHILD_SCOPE_KEY].astext.is_not(None),
+        ).order_by(BabyMessage.created_at.desc()).limit(1))
+        if conversation.child_id or (previous and (not child_focus.scoped or previous != child_focus.marker)):
+            child_focus = Focus(None, True, personal_space=access.personal_space_id)
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus,
                               **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
