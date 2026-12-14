@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useHistoryPage } from "../lib/use-history-page";
 import { careFilters } from "../lib/use-open-journal";
-import { Button, FilterChips, Grouped, Empty, Loading, Notice, Screen } from "@/components/ui";
+import { Button, FilterChips, Grouped, Empty, Loading, Notice, QuietRow, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
@@ -16,18 +16,32 @@ const empty: Record<string, string> = {
 };
 /** Every care log, newest first, with its own chips and search. Today and Tracker open it; Journal is her writing only (D5). */
 export default function CareLogs() {
-  const params = useLocalSearchParams<{ filter?: string }>();
+  const params = useLocalSearchParams<{ filter?: string; child?: string }>();
+  const b = useBaby();
+  if (params.child && !b.state.bootstrap?.children.some(one => one.id === params.child)) {
+    return <Screen title="Care logs" back>
+      <Notice>That baby’s profile is no longer available. Open Care logs to see the profiles on this account.</Notice>
+      <Button secondary title="Open Care logs" onPress={() => router.replace({ pathname: "/care-logs", params: { filter: params.filter } })} />
+    </Screen>;
+  }
+  return <AvailableCareLogs scoped={params.child || undefined} filter={params.filter} />;
+}
+
+function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string; filter?: string }) {
   const b = useBaby(),
-    [filter, setFilter] = useState(params.filter && careFilters.includes(params.filter) ? params.filter : "care"),
+    children = b.state.bootstrap?.children ?? [],
+    selected = children.find(one => one.id === b.state.selectedChild)?.id,
+    child = scoped ?? selected ?? (children.length === 1 ? children[0].id : null),
+    [filter, setFilter] = useState(requested && careFilters.includes(requested) ? requested : "care"),
     [q, setQ] = useState("");
-  useEffect(() => { if (params.filter && careFilters.includes(params.filter)) setFilter(params.filter); }, [params.filter]);
-  const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q);
+  useEffect(() => { if (requested && careFilters.includes(requested)) setFilter(requested); }, [requested]);
+  const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q, child);
   return (
     <Screen title="Care logs" onRefresh={refresh} back>
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
       <SyncStatus reserve />
-      <ChildFilter scroll />
+      <ChildFilter scroll only={scoped} onChoose={scoped ? (id) => router.setParams({ child: id }) : undefined} />
       <FilterChips
         value={filter}
         label="Show"
@@ -40,6 +54,8 @@ export default function CareLogs() {
         ]}
         onChange={setFilter}
       />
+      {/* The same page Tracker opens, for the baby shown here. Under the chips, so it never moves as they change. */}
+      <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child ?? undefined } })} />
       {!!historyError && <>
         <Notice error>{historyError} Logs already on this device are shown below.</Notice>
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />
@@ -60,6 +76,8 @@ export default function CareLogs() {
         />
       )}
       {more && <Button secondary title={q.trim() ? "Load more matches" : "Load older logs"} busy={loading} onPress={loadMore} />}
+      {/* Visits aren't care logs: past checkups, and the pregnancy's, are on their own page. */}
+      <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: child ? { child } : {} })} />
       <View style={{ height: 55 }} />
     </Screen>
   );

@@ -1,3 +1,4 @@
+import { toggleChecklistItem } from "../../lib/checklist-toggle";
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
 import { writtenTitle } from "../../lib/journal-title";
@@ -298,12 +299,14 @@ export default function RecordDetail() {
                 <Choice
                   label={item.label}
                   selected={item.done}
-                  onPress={() =>
-                    void update({
-                      ...data,
-                      items: data.items?.map((i) => (i.id === item.id ? { ...i, done: !i.done } : i)),
-                    })
-                  }
+                  onPress={async () => {
+                    try {
+                      const changeId = Crypto.randomUUID();
+                      await b.commit(state => toggleChecklistItem(state, record, item.id, changeId));
+                      void b.sync();
+                      toast("Saved.");
+                    } catch (e) { fail(messageFor(e)); }
+                  }}
                 />
               </View>
             ))}</Grouped>

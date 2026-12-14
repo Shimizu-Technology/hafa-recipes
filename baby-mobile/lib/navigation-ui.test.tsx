@@ -188,10 +188,23 @@ it("sends Doctor questions to the one-page summary, for the selected baby", asyn
   expect(mock.stack.at(-1)!.pathname).toBe("/doctor-summary");
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType).map(n => n.props.record.kind)).toEqual(["question"]);
 });
+it("rejects a late detail tap after private recovery replaces the checklist", async () => {
+  const list = { ...row("week", "journal"), kind: "routine", data: { routine_type: "checklist", items: [{ id: "week:a", label: "Papers", done: false }] } };
+  const copy = { ...list, id: "copy" };
+  mock.baby.records = [list];
+  mock.baby.state.records = [list];
+  mock.baby.commit = async (write: (state: any) => any) => { mock.baby.state = write({ ...mock.baby.state, records: [copy] }); };
+  mock.params = { id: list.id };
+  await mount(<RecordDetail />);
+  await act(async () => renderer!.root.findAll(n => n.props.label === "Papers" && typeof n.props.onPress === "function")[0].props.onPress());
+  expect(mock.toasts.at(-1)![0]).toContain("This list changed");
+  expect(mock.baby.state.outbox).toEqual([]);
+});
+
 describe("an entry's own words and failures", () => {
   it("says a failed change in a toast, with nothing new above what she tapped (UI-07, #1009)", async () => {
     const list = { ...row("bag", "journal"), kind: "routine" as const, data: { routine_type: "checklist" as const, items: [{ id: "a", label: "Diapers", done: false }] } };
-    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, queue: async () => { throw Error("This phone is full. Free up some space and try again."); } };
+    mock.baby = { ...mock.baby, records: [list], state: { ...mock.baby.state, records: [list] }, commit: async () => { throw Error("This phone is full. Free up some space and try again."); } };
     mock.params = { id: "bag" };
     await mount(<RecordDetail />);
     const before = renderer!.root.findAllByType(Notice).length;
@@ -785,6 +798,7 @@ it("keeps a full saved-source title readable in the entry content", async () => 
 
 it.each([false, true])("refreshes the scoped timeline from page zero after sync, preserving loaded entries (care=%s)", async careHistory => {
   mock.params = { filter: careHistory ? "care" : "question" };
+  mock.baby.state.bootstrap.children = [{ id: "baby", name: "Ana" }];
   mock.baby.state.selectedChild = "baby";
   const kind = careHistory ? "feeding" : "question";
   const old = { ...row("Old matching entry", kind), child_id: "baby" };
@@ -1226,6 +1240,46 @@ it("filters care logs by Feeds, Diapers, Sleep and Contractions", async () => {
   await press("Show all care");
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
   expect(renderer!.root.findAllByType("RecordRow" as React.ElementType)).toHaveLength(2);
+});
+
+it.each(["available", "gone"])("drops an unavailable child from Care logs requests and links with %s selected", async selected => {
+  mock.params = { child: "gone" };
+  mock.stack = [{ pathname: "/care-logs", params: mock.params }];
+  mock.baby.state.bootstrap.children = [{ id: "available", name: "Ana" }];
+  mock.baby.state.selectedChild = selected;
+  const records = mock.baby.api.records = vi.fn(async () => ({ items: [], has_more: false }));
+  await mount(<CareLogs />);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(records).not.toHaveBeenCalled();
+  expect(JSON.stringify(renderer!.toJSON())).toContain("profile is no longer available");
+  await press("Open Care logs");
+  expect(mock.stack.at(-1)?.pathname).toBe("/care-logs");
+  expect(mock.stack.at(-1)?.params?.child).toBeUndefined();
+});
+
+it("lists care logs newest first across pages, and opens the doctor summary and visits for the baby shown", async () => {
+  const feed = (id: string, occurred_at: string) => ({ ...optimisticRecord({ id, kind: "feeding", title: id, body: "", child_id: "baby", data: {}, occurred_at }) });
+  const newest = feed("newest", "2026-10-30T05:00:00Z"), middle = feed("middle", "2026-10-29T05:00:00Z"), oldest = feed("oldest", "2026-10-20T05:00:00Z");
+  mock.params = { filter: "care", child: "baby" };
+  mock.stack = [{ pathname: "/(tabs)" }, { pathname: "/care-logs", params: { filter: "care" } }];
+  mock.baby.records = [];
+  mock.baby.state = { ...mock.baby.state, records: [], outbox: [], selectedChild: "other", bootstrap: { ...mock.baby.state.bootstrap, children: [{ id: "baby", name: "Ana" }, { id: "other", name: "Kai" }] } };
+  mock.baby.commit = async (change: any) => { mock.baby.state = change(mock.baby.state); mock.baby.records = mock.baby.state.records; };
+  const records = vi.fn(async ({ offset }: any) => offset ? { items: [oldest], total: 3, has_more: false } : { items: [newest, middle], total: 3, has_more: true });
+  mock.baby.api.records = records;
+  await mount(<CareLogs />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  const visible = () => renderer!.root.findAllByType("RecordRow" as React.ElementType).map((n) => n.props.record.id);
+  expect(mock.baby.state.selectedChild).toBe("other");
+  expect(visible()).toEqual(["newest", "middle"]);
+  await press("Load older logs");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(visible()).toEqual(["newest", "middle", "oldest"]);
+  expect(records.mock.calls.at(-1)![0]).toMatchObject({ child_id: "baby", offset: 2 });
+  await press("Doctor summary");
+  expect(mock.stack.at(-1)).toEqual({ pathname: "/doctor-summary", params: { child: "baby" } });
+  await press("Well visits & shots");
+  expect(mock.stack.at(-1)).toEqual({ pathname: "/well-visits", params: { child: "baby" } });
 });
 
 it("#977: a diaper's photo button counts one still waiting to upload, and a concern's page goes by what it is", async () => {

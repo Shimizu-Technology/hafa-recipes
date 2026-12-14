@@ -24,7 +24,7 @@ const openRecord = (row: BabyRecord, visit: { id: string }, at?: string) => rout
 const justMe = (row: BabyRecord) => row.data.own_event_id && !row.data.event_id ? "Just me" : undefined;
 import { addMutation } from "../lib/outbox";
 import { undoSaved } from "../lib/quick-care";
-import { choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
+import { babyLabel, choiceFor, generationOf, herLog, spaceForNew, startsShared } from "../lib/spaces";
 import type { EditorDraft } from "../lib/models";
 import { useSaveBeforeReload } from "../lib/offline-account";
 const useVisitAt = (visit: { occurred_at?: string; return_at?: string }) => useLocalSearchParams<{ at?: string }>().at ?? visit.return_at ?? visit.occurred_at;
@@ -162,7 +162,7 @@ export function VisitSaid({ visit, onSaved, open }: { visit: Visit; onSaved: () 
  * Everything about the visit itself, on the appointment's own screen: questions before, the buttons for what happens at
  * it, and what's been saved under them, so a save adds rows below her finger. Next steps follow on the page.
  */
-export function VisitSections({ visit }: { visit: Visit }) {
+export function VisitSections({ visit, detached = false }: { visit: Visit; detached?: boolean }) {
   const b = useBaby(), toast = useToast(), at = useVisitAt(visit), returnAt = at, event = b.records.find((row) => row.id === visit.id && row.kind === "event"), series = visitIsSeries(visit, b.records), notes = visitNotes(b.records, visit.id), loose = looseQuestions(b.records, b.owner, event ?? visit), whose = useWhose(visit),
     // From before What they said: notes kept under "Your own notes", still shown and still opening in Journal.
     own = b.records.filter((row) => onVisit(row, visit.id) && row.data.provenance !== "clinician_instruction"),
@@ -170,13 +170,19 @@ export function VisitSections({ visit }: { visit: Visit }) {
     // From before the form stopped asking: Results stay hers to read here, under what the doctor said.
     results = !!event?.data.results?.trim() || (!!event?.data.result_status && event.data.result_status !== "unknown");
   useVisitRecords(visit.id, true);
+  const [choosing, setChoosing] = useState(false);
+  const children = b.state.bootstrap?.children ?? [];
+  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } });
   return <>
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} drafts={questionDrafts} />
-      <Grouped><Row title="Doctor summary" detail="One page with your questions, notes and daily totals" icon="document-text-outline"
-        onPress={() => router.push({ pathname: "/doctor-summary", params: { child: visit.child_id ?? undefined, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, eventZone: visit.data?.timezone } })} /></Grouped>
+      {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
+      {(!detached || children.length > 0) && <Grouped><Row title="Doctor summary" detail={detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
+        onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
+        {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
+      </Grouped>}
     </View>
     {loose.length > 0 && <View style={{ gap: 10 }}>
       <Copy kind="label">Saved questions</Copy>
@@ -184,9 +190,9 @@ export function VisitSections({ visit }: { visit: Visit }) {
         onPress={() => void b.queue(linked(b, row, visit.id)).then(() => toast(series ? "Added to this repeating visit." : "Added to this visit.")).catch((e) => toast(messageFor(e)))} />)}</Grouped>
     </View>}
     {event && <VisitActions visit={visit} event={event} at={at} />}
-    <VisitMeasurements visit={visit} at={at} />
+    {!detached && <VisitMeasurements visit={visit} at={at} />}
     <VisitNumbers visit={visit} at={at} />
-    <VisitShots visit={visit} at={at} />
+    {!detached && <VisitShots visit={visit} at={at} />}
     {notes.length + own.length + (results ? 1 : 0) > 0 && <View style={{ gap: 10 }}>
       <Copy kind="heading">What they said</Copy>
       {results && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">{`Results (${event!.data.result_status ?? "unknown"})`}</Copy>{!!event!.data.results?.trim() && <Copy>{event!.data.results}</Copy>}</Card>}

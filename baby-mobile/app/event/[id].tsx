@@ -26,7 +26,7 @@ import { addToPhoneCalendar, phoneCalendarAvailable, phoneEvent, phoneEventLine 
 
 /** One event, on the date she opened. A repeating event says which dates a change reaches before making it. */
 export default function EventDetail() {
-  const { id, at } = useLocalSearchParams<{ id: string; at?: string }>(), b = useBaby(), toast = useToast(),
+  const { id, at, history } = useLocalSearchParams<{ id: string; at?: string; history?: string }>(), b = useBaby(), toast = useToast(),
     [error, setError] = useState(""), [retry, setRetry] = useState(0), [asking, setAsking] = useState(false), [menu, setMenu] = useState(false),
     row = b.records.find((item) => item.id === id && item.kind === "event"), timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(new Date(), timezone)), children = b.state.bootstrap!.children, upcoming = useUpcomingEvents(row?.child_id ?? null, today);
@@ -53,17 +53,29 @@ export default function EventDetail() {
     inSentence = /^(Today|Tomorrow|Yesterday)\b/.test(date) ? date[0].toLowerCase() + date.slice(1) : date,
     child = children.find((item) => item.id === row.child_id), pending = b.state.outbox.some((m) => mutationRecordIds(m).includes(row.id) && m.type !== "import");
   const family = familySpaces(b.state.bootstrap)[0], inFamily = !!family && !!row.space_id, justMe = inFamily && row.space_id !== family.id;
-  const pregnancy = pregnancyForVisit(row, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
+  const detached = !child && (!!row.child_id || !row.data.for_member);
+  // Calendar and links from notes can reopen the same detached appointment.
+  // Only an explicit parent visit may borrow a due date without a linked child.
+  const pregnancy = pregnancyForVisit({ child_id: row.child_id, existing: true,
+    data: row.data }, children, row.space_id ?? b.state.bootstrap!.personal_space_id);
   // A parent's own visit, which a caregiver sees with nothing to change, its visit buttons too: even a date of a series
   // that only that date's change made a visit (Dec 10).
   const theirs = parentsVisit(b.state.bootstrap, row, b.owner),
     medical = !theirs && (!medicalVisit(row.data) || familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role !== "caregiver");
-  const appointment = shown.category === "appointment", booked = appointment ? visitAfter(upcoming.items, shown) : undefined,
+  const appointment = shown.category === "appointment", booked = appointment && (!detached || (!history && !row.child_id))
+      ? visitAfter(upcoming.items.filter(item => {
+        if (item.child_id !== row.child_id) return false;
+        if (child || (!row.space_id && !b.state.bootstrap!.spaces)) return true;
+        const next = b.records.find(record => record.id === item.event_id);
+        const parent = visitMember(row, b.owner);
+        return !!parent && next && next.space_id === row.space_id && visitMember(next, b.owner) === parent;
+      }), shown) : undefined,
     followUps = appointment ? visitFollowUps(b.records, row.id) : [],
     // Whose visit it is: the parent it names, or whoever booked one from before visits named anyone.
     whose = visitMember(row, b.owner),
     // The pregnancy's weeks are for the expecting parent's own visit, or the baby's, not the other parent's (P3).
-    weeks = visitHasWeeks(row, whose, pregnancy);
+    weeks = visitHasWeeks(row, whose, pregnancy),
+    due = row.data.due_date_snapshot ?? (history && !child ? undefined : pregnancy?.due_date);
   const edit = (scope?: "one" | "future") => router.push({ pathname: "/edit", params: { kind: "event", id: row.id, ...(scope ? { scope, at: original } : {}) } });
   async function addToPhone() {
     const result = await addToPhoneCalendar(phoneEvent(row!, shown));
@@ -128,7 +140,7 @@ export default function EventDetail() {
       {!!shown.location && <Copy>{shown.location}</Copy>}
       {shown.attendees.length > 0 && <Copy>With {shown.attendees.join(", ")}</Copy>}
       <Copy kind="small" tone="muted">{[child?.name ?? (appointment ? (whose === b.owner ? "For you" : `For ${b.state.bootstrap!.people?.[whose ?? ""]?.trim() || "a parent"}`) : inFamily && !justMe ? "Whole family" : "Personal"), repeating && repeatName(row.data.recurrence), inFamily && (justMe ? "Just me" : "Shared with family")].filter(Boolean).join(" · ")}</Copy>
-      {medical && appointment && weeks && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), row.data.due_date_snapshot ?? pregnancy?.due_date, pregnancy?.birth_date)}</Copy>}
+      {medical && appointment && weeks && !!estimatedAge(recordDay(shown.occurrence_start, shown.timezone), due, pregnancy?.birth_date) && <Copy kind="small" tone="muted">Estimated from due date: {estimatedAge(recordDay(shown.occurrence_start, shown.timezone), due, pregnancy?.birth_date)}</Copy>}
       {medical && weeks && pregnancyVisit(recordDay(shown.occurrence_start, shown.timezone), pregnancy?.birth_date) && !!row.data.clinician_age && <Copy>Clinic’s stated week: {row.data.clinician_age}</Copy>}
       {medical && !!row.data.doctor && <Copy>Doctor: {row.data.doctor}</Copy>}
       {/* A visit's old Results, Follow up and Note have their own places on the page below (D3b). */}
@@ -148,12 +160,12 @@ export default function EventDetail() {
     {medical && appointment && !!row.body.trim() && <View style={{ gap: 4 }}><Copy kind="label">Note</Copy><Copy>{row.body}</Copy></View>}
     {/* The birth record's papers, from the calendar too. A caregiver never sees them (VisitPapers). */}
     {row.data.birth_record === true && <VisitPapers event={row} on="birth" />}
-    {medical && (appointment ? <VisitSections visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} /> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
+    {medical && (appointment ? <VisitSections detached={detached} visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} /> : familySpaces(b.state.bootstrap).find((space) => space.id === row.space_id)?.role === "caregiver" ? <EventNotes event={row} /> : <VisitLinks visit={{ ...row, occurred_at: shown.occurrence_start, data: { ...row.data, all_day: shown.all_day } }} />)}
     {/* After the visit, last on the page. */}
     {appointment && medical && <View style={{ gap: 10 }}>
       <Copy kind="heading">Next steps</Copy>
       {!!row.data.follow_up?.trim() && <Card tone="soft" style={{ gap: 4 }}><Copy kind="label">Follow up</Copy><Copy>{row.data.follow_up}</Copy></Card>}
-      <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />
+      {(!detached || (!history && !row.child_id)) && <Button size="lg" icon="calendar-outline" title="Book next" onPress={() => router.push({ pathname: "/edit", params: { kind: "event", from: row.id, at: original } })} />}
       {booked && <Row numericDetail title="Next visit" detail={eventWhen(booked, today, timezone)} icon="calendar-outline" onPress={() => openEvent(booked)} />}
       {holdsSpace(b.state.bootstrap, row.space_id, row.generation) && <Button secondary size="lg" icon="arrow-redo-outline" title="Add a follow-up" onPress={() => void followUp(row).catch((e) => toast(messageFor(e)))} />}
       {/* Under the button, so a new one adds a row below her finger. */}

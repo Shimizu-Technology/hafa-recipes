@@ -1,7 +1,7 @@
 import type { Href } from "expo-router";
 import type { Bootstrap, Child } from "./models";
 import { peopleEditable } from "./contacts";
-import { canChangeBaby, familyOpen, remindersOn } from "./spaces";
+import { babyLabel, canChangeBaby, familyOpen, remindersOn } from "./spaces";
 import { careLogs, journalHome } from "./use-open-journal";
 
 /** A screen Search can open, and the everyday words someone might type for it. */
@@ -27,8 +27,15 @@ export const appPlaces: readonly AppPlace[] = [
     shown: (_, child) => !!child },
   { title: "Care logs", detail: "Every feed, diaper and sleep", href: careLogs, words: ["care", "logs", "feeds", "feeding", "bottle", "breastfeed", "nursing", "diapers", "poo", "poop", "pee", "sleep", "naps", "medicine", "vitamin", "pumping", "history"] },
   { title: "Doctor summary", detail: "One page to bring to an appointment", href: "/doctor-summary", words: ["doctor", "summary", "pdf", "print", "share", "appointment", "checkup", "visit"] },
-  { title: "Well visits & shots", detail: "Suggested visits, and the shots you record", href: "/well-visits", words: ["well", "visits", "checkup", "appointment", "shots", "vaccines", "immunizations"] },
+  { title: "Birth record", detail: "Hospital papers and newborn screening", href: child => ({ pathname: "/birth-record", params: { id: child.id } }),
+    words: ["hospital papers", "birth record", "newborn screening", "blood spot", "hearing", "screening", "heel prick"],
+    shown: (bootstrap, child) => !!child?.birth_date && canChangeBaby(bootstrap, child) },
+  { title: "Well visits & shots", detail: "Visits, tests and recorded shots", href: "/well-visits",
+    words: ["well", "visits", "checkup", "appointment", "shots", "vaccines", "immunizations", "immunisations", "dentist", "dental", "screening", "hearing", "blood spot", "test", "results", "prenatal", "pediatrician"] },
   { title: "Growth", detail: "Weight, length and head size", href: "/growth", words: ["growth", "weight", "length", "height", "head", "measurements", "chart"] },
+  // A parent's to start for the baby Today shows; the list itself is in Lists & routines for everyone it's shared with.
+  { title: "First week list", detail: "A starter list for coming home", href: (child) => ({ pathname: "/routines", params: { start: "first-week", child: child.id } }),
+    words: ["first week", "coming home", "discharge papers", "checklist", "visitors"], shown: (bootstrap, child) => !!child && canChangeBaby(bootstrap, child) },
   { title: "Milestones", detail: "CDC’s list, and your keepsakes", href: "/milestones", words: ["milestones", "firsts", "smile", "rolling", "crawling", "walking"] },
   // As Today opens it, on all her writing, so her doctor questions are there too.
   { title: "Journal", detail: "Your entries and doctor questions", href: journalHome, words: ["journal", "notes", "diary", "questions", "concerns", "worries"] },
@@ -61,5 +68,13 @@ export function placesFor(query: string, bootstrap?: Bootstrap | null, child?: C
     : words.some((word) => known.startsWith(word) || endings.some((end) => word === known + end));
   return appPlaces.filter((place) => (!place.shown || place.shown(bootstrap, child))
     && [...place.words, place.title].map(plain).some(names))
-    .map((place) => ({ ...place, href: typeof place.href === "function" ? place.href(child!) : place.href }));
+    .map((place) => {
+      const href = typeof place.href === "function" ? place.href(child!) : place.href;
+      if (child && (href === "/well-visits" || href === "/doctor-summary" ||
+          (typeof href === "object" && href.pathname === "/birth-record"))) {
+        const detail = `${babyLabel(child, bootstrap)} · ${place.detail}`;
+        return { ...place, detail, href: typeof href === "object" ? href : { pathname: href, params: { child: child.id } } as Href };
+      }
+      return { ...place, href };
+    });
 }

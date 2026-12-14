@@ -48,6 +48,17 @@ describe("Search's places in the app (#909)", () => {
     expect(titles("poop")).toEqual(["Care logs"]);
   });
 
+  it("finds the First week list for a parent, opening its preview on Today's baby", () => {
+    const parent = { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent" }] } as unknown as Bootstrap;
+    // "first" also names Milestones' firsts.
+    expect(titles("first week", parent)).toEqual(["First week list", "Milestones"]);
+    expect(titles("coming home", parent)).toEqual(["First week list"]);
+    expect(placesFor("first week", parent, mia)[0].href).toEqual({ pathname: "/routines", params: { start: "first-week", child: "mia" } });
+    expect(titles("first week", parent, null)).not.toContain("First week list");
+    const caregiver = { personal_space_id: "me", spaces: [{ id: "me", kind: "personal", role: "parent" }, { id: "fam", kind: "family", role: "caregiver" }] } as unknown as Bootstrap;
+    expect(titles("first week", caregiver, { id: "mia", space_id: "fam" } as Child)).not.toContain("First week list");
+  });
+
   it("sends vitamin and medicine to the logs, not to Buttons & cards", () => {
     expect(titles("vitamin")).toEqual(["Care logs"]);
     expect(titles("medicine")).toEqual(["Care logs"]);
@@ -66,6 +77,20 @@ describe("Search's places in the app (#909)", () => {
     expect(titles("buttons", helping, { id: "mia", space_id: "f" } as Child)).toEqual([]);
     const parent = { spaces: [{ id: "f", kind: "family", role: "parent" }] } as Partial<Bootstrap>;
     expect(titles("buttons", parent, { id: "mia", space_id: "f" } as Child)).toEqual(["Buttons & cards"]);
+  });
+
+  it("keeps birth papers parent-only and opens the right summary", () => {
+    const child = { id: "second", name: "Bo", space_id: "f", birth_date: "2026-09-01" } as Child;
+    const helping = { spaces: [{ id: "f", kind: "family", role: "caregiver" }] } as Partial<Bootstrap>;
+    expect(titles("blood spot", helping, child)).toEqual(["Well visits & shots"]);
+    expect(titles("screening", undefined, mia)).toEqual(["Well visits & shots"]);
+    expect(placesFor("doctor summary", null, child)[0].href).toEqual({ pathname: "/doctor-summary", params: { child: "second" } });
+    const mixed = { personal_space_id: "mine", children: [child, { ...child, id: "private", space_id: "mine" }] } as Bootstrap;
+    expect(placesFor("hearing", mixed, child).map(item => item.detail)).toEqual([
+      "Bo · Family · Hospital papers and newborn screening", "Bo · Family · Visits, tests and recorded shots",
+    ]);
+    expect(titles("prenatal")).toContain("Well visits & shots");
+    expect(titles("results")).toContain("Well visits & shots");
   });
 
   it("shows a place only where this account has it", () => {
