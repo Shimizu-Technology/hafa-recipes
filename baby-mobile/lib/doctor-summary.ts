@@ -177,11 +177,16 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
   let visitGone = false;
   if (visitId && checkupZone) {
     const pending = state.outbox.some(change => mutationRecordId(change) === visitId);
+    // The linked read can observe a deletion after the wider query. Never
+    // use a stale event from that query to certify a checkup for export.
+    const broad = rows.find(row => row.kind === "event" && row.id === visitId);
     const visit = pending ? pendingRecords(state).find(row => row.id === visitId)
-      : rows.find(row => row.kind === "event" && row.id === visitId) ?? await api.record?.(visitId).catch(error => {
+      : !api.record ? broad : await api.record(visitId).catch(error => {
         if (error?.status === 404 || error?.status === 410) return undefined;
         throw error;
       });
+    if (broad && !pending && (!visit || visit.revision !== broad.revision || visit.occurred_at !== broad.occurred_at))
+      throw Error("This checkup changed. Refresh the summary and try again.");
     if (visit) {
       rows.push(visit);
       checkupZone = visit.data.timezone;

@@ -1116,18 +1116,23 @@ it.each([404, 410, 503])("keeps a detached shot exportable only after a terminal
   expect(mock.shared[0]).not.toContain("Old checkup");
 });
 
-it.each([[404, true], [404, false], [503, true], [503, false]] as const)("rechecks a past linked summary (%s, already previewed %s)", async (status, previewed) => {
+it.each([[404, true], [404, false], [503, true], [503, false], [410, true], [410, false]] as const)("rechecks a past linked summary (%s, already previewed %s)", async (status, previewed) => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-15T23:00:00Z") });
   mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
   mock.params = { child: "baby", from: "2027-03-09", to: "2027-03-09", visit: "visit", visitTitle: "Old checkup",
     completedTest: "1", eventZone: "Pacific/Kiritimati", at: "2027-03-09T22:00:00Z" };
   const visit = { ...row("visit", "event", ""), occurred_at: mock.params.at, data: { completed_test: true, timezone: mock.params.eventZone } };
   let changed = false;
-  mock.baby.api.record = vi.fn().mockRejectedValue({ status });
+  mock.baby.api.record = vi.fn(async () => {
+    if (changed) throw { status };
+    return visit;
+  });
   mock.baby.api.records = vi.fn(async (f: any) => {
+    // For 410 the deletion happens after the broad read but before the linked one.
+    if (changed && status === 410 && f.event_id) return { items: [], total: 0, has_more: false };
     if (changed && status === 503) throw { status };
-    const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: changed ? null : "visit" } };
-    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && !(changed && (r === visit || f.event_id)));
+    const shot = { ...row("shot", "custom", "", "Shot A"), occurred_at: mock.params.at, data: { label: "Shot", event_id: changed && status !== 410 ? null : "visit" } };
+    const items = [visit, shot].filter(r => f.kinds.includes(r.kind) && !(changed && status !== 410 && (r === visit || f.event_id)));
     return { items, total: items.length, has_more: false };
   });
   await mount();
