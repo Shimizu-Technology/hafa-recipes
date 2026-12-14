@@ -32,7 +32,7 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   return changed;
 }
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
-type Saved = { profile: Profile } | { children: Child[]; confirmed: Map<string, Set<string>>; partial?: boolean; valid: (s: DeviceState, child: Child) => boolean };
+type Saved = { profile: Profile } | { children: Child[]; confirmed: Map<string, Set<string>>; removed: Map<string, Set<string>>; partial?: boolean; valid: (s: DeviceState, child: Child) => boolean };
 
 function todayGrant(state: DeviceState, child: Child) {
   const boot = state.bootstrap, space = boot?.spaces?.find(one => one.id === child.space_id);
@@ -63,7 +63,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   }
   const children: Child[] = [], batch = todayChangeSize, lease = b.api.lease();
-  const confirmed = new Map<string, Set<string>>();
+  const confirmed = new Map<string, Set<string>>(), removed = new Map<string, Set<string>>();
   const grants = new Map(state.bootstrap!.children.map(one => [one.id, todayGrant(state, one)]));
   const valid = (s: DeviceState, child: Child) => {
     if (b.current?.() === false) return false;
@@ -108,11 +108,14 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         // no longer contains a photo removed by the other parent.
         const accepted = new Set<string>();
         confirmed.set(childId, accepted);
+        const takenOff = new Set<string>();
+        removed.set(childId, takenOff);
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
           children[slot] = await b.api.todayPhotos(child, request, generation);
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
           for (const id of todayIds(children[slot])) accepted.add(id);
+          for (const id of request.remove) takenOff.add(id);
         }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
@@ -130,10 +133,10 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) Object.assign(e as Error, { saved: { children, valid, confirmed, partial: true } });
+    if (children.length) Object.assign(e as Error, { saved: { children, valid, confirmed, removed, partial: true } });
     throw e;
   }
-  return { children, valid, confirmed };
+  return { children, valid, confirmed, removed };
 }
 /** The babies' shared lists from a save's answer, over what this phone has unless it already has a newer one. */
 export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceState {
@@ -239,11 +242,11 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
 
 /** Manual retries need the same acknowledgments as pending uploads. Only
  * return ids from the selected child while its original access still holds. */
-export function confirmedToday(b: Baby, error: unknown, childId: string) {
+export function confirmedToday(b: Baby, error: unknown, childId: string, direction: "confirmed" | "removed" = "confirmed") {
   const reply = (error as { saved?: Saved } | null)?.saved;
   if (!reply || !("children" in reply)) return [];
   const child = reply.children.find(one => one.id === childId);
-  return child && reply.valid(b.latest(), child) ? [...(reply.confirmed.get(childId) ?? [])] : [];
+  return child && reply.valid(b.latest(), child) ? [...(reply[direction].get(childId) ?? [])] : [];
 }
 
 /** A save's answer, and if it failed after some babies were saved, those are kept on this phone before it's thrown. */
