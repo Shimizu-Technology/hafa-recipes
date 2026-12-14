@@ -13,6 +13,13 @@ from sqlalchemy import String, and_, case, cast, delete, func, or_, select
 
 from app.ai_governance import ai_request_context
 from app.domains.baby.access import access_for, touch
+from app.domains.baby.ask_child import (
+    CHILD_SCOPE_KEY,
+    UNSCOPED,
+    record_condition,
+    scoped_history,
+    settle,
+)
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
 from app.domains.baby.ask_research import settled_links, settled_proposal, strings_in
@@ -111,7 +118,7 @@ def model_history(history_rows) -> list[dict[str, str]]:
 
 def public_answer_content(content: dict) -> dict:
     """Strip server-only provenance keys before returning stored assistant content."""
-    return {key: value for key, value in content.items() if key != LABOR_SAFE_HISTORY_KEY}
+    return {key: value for key, value in content.items() if key not in {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY}}
 
 
 def focus_date_of(messages):
@@ -446,7 +453,7 @@ async def dated_rows(db, query, window, terms):
     return rows[:DATED_LIMIT], len(rows) <= DATED_LIMIT, outside
 
 
-async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), legacy=False, tracked=None):
+async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), legacy=False, tracked=None, focus=UNSCOPED):
     """Citable records, their display excerpts, and the date range they answer, if one was asked."""
     window = None if request.record_id else date_window(request.message, now().astimezone(zone))
     names = set(query_terms(" ".join(child_names)))
@@ -474,6 +481,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
                 and_(BabyRecord.kind == "custom", BabyRecord.data["label"].astext.in_(HER_LOG_LABELS)),
             )),
         ))
+    if focus.scoped:
+        query = query.where(record_condition(focus))
     if recap:
         # "Know" or "partner" in a saved source must not crowd out the rest of a recap.
         terms = []
@@ -588,17 +597,20 @@ async def care_context(db, owner, generation, child_id, zone, *, tracked=None):
     return {"last_feed": feed, "today_totals": totals}, bool(logged)
 
 
-async def context_pack(db, owner, generation, request, zone, *, tracked=None):
+async def context_pack(db, owner, generation, request, zone, *, tracked=None, focus=UNSCOPED):
     """Facts computed by code, kept out of the citable records and free of record IDs."""
     today = now().astimezone(zone).date()
     # A focused or Saved or Journal conversation is not about care, so it isn't sent any.
     with_care = not request.record_id and request.scope in {"all", "care"}
+    child_id = focus.child_id if focus.scoped else request.child_id
     query = select(BabyChild).where(
         row_scope(BabyChild, owner, generation),
         BabyChild.deleted_at.is_(None),
     )
-    if request.child_id:
-        query = query.where(BabyChild.id == request.child_id)
+    if child_id:
+        query = query.where(BabyChild.id == child_id)
+    # Nobody chosen among siblings: who they are goes with the question, and none of their logs.
+    with_care = with_care and not (focus.scoped and not child_id)
     children = []
     for child in await db.scalars(query.order_by(BabyChild.name).limit(PACK_CHILDREN)):
         if tracked is not None:
@@ -617,7 +629,7 @@ async def context_pack(db, owner, generation, request, zone, *, tracked=None):
                 entry.update(care)
         children.append(entry)
     pack = {"children": children, "today": today.isoformat()}
-    if with_care and not request.child_id:
+    if with_care and not child_id:
         care, logged = await care_context(db, owner, generation, None, zone, tracked=tracked)
         if logged:
             pack["care_with_no_child"] = care
@@ -843,6 +855,19 @@ async def child_names(db, access, user_id):
         return []
 
 
+async def asked_child(db, body, private, generation, access):
+    """The request as its child goes on: a conversation's child that is no longer there is nobody's."""
+    if not (body.conversation_id and body.child_id):
+        return body
+    try:
+        conversation = await owned(db, BabyConversation, private, generation, body.conversation_id)
+    except HTTPException:
+        return body
+    if conversation.child_id == body.child_id and await conversation_child(db, conversation, access) is None:
+        return body.model_copy(update={"child_id": None})
+    return body
+
+
 async def readable_or_none(db, model, scope, generation, identifier):
     try:
         if not identifier:
@@ -950,8 +975,12 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         )
     original_body = body
     fingerprint = question_identity(body)
-    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     answer_id = uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{body.request_id}")
+    # Which child, settled here: before history, records or the question reach a model.
+    child_focus = await settle(db, readable, generation, await asked_child(db, body, private, generation, access))
+    if child_focus.reply and not await db.get(BabyMessage, answer_id):
+        return await fixed_reply(body, user, db, generation, access, child_focus.reply, None)
+    prior = await db.get(BabyMessage, body.request_id, populate_existing=True)
     if prior:
         if access.enabled and (
             prior.space_id != access.personal_space_id or
@@ -1068,7 +1097,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     if count >= 500:
         raise HTTPException(422, "This conversation is full; start a new conversation")
     zone = parent_zone(member.profile.get("timezone"))
-    pack = await context_pack(db, readable, generation, body, zone,
+    pack = await context_pack(db, readable, generation, body, zone, focus=child_focus,
                               **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
     context, displays, requested_range = [], {}, None
@@ -1079,7 +1108,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     if not use_v2:
         context, displays, requested_range = await retrieve(
             db, readable, generation, body, zone, legacy=legacy_client(client),
-            child_names=pack_child_names,
+            child_names=pack_child_names, focus=child_focus,
             **({"tracked": tracked} if tracked is not None else {})
         )
     history_rows = list(
@@ -1094,7 +1123,8 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             .limit(12)
         )
     )
-    history = model_history(history_rows)
+    history = model_history(scoped_history(
+        history_rows, child_focus, lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}")))
     epoch, conversation_id = member.consent_epoch, conversation.id
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
@@ -1161,7 +1191,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                         child_id=body.child_id, check=checked_access, provider=provider, question=body.message,
                         focus_id=body.record_id,
                         history=[item["message"] for item in history if item["message"] != body.message],
-                        child_names=pack_child_names,
+                        child_names=pack_child_names, focus=child_focus,
                     )
                     focus = {"kind": "entry", "record_id": str(body.record_id)} if body.record_id else (
                         {"kind": "day", "date": focus_day} if focus_day else None
@@ -1261,7 +1291,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content={**payload, LABOR_SAFE_HISTORY_KEY: True},
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **({CHILD_SCOPE_KEY: child_focus.marker} if child_focus.scoped else {})},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )

@@ -1341,6 +1341,12 @@ class ChatRequest(DomainModel):
     ask_v2: StrictBool = False
     focus_date: date | None = None
 
+    @field_validator("child_id", mode="before")
+    @classmethod
+    def blank_child_is_none(cls, value):
+        # An empty child is no child chosen, which Ask asks about rather than refusing.
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("message")
     @classmethod
     def meaningful_message(cls, value):

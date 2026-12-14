@@ -280,6 +280,8 @@ class Settings(BaseSettings):
     baby_ai_enabled: bool = False
     baby_ai_model: str = ""
     baby_ask_v2_enabled: bool = False
+    # Off: with more than one child, Ask reads no child's records. It never widens what Ask may read.
+    baby_ask_child_reads_enabled: bool = True
     # Required for public/paid use; private family use has the recorded agent review.
     baby_ask_clinician_approval: str = ""
     # Agent-reviewed by Leon's decision, 2026-11-07. Public/paid releases retain both gates.
