@@ -19,6 +19,7 @@ from app.domains.baby.ask_child import (
     Focus,
     allows,
     category_posts,
+    category_version,
     record_condition,
     scoped_history,
     settle,
@@ -1187,8 +1188,13 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             or (use_v2 and not ask_v2_allowed(current.profile, user.id))
         ):
             raise HTTPException(403, "AI processing permission changed")
-        if use_v2 and access_snapshot(fresh) != question_access:
+        if access_snapshot(fresh) != question_access:
             raise ContextChanged()
+        if child_focus.category_version:
+            scope = chat_scopes(fresh)[0] if fresh.enabled else user.id
+            category = await owned(check, BabyRecord, scope, generation, child_focus.source_id)
+            if not allows(child_focus, category) or await category_version(check, scope, generation, category) != child_focus.category_version:
+                raise ContextChanged()
         return fresh
 
     async def gate():

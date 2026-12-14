@@ -460,3 +460,49 @@ async def test_focused_category_reads_only_its_unassigned_posts(baby_api, family
     sent = provider_saw(stub)
     assert "GENERAL_POST" in sent
     assert not any(value in sent for value in ("SIBLING_ONLY", "OUTSIDE_CATEGORY", "Ana", "Bea", "ANA_LOG"))
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_category_history_drops_a_post_reassigned_to_a_sibling(baby_api, family, stub, v2):  # noqa: F811
+    from app.domains.baby.models import BabyRecord
+
+    home = await a_family(baby_api, family)
+    c = baby_api.client
+    category = await add(c, records.headers(family), kind="collection", title="Reading", data={"record_ids": [home.post]})
+    stub.replies = [tool_call("open_entry", json.dumps({"record_id": category})), answered("PREVIOUS_QUOTE")]
+    first = await ask(c, home.headers, "Summarize this category", record_id=category, ask_v2=v2)
+    assert first.status_code == 200 and "GENERAL_POST" in provider_saw(stub)
+    async with baby_api.sessions() as db:
+        post = await db.get(BabyRecord, home.post)
+        post.child_id = home.bea
+        post.revision += 1
+        await db.commit()
+    stub.sent.clear()
+    stub.checks.clear()
+    follow = await ask(c, home.headers, "Anything else?", conversation_id=first.json()["conversation_id"],
+                       record_id=category, ask_v2=v2)
+    assert follow.status_code == 200, follow.text
+    assert "GENERAL_POST" not in provider_saw(stub)
+    # The legacy safety check sees its own current answer. Inspect history on the answer requests.
+    assert not any(text in json.dumps(stub.sent) for text in ("PREVIOUS_QUOTE", "Old path answer", "Summarize this category"))
+
+
+async def test_legacy_category_revocation_after_question_check(baby_api, family, stub, monkeypatch):  # noqa: F811
+    from app.domains.baby import ask_v2
+
+    home = await a_family(baby_api, family)
+    c = baby_api.client
+    category = await add(c, records.headers(family), kind="collection", title="Reading", data={"record_ids": [home.post]})
+    original = ask_v2.old_path_reply
+
+    async def revoke(*args, **kwargs):
+        reply = await original(*args, **kwargs)
+        async with baby_api.sessions() as db:
+            (await db.get(BabySpaceMember, (family, "owner"))).role = "caregiver"
+            await db.commit()
+        return reply
+
+    monkeypatch.setattr(ask_v2, "old_path_reply", revoke)
+    response = await ask(c, home.headers, "Summarize this category", record_id=category, ask_v2=False)
+    assert "GENERAL_POST" not in provider_saw(stub)
+    assert response.status_code in (403, 404, 409)

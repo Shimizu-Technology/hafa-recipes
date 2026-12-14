@@ -1,5 +1,6 @@
 """Which child Ask may read about, settled on the server before anything is read or sent to a model."""
 
+import hashlib
 import re
 from typing import NamedTuple
 from uuid import UUID
@@ -34,9 +35,12 @@ class Focus(NamedTuple):
     reply: str | None = None  # A local answer instead of any model call.
     source_id: UUID | None = None
     personal_space: UUID | None = None
+    category_version: str | None = None
 
     @property
     def marker(self):
+        if self.category_version:
+            return f"category:{self.source_id}:{self.category_version}"
         if self.source_id:
             return f"source:{self.source_id}"
         return str(self.child_id) if self.child_id else NO_CHILD
@@ -101,6 +105,13 @@ def category_posts(owner, generation, category):
     ).order_by(BabyRecord.occurred_at.desc())
 
 
+async def category_version(db, owner, generation, category):
+    """History can quote any visible member, even when the answer cites none."""
+    query = category_posts(owner, generation, category).with_only_columns(BabyRecord.id, BabyRecord.revision)
+    members = sorted((str(key), revision) for key, revision in await db.execute(query))
+    return hashlib.sha256(str((category.revision, members)).encode()).hexdigest()
+
+
 def record_condition(focus):
     """What a scoped question may read: the chosen child's records and general ones."""
     if focus.source_id:
@@ -151,7 +162,8 @@ async def settle(db, readable, generation, body):
             BabyRecord.kind.in_(READING),
             BabyRecord.id == body.record_id, BabyRecord.child_id.is_(None)))
         if post is not None:
-            return Focus(None, True, source_id=post.id)
+            version = await category_version(db, readable, generation, post) if post.kind == "collection" else None
+            return Focus(None, True, source_id=post.id, category_version=version)
     if len(children) > 1 and not body.child_id:
         return Focus(None, True, CHOOSE_MESSAGE)
     if len(children) > 1 and not child_reads_on():
