@@ -349,6 +349,21 @@ describe("a new baby in a family is checked against the family's babies first (#
     expect(f.back).toHaveBeenCalledOnce();
   });
 
+  it("a list from before the family's generation changed is put away, and adds nothing", async () => {
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce({ ...list(2), generation: 6 });
+    await ready();
+    await save();
+    expect(addButton()).toHaveLength(1);
+    f.spaces = [family[0], { ...family[1], generation: 6 }];
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(addButton()).toEqual([]);
+    await save();
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledWith(expect.objectContaining({ id: "new-id" }), { generation: 6, space_id: "f" }, proof(2));
+  });
+
   it("offline while reading the family: says so and keeps the draft", async () => {
     f.roster.mockRejectedValueOnce(new ApiError("offline", 0));
     await ready();

@@ -246,7 +246,7 @@ function ChildEditor() {
       setError(answer.error);
       return;
     }
-    const proof = target ? (confirmed ?? heldReview(latest.current.review, target))?.roster : undefined;
+    const proof = target ? heldReview(confirmed ?? latest.current.review, target)?.roster : undefined;
     if (target && !proof) return void check();
     working.current = true;
     setBusy(true);
@@ -367,7 +367,7 @@ function ChildEditor() {
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
         {/* Under Save, so Save stays where it was. */}
-        {roster && familyRoster(roster)}
+        {roster && heldReview(roster, target) && familyRoster(roster)}
         {child && <Row title="Buttons & cards" detail="Choose what’s on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </>}
       {child && (
