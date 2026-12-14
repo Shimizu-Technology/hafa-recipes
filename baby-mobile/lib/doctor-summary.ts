@@ -82,6 +82,7 @@ export function withoutVideos(row: BabyRecord, waiting?: readonly Pick<LocalFile
 }
 
 /** Questions, however old, and in these dates: notes on care logs and journal entries. */
+type SummaryLog = BabyRecord & { summaryZone?: string };
 function entriesIn(all: BabyRecord[], childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null,
   queue?: Pick<DeviceState, "outbox" | "fileUploads">, bootstrap?: AccessBootstrap, checkupZone?: string) {
   all = [...new Map(all.map((row) => [row.id, row])).values()];
@@ -98,6 +99,20 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
       const clean = withoutVideos(row, waitingFiles(queue, row));
       return photoCount(clean.row, clean.waiting) > 0;
     };
+  const visits = new Map(all.filter(row => row.kind === "event" && row.data.completed_test && row.child_id === childId)
+    .map(row => [row.id, row]));
+  const logs: SummaryLog[] = [];
+  for (const row of all) {
+    if (!childId || row.child_id !== childId || !moreKinds.includes(row.kind) || isNote(row)) continue;
+    const linked = !row.data.visit_time_edited && (row.kind === "growth" || trackerFor(row)?.id === "shot");
+    const visit = linked && typeof row.data.event_id === "string" ? visits.get(row.data.event_id) : undefined;
+    const zone = visit?.data.timezone;
+    if (visit && zone && visit.space_id === row.space_id && recordDay(row.occurred_at, zone) === recordDay(visit.occurred_at, zone)) {
+      const day = recordDay(row.occurred_at, zone);
+      if ((first <= day && day <= last) || (includesCheckup && visit.id === visitId)) logs.push({ ...row, summaryZone: zone });
+    } else if (inRange(row) || (linked && includesCheckup && visitId && row.data.event_id === visitId &&
+        recordDay(row.occurred_at, checkupZone) === visitDay)) logs.push(row);
+  }
   return {
     questions: all.filter((row) => row.kind === "question" && ((eventId ? row.data.event_id === eventId : forBaby(row) || !!visitId && row.data.event_id === visitId) || !!visitDay && !!row.data.just_me && forBaby(row) && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay)).sort(newest),
     // A log with no baby isn't this baby's, unlike a general note. A diaper with non-video photos is worth a line too.
@@ -108,9 +123,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // A good moment is the family's keepsake (#988); birth/labor entries stay out of Your journal in every summary mode (#1112).
     journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
-    logs: all.filter((row) => !!childId && row.child_id === childId && moreKinds.includes(row.kind) && !isNote(row) &&
-      (inRange(row) || (includesCheckup && !row.data.visit_time_edited && !!visitId && row.data.event_id === visitId &&
-        (row.kind === "growth" || trackerFor(row)?.id === "shot") && recordDay(row.occurred_at, checkupZone) === visitDay))).sort(newest),
+    logs: logs.sort(newest),
     her: all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),
     // The birth's Growth entry, whatever the dates: the page's "At birth" line is what she last said, not what setup first had.
     birth: childId && birthDay ? birthEntries(all, { id: childId, birth_date: birthDay }, timezone) : [],
@@ -145,6 +158,11 @@ export async function summaryEntries(api: Pick<BabyApi, "records">, state: Devic
   if (visitId && !eventId) await read({ kinds: ["question"], event_id: visitId }, "There are more questions on this visit than a summary can hold.");
   await read({ kinds: [...careKinds, ...moreKinds, "journal"], child_id: childId, include_general: true, occurred_from: from, occurred_to: to },
     "There are more entries in these days than a summary can hold, so some notes would be left out. Choose fewer days.");
+  // The clinic date can be up to 26 hours away from the profile clock.
+  // Only the linked logs and their visit metadata need the wider query.
+  if (childId) await read({ kinds: ["event", "custom", "growth"], child_id: childId,
+    occurred_from: dayRange(addDays(first, -2), timezone).from, occurred_to: dayRange(addDays(last, 2), timezone).to },
+    "There are more visits and measurements than a summary can hold. Choose fewer days.");
   if (visitId) await read({ kinds: checkupZone ? ["journal", "custom", "growth"] : ["journal"], event_id: visitId },
     "There are more notes on this visit than a summary can hold. Choose fewer notes on the visit, then try again.");
   if (visitDay) {
@@ -383,7 +401,7 @@ function logSectionsData(logs: BabyRecord[], timezone: string, limit: { notes: n
   const of = (kind: BabyRecord["kind"]) => logs.filter((row) => row.kind === kind),
     custom = of("custom"), recorded = custom.filter((row) => trackerFor(row)?.id === "shot"), others = custom.filter((row) => !recorded.includes(row)),
     // The Birth record's Hep B and one typed on another phone are one shot.
-    zoneFor = (row: BabyRecord) => checkup && !row.data.visit_time_edited && row.data.event_id === checkup.id && recordDay(row.occurred_at, checkup.zone) === checkup.day ? checkup.zone : timezone,
+    zoneFor = (row: SummaryLog) => row.summaryZone ?? (checkup && !row.data.visit_time_edited && row.data.event_id === checkup.id && recordDay(row.occurred_at, checkup.zone) === checkup.day ? checkup.zone : timezone),
     shots = onceEachShot(recorded, timezone, zoneFor);
   return [
     listSectionData("Medicine", of("medicine"), limit.notes, (row) => { const d = row.data as LogData; return logLine(row, timezone, limit.letters, [d.name, d.dose].filter(Boolean).join(", ")); }),
@@ -500,7 +518,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
 
   const heading = child?.name ? `${child.name}: ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`;
   const bornOrDue = [child?.birth_date && `Born ${longDay(child.birth_date)}`, !child?.birth_date && child?.due_date && `Due ${longDay(child.due_date)}`].filter(Boolean).join("");
-  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}${page.checkup && page.checkup.zone !== timezone ? " unless marked" : ""}.`;
+  const preparedLine = `${visitTitle ? `For ${visitTitle}. ` : ""}${first ? `${longDay(first)} to ${longDay(last!)}. ` : ""}Prepared ${prepared.toLocaleDateString(undefined, { timeZone: timezone, month: "long", day: "numeric", year: "numeric" })}. Times are ${timezone}${(page.checkup && page.checkup.zone !== timezone) || logs.some((row: SummaryLog) => row.summaryZone && row.summaryZone !== timezone) ? " unless marked" : ""}.`;
 
   const sections: BuiltSection[] = [];
   if (stats) {

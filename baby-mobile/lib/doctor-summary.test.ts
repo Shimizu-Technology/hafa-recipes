@@ -836,3 +836,25 @@ it.each([
     expect(result.logs.map(one => one.id).sort()).toEqual(["shot", "weight"]);
   }
 });
+
+it.each([
+  ["Pacific/Honolulu", "Pacific/Kiritimati", "2027-03-09T22:00:00Z", "March 9"],
+  ["Pacific/Kiritimati", "Pacific/Honolulu", "2027-03-10T22:00:00Z", "March 11"],
+])("uses clinic dates for standalone summaries in %s", async (profile, timezone, at, adjacent) => {
+  const records = [
+    row("visit", "event", at, "", { data: { completed_test: true, timezone } }),
+    row("shot", "custom", at, "", { title: "Example", data: { label: "Shot", event_id: "visit" } }),
+    row("other", "custom", at, "", { title: "Example", data: { label: "Shot" } }),
+  ];
+  const api = { records: vi.fn(async (f: any) => ({ items: records.filter(r => f.kinds.includes(r.kind) &&
+    Date.parse(r.occurred_at) >= Date.parse(f.occurred_from) && Date.parse(r.occurred_at) < Date.parse(f.occurred_to)), has_more: false, total: 3 })) };
+  for (const narrow of [true, false]) {
+    const args = ["baby", narrow ? "2027-03-10" : "2027-03-09", narrow ? "2027-03-10" : "2027-03-11", profile] as const;
+    for (const { logs } of [localEntries({ ...emptyState(), records }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+      expect(logs).toHaveLength(narrow ? 1 : 2);
+      const html = summaryHtml(page({ timezone: profile, logs }));
+      expect(html).toContain("Example</b> March 10, 2027");
+      if (!narrow) expect(html).toContain("Example</b> " + adjacent + ", 2027");
+    }
+  }
+});

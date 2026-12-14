@@ -57,7 +57,7 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
     logNotes: rows.logNotes.map(rowStamp),
     concerns: rows.concerns.map(rowStamp),
     journal: rows.journal.map(rowStamp),
-    logs: rows.logs.map(rowStamp),
+    logs: rows.logs.map(row => [rowStamp(row), row.summaryZone]),
     her: rows.her.map(rowStamp),
     birth: rows.birth.map(rowStamp),
     hospitalSteps: rows.hospitalSteps.map(rowStamp),
