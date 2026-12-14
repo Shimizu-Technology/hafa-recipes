@@ -218,6 +218,8 @@ export function createBabyApi(
    */
   let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
+  // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
+  const checkVersions = new Map<string, number>();
   const lease = () => epoch;
   const assertLease = (captured: number) => {
     if (captured !== epoch)
@@ -722,7 +724,12 @@ export function createBabyApi(
         url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
         getToken, current, transport, lease, clerkRefused, onSignInRequired,
         writable: canWriteLaborCheck,
-        liveVersion: (space, generation) => accessVersions.get(`${space}:${generation}`),
+        versionFloor: (space, generation, observed) => {
+          const key = `${space}:${generation}`;
+          const floor = Math.max(accessVersions.get(key) ?? 0, checkVersions.get(key) ?? 0);
+          if (observed !== undefined && observed > floor) checkVersions.set(key, observed);
+          return Math.max(floor, observed ?? 0);
+        },
       }, queued, state, author),
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>

@@ -1,3 +1,4 @@
+import { applyChanges } from "./changes";
 import { describe, expect, it, vi } from "vitest";
 import { createBabyApi } from "./api";
 import { buildLaborCheckRequest, type LaborCheckDraft, type QueuedLaborCheck } from "./labor-check-request";
@@ -52,7 +53,7 @@ function queue(state: DeviceState, input = draft()): QueuedLaborCheck {
 const reply = (queued: QueuedLaborCheck, patch: Record<string, unknown> = {}) => {
   const { record, association, event_timezone, personal_space_id, personal_generation } = queued.body;
   return {
-    ...record, data: { provenance: "caregiver_observation", attachment_ids: [], ...record.data },
+    ...record, data: { provenance: "caregiver_observation" as const, attachment_ids: [], ...record.data },
     occurred_at: "2026-12-14T00:30:00+10:00", event_timezone, revision: 1,
     created_at: "2026-12-13T14:31:00Z", updated_at: "2026-12-13T14:31:00Z",
     space_id: personal_space_id, generation: personal_generation, created_by: author,
@@ -320,6 +321,70 @@ describe("sendLaborCheck (#1114)", () => {
     expect(await phone.send(queued)).toMatchObject({ status: "retry", reason: "access_changed" });
     expect((await phone.send(queued)).status).toBe("saved");
     expect(phone.sends()[0][1]?.body).toBe(phone.sends()[1][1]?.body);
+  });
+
+  it("keeps an unlinked Check from the feed when the original create reply arrives late", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const first = reply(queued);
+    phone.answer(async () => {
+      const newer = { ...first, revision: 2, labor_association: { ...first.labor_association, revision: 2, visit_id: null } };
+      phone.set(applyChanges(phone.state, {
+        spaces: [{ ...personal, cursor: 2, has_more: false, reset: false, items: [
+          { ...newer, entity: "record", seq: 2 },
+        ] }],
+        cursor: { [personalId]: 2 }, has_more: false, removed_space_ids: [],
+      }, () => operationId).state);
+      return Response.json(first);
+    });
+    const result = await phone.send(queued);
+    expect(phone.state.records[0]).toMatchObject({ revision: 2 });
+    expect(result).toMatchObject({ status: "held", reason: "stale" });
+  });
+
+  it("rejects a delayed old reply once a concurrent response reveals newer access", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const first = reply(queued);
+    let release!: (value: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    phone.answer(() => delayed, json({ ...first, labor_association: { ...first.labor_association, access_version: 4 } }));
+    const older = phone.send(queued);
+    const newer = await phone.send(queued);
+    release(Response.json(first));
+    expect(newer).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect(await older).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect(phone.sends()).toHaveLength(2);
+  });
+
+  it("remembers the highest concurrent version until the feed catches up", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const first = reply(queued);
+    const at = (access_version: number) => json({ ...first, labor_association: { ...first.labor_association, access_version } });
+    phone.answer(at(4), at(5), at(5));
+    const results = await Promise.all([phone.send(queued), phone.send(queued)]);
+    expect(results.map(result => result.status)).toEqual(["retry", "retry"]);
+    const sync = (version: number) => phone.set({ ...phone.state, changes: {
+      cursor: {}, access: { [familyId]: version }, memberships: { [familyId]: key },
+    } });
+    sync(4);
+    expect((await phone.send(queued)).status).toBe("retry");
+    expect(phone.sends()).toHaveLength(2);
+    sync(5);
+    expect((await phone.send(queued)).status).toBe("saved");
+  });
+
+  it("does not prompt on a second 401 after the visit was removed", async () => {
+    const phone = await ready();
+    phone.signIn.mockClear();
+    phone.answer(json({}, 401), async () => {
+      phone.set({ ...phone.state, removed: [familyId + ":" + arrivalId] });
+      return Response.json({}, { status: 401 });
+    });
+    expect(await phone.send(queue(phone.state))).toMatchObject({ status: "held", reason: "stale" });
+    expect(phone.signIn).not.toHaveBeenCalled();
+    expect(phone.sends()).toHaveLength(2);
   });
 
   it("asks to sign in again after a second 401", async () => {

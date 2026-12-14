@@ -1,6 +1,6 @@
 import { removedFrom } from "./changes";
 import { effectiveLaborBootstrap } from "./labor-link-refresh";
-import { isValidLaborAssociationShape } from "./labor-association";
+import { isValidLaborAssociationShape, isVisibleLaborArrival, resolveAuthorizedLaborChildScope } from "./labor-association";
 import { isQueuedLaborCheck, recheckLaborCheckRequest, type LaborCheckWire, type QueuedLaborCheck } from "./labor-check-request";
 import type { BabyRecord, DeviceState } from "./models";
 import { same } from "./same";
@@ -59,7 +59,7 @@ const held = (reason: LaborCheckHeldReason): LaborCheckSendResult =>
 /** The server's fixed 409 for a membership race it retried once. Matched exactly; no other detail is read. */
 const accessRaceDetail = "Baby access changed. Refresh and try again.";
 
-type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "removed">;
+type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "removed" | "records">;
 
 export interface LaborCheckTransportDeps {
   /** The full route URL. */
@@ -70,7 +70,7 @@ export interface LaborCheckTransportDeps {
   transport: (input: string, init?: RequestInit) => Promise<Response>;
   lease: () => number;
   /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
-  liveVersion: (space: string, generation: number) => number | undefined;
+  versionFloor: (space: string, generation: number, observed?: number) => number;
   writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
   onSignInRequired: (required: boolean) => void;
@@ -136,7 +136,7 @@ export async function sendLaborCheck(
   }
   const leased = deps.lease();
   /** Recheck before every send: still this account and space, still ready, still granted live writes. */
-  const gate = (replyVersion?: number): LaborCheckSendResult | undefined => {
+  const gate = (reply?: BabyRecord): LaborCheckSendResult | undefined => {
     if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
     const snapshot = state();
     const { child_space_id: space, child_generation: generation, child_id, visit_id } = body.association;
@@ -149,12 +149,18 @@ export async function sendLaborCheck(
     if (recheck.status === "stale") return held("stale");
     if (recheck.status === "unresolved") return retry(recheck.reason === "writes_unavailable" ? "writes_unavailable" : "pending");
     if (!deps.writable(body)) return retry("writes_unavailable");
-    if (replyVersion !== undefined) {
-      const effective = effectiveLaborBootstrap(snapshot.bootstrap, snapshot.changes, snapshot.laborGrantFloor);
-      const current = effective?.spaces?.find(item => item.id === space)?.access_version;
-      if (current !== replyVersion || replyVersion < Math.max(captured.access_version, deps.liveVersion(space, generation) ?? 0)) {
-        return retry("access_changed");
-      }
+    const effective = effectiveLaborBootstrap(snapshot.bootstrap, snapshot.changes, snapshot.laborGrantFloor);
+    const scope = resolveAuthorizedLaborChildScope(effective, child_id);
+    const version = reply?.labor_association?.access_version;
+    const floor = deps.versionFloor(space, generation, version);
+    if (!scope || scope.childAccessVersion < Math.max(captured.access_version, floor) ||
+        (version !== undefined && version !== scope.childAccessVersion)) return retry("access_changed");
+    const arrival = visit_id && snapshot.records.find(row => row.id === visit_id);
+    if (arrival && !arrival.cache_partial && !isVisibleLaborArrival(arrival, scope)) return held("stale");
+    if (reply) {
+      const saved = snapshot.records.find(row => row.id === reply.id);
+      if (saved && (saved.revision > reply.revision ||
+          (saved.labor_association?.revision ?? 0) > reply.labor_association!.revision)) return held("stale");
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -207,16 +213,18 @@ export async function sendLaborCheck(
       reply = undefined;
     }
     // An answer for an earlier account or space is never applied. A resend replays it under a fresh recheck.
-    if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
+    const saved = response.ok && expectedReply(reply, body, author) ? reply : undefined;
+    const changed = gate(saved);
+    if (changed) return changed;
     if (!response.ok) {
       if (response.status === 401) deps.onSignInRequired(true);
       return refusalOutcome(response.status, isObject(reply) ? reply.detail : undefined);
     }
-    deps.onSignInRequired(false);
     // A garbled body may follow a commit. Resending the same operation replays it.
     if (reply === undefined) return retry("server");
-    if (!expectedReply(reply, body, author)) return held("mismatch");
-    return gate(reply.labor_association!.access_version) ?? { status: "saved", record: reply };
+    if (!saved) return held("mismatch");
+    deps.onSignInRequired(false);
+    return { status: "saved", record: saved };
   } catch {
     return !deps.current() || deps.lease() !== leased ? retry("access_changed") : retry("offline");
   } finally {
