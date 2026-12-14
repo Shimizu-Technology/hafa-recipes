@@ -214,6 +214,14 @@ describe("Baby wire boundaries", () => {
     );
     await expect(api.save(row, 1)).rejects.toThrow("local version is safe");
   });
+  it("keeps automatic picks pending on servers without replay protection", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      detail: [{ type: "extra_forbidden", loc: ["body", "automatic"] }],
+    }, { status: 422 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.todayPhotos({ id: "baby" }, { add: ["a"], automatic: ["a"], remove: [] }, 1))
+      .rejects.toMatchObject({ status: 409, local: true });
+  });
   it("requires the expanded handler even for a one-photo removal after rollback", async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       detail: [{ type: "extra_forbidden", loc: ["body", "after"] }],

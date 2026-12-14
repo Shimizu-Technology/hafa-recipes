@@ -50,7 +50,7 @@ const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) 
  * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
 export const todayChangeSize = 100;
-async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string): Promise<Saved | null> {
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string, includePending = false): Promise<Saved | null> {
   const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
   if (refresh && sharedToday(state.bootstrap)) changed[refresh] = from.filter(one => one.child === refresh).map(one => one.id);
   if (!Object.keys(changed).length) return null;
@@ -84,12 +84,15 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         const slot = children.length, runs: { after?: string; before?: string; resume?: string; add: string[] }[] = [];
         // Only the landed photos of the paused part own its insertion point.
         // A manual addition to the same child still prepends normally.
+        const automatic = new Set<string>();
         const anchors = new Map<string, string>();
         const tails = new Map<string, string[]>();
         const preferBefore = new Set<string>();
         if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && (part.before || part.batch))) {
           for (const { one, now } of pendingGroups(state).ready) {
-            if (one.child !== childId || !one.before || !old.has(one.before) || now === "drop" || !("landed" in now)) continue;
+            if (one.child !== childId || now === "drop" || !("landed" in now)) continue;
+            if (includePending && one.batch) for (const id of now.landed) automatic.add(id);
+            if (!one.before || !old.has(one.before)) continue;
             for (const id of now.landed) {
               anchors.set(id, one.before);
               if (!one.after || !old.has(one.after)) preferBefore.add(id);
@@ -160,9 +163,11 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
           // Older servers may support only the first anchor, or neither hint.
-          const { before_fallback, ...single } = request;
+          const once = request.add.filter(id => automatic.has(id));
+          const payload = once.length ? { ...request, automatic: once } : request;
+          const { before_fallback, ...single } = payload;
           const { before, ...plain } = single;
-          const variants = [...(before_fallback ? [request] : []), ...(before ? [single] : []), plain];
+          const variants = [...(before_fallback ? [payload] : []), ...(before ? [single] : []), plain];
           for (const variant of variants) {
             try {
               children[slot] = await b.api.todayPhotos(child, variant, generation);
@@ -408,7 +413,7 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
     }
     const now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
-    const result = await saved(b, saveChanged(b, now, decided ? positionResumed(state, next) : next, state), state);
+    const result = await saved(b, saveChanged(b, now, decided ? positionResumed(state, next) : next, state, undefined, !!decided), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
     await keep(b, result, state.bootstrap!.profile, (s) => decided ? finishPending(s, result, decided) : s);
     return true;
@@ -518,7 +523,7 @@ function settle(b: Baby) {
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, positionResumed(state, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap))), state), state);
+      result = await saved(b, saveChanged(b, now, positionResumed(state, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap))), state, undefined, true), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.

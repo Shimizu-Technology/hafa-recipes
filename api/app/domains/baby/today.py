@@ -26,6 +26,7 @@ An older phone may need an updated app to remove a photo after the visible windo
 """
 
 from dataclasses import replace
+from hashlib import sha256
 from typing import NamedTuple
 from uuid import UUID
 
@@ -401,6 +402,8 @@ def without_space(profile, babies):
         result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and str(photo.get("child")).lower() in babies)]
     if isinstance(safe := result.get("today_legacy_overflow"), dict):
         result["today_legacy_overflow"] = {child: ids for child, ids in safe.items() if str(child).lower() not in babies}
+    if isinstance(receipts := result.get("today_auto_added"), dict):
+        result["today_auto_added"] = {key: ids for key, ids in receipts.items() if key.lower() not in babies}
     if isinstance(seen, dict):
         result["today_seen"] = {child: ids for child, ids in seen.items() if str(child).lower() not in babies}
     return result
@@ -409,6 +412,7 @@ def without_space(profile, babies):
 class TodayPhotosChange(DomainModel):
     after: TodayPhotoKey | None = None
     before: TodayPhotoKey | None = None
+    automatic: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     before_fallback: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     add: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
     remove: list[TodayPhotoKey] = Field(default_factory=list, max_length=TODAY_CHANGE_SIZE)
@@ -429,7 +433,22 @@ async def change_today_photos(identifier: UUID, body: TodayPhotosChange, user: U
         raise HTTPException(403, "Only a parent can change Today’s photos")
     if set(body.add).intersection(body.remove):
         raise HTTPException(422, "A photo cannot be added and removed together")
-    today = await change_today(db, access, child, add=body.add, remove=body.remove, after=body.after,
+    # A lost reply can leave only part of an atomic addition visible after
+    # another parent removes photos. Remember automatic additions under the
+    # writer's existing lock. Explicit picks always bypass these receipts.
+    if not set(body.automatic).issubset(body.add):
+        raise HTTPException(422, "Automatic additions must be in the selection")
+    receipts = access.member.profile.get("today_auto_added") or {}
+    previous = receipts.get(str(child.id), [])
+    seen = set(previous)
+    keys = {photo: sha256(f"{child.space_id}:{child.generation}:{photo}".encode()).hexdigest()[:32]
+            for photo in body.automatic}
+    add = [photo for photo in body.add if keys.get(photo) not in seen]
+    today = await change_today(db, access, child, add=add, remove=body.remove, after=body.after,
                                before=body.before, before_fallback=body.before_fallback)
+    if keys:
+        # Bound the private retry history per baby. Never serialize it to clients.
+        retained = list(dict.fromkeys([*previous, *keys.values()]))[-4096:]
+        access.member.profile = {**access.member.profile, "today_auto_added": {**receipts, str(child.id): retained}}
     await db.commit()
     return child_response(child, access, {child.id: today})
