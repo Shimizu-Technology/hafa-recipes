@@ -1,0 +1,92 @@
+"""#1207: a parent gives an older entry on no baby to one child, by an explicit edit of that same entry."""
+from uuid import uuid4
+
+from app.domains.baby.models import BabyMembership, BabyRecord, BabySpaceMember
+from tests import test_baby_access as foundation
+from tests import test_baby_family_records as records
+from tests import test_baby_integration as shared
+
+baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
+API = "/api/v1/baby"
+DAY = "from=2026-10-20&to=2026-10-20"
+
+
+async def add_child(c, space, name, birth_date):
+    child = {"id": str(uuid4()), "name": name, "birth_date": birth_date}
+    response = await c.post(f"{API}/children", headers=records.headers(space), json=child)
+    assert response.status_code == 200, response.text
+    return child["id"]
+
+
+async def feeds(c, space, owner, child=None):
+    query = f"{DAY}&child_id={child}" if child else DAY
+    result = await c.get(f"{API}/care/summary?{query}", headers=records.headers(space, owner))
+    assert result.status_code == 200, result.text
+    return result.json()["feeding"]["count"]
+
+
+async def test_both_parents_count_an_assigned_entry_once_for_the_chosen_child(baby_api, family):
+    c = baby_api.client
+    older = await add_child(c, family, "Synthetic Older", "2020-05-01")
+    entry = shared.payload("feeding", title="Bottle", child_id=None, data={"method": "bottle", "amount": 3, "unit": "oz"})
+    assert (await c.post(f"{API}/records", headers=records.headers(family), json=entry)).status_code == 200
+    # Before a sibling, an older entry on no baby is nobody's: the only child's totals don't take it.
+    for owner in ("owner", "other"):
+        assert await feeds(c, family, owner, older) == 0 and await feeds(c, family, owner) == 1
+    newborn = await add_child(c, family, "Synthetic Newborn", "2026-10-01")
+    # Adding a sibling assigns nothing.
+    assert (await c.get(f"{API}/records/{entry['id']}", headers=records.headers(family))).json()["child_id"] is None
+    assigned = await c.patch(f"{API}/records/{entry['id']}", headers=records.headers(family, "other"),
+                             json={"revision": 1, "child_id": newborn})
+    assert assigned.status_code == 200, assigned.text
+    body = assigned.json()
+    assert body["id"] == entry["id"] and body["child_id"] == newborn and body["revision"] == 2
+    assert body["space_id"] == str(family) and body["data"]["amount"] == 3 and body["title"] == "Bottle"
+    # The other phone still holds revision 1 and chose the other child: it is refused, not applied on top.
+    stale = await c.patch(f"{API}/records/{entry['id']}", headers=records.headers(family),
+                          json={"revision": 1, "child_id": older})
+    assert stale.status_code == 409
+    for owner in ("owner", "other"):
+        assert (await feeds(c, family, owner, newborn), await feeds(c, family, owner, older), await feeds(c, family, owner)) == (1, 0, 0)
+        listed = (await c.get(f"{API}/records?child_id={newborn}", headers=records.headers(family, owner))).json()
+        assert [row["id"] for row in listed["items"]] == [entry["id"]]
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyRecord, entry["id"])).space_id == family
+
+
+async def test_a_just_me_entry_stays_private_and_cannot_take_a_family_child(baby_api, family):
+    c = baby_api.client
+    child = await add_child(c, family, "Synthetic Older", "2020-05-01")
+    async with baby_api.sessions() as db:
+        personal = (await db.get(BabyMembership, "owner")).personal_space_id
+    mine = records.headers(personal, generation=1)
+    entry = shared.payload("diaper", child_id=None, data={"type": "wet"})
+    assert (await c.post(f"{API}/records", headers=mine, json=entry)).status_code == 200
+    refused = await c.patch(f"{API}/records/{entry['id']}", headers=mine, json={"revision": 1, "child_id": child})
+    # The family child isn't in this entry's space: the API says where that child is, and changes nothing.
+    assert refused.status_code == 409 and refused.json()["code"] == "moved", refused.text
+    # The other parent never sees it, and nothing was copied into the family.
+    assert (await c.get(f"{API}/records/{entry['id']}", headers=records.headers(family, "other"))).status_code in (403, 404)
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, entry["id"])
+        assert (row.space_id, row.child_id, row.revision) == (personal, None, 1)
+        assert await db.scalar(BabyRecord.__table__.select().with_only_columns(BabyRecord.id).where(
+            BabyRecord.space_id == family, BabyRecord.kind == "diaper")) is None
+    assert await feeds(c, family, "other", child) == 0
+
+
+async def test_losing_access_refuses_the_assignment_and_its_link(baby_api, family):
+    c = baby_api.client
+    child = await add_child(c, family, "Synthetic Older", "2020-05-01")
+    entry = shared.payload("sleep", child_id=None, data={})
+    assert (await c.post(f"{API}/records", headers=records.headers(family), json=entry)).status_code == 200
+    async with baby_api.sessions() as db:
+        link = await db.get(BabySpaceMember, (family, "other"))
+        link.status = "removed"
+        await db.commit()
+    h = records.headers(family, "other")
+    assert (await c.patch(f"{API}/records/{entry['id']}", headers=h, json={"revision": 1, "child_id": child})).status_code == 403
+    assert (await c.get(f"{API}/records/{entry['id']}", headers=h)).status_code == 403
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecord, entry["id"])
+        assert (row.child_id, row.revision) == (None, 1)

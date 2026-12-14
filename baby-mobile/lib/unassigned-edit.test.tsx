@@ -1,0 +1,111 @@
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Alert } from "react-native";
+import { emptyState, type BabyRecord, type DeviceState, type EditorDraft, type Mutation } from "./models";
+import { pendingRecords } from "./outbox";
+
+const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), back: vi.fn(), toast: vi.fn(), ids: 0 }));
+vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: mock.back, dismissTo: mock.dismissTo, canGoBack: () => true } }));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
+vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-image-picker", () => ({}));
+vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
+vi.mock("@/lib/events", () => import("./events"));
+vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/outbox", () => import("./outbox"));
+vi.mock("@/lib/tracker", () => import("./tracker"));
+vi.mock("@/lib/timing", () => import("./timing"));
+vi.mock("@/lib/care-format", () => import("./care-format"));
+vi.mock("@/lib/care-glance", () => import("./care-glance"));
+vi.mock("@/lib/quick-care", () => import("./quick-care"));
+vi.mock("@/lib/visits", () => import("./visits"));
+vi.mock("@/lib/files", () => ({ preserveFile: vi.fn(), removeLocal: vi.fn() }));
+vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
+vi.mock("@/components/collection-sources", () => ({ CollectionSources: "CollectionSources" }));
+vi.mock("@/components/event-fields", () => ({ EventFields: "EventFields" }));
+vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }));
+vi.mock("@/components/log-fields", () => ({ LogFields: "LogFields", formFrom: () => ({}), formData: () => ({}) }));
+vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening" }));
+vi.mock("@/components/date-field", () => import("../components/date-field"));
+const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
+  Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
+vi.mock("@/components/ui", () => ui);
+vi.mock("../components/ui", () => ui);
+vi.mock("../components/delete-entry", () => ({ useDeleteEntry: () => null, screensToLeave: () => 1 }));
+import Edit from "../app/edit";
+
+/** A synthetic family: two babies and one older sleep saved on no baby. */
+const older: BabyRecord = { id: "sleep-1", kind: "sleep", title: "Sleep", body: "", child_id: null, occurred_at: "2026-12-01T01:00:00.000Z",
+  data: { end_at: "2026-12-01T02:00:00.000Z" }, revision: 4, created_at: "", updated_at: "", space_id: "fam", generation: 7, created_by: "o" };
+let renderer: ReactTestRenderer | undefined;
+function setup() {
+  const account: any = {
+    owner: "o", online: true,
+    state: { ...emptyState(), records: [older], bootstrap: { generation: 1, active: true, ai_available: false, personal_space_id: "mine",
+      spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role: "parent", generation: 7, access_version: 1 }],
+      children: [{ id: "older", name: "Synthetic Older", revision: 1, space_id: "fam", birth_date: "2022-03-01" }, { id: "newborn", name: "Synthetic Newborn", revision: 1, space_id: "fam", birth_date: "2026-11-20" }],
+      profile: { display_name: "", timezone: "Pacific/Guam", ai_consent: false } } } as unknown as DeviceState,
+    get records() { return pendingRecords(account.state); }, latest: () => account.state, current: () => true, sync: vi.fn(), api: { record: vi.fn() },
+    commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
+    queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
+    saveDraft: vi.fn(async (key: string, draft: EditorDraft | null) => { const drafts = { ...account.state.drafts }; if (draft) drafts[key] = draft; else delete drafts[key]; account.state = { ...account.state, drafts }; }),
+  };
+  mock.baby = account;
+  return account;
+}
+const all = (type: string) => renderer!.root.findAll((n) => String(n.type) === type);
+const who = () => all("Chips").find((n) => n.props.label === "Who is this for?")!;
+const words = () => all("Copy").map((n) => [n.props.children].flat().join("")).join(" | ");
+/** Save, answering the confirmation with the button at `answer`, or leaving it open. */
+async function save(answer?: number) {
+  vi.mocked(Alert.alert).mockImplementation((_title, _body, buttons) => { if (answer !== undefined) buttons![answer].onPress!(); });
+  await act(async () => { await all("Button").find((n) => n.props.title === "Save changes")!.props.onPress(); });
+}
+
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.spyOn(console, "error").mockImplementation(() => undefined); vi.clearAllMocks(); mock.ids = 0; mock.params = { id: "sleep-1", kind: "sleep", assign: "1" }; });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+const mount = () => act(async () => { renderer = create(React.createElement(Edit)); });
+
+it("opens on no baby, and says nothing changes until she confirms", async () => {
+  setup();
+  await mount();
+  expect(who().props.value).toBe("");
+  expect(who().props.options.map((o: { value: string }) => o.value)).toEqual(["", "older", "newborn"]);
+  expect(words()).toContain("You’ll confirm before anything changes.");
+});
+
+it("Cancel saves nothing and keeps her choice on the page", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => who().props.onChange("newborn"));
+  await save(0);
+  expect(vi.mocked(Alert.alert).mock.calls[0][0]).toBe("Save this to Synthetic Newborn?");
+  expect(b.state.outbox).toEqual([]);
+  expect(b.records.find((r: BabyRecord) => r.id === "sleep-1").child_id).toBeNull();
+  expect(who().props.value).toBe("newborn");
+  expect(mock.dismissTo).not.toHaveBeenCalled();
+});
+
+it("confirmed, it saves the same entry for that baby at its revision, in its own space", async () => {
+  const b = setup();
+  await mount();
+  await act(async () => who().props.onChange("older"));
+  await save(1);
+  expect(b.state.outbox).toHaveLength(1);
+  const [sent] = b.state.outbox as [Extract<Mutation, { type: "save" }>];
+  expect(sent.record).toMatchObject({ id: "sleep-1", child_id: "older", revision: 4, kind: "sleep" });
+  expect(sent.record.space_id ?? "fam").toBe("fam");
+  // Asked once, for this one save.
+  expect(vi.mocked(Alert.alert)).toHaveBeenCalledTimes(1);
+});
+
+it("an edit that leaves it on no baby saves without asking", async () => {
+  const b = setup();
+  await mount();
+  await save();
+  expect(vi.mocked(Alert.alert)).not.toHaveBeenCalled();
+  expect(b.state.outbox).toHaveLength(1);
+});

@@ -481,6 +481,11 @@ it("lets an older general care entry be reassigned to the baby and saves that ch
   expect(chips().props.options.map((option: { value: string }) => option.value)).toEqual(["", "baby-1"]);
   await act(async () => chips().props.onChange("baby-1"));
   await press("Save changes");
+  // Giving an entry on no baby to one asks first (#1207); nothing is queued until she confirms.
+  expect(account.state.outbox).toEqual([]);
+  const confirm = scope.alerts.at(-1)!;
+  expect(confirm.title).toMatch(/^Save this to /);
+  await act(async () => { (confirm.buttons as { onPress: () => void }[])[1].onPress(); });
   await act(async () => { await account.drain(); });
   const saved = account.state.outbox[0];
   expect(saved.type === "save" && saved.record.child_id).toBe("baby-1");
