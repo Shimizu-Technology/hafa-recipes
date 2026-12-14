@@ -49,6 +49,7 @@ const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) 
  * changed, and nothing is sent. If what she adds no longer fits, the API keeps none of it (422) and she's told Today is
  * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
+export const todayChangeSize = 100;
 async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string): Promise<Saved | null> {
   const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
   if (refresh && sharedToday(state.bootstrap)) changed[refresh] = from.filter(one => one.child === refresh).map(one => one.id);
@@ -61,7 +62,7 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       throw todayError(e);
     }
   }
-  const children: Child[] = [], batch = 100, lease = b.api.lease();
+  const children: Child[] = [], batch = todayChangeSize, lease = b.api.lease();
   const grants = new Map(state.bootstrap!.children.map(one => [one.id, todayGrant(state, one)]));
   const valid = (s: DeviceState, child: Child) => {
     if (b.current?.() === false) return false;

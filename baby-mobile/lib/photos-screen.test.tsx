@@ -1263,6 +1263,22 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
     });
 
+    it("keeps the selection and warns when only part of a large Today change landed", async () => {
+      const items = Array.from({ length: 101 }, (_, i) => row("large-" + i, "journal", { moment: true }));
+      parent("parent", items);
+      const server = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: [], today_more: [], today_revision: 1 };
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server] };
+      mock.baby.api.todayPhotos = vi.fn().mockImplementationOnce(async (_, { add }) => ({ ...server, today_photos: add, today_revision: 2 }))
+        .mockRejectedValueOnce(new Error("No signal."));
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(items.map(item => item.id + "-file")); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.state.bootstrap.children[0].today_photos).toHaveLength(1);
+      expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
+      expect(grid(renderer!.root).props.picked).toHaveLength(101);
+    });
+
     it("shows more on a Today of 30 from an API that keeps more, including past 100 (Dec 14)", async () => {
       parent();
       const ids = Array.from({ length: 30 }, (_, n) => `on-${n}`);
