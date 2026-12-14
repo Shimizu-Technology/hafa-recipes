@@ -1739,13 +1739,13 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     // A caregiver's copy of a baby has no list at all.
     expect(chosenPhotos({ ...account.state.bootstrap, children: [{ id: "mia", name: "Mia", revision: 1 }] })).toEqual([]);
   });
-  it("refreshes a legacy retry without writing a temporarily trashed photo out of Today", async () => {
+  it("rejects a legacy retry without replacing the list or writing a temporarily trashed photo out of Today", async () => {
     const account = shared(["moment-file", "milestone-file"]);
     account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [{ ...mia(), today_photos: ["moment-file"] }] }));
-    await changeTodayPhotos(account, list => list, undefined, "mia");
+    await expect(changeTodayPhotos(account, list => list, undefined, "mia")).rejects.toThrow(/server version/);
     expect(account.api.readBootstrap).toHaveBeenCalledOnce();
     expect(account.api.todayPhotos).not.toHaveBeenCalled();
-    expect(mia().today_photos).toEqual(["moment-file"]);
+    expect(mia().today_photos).toEqual(["moment-file", "milestone-file"]);
   });
   it("saves only what she added and took off, so the other parent's change since stays", async () => {
     const account = shared(["moment-file", "milestone-file"]);
@@ -2356,6 +2356,32 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(mia().today_photos ?? []).toEqual([]);
     expect(mia().today_more ?? []).toEqual([]);
   });
+  it("keeps an interrupted removal of photo 13 open until the server can confirm the whole list", async () => {
+    const account = many(13, Array.from({ length: 13 }, (_, i) => id(i)));
+    const last = id(12) + "-file", send = account.api.todayPhotos;
+    send.mockRejectedValueOnce(Error("offline"));
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    await act(async () => {
+      renderer!.root.findAll(one => one.props.id === last && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    const save = async () => {
+      await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+      await flush();
+    };
+    await save();
+    account.api.readBootstrap.mockResolvedValueOnce({ ...account.state.bootstrap, children: [{ ...mia(), today_more: undefined }] });
+    await save();
+    expect(mock.back).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenLastCalledWith(expect.stringMatching(/server version/));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(mia().today_more).toEqual([last]);
+    await save();
+    expect(send.mock.calls[1][1].remove).toEqual([last]);
+    expect(mia().today_more).toEqual([]);
+    expect(mock.back).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("keeps a co-parent addition between the first two replies on manual chooser retry unless reselected (%s)", async reselect => {
     const account = many(201, Array.from({ length: 201 }, (_, i) => id(i)));
     const ids = Array.from({ length: 201 }, (_, i) => id(i) + "-file");

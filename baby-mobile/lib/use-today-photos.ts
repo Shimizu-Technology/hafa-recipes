@@ -128,6 +128,10 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
           const boot = await b.api.readBootstrap(), current = boot.children.find(one => one.id === childId);
           if (!current || !valid(b.latest(), current) || todayGrant({ ...state, bootstrap: boot }, current) !== grants.get(childId))
             throw new ApiError("Access changed. Open Today again.", 403, true);
+          // A rollback hides everything after the first 12. Absence there
+          // cannot confirm a removal, even if the retry would send no write.
+          if (!Array.isArray(current.today_more))
+            throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
           children[slot] = current;
           continue;
         }
