@@ -181,6 +181,8 @@ async def test_changed_stale_and_ambiguous_history_fails_closed(baby_api):
     {"time_precision": "range"},
     {"time_precision": "unknown"},
     {"time_precision": None},
+    {"time_precision": ["exact"]},
+    {"time_precision": {"value": "exact"}},
     {"kind": "note"},
     {"data": {"birth_step": "water"}},
 ])
@@ -189,10 +191,13 @@ async def test_malformed_saved_time_fails_closed(baby_api, changes):
     family_id, child_id, _ = await checks._family(baby_api)
     record_id = await _check(baby_api, family_id, child_id)
     await _bump_record(baby_api, record_id)
-    expected = await _times(baby_api, [record_id])
-    assert set(expected) == {record_id}
+    control = await _check(baby_api, family_id, child_id, precision="exact")
+    expected = await _times(baby_api, [record_id, control])
+    assert set(expected) == {record_id, control}
     await _append(baby_api, record_id, **changes)
-    assert await _times(baby_api, [record_id]) == ({} if changes else expected)
+    if changes:
+        del expected[record_id]
+    assert await _times(baby_api, [record_id, control]) == expected
 
 
 @pytest.mark.parametrize("baby_api", [76], indirect=True)

@@ -89,7 +89,9 @@ def _snapshot_time(snapshot: Any, record: Any) -> LaborCheckTime | None:
     precision = snapshot.get("time_precision")
     zone = _named_zone(snapshot.get("event_timezone"))
     local = snapshot.get("occurred_at")
-    if precision not in PROJECTED_PRECISIONS or zone is None or not isinstance(local, str):
+    if not isinstance(precision, str) or precision not in PROJECTED_PRECISIONS:
+        return None
+    if zone is None or not isinstance(local, str):
         return None
     try:
         saved = datetime.fromisoformat(local)
