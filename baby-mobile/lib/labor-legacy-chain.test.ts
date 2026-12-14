@@ -163,6 +163,24 @@ describe("legacy private birth step chains (#1114)", () => {
     expect(capturedChains({ ...state, outbox: tail }, { canWrite: () => true })[0].holds).toContain("ambiguous");
   });
 
+  it("holds a Journal draft that missed an intervening Birth day change", () => {
+    const { state, id } = log(empty(), "check", "Check");
+    const edited = amend(state, id, row => ({ data: { ...row.data, check: { dilation_cm: 4 } } }));
+    const stale = amend(state, id, () => ({ body: "Synthetic older draft" })).outbox[1];
+    const outbox = [...edited.outbox, stale];
+    expect(capturedChains({ ...edited, outbox }, { canWrite: () => true })[0].holds).toContain("ambiguous");
+  });
+
+  it("holds a Journal edit saved after a 410 emptied its base and removed its revision", () => {
+    const { state } = log(empty(), "check", "Check");
+    const create = state.outbox[0] as Extract<Mutation, { type: "save" }>;
+    // Journal copies the pending row with its display timestamps, omitting a zero revision.
+    const { revision: _, ...row } = pendingRecords(state)[0];
+    const draft = { ...create, id: uuid(), base: { after: [] },
+      record: { ...row, body: "Synthetic open draft" } };
+    expect(capturedChains({ ...state, outbox: [draft] }, { canWrite: () => true })[0].holds).toContain("ambiguous");
+  });
+
   it("holds a rename that turns an other step into water", () => {
     const { state, id } = log(empty(), "other", "Epidural");
     const changed = amend(state, id, () => ({ title: "Water broke" }));

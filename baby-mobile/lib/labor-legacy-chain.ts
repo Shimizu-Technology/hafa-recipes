@@ -120,7 +120,11 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
   if (create.record.child_id && removedFrom(state, space, create.record.child_id)) holds.add("child_lost");
   if (removedFrom(state, space, create.record.id) || state.removed?.includes(create.record.id)) holds.add("erased");
   // A 410 can remove the create while its revision-zero edits still name it in their base.
-  if (!create.base || create.base.after.length) holds.add("ambiguous");
+  // An open Journal draft can lose that base too. Its pending row still carries display
+  // timestamps, unlike the original stepWrite payload.
+  if (!create.base || create.base.after.length || "created_at" in create.record || "updated_at" in create.record ||
+      create.record.revision !== undefined || create.record.generation !== undefined) holds.add("ambiguous");
+  const predecessors: string[] = [];
   for (const m of mutations) {
     if (m.type !== "save" && m.type !== "delete") { holds.add("ambiguous"); continue; }
     if (m.left_space) holds.add("left_family");
@@ -132,7 +136,9 @@ function holdsFor(state: Pick<DeviceState, "bootstrap" | "removed">, create: Ext
     if ((m.record.space_id && m.record.space_id !== space) ||
         (m.record.generation !== undefined && m.record.generation !== create.generation) ||
         (m.space_id ?? m.record.space_id) !== space || m.generation !== create.generation || m.record.id !== create.record.id ||
-        (m !== create && (m.record.revision || (m.type === "save" && !m.base?.after.includes(create.id))))) holds.add("ambiguous");
+        (m !== create && m.record.revision)) holds.add("ambiguous");
+    if (m.type === "save" && !same(m.base?.after, predecessors)) holds.add("ambiguous");
+    predecessors.push(m.id);
     if (m.type === "delete") continue;
     if (m.gone) holds.add("gone");
     // The API keeps files on the phone until the private upload path exists.
