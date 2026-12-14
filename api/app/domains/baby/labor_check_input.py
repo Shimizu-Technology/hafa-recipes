@@ -1,7 +1,7 @@
 """Pure input validation and request fingerprint for a capable client's private Check create (#1114).
 
-No route calls this yet, and nothing here reads or writes storage. A capable client (``X-Baby-Labor: 1``)
-saves a new private check as one request with four parts:
+``POST /labor/checks`` validates with this before any lock; nothing here reads or writes storage. A capable
+client (``X-Baby-Labor: 1``) saves a new private check as one request with four parts:
 
 - ``operation_id``: an explicit client UUID, stable across retries of this one save;
 - ``event_timezone``: the IANA zone for the event. Persist this with the personal history independently

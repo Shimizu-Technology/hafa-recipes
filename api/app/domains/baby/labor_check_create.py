@@ -1,10 +1,17 @@
 """Locked create of a capable client's file-free private Check as its author's personal original (#1114).
 
-No route calls this yet, and nothing here reads a flag. A future capable ``X-Baby-Labor: 1`` route,
-once ``labor_writes_enabled`` is on, calls ``access_for(db, actor, client="3", space_id=child_space,
-generation=..., write=True)`` and then ``create_labor_check`` in the same transaction, commits on
-success, and rolls back and answers from the rejection's ``reason`` otherwise. Nothing falls back to a
-shared write.
+Nothing here reads a flag. ``POST /labor/checks`` in ``labor_router``, only for a capable
+``X-Baby-Labor: 1`` client once ``labor_writes_enabled`` is on, calls ``access_for(db, actor, client="3",
+space_id=child_space, generation=..., write=True)`` and then ``create_labor_check`` in the same
+transaction, commits on success, and rolls back and answers from the rejection's ``reason`` otherwise.
+Nothing falls back to a shared write.
+
+Every caller must also fence the personal space: the phone sends the ``personal_space_id`` and
+``personal_generation`` it saw when it queued the check, and the caller refuses unless both equal
+``access.member`` after ``access_for`` has taken the write locks, even when the child is a family's.
+This helper fingerprints and locks the live membership, and an erase purges receipts, so without the
+fence a check queued before erasing Baby, re-enrolling and rejoining the same family generation would
+be created again.
 
 In one caller-owned transaction it:
 - refuses before any lock when migration 074 is missing, and validates the request with
