@@ -80,7 +80,16 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       try {
         // Each run of new choices follows the previous kept photo. Send a
         // leading run tail first. Anchored runs can follow the preceding chunk.
-        const slot = children.length, runs: { after?: string; before?: string; add: string[] }[] = [];
+        const slot = children.length, runs: { after?: string; before?: string; resume?: string; add: string[] }[] = [];
+        // Only the landed photos of the paused part own its insertion point.
+        // A manual addition to the same child still prepends normally.
+        const anchors = new Map<string, string>();
+        if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && part.before)) {
+          for (const { one, now } of pendingGroups(state).ready) {
+            if (one.child !== childId || !one.before || !old.has(one.before) || now === "drop" || !("landed" in now)) continue;
+            for (const id of now.landed) anchors.set(id, one.before);
+          }
+        }
         let after: string | undefined;
         for (const id of ids) {
           if (old.has(id)) {
@@ -90,12 +99,14 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
             after = id;
             continue;
           }
-          if (!runs.length || runs[runs.length - 1].after !== after) runs.push({ after, add: [] });
+          const resume = after ? undefined : anchors.get(id);
+          const last = runs[runs.length - 1];
+          if (!last || last.after !== after || last.resume !== resume) runs.push({ after, resume, add: [] });
           runs[runs.length - 1].add.push(id);
         }
         const requests: { add: string[]; remove: string[]; after?: string; before?: string }[] = [];
         for (const run of runs) {
-          const resumedBefore = run.before && state.todayPending?.some(part => part.child === childId && part.before === run.before);
+          const resumedBefore = run.resume && run.resume === run.before;
           if ((run.after || resumedBefore) && child.today_more !== undefined) {
             for (let i = 0; i < run.add.length; i += batch)
               requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after, before: run.before });
