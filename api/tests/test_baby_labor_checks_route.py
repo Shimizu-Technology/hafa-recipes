@@ -9,9 +9,9 @@ import pytest
 from sqlalchemy import select
 
 from app.domains.baby import labor_router
-from app.domains.baby.access import access_for
+from app.domains.baby.access import access_for, touch
 from app.domains.baby.labor_projection import LABOR_ASSOCIATION_FIELD
-from app.domains.baby.models import BabySpace, BabySpaceMember
+from app.domains.baby.models import BabyChild, BabySpace, BabySpaceMember
 from app.models.identity import AppUser
 from tests import test_baby_integration as shared
 from tests.test_baby_labor_check_create import _family, _state, check_request
@@ -46,7 +46,12 @@ async def _fence(baby_api, actor="owner"):
 async def _queued(baby_api, record_id, child_id, family_id, actor="owner", **changes):
     """A check as the phone queues it: the four create fields and the personal fence it saw."""
     changes.setdefault("time_precision", "exact")
-    return {**check_request(record_id, child_id, family_id, body=NOTE, **changes), **await _fence(baby_api, actor)}
+    fence = await _fence(baby_api, actor)
+    if str(family_id) != fence["personal_space_id"]:
+        boot = await baby_api.client.get("/api/v1/baby/bootstrap", headers=capable(actor))
+        space = next(row for row in boot.json()["spaces"] if row["id"] == str(family_id))
+        fence["membership_key"] = space["membership_key"]
+    return {**check_request(record_id, child_id, family_id, body=NOTE, **changes), **fence}
 
 
 async def _feeds(baby_api):
@@ -129,7 +134,7 @@ async def test_create_then_lost_reply_replays_once_with_the_current_association(
         _content_free(conflict)
     # A missing association projection is not a replay: a changed child space is unavailable.
     moved = {**queued, "association": {**queued["association"], "child_space_id": personal}}
-    assert (await c.post(PATH, json=moved, headers=capable())).status_code == 404
+    assert (await c.post(PATH, json=moved, headers=capable())).status_code == 422
     assert await _state(baby_api, family_id, record_id) == after
     # Without the capability the record reads back without an association.
     listed = await c.get(f"/api/v1/baby/records/{record_id}",
@@ -152,6 +157,10 @@ async def test_malformed_and_unavailable_requests_refuse_without_any_write(write
         ({**queued, "personal_generation": "1"}, 422),
         ({**queued, "personal_generation": True}, 422),
         ({**queued, "personal_space_id": "not-a-space"}, 422),
+        ({k: v for k, v in queued.items() if k != "membership_key"}, 422),
+        ({**queued, "membership_key": None}, 422),
+        ({**queued, "membership_key": "bad"}, 422),
+        ({**queued, "membership_key": "mk1_" + "0" * 64}, 409),
         ({**queued, "extra": 1}, 422),
         ({**queued, "record": {**queued["record"], "child_id": str(child_id)}}, 422),
         ({**queued, "record": {**queued["record"], "data": {
@@ -262,7 +271,7 @@ async def test_check_queued_before_erase_cannot_return_after_rejoining_the_same_
 
     # A fresh operation queued after re-enrolling saves once.
     new_id = uuid4()
-    renewed = {**check_request(new_id, child_id, family_id, body=NOTE, time_precision="exact"), **fresh}
+    renewed = await _queued(baby_api, new_id, child_id, family_id)
     saved = await c.post(PATH, json=renewed, headers=capable())
     assert saved.status_code == 200, saved.text
     assert saved.json()["space_id"] == fresh["personal_space_id"] and saved.json()[LABOR_ASSOCIATION_FIELD]
@@ -314,3 +323,52 @@ async def test_approximate_check_never_reaches_a_legacy_reader_as_an_exact_time(
         "X-Baby-Client": "3", "X-Baby-Space": queued["personal_space_id"],
         "X-Baby-Generation": str(queued["personal_generation"])})
     assert legacy.status_code == 404
+
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_same_generation_rejoin_rejects_unsent_check_from_previous_membership(writes_on):
+    from tests import test_baby_invites as invites
+
+    api = writes_on
+    api.settings.baby_invites_enabled = True
+    family, child, _ = await _family(api)
+    record_id = uuid4()
+    old = await _queued(api, record_id, child, family, actor="other")
+    headers = {**capable("other"), "X-Baby-Space": str(family), "X-Baby-Generation": "1"}
+    left = await api.client.post(f"/api/v1/baby/family/{family}/leave", headers=headers)
+    assert left.status_code == 200, left.text
+    invitation = await invites.create(api, await invites.personal(api, "owner"))
+    joined = await invites.accept(api, invitation)
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["space_id"] == str(family) and joined.json()["generation"] == 1
+    fresh = await _queued(api, uuid4(), child, family, actor="other")
+    assert old["personal_space_id"] == fresh["personal_space_id"]
+    assert old["personal_generation"] == fresh["personal_generation"]
+    assert old["membership_key"] != fresh["membership_key"]
+    feeds = await _feeds(api)
+    before = await _state(api, family, record_id)
+    refused = await api.client.post(PATH, json=old, headers=capable("other"))
+    assert refused.status_code == 409, refused.text
+    _content_free(refused)
+    assert await _feeds(api) == feeds and await _state(api, family, record_id) == before
+    saved = await api.client.post(PATH, json=fresh, headers=capable("other"))
+    assert saved.status_code == 200, saved.text
+    assert (await api.client.post(PATH, json=fresh, headers=capable("other"))).json() == saved.json()
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_personal_child_needs_no_family_membership_key(writes_on):
+    api = writes_on
+    api.settings.baby_family_enabled = True
+    async with api.sessions() as db:
+        personal = (await access_for(db, "owner", client="2", write=True)).target
+        child = BabyChild(id=uuid4(), app_user_id="owner", space_id=personal.id, generation=personal.generation,
+                          name="Synthetic Baby", creation_hash="synthetic-personal")
+        await touch(child, personal)
+        await db.commit()
+    queued = await _queued(api, uuid4(), child.id, personal.id)
+    assert "membership_key" not in queued
+    saved = await api.client.post(PATH, json=queued, headers=capable())
+    assert saved.status_code == 200, saved.text
+    assert (await api.client.post(PATH, json=queued, headers=capable())).json() == saved.json()

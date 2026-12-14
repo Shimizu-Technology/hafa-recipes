@@ -18,6 +18,7 @@ from app.domains.baby.access import (
     labor_record_condition,
 )
 from app.domains.baby.dependencies import Database, Generation, User
+from app.domains.baby.invites import membership_keys
 from app.domains.baby.labor_check_create import LaborCheckCreateRejected, create_labor_check
 from app.domains.baby.labor_check_input import LaborCheckInputRejected, parse_labor_check_create
 from app.domains.baby.labor_projection import (
@@ -175,11 +176,12 @@ async def refresh_labor_links(
 
 
 # The personal space the phone saw when it queued the check. Sent beside the four create fields.
-CHECK_FENCE_FIELDS = frozenset({"personal_space_id", "personal_generation"})
+CHECK_FENCE_FIELDS = frozenset({"personal_space_id", "personal_generation", "membership_key"})
 CHECK_REFUSED = {
     "unavailable_writes": (503, "Private checks aren't available yet. Retry later."),
     "malformed": (422, "Enter valid check details"),
     "unavailable": (404, "Item unavailable"),
+    "rejoined": (409, "Family membership changed after this check was queued"),
     "reset": (409, "Baby data was reset after this check was queued"),
 }
 
@@ -189,6 +191,7 @@ class LaborCheckFence(DomainModel):
 
     personal_space_id: UUID
     personal_generation: StrictInt = Field(ge=1, le=MAX_REVISION)
+    membership_key: str | None = Field(default=None, pattern=r"^mk1_[0-9a-f]{64}$")
 
 
 async def _require_labor_write_headers(request: Request, user: User) -> str:
@@ -228,7 +231,8 @@ async def create_private_labor_check(
     The body is ``create_labor_check``'s four fields plus ``personal_space_id`` and ``personal_generation``
     captured when the phone queued the check. Both must still match the author's membership under the
     write locks, even for a family child, so a check queued before a Baby erase never returns after
-    re-enrolling and rejoining. Every refusal rolls back and is content-free; nothing falls back to a
+    re-enrolling and rejoining. A family child also requires the queue-time membership_key from
+    bootstrap or changes. Never refresh that key on retry. Every refusal rolls back and is content-free; nothing falls back to a
     shared write.
     """
     await db.rollback()
@@ -244,11 +248,11 @@ async def create_private_labor_check(
         body = await request.json()
     except ValueError:
         raise _refused("malformed") from None
-    if not isinstance(body, dict) or not CHECK_FENCE_FIELDS <= body.keys():
+    if not isinstance(body, dict):
         raise _refused("malformed")
     submitted = {name: value for name, value in body.items() if name not in CHECK_FENCE_FIELDS}
     try:
-        fence = LaborCheckFence.model_validate({name: body[name] for name in CHECK_FENCE_FIELDS})
+        fence = LaborCheckFence.model_validate({name: body[name] for name in CHECK_FENCE_FIELDS if name in body})
         # Validate before taking any lock. The helper re-parses against the locked membership.
         parsed = parse_labor_check_create(
             submitted, actor_id=actor, personal_space_id=fence.personal_space_id,
@@ -281,6 +285,17 @@ async def create_private_labor_check(
             # access_for holds the actor's user lock; lock_labor_write_target re-reads this membership.
             if (member.personal_space_id, member.generation) != (fence.personal_space_id, fence.personal_generation):
                 raise _refused("reset")
+            # A new invite can restore both generations without restoring the old membership.
+            # Compare only after authorization and under the actor and space locks.
+            if access.target.space.kind == "family":
+                if access.target.role != "parent":
+                    raise _refused("unavailable")
+                if fence.membership_key is None:
+                    raise _refused("malformed")
+                if (await membership_keys(db, access)).get(link.child_space_id) != fence.membership_key:
+                    raise _refused("rejoined")
+            elif fence.membership_key is not None:
+                raise _refused("malformed")
             try:
                 saved = await create_labor_check(db, access, submitted, key=key, replay_only=replay_only)
             except LaborCheckCreateRejected as rejected:
