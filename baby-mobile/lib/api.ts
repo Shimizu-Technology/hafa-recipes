@@ -132,6 +132,10 @@ export const trashRefusals: Record<string, string> = {
   entry_full: "That milestone is full. Remove a photo from it first.",
   not_yours: "Only a parent can erase this.",
 };
+/** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
+export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
+export const rosterRefusal = (failure: unknown) =>
+  failure instanceof ApiError && failure.status === 409 && (failure.code === rosterChanged || failure.code === rosterReviewRequired);
 /** The row isn't in the space this write named. `moved` says where it went, so the write can follow it. */
 export class MovedError extends ApiError {
   constructor(readonly moved: Moved) {
@@ -395,6 +399,9 @@ export function createBabyApi(
           if (detail.code === "phones_not_ready") throw new PhonesNotReady({ ready: false, phones: detail.phones ?? [], older_client_at: detail.older_client_at });
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
+          // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
+          if (path === "/children" && method === "POST" && (detail.code === rosterChanged || detail.code === rosterReviewRequired))
+            throw new ApiError("Your family’s babies changed. Check them again before saving.", 409, false, undefined, detail.code);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (
@@ -571,13 +578,20 @@ export function createBabyApi(
       request<CareContacts>("/profile/contacts", "PATCH", value, g, undefined, { "X-Baby-Contacts-Destination": destination }),
     /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
     careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState>("/care-contacts", "PATCH", value, g),
-    child: (value: Partial<Child>, g: Fence) =>
+    /** `roster` goes only with a new baby, as the proof of the family list a parent reviewed (#1204). */
+    child: (value: Partial<Child>, g: Fence, roster?: string) =>
       request<Child>(
         value.revision !== undefined ? `/children/${value.id}` : "/children",
         value.revision !== undefined ? "PATCH" : "POST",
-        Object.fromEntries(Object.entries(value).filter(([key]) => key !== "space_id" && key !== "generation" && (value.revision === undefined || key !== "id"))),
+        {
+          ...Object.fromEntries(Object.entries(value).filter(([key]) => key !== "space_id" && key !== "generation" && (value.revision === undefined || key !== "id"))),
+          ...(roster && value.revision === undefined ? { roster } : {}),
+        },
         g
       ),
+    /** A family's babies as its parent reviews them before adding one, read for that family alone. */
+    childRoster: (space: string) =>
+      request<unknown>("/children/roster", "GET", undefined, undefined, undefined, { "X-Baby-Space": space }),
     /**
      * Adds and takes off photos on one baby's shared Today, at an API with `shared_today`: only these change, so the other
      * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.

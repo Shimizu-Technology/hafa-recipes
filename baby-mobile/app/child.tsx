@@ -4,9 +4,9 @@ import { Alert, View, useWindowDimensions, type ScrollView } from "react-native"
 import { router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
-import { ApiError } from "@/lib/api";
+import { ApiError, rosterRefusal } from "@/lib/api";
 import { canAddBaby, canChangeBaby, rowFence, spaceFence, spaceForChild } from "../lib/spaces";
-import { messageFor, type Child, type ChildEdits, type ChildField } from "@/lib/models";
+import { messageFor, type Child, type ChildEdits, type ChildField, type ChildRosterReview } from "@/lib/models";
 import { mergeChildToday, sharedToday } from "../lib/child-today";
 import { dayKey, dayRange } from "@/lib/tracker";
 import { birthEntries } from "../lib/growth-chart";
@@ -15,8 +15,9 @@ import { useTodayCare } from "@/lib/today-care";
 import { profileToday } from "@/lib/timing";
 import {
   changesAnything, changeUnit, childWrite, chooseDue, dueSaid, formFor, measureProblem, noEdits, progressProblem, sameSpace, saveProblem, shownForm,
-  startingUnit, touch, typeProgress, withChildDraft, withoutRetired, type ChildForm,
+  startingUnit, touch, typeProgress, withChildDraft, withoutRetired, babyDetailLine, type ChildForm,
 } from "@/lib/child-setup";
+import { familyTarget, heldReview, lookAlikes, readRoster, type FamilyRoster } from "../lib/child-roster";
 import { Button, Chips, Copy, Field, Notice, Row, Screen, useToast } from "@/components/ui";
 import { DateField } from "@/components/date-field";
 import { ExpectingProfile } from "@/components/expecting-ask";
@@ -88,6 +89,10 @@ function ChildEditor() {
     [creationId, setCreationId] = useState(() => restored?.creation_id ?? Crypto.randomUUID()),
     [kept, setKept] = useState(!!restored),
     [fromEarlier, setFromEarlier] = useState(!!restored),
+    // A new family baby: the list she confirmed it against (kept with the draft), and the list she's looking at now.
+    target = child ? undefined : familyTarget(b.state),
+    [review, setReview] = useState<ChildRosterReview | undefined>(restored?.roster),
+    [roster, setRoster] = useState<FamilyRoster | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     working = useRef(false),
@@ -103,16 +108,23 @@ function ChildEditor() {
   /** Anything she does clears the last problem, which no longer applies. */
   const edit = (field: ChildField, change: (current: ChildForm) => ChildForm) => {
     setError("");
+    // She confirmed a different baby by its name and dates: changing those asks her to check the family again.
+    if (["stage", "name", "birth", "due"].includes(field)) keepReview(undefined);
     setEdits((current) => touch(current, field, change));
   };
-  const latest = useRef({ b, edits, creationId });
-  latest.current = { b, edits, creationId };
+  const latest = useRef({ b, edits, creationId, review });
+  latest.current = { b, edits, creationId, review };
+  function keepReview(next: ChildRosterReview | undefined) {
+    setReview(next);
+    latest.current = { ...latest.current, review: next };
+  }
   /** `strict`: a failed write is the caller's (a reload of Clerk stops for it). Otherwise the next change tries again. */
   async function keepDraft(strict = false) {
     const now = latest.current,
       wanted = failed.current || now.edits.touched.some((field) => field !== "stage" || (!!id && !stageFromToday.current));
     if (finished.current || (!wanted && !now.b.state.childDrafts?.[slot])) return;
-    const write = now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation, space_generation: spaceGeneration } : null, generation));
+    const write = now.b.commit((s) => withChildDraft(s, slot, wanted ? { ...now.edits, creation_id: now.creationId, generation, space_generation: spaceGeneration,
+      ...(now.review ? { roster: now.review } : {}) } : null, generation));
     await (strict ? write : write.catch(() => undefined));
   }
   useSaveBeforeReload(() => keepDraft(true));
@@ -121,12 +133,12 @@ function ChildEditor() {
     return () => clearTimeout(timer);
   }, [edits]);
   useEffect(() => () => void keepDraft(), []);
-  // The problem shows next to Save, which is often at the fold. Keep it, and Save, on screen.
+  // The problem shows next to Save, which is often at the fold, and the family's babies under it. Keep them on screen.
   useEffect(() => {
-    if (!error) return;
+    if (!error && !roster) return;
     const timer = setTimeout(() => scroller.current?.scrollToEnd(), 50);
     return () => clearTimeout(timer);
-  }, [error]);
+  }, [error, roster]);
   function switchUnit(unit: ChildForm["unit"]) {
     const problem = measureProblem(form, edits.touched);
     if (problem) {
@@ -167,32 +179,62 @@ function ChildEditor() {
   </>;
 
   /** A first try can land with its answer lost. If she changed something since, the same id now conflicts, so it becomes an edit of just that. */
-  async function send(write: Partial<Child>) {
+  async function send(write: Partial<Child>, proof?: string) {
     // An existing baby's write goes where they live, and a new one's where this account adds babies.
     const fence = child ? rowFence(child, generation) : spaceFence(b.state.bootstrap!, spaceForChild(b.state));
     try {
-      return await b.api.child(write, fence);
+      return await (proof ? b.api.child(write, fence, proof) : b.api.child(write, fence));
     } catch (failure) {
-      if (child || !(failure instanceof ApiError) || failure.status !== 409) throw failure;
+      // A family list that changed is hers to check again. It never turns this new baby into an edit of another.
+      if (child || !(failure instanceof ApiError) || failure.status !== 409 || rosterRefusal(failure)) throw failure;
       const landed = (await b.api.request<{ items: Child[] }>("/children")).items.find((row) => row.id === creationId),
         retry = landed && childWrite(form, edits.since, landed, creationId, today);
       if (!retry || "error" in retry) throw failure;
       return changesAnything(retry.write) ? b.api.child(retry.write, rowFence(landed, generation)) : landed;
     }
   }
-  async function save() {
+  /**
+   * A new family baby saves only against a family list she reviewed: without one, Save shows her the list. Nothing here
+   * reads it again on her behalf, so a list that changed is never turned into a save she didn't check.
+   */
+  async function check() {
+    if (working.current || !target) return;
+    working.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const answer = readRoster(await b.api.childRoster(target.space_id), target);
+      setRoster(answer ?? null);
+      if (!answer) setError("Your family changed. Sync, then try again. What you typed is kept.");
+    } catch (e) {
+      setRoster(null);
+      setError(e instanceof ApiError && e.status === 0 ? saveProblem(e) : "Couldn’t check your family’s babies. What you typed is kept. Try again.");
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  /** Her tap on the list she's looking at: this is a baby to add, checked against exactly that list. */
+  function confirm(list: FamilyRoster) {
+    const held = { space_id: list.space_id, generation: list.generation, roster: list.roster };
+    keepReview(held);
+    void save(held);
+  }
+  async function save(confirmed?: ChildRosterReview) {
     if (working.current) return;
     const answer = childWrite(form, edits.touched, child, creationId, today);
     if ("error" in answer) {
       setError(answer.error);
       return;
     }
+    const proof = target ? (confirmed ?? heldReview(latest.current.review, target))?.roster : undefined;
+    if (target && !proof) return void check();
     working.current = true;
     setBusy(true);
     setError("");
     if (!child) setEdits((current) => (current.attempted ? current : { ...current, attempted: true }));
     try {
-      const result = child && !changesAnything(answer.write) ? child : await send(answer.write);
+      const result = child && !changesAnything(answer.write) ? child : await send(answer.write, proof);
       finished.current = true;
       await b.commit((s) => sameSpace(s, generation) ? withChildDraft({
         ...s,
@@ -206,6 +248,10 @@ function ChildEditor() {
       failed.current = true;
       setKept(true);
       setError(saveProblem(e));
+      if (rosterRefusal(e)) {
+        keepReview(undefined);
+        setRoster(null);
+      }
       if (!child) latest.current = { ...latest.current, edits: { ...latest.current.edits, attempted: true } };
       void keepDraft();
       // Read the profile again: a new revision to save over, or that it's gone.
@@ -225,6 +271,8 @@ function ChildEditor() {
           fresh = asked ? touch(start, "stage", (current) => ({ ...current, stage: asked })) : start;
         setEdits(fresh);
         setCreationId(Crypto.randomUUID());
+        keepReview(undefined);
+        setRoster(null);
         setKept(false);
         setFromEarlier(false);
         setError("");
@@ -246,6 +294,25 @@ function ChildEditor() {
       <Button secondary title="Back" onPress={() => router.back()} />
     </Screen>
   );
+  /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
+  const familyRoster = (list: FamilyRoster) => {
+    const name = form.name.trim(), landed = list.items.some((item) => item.id === creationId), alike = lookAlikes(list.items, form);
+    return <View style={{ gap: 10 }}>
+      <Copy kind="label">Babies already in your family</Copy>
+      {list.items.length ? list.items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
+        detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
+        onPress={() => router.push({ pathname: "/child", params: { id: item.id } })} />)
+        : <Copy kind="small" tone="muted">No babies in your family yet.</Copy>}
+      {/* This phone's own earlier save that landed: the same baby, finished by the same id. */}
+      {landed ? <Button title="Finish saving" busy={busy} onPress={() => confirm(list)} />
+        : !list.open ? <Notice>Adding a baby to your family isn’t open on this phone yet. What you typed is kept here.</Notice>
+          : <>
+            {alike.length > 0 && <Notice>{`${alike[0].name} is already in your family with these details. Open their profile above, or add a new baby only if this is a different child.`}</Notice>}
+            <Copy kind="small" tone="muted">Two babies can share a name and birthday. Add one only if this is a different child.</Copy>
+            <Button title={name ? `Add ${name} as a new baby` : "Add as a new baby"} busy={busy} onPress={() => confirm(list)} />
+          </>}
+    </View>;
+  };
   const sex = <View style={{ gap: 8 }}>
     <Copy kind="small">Girl or boy?</Copy>
     {expecting ? <Chips label="Girl or boy" value={form.sex || "unsure"} onChange={(value) => edit("sex", (current) => ({ ...current, sex: value === "unsure" ? "" : value as ChildForm["sex"] }))}
@@ -299,6 +366,8 @@ function ChildEditor() {
         {/* The baby's doctor goes in People to call now. One saved here stays, untouched by a save, for Help, the fever line and older builds. */}
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
+        {/* Under Save, so Save stays where it was. */}
+        {roster && familyRoster(roster)}
         {child && <Row title="Buttons & cards" detail="Choose what’s on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </>}
       {child && (

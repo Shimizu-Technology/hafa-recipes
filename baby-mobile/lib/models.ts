@@ -130,6 +130,14 @@ export interface ChildDraft extends ChildEdits {
   creation_id: string;
   generation: number;
   space_generation?: number;
+  /** The family list a parent reviewed and confirmed this new baby against (#1204). Only ever set by her tap. */
+  roster?: ChildRosterReview;
+}
+/** Proof of the family's babies as a parent saw them, for that family at that generation. It grants nothing. */
+export interface ChildRosterReview {
+  space_id: string;
+  generation: number;
+  roster: string;
 }
 export interface Child {
   id: string;
