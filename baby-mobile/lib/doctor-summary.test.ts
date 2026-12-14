@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { answer, day } from "./care-stats-fixtures";
 import { emptyState, optimisticRecord, type BabyRecord, type Mutation } from "./models";
-import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, type SummaryPage } from "./doctor-summary";
+import { visitSummaryRange, atBirthWords, isBirthEntry, isPrivateBirthEntry, isPrivateEntry, newbornReferenceShown, lastSummaryLevel, localEntries, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryPreview, summaryWords, withDoctor, type SummaryPage } from "./doctor-summary";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 
 const row = (id: string, kind: BabyRecord["kind"], occurred_at: string, body = "", changes: Partial<BabyRecord> = {}) =>
@@ -885,4 +885,89 @@ it("refuses a standalone export when the wider read loses a shot from the date q
   })) };
   await expect(summaryEntries(api, emptyState(), "baby", "2027-03-09", "2027-03-09", "Pacific/Honolulu"))
     .rejects.toThrow("Records changed");
+});
+
+describe("a born child's own page (#1208)", () => {
+  const at = "2026-11-03T02:00:00.000Z", zone = "Pacific/Guam";
+  const spaces = [{ id: "me", kind: "personal" as const, role: "parent" as const, generation: 1, access_version: 1 },
+    { id: "fam", kind: "family" as const, role: "parent" as const, generation: 1, access_version: 1 }];
+  const family = (children: { id: string; birth_date?: string; due_date?: string }[]) => ({ ...emptyState().bootstrap, generation: 1, active: true, personal_space_id: "me", spaces,
+    children: children.map((one) => ({ name: one.id, revision: 1, space_id: "fam", ...one })), profile: { display_name: "", timezone: zone, ai_consent: false } }) as any;
+  const of = (id: string, kind: BabyRecord["kind"], child: string | null, data: Record<string, unknown> = {}, space = "fam") =>
+    row(id, kind, at, `${id} words`, { child_id: child, space_id: space, data });
+  const visit = of("visit", "event", "baby", { completed_test: true, timezone: zone });
+  const records = [
+    visit,
+    of("q-own", "question", "baby", { event_id: "visit" }), of("q-sib", "question", "sister", { event_id: "visit" }),
+    of("q-none", "question", null, { event_id: "visit" }), of("q-mine", "question", "baby", { event_id: "visit", just_me: true }),
+    of("j-own", "journal", "baby"), of("j-personal", "journal", "baby", {}, "me"), of("j-none", "journal", null, { event_id: "visit" }), of("j-sib", "journal", "sister", { event_id: "visit" }),
+    of("c-own", "journal", "baby", { concern: true }), of("c-none", "journal", null, { concern: true, event_id: "visit" }), of("c-sib", "journal", "sister", { concern: true, event_id: "visit" }),
+    of("bp", "custom", null, { label: "Blood pressure" }, "me"),
+    of("shot-own", "custom", "baby", { label: "Shot", event_id: "visit" }), of("shot-sib", "custom", "sister", { label: "Shot", event_id: "visit" }),
+    of("growth-none", "growth", null, { event_id: "visit", weight: 9 }),
+    of("labor", "journal", "baby", { birth_step: "check", check: { dilation_cm: 3 } }),
+    of("feed-own", "feeding", "baby"), of("feed-sib", "feeding", "sister"), of("feed-none", "feeding", null),
+  ];
+  const api = (items: BabyRecord[]) => ({ records: vi.fn(async (filters: any) => {
+    const list = items.filter((item) => filters.kinds.includes(item.kind) && (filters.event_id ? item.data.event_id === filters.event_id
+      : (!filters.child_id || item.child_id === filters.child_id || (filters.include_general && !item.child_id))));
+    return { items: list, total: list.length, has_more: false };
+  }) });
+  const ids = (found: ReturnType<typeof localEntries>) => Object.fromEntries((["questions", "journal", "concerns", "logs", "logNotes", "her", "hospitalSteps"] as const)
+    .map((key) => [key, found[key].map((item) => item.id).sort()]));
+  const own = { questions: ["q-own"], journal: ["j-own"], concerns: ["c-own"], logs: ["shot-own"], logNotes: ["feed-own"], her: [], hospitalSteps: [] };
+
+  it.each([
+    ["two siblings", [{ id: "baby", birth_date: "2026-10-10" }, { id: "sister", birth_date: "2023-05-01" }]],
+    ["one child", [{ id: "baby", birth_date: "2026-10-10" }]],
+  ])("holds only this child's shared entries, cached and from the server, even on the same visit and day: %s", async (_, children) => {
+    const state = { ...emptyState(), bootstrap: family(children), records };
+    expect(ids(localEntries(state, "baby", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03", "2026-10-10"))).toEqual(own);
+    const server = await summaryEntries(api(records) as never, { ...state, records: [] }, "baby", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03", "2026-10-10");
+    expect(ids(server)).toEqual(own);
+    // Clinic-only: the checkup's own linked logs, never a sibling's or an unassigned one on the same checkup.
+    const clinic = await summaryEntries(api(records) as never, { ...state, records: [] }, "baby", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03", "2026-10-10", zone);
+    expect(clinic.logs.map((item) => item.id)).toEqual(["shot-own"]);
+  });
+  it("keeps a queued private entry off too, before it syncs", async () => {
+    const outbox: Mutation[] = [{ id: "m", generation: 1, type: "save", files: [], record: of("q-queued", "question", "baby", { just_me: true }) }];
+    const state = { ...emptyState(), bootstrap: family([{ id: "baby", birth_date: "2026-10-10" }]), outbox };
+    const found = await summaryEntries(api([]) as never, state, "baby", "2026-11-01", "2026-11-05", zone, undefined, undefined, undefined, "2026-10-10");
+    expect(found.questions).toEqual([]);
+  });
+  it("needs no family to tell private apart, and fails closed when access is unknown or gone", () => {
+    const solo = { ...emptyState(), bootstrap: { ...family([{ id: "baby", birth_date: "2026-10-10" }]), spaces: undefined, personal_space_id: undefined },
+      records: [of("j-solo", "journal", "baby", {}, undefined as never), of("j-kept", "journal", "baby", { just_me: true }, undefined as never)] };
+    expect(localEntries(solo, "baby", "2026-11-01", "2026-11-05", zone, undefined, undefined, undefined, "2026-10-10").journal.map((item) => item.id)).toEqual(["j-solo"]);
+    expect(localEntries({ ...solo, bootstrap: { ...solo.bootstrap, active: false } }, "baby", "2026-11-01", "2026-11-05", zone, undefined, undefined, undefined, "2026-10-10").journal).toEqual([]);
+    expect(isPrivateEntry(of("x", "journal", "baby"), "removed", family([{ id: "baby" }]))).toBe(true);
+  });
+  it("leaves her expecting page as hers: her logs and entries with no child, never a sibling's", () => {
+    const state = { ...emptyState(), bootstrap: family([{ id: "bump", due_date: "2027-01-10" }, { id: "sister", birth_date: "2023-05-01" }]),
+      records: [...records, of("q-bump", "question", "bump"), of("visit", "event", "bump", { completed_test: true, timezone: zone })] };
+    const found = localEntries(state, "bump", "2026-11-01", "2026-11-05", zone, "visit", "visit", "2026-11-03");
+    expect(found.questions.map((item) => item.id).sort()).toEqual(["q-none"]);
+    expect(found.her.map((item) => item.id)).toEqual(["bp"]);
+    expect(found.journal.map((item) => item.id)).toEqual(["j-none"]);
+    expect(found.concerns.map((item) => item.id)).toEqual(["c-none"]);
+    const mine = localEntries(state, null, "2026-11-01", "2026-11-05", zone);
+    expect(mine.her.map((item) => item.id)).toEqual(["bp"]);
+    expect([...mine.questions, ...mine.journal, ...mine.concerns].some((item) => item.child_id)).toBe(false);
+  });
+  it("puts nothing of a sibling's, unassigned or hers in the preview or PDF, whatever the screen passes", () => {
+    const leak = { questions: [of("q-own", "question", "baby"), of("q-sib", "question", "sister"), of("q-none", "question", null)],
+      notes: [of("j-own", "journal", "baby"), of("j-none", "journal", null)], concerns: [of("c-sib", "journal", "sister", { concern: true })],
+      logs: [of("shot-sib", "custom", "sister", { label: "Shot" })], her: [of("bp", "custom", null, { label: "Blood pressure" })],
+      hospitalLines: [{ id: "h", text: "Last check: 3 cm", kind: "latest_check" as const }],
+      children: [{ id: "baby", name: "Mia" }, { id: "sister", name: "Noa" }] };
+    const child = { id: "baby", name: "Mia", birth_date: "2026-10-10" };
+    const html = summaryHtml(page({ child, ...leak })), shown = JSON.stringify(summaryPreview(page({ child, ...leak })));
+    for (const text of [html, shown]) {
+      expect(text).toContain("q-own words");
+      expect(text).toContain("j-own words");
+      expect(text).not.toMatch(/q-sib|q-none|j-none|c-sib|shot-sib|Blood pressure|Last check|Noa|General:/);
+    }
+    // Her own page keeps them.
+    expect(summaryHtml(page({ child: null, stats: null, her: leak.her, questions: [leak.questions[2]], notes: [] }))).toMatch(/Blood pressure[\s\S]*q-none words/);
+  });
 });

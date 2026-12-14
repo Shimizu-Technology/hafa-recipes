@@ -79,6 +79,12 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
   });
 }
 
+// Whose page it is, read from the phone's latest state: a child removed, moved or born while the page is made stops it (#1208).
+function childStamp(state: DeviceState, childId: string | null) {
+  const one = childId ? state.bootstrap?.children.find((known) => known.id === childId) : undefined;
+  return JSON.stringify(childId ? [childId, !!one, one?.space_id, one?.birth_date] : null);
+}
+
 function statsFingerprint(stats: CareStats | null | undefined) {
   return stats ? JSON.stringify(stats) : "";
 }
@@ -94,6 +100,7 @@ interface PreviewSnapshot {
   selections: string;
   baseSelections: string;
   heldServer: boolean;
+  child: string;
   stats: string;
   baseStats: string;
 }
@@ -248,6 +255,7 @@ export default function DoctorSummary() {
       preview.snapshot.rows !== rowsFp ||
       preview.snapshot.selections !== selectionsFp ||
       preview.snapshot.heldServer !== !!held?.server ||
+      preview.snapshot.child !== childStamp(live, childId) ||
       (preview.mode === "full" && preview.page.stats && (
         waitingEntries(live, childId, preview.page.stats, timezone) > 0 ||
         (!!statsFp && statsFp !== preview.snapshot.stats && statsFp !== preview.snapshot.baseStats)
@@ -315,6 +323,7 @@ export default function DoctorSummary() {
       selections: selectionsFp,
       baseSelections: baseSelectionsFp,
       heldServer: !!held?.server,
+      child: childStamp(liveState(), childId),
       stats: statsHash,
       baseStats: baseStatsHash,
       ...overrides,
@@ -332,6 +341,7 @@ export default function DoctorSummary() {
       checkupFingerprint(live, childId) !== synced ||
       pendingFingerprint(live) !== snap.queue ||
       cur.rows !== snap.rows ||
+      childStamp(live, childId) !== snap.child ||
       selectionsChanged ||
       cur.heldServer !== snap.heldServer
     ) {

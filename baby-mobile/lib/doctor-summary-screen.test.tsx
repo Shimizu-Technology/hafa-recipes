@@ -1,5 +1,5 @@
 import React from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyChanges } from "./changes";
 import { answer, day } from "./care-stats-fixtures";
@@ -53,6 +53,7 @@ vi.mock("@/components/ui", () => ({ PressTarget: "PressTarget", QuietRow: "Quiet
   useColors: () => ({ action: "action" }),
   Screen: ({ children, footer }: { children: unknown; footer: unknown }) => [children, footer] }));
 import DoctorSummary from "../app/doctor-summary";
+import { expectNothingAboveMoves } from "./expect-ui07";
 
 const row = (id: string, kind: BabyRecord["kind"], body: string, title = "") => ({ ...optimisticRecord({ id, kind, title, body, child_id: "baby", occurred_at: new Date(Date.now() - 3_600_000).toISOString(), data: {} }), revision: 1 });
 const secret = row("private", "journal", "So tired and scared tonight", "Tuesday night"), question = row("q", "question", "Is this rash fine?", "Rash"), note = row("n", "feeding", "Spit up after");
@@ -253,6 +254,12 @@ describe("her own logs", () => {
     expect(mock.shared[0]).not.toContain("Mia");
     await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
     expect(button("Share questions and notes")!.props.disabled).toBe(true);
+  });
+  it("switch pages without moving anything above the choice (UI-07)", async () => {
+    await mount();
+    const find = (root: ReactTestInstance) => root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary");
+    await expectNothingAboveMoves(renderer!, find, () => act(async () => { whose()!.props.onChange("me"); await new Promise((resolve) => setTimeout(resolve, 5)); }));
+    await expectNothingAboveMoves(renderer!, find, () => act(async () => { whose()!.props.onChange("baby"); await new Promise((resolve) => setTimeout(resolve, 5)); }));
   });
   it("aren't offered as a page to a caregiver", async () => {
     mock.baby.state.bootstrap.spaces = [{ id: "fam", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
@@ -1189,4 +1196,73 @@ it.each(["2027-03-09", "2027-03-10"])("blocks a shot deleted between the broad a
   await act(async () => { await confirmButton()!.props.onPress(); });
   expect(mock.shared).toEqual([]);
   expect(confirmButton()).toBeFalsy();
+});
+
+describe("changing whose summary or access while it's made (#1208)", () => {
+  const whose = (id: string) => renderer!.root.findAll((n) => String(n.type) === "Chips").find((n) => n.props.label === "Whose summary")!.props.onChange(id);
+  const siblings = () => {
+    mock.baby.state.bootstrap.children = [child("baby", "Mia"), child("noa", "Noa")];
+    const noa = { ...question, id: "q-noa", child_id: "noa", title: "Noa question", body: "Noa only words" };
+    mock.baby.api.records = vi.fn(async (filters: any) => {
+      const items = [secret, question, note, noa].filter((item) => filters.kinds.includes(item.kind) && (!filters.child_id || item.child_id === filters.child_id));
+      return { items, total: items.length, has_more: false };
+    });
+  };
+  it.each(["fit", "handoff"])("shares nothing when she switches to a sibling or to her own page during %s", async (stage) => {
+    for (const next of ["noa", "me"]) {
+      siblings();
+      await mount();
+      const pause = later<void>(), started = later<void>();
+      const wait = { then(resolve: () => void) { started.resolve(); return pause.promise.then(resolve); } } as Promise<void>;
+      if (stage === "fit") mock.fitWait = wait;
+      else {
+        await act(async () => { await footerButton().props.onPress(); });
+        mock.exportWait = wait;
+      }
+      await act(async () => {
+        const sharing = (stage === "fit" ? footerButton() : confirmButton()!).props.onPress();
+        await started.promise;
+        // The preview's header holds the choice away during handoff, so a late switch comes from a link or restore.
+        if (stage === "fit") whose(next);
+        else mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, children: [child("noa", "Noa")] } };
+        pause.resolve();
+        await sharing;
+      });
+      await settle();
+      expect(mock.shared).toEqual([]);
+      expect(confirmButton()).toBeUndefined();
+      await act(async () => renderer!.unmount());
+      mock.fitWait = null; mock.exportWait = null;
+    }
+  });
+  it("shares nothing when her access changes while the page is fitted", async () => {
+    const spaces = [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }];
+    mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, personal_space_id: "p", spaces };
+    await mount();
+    const pause = later<void>();
+    mock.fitWait = pause.promise;
+    await act(async () => {
+      const sharing = footerButton().props.onPress();
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, spaces: [{ ...spaces[1], generation: 2 }, spaces[0]] } };
+      pause.resolve();
+      await sharing;
+    });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+    expect(notices().join()).toContain("Access changed");
+  });
+  it("names the child on the preview it will share, and only that child's entries", async () => {
+    siblings();
+    await mount();
+    await act(async () => whose("noa"));
+    await settle();
+    await act(async () => { await footerButton().props.onPress(); });
+    const preview = JSON.stringify(renderer!.toJSON());
+    expect(preview).toContain("Noa: care summary");
+    expect(preview).toContain("Noa only words");
+    expect(preview).not.toMatch(/Is this rash fine|Spit up after|So tired/);
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.shared[0]).toContain("Noa: care summary");
+    expect(mock.shared[0]).not.toMatch(/Mia|Is this rash fine/);
+  });
 });
