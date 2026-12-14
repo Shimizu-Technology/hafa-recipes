@@ -188,7 +188,8 @@ async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: De
   } catch (e) {
     if (!result || (e instanceof ApiError && e.local)) throw e;
     unkept.set(b.api, { saved: result, over });
-    throw new SavedNotKept();
+    // The server acknowledged the requests even if the vault write failed.
+    throw Object.assign(new SavedNotKept(), { saved: result });
   }
   if (accessChanged) throw new ApiError("Access changed. Open Today again.", 403, true);
 }
