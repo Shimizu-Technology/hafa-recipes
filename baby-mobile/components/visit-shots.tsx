@@ -19,7 +19,9 @@ function shotInstant(day: string, profile: string, clinic: string) {
   const local = dayRange(day, profile), there = dayRange(day, clinic);
   const start = Math.max(Date.parse(local.from), Date.parse(there.from));
   const end = Math.min(Date.parse(local.to), Date.parse(there.to));
-  if (start >= end || (noon.getTime() >= start && noon.getTime() < end)) return noon;
+  // Across the date line there may be no shared instant. Keep the clinic date.
+  if (start >= end) return milestoneInstant(day, clinic);
+  if (noon.getTime() >= start && noon.getTime() < end) return noon;
   return new Date((start + end) / 2);
 }
 

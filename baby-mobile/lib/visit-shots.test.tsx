@@ -63,6 +63,18 @@ it.each(["2027-03-10T00:00:00Z", "2027-03-12T00:00:00Z"])("keeps a Guam birth-da
   for (const zone of [guam, "America/Los_Angeles"]) expect(recordDay(m.logged[0].occurred_at, zone)).toBe("2027-03-10");
 });
 
+it("keeps the clinic date when the two days have no hours in common", async () => {
+  vi.setSystemTime(new Date("2027-03-09T12:00:00Z"));
+  setup([], "2027-03-10");
+  m.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  const visit = { ...event, occurred_at: "2027-03-09T11:00:00Z", data: { ...event.data, completed_test: true, timezone: "Pacific/Kiritimati" } };
+  await mount(undefined, visit);
+  await act(async () => { all("Field")[0].props.onChange("Example shot"); });
+  await act(async () => { await button("Add shot").props.onPress(); });
+  expect(m.logged[0]).toMatchObject({ child_id: "mia", data: { event_id: "visit" } });
+  expect(recordDay(m.logged[0].occurred_at, "Pacific/Kiritimati")).toBe("2027-03-10");
+});
+
 it("adds a shot typed in, linked to the visit and dated its day, and closes", async () => {
   setup([]);
   await mount();

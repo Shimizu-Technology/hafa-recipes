@@ -821,3 +821,12 @@ it("respects an edited LA date even when it still falls on the Guam clinic day",
     }
   }
 });
+
+it("includes a linked clinic-noon shot across the international date line", async () => {
+  const shot = row("shot", "custom", "2027-03-09T22:00:00Z", "", { data: { label: "Shot", event_id: "visit" } });
+  const api = { records: vi.fn(async () => ({ items: [shot], has_more: false, total: 1 })) };
+  const args = ["baby", "2027-03-09", "2027-03-09", "Pacific/Honolulu", "visit", "visit", "2027-03-10", null, "Pacific/Kiritimati"] as const;
+  for (const result of [localEntries({ ...emptyState(), records: [shot] }, ...args), await summaryEntries(api, emptyState(), ...args)]) {
+    expect(result.logs.map(one => one.id)).toEqual(["shot"]);
+  }
+});
