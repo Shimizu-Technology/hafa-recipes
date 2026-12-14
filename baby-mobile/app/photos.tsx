@@ -175,7 +175,7 @@ function Album({ childId }: { childId?: string }) {
   function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
     const ids = [...new Set(list.map((item) => item.id))];
     if (!ids.length) return;
-    const drop = new Set(ids);
+    const drop = new Set(ids.filter(id => !(exitPicking && retrySelection && removed.current.has(id))));
     const large = carefulRemoval || ids.length > todayChangeSize;
     if (exitPicking && !large) setPicking(null);
     const settle = flip(ids, false);
@@ -198,13 +198,16 @@ function Album({ childId }: { childId?: string }) {
       return { records, keep };
     };
     return changeTodayPhotos(b, (now, state) => {
-      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id) || (exitPicking && retrySelection && removed.current.has(id))),
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id).filter((id) => !drop.has(id)),
         { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
       return listWith(now, child!.id, [...extra, ...mine]);
     }, (one, state) => pendingDrop(state).records.has(one.record), retrySelection ? child!.id : undefined)
       .then(() => { settle(); if (large) finishLarge(words); }, (e) => {
       settle();
       if (large && picking && exitPicking && session === selectionSession.current) {
+        // Already-off tiles in a mixed selection were never removal targets.
+        // Preserve them across refresh unless she deselects and picks again.
+        for (const id of picking) if (!drop.has(id)) removed.current.add(id);
         for (const id of confirmedToday(b, e, child!.id, "removed")) removed.current.add(id);
         setRetryToday({ session, adding: false, attempted: new Set() });
       }
