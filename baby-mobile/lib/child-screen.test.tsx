@@ -592,9 +592,18 @@ it("shows saved profile measurements in both units without a Growth entry", asyn
   f.params = { edit: "1", id: "kid" };
   f.children = [saved({ birth_date: "2026-11-01", details: { weight_at_birth_g: 3402, length_at_birth_cm: 51 } })];
   await open();
-  const rendered = JSON.stringify(view.toJSON());
-  expect(rendered).toContain("About 7 lb 8 oz · 3,402 g");
-  expect(rendered).toContain("About 20.1 in · 51 cm");
+  const savedLines = () => {
+    const rendered = JSON.stringify(view.toJSON());
+    expect(rendered).toContain("About 7 lb 8 oz · 3,402 g");
+    expect(rendered).toContain("About 20.1 in · 51 cm");
+  };
+  savedLines();
+  await type("and oz", "9");
+  expect(field("and oz").props.value).toBe("9");
+  savedLines();
+  await type("Length, in", "2");
+  expect(field("Length, in").props.value).toBe("2");
+  savedLines();
 });
 
 it("shows the birth's Growth entry in place of the boxes it fills, so a measurement at birth is kept in one place (#978)", async () => {

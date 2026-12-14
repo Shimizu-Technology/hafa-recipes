@@ -143,14 +143,14 @@ function ChildEditor() {
       <Chips label="Units" value={form.unit} onChange={(unit) => switchUnit(unit as ChildForm["unit"])}
         options={[{ label: "lb and in", value: "imperial" }, { label: "kg and cm", value: "metric" }]} />
     </View>
-    {!taken.weight && !!details.weight_at_birth_g && !edits.touched.includes("weight") &&
-      <Copy kind="small" numeric>{bothUnits("weight", details.weight_at_birth_g / 1000, "kg")}</Copy>}
+    {!taken.weight && !!details.weight_at_birth_g &&
+      <Copy kind="small" numeric>Saved · {bothUnits("weight", details.weight_at_birth_g / 1000, "kg")}</Copy>}
     {!taken.weight && (form.unit === "imperial" ? <Pair>
       <Half><Field label="Weight, lb" numeric value={form.lb} maxLength={6} onChange={(lb) => edit("weight", (current) => ({ ...current, ...typedWeight(form), lb, grams: null }))} /></Half>
       <Half><Field label="and oz" numeric value={form.oz} maxLength={6} onChange={(oz) => edit("weight", (current) => ({ ...current, ...typedWeight(form), oz, grams: null }))} /></Half>
     </Pair> : <Field label="Weight, kg" numeric value={form.kg} maxLength={6} onChange={(kg) => edit("weight", (current) => ({ ...current, ...typedWeight(form), kg, grams: null }))} />)}
-    {!taken.length && !!details.length_at_birth_cm && !edits.touched.includes("length") &&
-      <Copy kind="small" numeric>{bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
+    {!taken.length && !!details.length_at_birth_cm &&
+      <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
     {!taken.length && <Field label={form.unit === "imperial" ? "Length, in" : "Length, cm"} numeric value={form.length} maxLength={6} onChange={(length) => edit("length", (current) => ({ ...current, length, cm: null }))} />}
   </>;
 
