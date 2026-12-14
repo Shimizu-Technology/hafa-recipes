@@ -506,3 +506,27 @@ async def test_legacy_category_revocation_after_question_check(baby_api, family,
     response = await ask(c, home.headers, "Summarize this category", record_id=category, ask_v2=False)
     assert "GENERAL_POST" not in provider_saw(stub)
     assert response.status_code in (403, 404, 409)
+
+
+@pytest.mark.parametrize("v2", [False, True])
+async def test_child_history_rechecks_uncited_entries_after_reassignment(baby_api, family, stub, v2):  # noqa: F811
+    from app.domains.baby.models import BabyRecord
+
+    home = await a_family(baby_api, family)
+    c = baby_api.client
+    entry = await add(c, records.headers(family), kind="journal", title="Original note", body="INITIAL_TEXT", child_id=home.ana)
+    stub.replies = [tool_call("journal", json.dumps({"query": None, "from_date": None, "to_date": None})), answered("A private quote")]
+    first = await ask(c, home.headers, "What did I write in my journal about Original note?", child_id=home.ana, ask_v2=v2)
+    assert first.status_code == 200 and "INITIAL_TEXT" in provider_saw(stub)
+    assert "history_records" not in first.text
+    async with baby_api.sessions() as db:
+        post = await db.get(BabyRecord, entry)
+        post.child_id = home.bea
+        post.revision += 1
+        await db.commit()
+    stub.sent.clear()
+    stub.checks.clear()
+    follow = await ask(c, home.headers, "Anything else?", conversation_id=first.json()["conversation_id"],
+                       child_id=home.ana, ask_v2=v2)
+    assert follow.status_code == 200, follow.text
+    assert not any(text in json.dumps(stub.sent) for text in ("A private quote", "Old path answer", "What did I write in my journal about Original note?", "INITIAL_TEXT"))

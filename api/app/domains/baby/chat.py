@@ -15,11 +15,14 @@ from app.ai_governance import ai_request_context
 from app.domains.baby.access import access_for, touch
 from app.domains.baby.ask_child import (
     CHILD_SCOPE_KEY,
+    HISTORY_RECORDS,
     UNSCOPED,
     Focus,
     allows,
     category_posts,
     category_version,
+    history_provenance,
+    history_versions,
     record_condition,
     scoped_history,
     settle,
@@ -122,7 +125,7 @@ def model_history(history_rows) -> list[dict[str, str]]:
 
 def public_answer_content(content: dict) -> dict:
     """Strip server-only provenance keys before returning stored assistant content."""
-    return {key: value for key, value in content.items() if key not in {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY}}
+    return {key: value for key, value in content.items() if key not in {LABOR_SAFE_HISTORY_KEY, CHILD_SCOPE_KEY, HISTORY_RECORDS}}
 
 
 def focus_date_of(messages):
@@ -1128,6 +1131,8 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
     if prior.content.get(CHILD_SCOPE_KEY, scope_marker) != scope_marker:
         raise HTTPException(409, "The child changed. Choose a child and ask again.")
+    if child_focus.scoped and tracked is None:
+        tracked = {"records": {}, "children": {}}
     pack = await context_pack(db, readable, generation, body, zone, focus=child_focus,
                               **({"tracked": tracked} if tracked is not None else {}))
     pack_child_names = [item["name"] for item in pack["children"] if item.get("name")]
@@ -1154,13 +1159,17 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             .limit(12)
         )
     )
-    history = model_history(scoped_history(
-        history_rows, child_focus, lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}")))
+    safe_rows, dependencies = await scoped_history(
+        db, readable, generation, history_rows, child_focus,
+        lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"))
+    history = model_history(safe_rows)
+    if dependencies:
+        tracked["records"].update(dependencies)
     epoch, conversation_id = member.consent_epoch, conversation.id
     # A day's chat stays on its day when reopened, whatever the next request remembers.
     focus_day = None
     if use_v2:
-        focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of(history_rows)
+        focus_day = body.focus_date.isoformat() if body.focus_date else focus_date_of(safe_rows)
     prior.content = {
         **prior.content,
         CHILD_SCOPE_KEY: scope_marker,
@@ -1190,8 +1199,10 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             raise HTTPException(403, "AI processing permission changed")
         if access_snapshot(fresh) != question_access:
             raise ContextChanged()
+        scope = chat_scopes(fresh)[0] if fresh.enabled else user.id
+        if dependencies and await history_versions(check, scope, generation, dependencies.keys()) != dependencies:
+            raise ContextChanged()
         if child_focus.category_version:
-            scope = chat_scopes(fresh)[0] if fresh.enabled else user.id
             category = await owned(check, BabyRecord, scope, generation, child_focus.source_id)
             if not allows(child_focus, category) or await category_version(check, scope, generation, category) != child_focus.category_version:
                 raise ContextChanged()
@@ -1328,7 +1339,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **({CHILD_SCOPE_KEY: child_focus.marker} if child_focus.scoped else {})},
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **history_provenance(child_focus, tracked)},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )

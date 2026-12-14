@@ -11,7 +11,7 @@ from sqlalchemy import and_, or_, select
 from app.config import get_settings
 from app.domains.baby.access import VISIT_SIGNAL_FIELDS, an_appointment, medical_visit
 from app.domains.baby.models import BabyChild, BabyRecord
-from app.domains.baby.queries import records_query, row_scope
+from app.domains.baby.queries import not_labor_condition, records_query, row_scope
 from app.domains.baby.stats import HER_LOG_LABELS
 
 # With no child on it, these are about nobody in particular: saved reading,
@@ -23,6 +23,7 @@ VISIT_FLAGS = ("completed_test", "medical_visit", "birth_record")
 JOURNAL_KINDS = ("journal", "question")
 # Stored on each answer it shapes, so a later turn only replays history read under the same child.
 CHILD_SCOPE_KEY = "child_scope"
+HISTORY_RECORDS = "history_records"
 NO_CHILD = "none"
 READS = {"logs", "journal"}
 
@@ -173,16 +174,43 @@ async def settle(db, readable, generation, body):
     return Focus(children[0].id, True, personal_space=personal) if children else UNSCOPED
 
 
-def scoped_history(rows, focus, answer_id):
-    """Only turns answered under this same child. Older answers carry no marker, so they stay out."""
+def history_provenance(focus, tracked):
     if not focus.scoped:
-        return rows
+        return {}
+    result = {CHILD_SCOPE_KEY: focus.marker}
+    # Never truncate a dependency set. Oversized answers stay visible but aren't replayable.
+    if len(tracked["records"]) <= 500:
+        result[HISTORY_RECORDS] = {str(key): stamp[2] for key, stamp in tracked["records"].items()}
+    return result
+
+
+async def history_versions(db, owner, generation, ids):
+    if not ids:
+        return {}
+    query = records_query(owner, generation, record_ids=ids).where(not_labor_condition()).with_only_columns(
+        BabyRecord.id, BabyRecord.space_id, BabyRecord.generation, BabyRecord.revision)
+    return {key: (space, gen, rev) for key, space, gen, rev in await db.execute(query)}
+
+
+async def scoped_history(db, owner, generation, rows, focus, answer_id):
+    """An answer may quote uncited entries or earlier turns. Check the complete chain."""
+    if not focus.scoped:
+        return rows, {}
     by_id = {row.id: row for row in rows}
-    kept = set()
+    pairs = []
     for row in rows:
         if row.role != "user":
             continue
         answer = by_id.get(answer_id(row.id))
-        if answer is not None and (answer.content or {}).get(CHILD_SCOPE_KEY) == focus.marker:
-            kept |= {row.id, answer.id}
-    return [row for row in rows if row.id in kept]
+        if answer is None or (answer.content or {}).get(CHILD_SCOPE_KEY) != focus.marker:
+            continue
+        versions = answer.content.get(HISTORY_RECORDS)
+        if isinstance(versions, dict):
+            pairs.append((row.id, answer.id, {UUID(key): rev for key, rev in versions.items()}))
+    current = await history_versions(db, owner, generation, {key for _, _, refs in pairs for key in refs})
+    kept, dependencies = set(), {}
+    for question, answer, refs in pairs:
+        if all(key in current and current[key][2] == revision for key, revision in refs.items()):
+            kept.update((question, answer))
+            dependencies.update({key: current[key] for key in refs})
+    return [row for row in rows if row.id in kept], dependencies
