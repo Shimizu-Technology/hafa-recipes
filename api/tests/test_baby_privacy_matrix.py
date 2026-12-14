@@ -156,6 +156,9 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
                  "/care/stats?range=7d"):
         await call("GET", API + path, 200 if member or path == "/export" else hidden)
     await call("GET", API + "/changes", 200)
+    # Only a parent of the family reviews its children before adding one.
+    roster = await call("GET", API + "/children/roster", 200 if parent else hidden)
+    assert not parent or child in {item["id"] for item in roster.json()["items"]}
     # This matrix runs before migration 074. No role may settle another author's IDs.
     refresh = API + "/labor/links/refresh"
     batch = {"record_ids": [owner.entry["id"]]}
