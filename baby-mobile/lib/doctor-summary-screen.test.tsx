@@ -299,6 +299,34 @@ it("opens on the dates and baby an appointment links with", async () => {
   expect(fields.map((n) => n.props.value)).toEqual(["2026-10-01", "2026-10-15"]);
   expect(mock.baby.api.records.mock.calls.every(([filters]: any[]) => filters.child_id === "baby")).toBe(true);
 });
+it.each([true, false])("exports only completed clinic records before the profile day starts (linked %s)", async linked => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-09T23:00:00Z") });
+  mock.baby.state.bootstrap.profile.timezone = "Pacific/Honolulu";
+  mock.params = { child: "baby", from: "2027-03-10", to: "2027-03-10" };
+  const records = [
+    { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Kiritimati" } },
+    { ...row("shot", "custom", "", "Clinic shot"), data: { label: "Shot", event_id: linked ? "visit" : undefined } },
+    { ...row("other", "custom", "", "Unrelated"), occurred_at: "2027-03-10T22:00:00Z", data: { label: "Shot" } },
+    question,
+  ];
+  mock.baby.api.records = vi.fn(async (filters: any) => {
+    const items = records.filter(item => filters.kinds.includes(item.kind));
+    return { items, total: items.length, has_more: false };
+  });
+  await mount();
+  expect(totals()).toBeUndefined();
+  if (!linked) {
+    expect(notices()).toContain("Choose dates that have already started");
+    expect(footerButton().props.disabled).toBe(true);
+    return;
+  }
+  expect(footerButton().props.disabled).toBe(false);
+  await share();
+  expect(mock.shared[0]).toContain("Clinic shot</b> March 10, 2027");
+  expect(mock.shared[0]).not.toMatch(/Unrelated|Is this rash fine|<h2>Totals/);
+  expect(mock.baby.api.careStats).not.toHaveBeenCalled();
+});
+
 describe("summary ranges", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-08T16:00:00Z") }); // November 9 in Guam.

@@ -269,7 +269,7 @@ export interface SummaryPreview {
 }
 
 export interface SummaryPage {
-  /** None means a page of only her questions and notes, which needs no network. */
+  /** No totals for questions and notes or a clinic day ahead of the profile. */
   stats: CareStats | null;
   visitTitle?: string;
   children?: Pick<Child, "id" | "name">[];
@@ -512,7 +512,7 @@ function buildSummaryDocument(page: SummaryPage, level = 0) {
   const safeConcerns = concerns.filter((row) => !isBirthEntry(row));
   const limit = levels[Math.min(level, lastSummaryLevel)], first = stats?.days[0]?.date, last = stats?.days[stats.days.length - 1]?.date,
     // A month of rows takes the space notes would, so its table gets tighter before any note is cut short.
-    tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : "questions and notes",
+    tight = !!stats && stats.days.filter(logged).length > 14, what = stats ? "care summary" : logs.length ? "checkup records" : "questions and notes",
     named = new Set([...questions.map((row) => row.child_id), child?.id ?? children?.find((one) => one.name === child?.name)?.id].filter(Boolean)),
     labelChildren = named.size > 1 ? children : undefined;
 
