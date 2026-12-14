@@ -524,14 +524,25 @@ async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(
     assert added.status_code == 200, added.text
     assert added.json()["today_photos"] == chosen[:12] and added.json()["today_more"] == chosen[12:]
     assert await listed(fam, child, fam.ho) == chosen and (await kept(fam, child))[0] == chosen
-    # Builds 61 to 76 read 12 as hers; their save takes off only the one it dropped.
+    # Builds 61 to 76 read 12 as hers; after overflow, omissions are ambiguous.
     assert [photo["id"] for photo in (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]] == chosen[:12]
     older = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: chosen[1:12]}})
     assert older.status_code == 200, older.text
-    assert await listed(fam, child, fam.ho) == chosen[1:]
+    assert await listed(fam, child, fam.ho) == chosen
     # A build of 77 on takes one off by name, and nothing past what it showed moves.
     assert (await change(fam, child, fam.ho, remove=[chosen[5]])).status_code == 200
-    assert await listed(fam, child, fam.h) == [i for i in chosen[1:] if i != chosen[5]]
+    assert await listed(fam, child, fam.h) == [i for i in chosen if i != chosen[5]]
+
+
+async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
+    child = await baby(fam)
+    assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[1:])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
+    assert saved.status_code == 200
+    assert await listed(fam, child, fam.ho) == ids
 
 
 async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam):
@@ -540,15 +551,15 @@ async def test_legacy_omission_cannot_remove_a_photo_only_another_phone_saw(fam)
     assert (await change(fam, child, add=ids)).status_code == 200
     for start in (0, 1):
         profile = (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]
-        assert "today_legacy_visible" not in profile
+        assert "today_legacy_overflow" not in profile
         assert [one["id"] for one in profile["today_photos"]] == ids[start:start + 12]
         if not start:
             assert (await change(fam, child, fam.ho, remove=ids[:1])).status_code == 200
     stale = [ids[0], *ids[2:12]]
     saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: stale}})
     assert saved.status_code == 200
-    assert await listed(fam, child, fam.ho) == ids[2:]
-    assert without_space({"today_legacy_visible": {child: ids}}, [child]) == {"today_legacy_visible": {}}
+    assert await listed(fam, child, fam.ho) == ids[1:]
+    assert without_space({"today_legacy_overflow": {child: True}}, [child]) == {"today_legacy_overflow": {}}
 
 
 async def test_one_change_takes_up_to_the_limit_and_no_more(fam):

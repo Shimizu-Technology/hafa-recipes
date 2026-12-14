@@ -21,7 +21,7 @@ bootstrap's isn't), so a save from one of those builds is merged against what it
 removes what it removed, and nothing the other parent did since is undone. `today_seen` (never sent) also remembers
 every photo a stored copy held, for as long as its file is saved, so one of those builds on a second phone that read
 the list before a photo came off can't put it back.
-When the shared list overflows, today_legacy_visible limits implicit removals to the intersection of snapshots.
+When the shared list overflows, legacy profile writes become additive only for the affected baby.
 An older phone may need an updated app to remove a photo after the visible window changes.
 """
 
@@ -281,18 +281,14 @@ async def mirror_into(db, access, member, children):
         if not lists[child.id].revision:
             lists[child.id] = await keep(db, access, child, lists[child.id].photos, current[child.id])
     photos = mirrored(children, lists)
-    # Legacy profile writes have no device identifier or list revision. Once a
-    # rotation overflows, only omissions common to every visible window are
-    # unambiguous. A refresh on another phone cannot widen this set.
-    safe = dict(member.profile.get("today_legacy_visible") or {})
-    previous = by_baby(grouped(own_list(member.profile)))
+    # Legacy writes have no device ID or revision. A different phone may have
+    # seen even an empty window, so omissions can no longer imply removal.
+    overflow = dict(member.profile.get("today_legacy_overflow") or {})
     visible = grouped(own_list({"today_photos": photos}))
     for child in children:
         key = str(child.id)
-        ids = visible.get(key, [])
-        if key in safe or len(lists[child.id].photos) > len(ids):
-            prior = safe.get(key, previous.get(key, ids))
-            safe[key] = [i for i in ids if i in prior]
+        if len(lists[child.id].photos) > len(visible.get(key, [])):
+            overflow[key] = True
     seen = seen_lists(member.profile)
     for photo in photos:
         seen[photo["child"]] = list(dict.fromkeys([photo["id"], *seen.get(photo["child"], [])]))
@@ -301,7 +297,7 @@ async def mirror_into(db, access, member, children):
     there = {str(identifier) for identifier in await db.scalars(select(BabyAttachment.id).where(
         BabyAttachment.id == any_(cast(as_uuids({identifier for ids in seen.values() for identifier in ids}), ARRAY(PGUUID)))))}
     seen = {child: kept for child, ids in seen.items() if (kept := [i for i in ids if i in there])}
-    member.profile = {**member.profile, "today_photos": photos, "today_seen": seen, "today_legacy_visible": safe}
+    member.profile = {**member.profile, "today_photos": photos, "today_seen": seen, "today_legacy_overflow": overflow}
     return lists
 
 
@@ -341,9 +337,9 @@ async def older_save(db, access, member, body):
         if str(child.id) not in sent:
             continue
         had, ids = held.get(str(child.id), []), sent[str(child.id)]
-        safe = (member.profile.get("today_legacy_visible") or {}).get(str(child.id), had)
+        overflowed = (member.profile.get("today_legacy_overflow") or {}).get(str(child.id))
         await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
-                           remove=[i for i in had if i in safe and i not in ids], refuse_hidden=False)
+                           remove=[i for i in had if not overflowed and i not in ids], refuse_hidden=False)
 
 
 async def carried(db, access, children, before, file_map):
@@ -367,8 +363,8 @@ def without_space(profile, babies):
     result = dict(profile or {})
     if isinstance(photos, list):
         result["today_photos"] = [photo for photo in photos if not (isinstance(photo, dict) and str(photo.get("child")).lower() in babies)]
-    if isinstance(safe := result.get("today_legacy_visible"), dict):
-        result["today_legacy_visible"] = {child: ids for child, ids in safe.items() if str(child).lower() not in babies}
+    if isinstance(safe := result.get("today_legacy_overflow"), dict):
+        result["today_legacy_overflow"] = {child: ids for child, ids in safe.items() if str(child).lower() not in babies}
     if isinstance(seen, dict):
         result["today_seen"] = {child: ids for child, ids in seen.items() if str(child).lower() not in babies}
     return result

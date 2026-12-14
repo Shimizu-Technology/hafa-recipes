@@ -90,6 +90,11 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
+        // A server refusal can precede the local role or membership update.
+        if (e instanceof ApiError && [401, 403, 404, 409, 410].includes(e.status)) {
+          children.splice(0);
+          unkept.delete(b.api);
+        }
         throw Object.assign(todayError(e) as Error, { child: childId });
       }
     }

@@ -2048,7 +2048,7 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect(badge()).toBe("1 of 40");
   });
 
-  it.each(["role", "generation", "lease"])("discards the committed tail after a %s change", async loss => {
+  it.each(["role", "generation", "lease", "server"])("discards the committed tail after a %s change", async loss => {
     const account = many(103, []);
     const ids = Array.from({ length: 103 }, (_, n) => id(n) + "-file");
     const send = account.api.todayPhotos;
@@ -2059,7 +2059,7 @@ describe("More than twelve on Today (Dec 14)", () => {
         delete boot.children[0].today_photos;
         delete boot.children[0].today_more;
       } else if (loss === "generation") boot.children[0].generation++;
-      else account.api.assertLease = () => { throw Error("changed"); };
+      else if (loss === "lease") account.api.assertLease = () => { throw Error("changed"); };
       throw new ApiError("Access changed", 403);
     });
     await expect(changeTodayPhotos(account, list => listWith(list, "mia", ids))).rejects.toThrow();
