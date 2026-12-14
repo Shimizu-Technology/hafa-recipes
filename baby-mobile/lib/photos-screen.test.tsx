@@ -1263,18 +1263,30 @@ describe("The album (Leon, Dec 9)", () => {
       expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
     });
 
-    it("keeps the selection and warns when only part of a large Today change landed", async () => {
+    it.each([true, false])("keeps the selection after a partial Today change and a dropped retry (adding %s)", async adding => {
       const items = Array.from({ length: 101 }, (_, i) => row("large-" + i, "journal", { moment: true }));
       parent("parent", items);
-      const server = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: [], today_more: [], today_revision: 1 };
-      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server] };
-      mock.baby.api.todayPhotos = vi.fn().mockImplementationOnce(async (_, { add }) => ({ ...server, today_photos: add, today_revision: 2 }))
-        .mockRejectedValueOnce(new Error("No signal."));
+      let photos = adding ? [] : items.map(item => item.id + "-file");
+      const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: 1 });
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      let sent = 0;
+      mock.baby.api.todayPhotos = vi.fn(async (_, { add, remove }) => {
+        if (++sent === 2) throw new Error("No signal.");
+        photos = [...add, ...photos.filter(id => !remove.includes(id))];
+        if (sent === 3) throw new Error("Lost reply.");
+        return { ...server(), today_revision: 2 };
+      });
       await mount();
       await act(async () => { header().props.onPress(); });
       await act(async () => { grid(renderer!.root).props.onPick(items.map(item => item.id + "-file")); });
       await act(async () => { await leftBtn().props.onPress(); });
       expect(mock.baby.state.bootstrap.children[0].today_photos).toHaveLength(1);
+      expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
+      expect(grid(renderer!.root).props.picked).toHaveLength(101);
+      mock.toast.mockClear();
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toHaveLength(adding ? 101 : 0);
+      expect(mock.toast).toHaveBeenCalledTimes(1);
       expect(mock.toast).toHaveBeenLastCalledWith(expect.stringContaining("Some changes may already be on Today"));
       expect(grid(renderer!.root).props.picked).toHaveLength(101);
     });

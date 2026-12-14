@@ -47,6 +47,7 @@ function Album({ childId }: { childId?: string }) {
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
+    [retryToday, setRetryToday] = useState<{ selection: string[] | null; adding: boolean }>(),
     [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
@@ -95,6 +96,9 @@ function Album({ childId }: { childId?: string }) {
    */
   const unchanged = (e: unknown) => e instanceof SavedNotKept ? e.message : e instanceof ApiError && e.status === 422 ? todayRefusal(e.message) : `Today didn’t change. ${messageFor(e)}`;
   // Multiple requests may commit independently. Keep the selection for a retry.
+  // After partial success the remaining request may be small. Keep the
+  // original selection in control until every change has a confirmed reply.
+  const largeSelection = (picking?.length ?? 0) > todayChangeSize;
   const interrupted = "Some changes may already be on Today. Check Photos for Today before trying again.";
   function finishLarge(words: string) {
     setPicking(current => current === picking ? null : current);
@@ -124,7 +128,7 @@ function Album({ childId }: { childId?: string }) {
     // Just me, or full, she keeps her choice, to change it.
     if (adding.some((item) => !canGoOnToday(latest.bootstrap, child!.id, item))) return say(notShared);
     if (ids.length > roomOnToday(latest, child!.id) - pending) return say(todayFull);
-    const large = ids.length > todayChangeSize;
+    const large = largeSelection || ids.length > todayChangeSize;
     if (!large) setPicking(null);
     const settle = flip(ids, true);
     if (!large && !open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
@@ -141,14 +145,18 @@ function Album({ childId }: { childId?: string }) {
       settle();
       if (answer === "full") say(todayFull);
       else if (large) finishLarge("Photos added to Today.");
-    }, (e) => { settle(); say(large ? interrupted : unchanged(e)); });
+    }, (e) => {
+      settle();
+      if (large) setRetryToday({ selection: picking, adding: true });
+      say(large ? interrupted : unchanged(e));
+    });
   }
   /** Off Today in one write: off at once on screen, back on (with the reason) if the write fails. */
   function takeOffToday(list: readonly GalleryItem[], words = "Taken off Today.", exitPicking = true) {
     const ids = [...new Set(list.map((item) => item.id))];
     if (!ids.length) return;
     const drop = new Set(ids);
-    const large = ids.length > todayChangeSize;
+    const large = largeSelection || ids.length > todayChangeSize;
     if (exitPicking && !large) setPicking(null);
     const settle = flip(ids, false);
     // In the viewer its button says so; anywhere else she's told, as Show on Today tells her.
@@ -174,7 +182,11 @@ function Album({ childId }: { childId?: string }) {
         { keep } = pendingDrop(state), extra = keep.filter((id) => !mine.includes(id));
       return listWith(now, child!.id, [...extra, ...mine]);
     }, (one, state) => pendingDrop(state).records.has(one.record))
-      .then(() => { settle(); if (large) finishLarge(words); }, (e) => { settle(); say(large ? interrupted : unchanged(e)); });
+      .then(() => { settle(); if (large) finishLarge(words); }, (e) => {
+      settle();
+      if (large) setRetryToday({ selection: picking, adding: false });
+      say(large ? interrupted : unchanged(e));
+    });
   }
   /** Off Today at once; back on, and she's told, if the write fails. */
   const offToday = (item: GalleryItem) => takeOffToday([item], "Removed from Today.", false);
@@ -269,11 +281,14 @@ function Album({ childId }: { childId?: string }) {
     known: typeRead,
   };
   const tiles = (leaving.length ? showing.filter((item) => !leaving.includes(item.id)) : showing).slice(0, shown), chosenNow = new Set(picking),
-    allOnToday = showable.length > 0 && showableOffToday.length === 0,
+    retrySelection = picking && retryToday?.selection === picking ? retryToday : undefined,
+    allOnToday = retrySelection ? !retrySelection.adding : showable.length > 0 && showableOffToday.length === 0,
     someOnToday = showableOnToday.length > 0 && showableOffToday.length > 0,
     todayTitle = allOnToday ? "Take off Today" : someOnToday ? "Show all on Today" : "Show on Today",
-    applyToday = () => allOnToday ? takeOffToday(showableOnToday) : showOnToday(showable),
-    todayPress = () => showable.length > todayChangeSize ? run(async () => applyToday()) : applyToday(),
+    applyToday = () => allOnToday
+      ? showableOnToday.length ? takeOffToday(showableOnToday) : finishLarge("Already off Today.")
+      : showOnToday(showable),
+    todayPress = () => largeSelection ? run(async () => applyToday()) : applyToday(),
     removeActions: MenuAction[] = [
       ...showableOnToday.length ? [{ title: `Take off Today (${showableOnToday.length})`, icon: "remove-circle-outline" as const, now: true, disabled: busy,
         onPress: () => void run(async () => takeOffToday(showableOnToday)) }] : [],
