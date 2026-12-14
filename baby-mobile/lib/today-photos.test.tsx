@@ -1788,6 +1788,33 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   const asked = (account: any, ...landed: BabyRecord[]) => {
     account.state = { ...account.state, todayPending: landed.map((one) => ({ record: one.id, child: "mia" })), records: landed };
   };
+  it("remembers the first reply when another parent removes its photo before the second reply", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 201 }, (_, i) => "photo-" + i);
+    const entries = Array.from({ length: 21 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries.reverse());
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      expect(account.server.today_photos).toEqual([ids[200]]);
+      account.server = { ...account.server, today_photos: [], today_revision: account.server.today_revision + 1 };
+      return apply(...args);
+    }).mockRejectedValueOnce(new Error("No signal."));
+    await mount(<Today />);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(mia().today_photos).toEqual(ids.slice(100, 200));
+    account.changeTick = 1;
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(ids.slice(0, 200));
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+
   let showOnToday: ReturnType<typeof useShowOnToday>;
   const Show = () => { showOnToday = useShowOnToday(); return null; };
 
@@ -2076,6 +2103,24 @@ describe("More than twelve on Today (Dec 14)", () => {
     const account = many(2, [id(0)]);
     const answer = await account.api.todayPhotos(mia(), { add: ["new"], remove: [], after: "gone" });
     expect(answer.today_photos).toEqual([id(0) + "-file", "new"]);
+  });
+
+  it("installs the personal reply when the family role changes in the commit queue", async () => {
+    const account = many(2, []);
+    const boot = account.state.bootstrap;
+    const personal = { ...mia(), id: "leo", space_id: boot.personal_space_id };
+    boot.children.unshift(personal);
+    account.api.todayPhotos.mockResolvedValueOnce({ ...personal, today_photos: ["private"], today_revision: 2 })
+      .mockResolvedValueOnce({ ...mia(), today_photos: ["shared"], today_revision: 2 });
+    account.commit.mockImplementationOnce(async (write: (s: any) => any) => {
+      boot.spaces[1].role = "caregiver";
+      delete mia().today_photos;
+      delete mia().today_more;
+      account.state = write(account.state);
+    });
+    await expect(changeTodayPhotos(account, () => [{ id: "private", child: "leo" }, { id: "shared", child: "mia" }])).rejects.toThrow();
+    expect(account.state.bootstrap.children.find((c: any) => c.id === "leo").today_photos).toEqual(["private"]);
+    expect(mia().today_photos).toBeUndefined();
   });
 
   it("keeps an independent personal save when the family refuses the next change", async () => {
