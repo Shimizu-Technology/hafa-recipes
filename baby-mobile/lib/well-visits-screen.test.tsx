@@ -356,7 +356,7 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(renderer!.root.findAll((n) => String(n.type) === "Section").map((n) => n.props.title).at(-1)).toBe("Pregnancy visits");
     expect(rows("Unlinked visits")).toEqual([["Glucose test", expect.stringMatching(/Oct 21, 2026$/)]]);
     await act(async () => section("Unlinked visits").findAll((n) => String(n.type) === "Row")[0].props.onPress());
-    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", at: "2026-10-20T23:00:00.000Z" } });
+    expect(m.push).toHaveBeenCalledWith({ pathname: "/event/[id]", params: { id: "glucose", unlinked: "1", at: "2026-10-20T23:00:00.000Z" } });
   });
 
   it.each([false, "offline"] as const)("offers retry when visits are unavailable (%s)", async result => {
@@ -380,6 +380,24 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(words()).toContain("These start after birth");
     expect(rows("Past appointments").map(([title]) => title)).toEqual(["28-week visit"]);
     expect(section("Pregnancy visits")).toBeUndefined();
+  });
+
+  it("does not switch siblings when the requested profile disappears", async () => {
+    m.params = { child: "removed" };
+    await mount();
+    expect(words()).toContain("profile is no longer available");
+    expect(words()).not.toContain("Doctor summary");
+    await act(async () => button("Open Well visits & shots").props.onPress());
+    expect(m.setParams).toHaveBeenCalledWith({ child: undefined });
+  });
+
+  it.each([true, false])("keeps personal visits separate after the last personal profile is removed (family %s)", async family => {
+    m.child = family ? { id: "other", name: "Other", space_id: "fam" } : null;
+    m.spaces = [{ id: "fam", kind: "family", role: "parent" }];
+    m.rows = [{ ...visit("scan", "Private scan", "2026-12-10T01:00:00Z"), child_id: null }];
+    await mount();
+    expect(rows("Unlinked personal visits").map(([title]) => title)).toEqual(["Private scan"]);
+    expect(section("Unlinked visits")).toBeUndefined();
   });
 
   it.each(["none", "personal", "caregiver"])("keeps unlinked family history for parents after the last child is removed (%s)", async mode => {

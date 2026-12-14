@@ -43,6 +43,9 @@ export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit
  * This baby's doctor's visits on the calendar, from the birth on: the ones from today on soonest first (`booked`), and the
  * ones before today newest first (`done`, shown as Past visits). From the events this phone keeps, so it needs no signal and no new API.
  */
+const hasAppointments = (row: BabyRecord) => row.data.category === "appointment" ||
+  row.data.exceptions?.some(change => change.overrides?.category === "appointment");
+
 export function babyVisits(rows: readonly BabyRecord[], childId: string | null, birthDate: string, todayKey: string, timeZone?: string | null) {
   // A repeating visit is worked out over the next 400 days. One that doesn't repeat counts on its own date, however far
   // off, so a 5-year checkup booked today still shows as booked.
@@ -50,7 +53,7 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
       const year = addDays(todayKey, 399), own = addDays(recordDay(row.occurred_at, row.data.all_day ? row.data.timezone ?? timeZone : timeZone), 1);
       return row.data.recurrence || own < year ? year : own;
     },
-    items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId)
+    items = rows.filter((row) => row.kind === "event" && !!childId && row.child_id === childId && hasAppointments(row))
       .flatMap((row) => eventOccurrences(row, birthDate, until(row), timeZone)).filter((item) => item.category === "appointment"),
     starts = (item: EventOccurrence) => occurrenceDays(item, timeZone)[0];
   return {
@@ -61,6 +64,7 @@ export function babyVisits(rows: readonly BabyRecord[], childId: string | null, 
 /** Include a moved occurrence even if its local day precedes the start of the series. */
 function pastAppointments(rows: readonly BabyRecord[], end: string, timeZone?: string | null, since?: string) {
   return rows.flatMap(row => {
+    if (!hasAppointments(row)) return [];
     const zone = row.data.all_day ? row.data.timezone ?? timeZone : timeZone;
     const first = since ?? [recordDay(row.occurred_at, zone),
       ...(row.data.exceptions ?? []).flatMap(change => change.overrides
@@ -81,7 +85,7 @@ export function pregnancyVisits(rows: readonly BabyRecord[], child: Child, today
 
 /** Deleting a profile clears child_id. A due date may never have been recorded.
  * Keep these appointments in their own calendar section without guessing a child. */
-export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { space_id: string }, todayKey: string,
+export function unlinkedVisits(rows: readonly BabyRecord[], child: Child | { space_id: string | undefined }, todayKey: string,
   timeZone?: string | null, personalSpaceId?: string) {
   const space = child.space_id ?? personalSpaceId;
   return pastAppointments(rows.filter(row => row.kind === "event" && !row.child_id &&

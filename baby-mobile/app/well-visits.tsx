@@ -34,6 +34,15 @@ const dayName = (key: string) => keyDate(key).toLocaleDateString(undefined, { mo
  * The app says nothing about which vaccines are due, or whether a visit was missed.
  */
 export default function WellVisits() {
+  const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
+  if (child && !b.state.bootstrap!.children.some(one => one.id === child)) return <Screen title="Well visits & shots" back>
+    <Notice>That baby’s profile is no longer available.</Notice>
+    <Button secondary title="Open Well visits & shots" onPress={() => router.setParams({ child: undefined })} />
+  </Screen>;
+  return <VisitHistory />;
+}
+
+function VisitHistory() {
   const b = useBaby(), c = useColors(), toast = useToast(), minute = useMinuteClock(),
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
     // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).
@@ -114,11 +123,16 @@ export default function WellVisits() {
     familyHistory = orphanSpaces.flatMap(space => unlinkedVisits(pendingRecords(b.state),
       { space_id: space.id }, todayKey, timeZone, b.state.bootstrap!.personal_space_id))
       .sort((a, b) => Date.parse(b.occurrence_start) - Date.parse(a.occurrence_start)),
+    personal = b.state.bootstrap!.personal_space_id,
+    personalHistory = !b.state.bootstrap!.children.some(one => (one.space_id ?? personal) === personal)
+      ? unlinkedVisits(pendingRecords(b.state), { space_id: personal }, todayKey, timeZone, personal) : [],
     // What this phone has until the read answers, with its unsent changes and nothing another phone deleted.
     growth = care.all.filter((row) => row.kind === "growth"),
     // "No measurements yet" only once a whole read says so. Before, or with some left unread, a visit shows its date alone.
     measuredAll = !!care.read && !care.incomplete;
-  const openVisit = (item: EventOccurrence) => router.push({ pathname: "/event/[id]", params: { id: item.event_id, at: item.original_start } });
+  const openVisit = (item: EventOccurrence, unlinked = false) => router.push({ pathname: "/event/[id]", params: {
+    id: item.event_id, at: item.original_start, ...(unlinked ? { unlinked: "1" } : {}),
+  } });
   /** What the baby measured at a visit, the newest first, as the visit's page lists them. A repeating visit's own date only. */
   const measured = (item: EventOccurrence) => growth.filter((row: BabyRecord) => row.data.event_id === item.event_id && (!item.repeats || recordDay(row.occurred_at, timeZone) === occurrenceDays(item, timeZone)[0]))
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map((row) => growthWords(row.data as Record<string, unknown>)).filter(Boolean)[0];
@@ -199,16 +213,14 @@ export default function WellVisits() {
       </Section>}
     </>}
     {/* Last, once events are read, as the lists above are (UI-07). Before the birth too, under its note. */}
-    {looked && !!familyHistory.length && <Section title="Unlinked family visits">
-      <Copy kind="small">These family calendar appointments aren’t linked to a child.</Copy>
-      <Grouped>{familyHistory.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
-    </Section>}
-    {looked && !!unlinked.length && <Section title="Unlinked visits">
-      <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
-      <Grouped>{unlinked.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
-        detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
-    </Section>}
+    {looked && ([["Unlinked personal visits", personalHistory], ["Unlinked family visits", familyHistory],
+      ["Unlinked visits", unlinked]] as const).map(([label, items]) => {
+      return items.length ? <Section key={label} title={label}>
+        <Copy kind="small">These calendar appointments aren’t linked to a child.</Copy>
+        <Grouped>{items.map(item => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
+          detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item, true)} />)}</Grouped>
+      </Section> : null;
+    })}
     {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
