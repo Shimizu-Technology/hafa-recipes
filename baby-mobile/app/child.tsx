@@ -236,15 +236,15 @@ function ChildEditor() {
   // Each baby's photos and papers, for anyone who can see the baby: what a caregiver may open is decided on that screen.
   const photos = child && <Row title="Photos & papers" detail="Every photo and paper saved for this baby" icon="images-outline"
     onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })} />;
-  if (child ? !canChangeBaby(b.state.bootstrap, child) : !canAddBaby(b.state.bootstrap)) return (
-    <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice>{photos}</Screen>
-  );
   if (removed) return (
     <Screen key="removed" title="Baby profile" back>
       <Notice>This baby’s profile was removed, so there’s nothing to edit here.</Notice>
       {(kept || edits.touched.length > 0) && <Button variant="ghost" title="Discard what you typed" onPress={discard} />}
       <Button secondary title="Back" onPress={() => router.back()} />
     </Screen>
+  );
+  if (child ? !canChangeBaby(b.state.bootstrap, child) : !canAddBaby(b.state.bootstrap)) return (
+    <Screen title="Baby profile" back><Notice>Only a parent can add a baby or change a profile. You can still log for them.</Notice>{photos}</Screen>
   );
   const sex = <View style={{ gap: 8 }}>
     <Copy kind="small">Girl or boy?</Copy>

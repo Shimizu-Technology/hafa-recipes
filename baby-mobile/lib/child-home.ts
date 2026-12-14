@@ -10,7 +10,7 @@ export function olderChild(child: Pick<Child, "birth_date">, today: Date) {
   return (today.getFullYear() - year) * 12 + today.getMonth() + 1 - month - (today.getDate() < date ? 1 : 0) >= olderFrom;
 }
 
-export type HomeLine = "visit" | "growth" | "shots" | "firsts" | "birth" | "results" | "summary" | "care" | "journal" | "lists";
+export type HomeLine = "visit" | "growth" | "shots" | "firsts" | "birth" | "results" | "summary" | "care";
 
 /**
  * The order of a child's home, as two groups: what leads, then the rest. A baby's lead with what changes week to week; an
@@ -18,8 +18,8 @@ export type HomeLine = "visit" | "growth" | "shots" | "firsts" | "birth" | "resu
  * Before the birth there are no results or care logs to open yet.
  */
 export function homeOrder(born: boolean, older: boolean): [HomeLine[], HomeLine[]] {
-  if (!born) return [["visit", "growth", "shots", "firsts"], ["journal", "lists"]];
+  if (!born) return [["visit", "growth", "shots", "firsts"], []];
   return older
-    ? [["visit", "shots", "results", "summary", "growth", "firsts"], ["birth", "care", "journal", "lists"]]
-    : [["visit", "growth", "shots", "firsts", "birth"], ["results", "care", "summary", "journal", "lists"]];
+    ? [["visit", "shots", "results", "summary", "growth", "firsts"], ["birth", "care"]]
+    : [["visit", "growth", "shots", "firsts", "birth"], ["results", "care", "summary"]];
 }

@@ -19,7 +19,6 @@ import { isPaper, type GalleryItem } from "../lib/gallery";
 import { canChangeBaby } from "../lib/spaces";
 import { configuration } from "../lib/config";
 import { homeOrder, olderChild, type HomeLine } from "../lib/child-home";
-import { journalHome } from "../lib/use-open-journal";
 import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
 import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
@@ -85,7 +84,6 @@ interface Line { key: HomeLine; title: string; detail: string; lines?: number; i
  *
  * With child homes on (#1205), siblings switch here in place, the route keeping whose page it is through back and reload,
  * and every place for this child is a row away: an older child's visits and results lead, and their baby years stay.
- * Journal and lists are the whole family's, and say so. Off, it's one baby's overview, as it was.
  */
 export function BabyOverview({ child }: { child: Child }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
@@ -117,17 +115,13 @@ export function BabyOverview({ child }: { child: Child }) {
     ...(parent && born && child.birth_date ? [{ key: "birth" as const, title: "Birth record", icon: "document-text-outline" as const,
       detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone)].join(" · "),
       open: () => router.push({ pathname: "/birth-record", params: { id: child.id } }) }] : []),
-    ...(homes ? [
-      ...(born ? [
-        { key: "results" as const, title: "Visits & results", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",
-          open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
-        { key: "summary" as const, title: "Doctor summary", icon: "document-outline" as const, detail: `${name}’s page to bring to an appointment`,
-          open: () => router.push({ pathname: "/doctor-summary", params: { child: child.id } }) },
-        { key: "care" as const, title: "Care logs", icon: "time-outline" as const, detail: older ? "Feeds, diapers and sleep from earlier, all kept" : "Every feed, diaper and sleep",
-          open: () => router.push({ pathname: "/care-logs", params: { filter: "care", child: child.id } }) },
-      ] : []),
-      { key: "journal" as const, title: "Journal", icon: "book-outline" as const, detail: "Whole family · entries and doctor questions", open: () => router.push(journalHome()) },
-      { key: "lists" as const, title: "Lists & routines", icon: "list-outline" as const, detail: "Whole family · shared lists", open: () => router.push("/routines") },
+    ...(homes && born ? [
+      { key: "results" as const, title: "Visits & results", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",
+        open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
+      { key: "summary" as const, title: "Doctor summary", icon: "document-outline" as const, detail: `${name}’s page to bring to an appointment`,
+        open: () => router.push({ pathname: "/doctor-summary", params: { child: child.id } }) },
+      { key: "care" as const, title: "Care logs", icon: "time-outline" as const, detail: older ? "Feeds, diapers and sleep from earlier, all kept" : "Every feed, diaper and sleep",
+        open: () => router.push({ pathname: "/care-logs", params: { filter: "care", child: child.id } }) },
     ] : []),
   ];
   // Off, the cards keep the order they always had, and there's no second group.

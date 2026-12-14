@@ -571,6 +571,14 @@ it("keeps the profile-removal flow, and removing a profile takes its draft with 
 describe("as a caregiver", () => {
   const helper = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
   afterEach(() => { f.spaces = undefined; f.params = {}; f.children = []; });
+  it("explains a removed sibling link even when a caregiver cannot create profiles", async () => {
+    f.spaces = helper;
+    f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
+    f.params = { id: "removed-sibling" };
+    await open();
+    expect(shown("Notice").flat().join(" ")).toMatch(/removed/);
+    expect(button("Save profile")).toHaveLength(0);
+  });
   it("can't rename or delete a baby, and doesn't get the form to try", async () => {
     f.spaces = helper;
     f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
