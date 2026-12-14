@@ -47,7 +47,7 @@ const hasAppointments = (row: BabyRecord) => row.data.category === "appointment"
   row.data.exceptions?.some(change => change.overrides?.category === "appointment");
 
 // A test belongs to the hospital’s calendar day even when viewed from another zone.
-function appointmentDay(item: EventOccurrence, timeZone?: string | null) {
+export function appointmentDay(item: EventOccurrence, timeZone?: string | null) {
   return occurrenceDays(item, item.completed_test ? item.timezone : timeZone)[0];
 }
 

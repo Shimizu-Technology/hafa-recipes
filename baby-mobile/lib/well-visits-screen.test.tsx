@@ -349,6 +349,16 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(rows("Past visits")).toEqual([["2-week checkup", expect.stringMatching(/Feb 4 · No measurements yet$/)]]);
   });
 
+  it.each([true, false])("uses the recorded date throughout a completed first-week card (all day %s)", async all_day => {
+    m.zone = "America/Los_Angeles";
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-03-05" };
+    m.rows = [visit("screen", "Newborn checkup", all_day ? "2027-03-08T14:00:00Z" : "2027-03-08T16:00:00Z", { completed_test: true, all_day })];
+    await mount();
+    const date = renderer!.root.findAll(n => String(n.type) === "DateField").find(n => n.props.label === "Checkup date")!;
+    expect(date.props).toMatchObject({ value: "2027-03-09", disabled: true });
+    expect(button("Done · Mar 9")).toBeDefined();
+  });
+
   it("uses a matched first-week visit's own date, read only, above the Done button", async () => {
     m.rows = [visit("newborn", "Newborn checkup", "2027-01-24T23:00:00Z")];
     await mount();

@@ -17,7 +17,7 @@ import { canPreview } from "@/lib/weekly-content";
 import { pendingRecords } from "@/lib/outbox";
 import { useVisitTitles } from "@/lib/visit-titles";
 import { visitDayOf } from "@/lib/visits";
-import { babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
+import { appointmentDay, babyVisits, bookedVisit, bookedWords, calendarVisit, recordedShots, shotLabel, visitEvent, visitOnCalendar, pregnancyVisits, unlinkedVisits, visitsFrom, visitsVisible, wellVisits, type WellVisit } from "@/lib/well-visits";
 import { canChangeBaby, familySpaces } from "../lib/spaces";
 import { Button, Copy, Empty, Field, Grouped, Loading, Notice, PressTarget, QuietRow, Row, Screen, Section, tap, useColors, useToast } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
@@ -148,7 +148,7 @@ function VisitHistory() {
       return <>
         {/* Once it's on the calendar, its saved date, read only, in the same place. */}
         {visit.id === "3-5-days" && <DateField dateOnly label="Checkup date" disabled={!!booked || !!saved}
-          value={booked ? occurrenceDays(booked, timeZone)[0] : saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
+          value={booked ? appointmentDay(booked, timeZone) : saved ? visitDayOf(saved.occurred_at, saved.data, timeZone) : firstWeek ?? visitDay}
           onChange={(day) => childId && setPicked({ child: childId, day })} />}
         {/* A button's height either way, so adding one never pulls the visits under it up. Once booked, it says when and opens the visit. */}
         {booked ? <Button secondary numeric icon="checkmark" title={bookedWords(booked, todayKey, timeZone)} accessibilityLabel={`${bookedWords(booked, todayKey, timeZone)}. Opens the visit.`} onPress={() => openVisit(booked)} />
