@@ -3,11 +3,11 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../components/health-note", () => ({ HealthNote: "HealthNote" }));
 
-const m = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void | boolean | "offline"> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
+const m = vi.hoisted(() => ({ zone: "Pacific/Guam", hold: undefined as Promise<void> | undefined, careOptions: undefined as unknown, child: {} as unknown, rows: [] as unknown[], logged: [] as { kind: string; title: string; body: string; occurred_at?: string; data: { label: string } }[], toast: vi.fn(), read: vi.fn(), params: {} as { child?: string }, others: [] as unknown[], setParams: vi.fn(), push: vi.fn(), keep: undefined as Promise<void | boolean | "offline"> | undefined, care: undefined as unknown[] | undefined, careRead: true, incomplete: false, spaces: undefined as unknown[] | undefined }));
 vi.mock("react-native", () => ({ View: "View", Text: "Text", Pressable: "Pressable", Linking: { openURL: vi.fn(async () => undefined) }, useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push, setParams: m.setParams }, useLocalSearchParams: () => m.params }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: "Pacific/Guam" }, spaces: m.spaces }, selectedChild: null } }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ api: { record: m.read }, owner: "mom", state: { bootstrap: { children: m.child ? [m.child, ...m.others] : m.others, profile: { timezone: m.zone }, spaces: m.spaces }, selectedChild: null } }) }));
 vi.mock("@/lib/milestones", () => import("./milestones"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/quick-care", () => ({
@@ -45,7 +45,7 @@ const button = (title: string) => renderer!.root.findAll((n) => String(n.type) =
 const field = (label: string) => renderer!.root.findAll((n) => String(n.type) === "Field").find((n) => n.props.label === label)!;
 const devButton = () => renderer!.root.findAll((n) => String(n.type) === "PressTarget").find((n) => String(n.props.accessibilityLabel).startsWith("Development only"));
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); m.keep = undefined; m.care = undefined; m.careRead = true; m.incomplete = false; m.spaces = undefined; });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.zone = "Pacific/Guam"; m.hold = undefined; m.child = { id: "kid", name: "Isla", birth_date: "2027-01-20", due_date: null }; m.rows = []; m.logged = []; m.toast.mockClear(); m.params = {}; m.others = []; m.setParams.mockClear(); m.push.mockClear(); m.keep = undefined; m.care = undefined; m.careRead = true; m.incomplete = false; m.spaces = undefined; });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("shows reviewed ages and both schedule links in a release build", async () => {
@@ -241,6 +241,15 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
   const visit = (id: string, title: string, occurred_at: string, data: object = {}) => ({ id, kind: "event", title, body: "", child_id: "kid", occurred_at, created_at: occurred_at, data: { category: "appointment", timezone: "Pacific/Guam", ...data } });
   const section = (title: string) => renderer!.root.findAll((n) => String(n.type) === "Section").find((n) => n.props.title === title)!;
   const rows = (title: string) => section(title).findAll((n) => String(n.type) === "Row").map((n) => [n.props.title, n.props.detail]);
+
+  it("shows a completed birth-day checkup before the viewer’s calendar reaches that date", async () => {
+    m.zone = "America/Los_Angeles";
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-03-10" };
+    m.rows = [visit("screen", "Screening", "2027-03-09T14:00:00Z", { completed_test: true, all_day: true })];
+    await mount();
+    expect(rows("Past visits")).toEqual([["Screening", expect.stringMatching(/^Done · Mar 10/)]]);
+    expect(section("Pregnancy visits")).toBeUndefined();
+  });
 
   it("labels a completed test Done on the day of the test even after unlinking", async () => {
     m.rows = [{ ...visit("screen", "Screening", "2027-03-09T14:00:00Z", { completed_test: true, all_day: true }), child_id: null }];

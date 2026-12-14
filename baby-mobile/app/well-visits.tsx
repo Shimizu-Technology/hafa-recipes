@@ -114,6 +114,9 @@ function VisitHistory() {
     calendar = notBorn ? null : babyVisits(pendingRecords(b.state), childId, child.birth_date!, todayKey, timeZone),
     // Her pregnancy's visits, kept after the birth. A parent's only: they're her own medical history.
     history = child && canChangeBaby(b.state.bootstrap, child) ? pendingRecords(b.state) : [],
+    // The birth day can already have started at the hospital while the viewer is a day behind.
+    earlyTests = notBorn && child?.birth_date
+      ? babyVisits(history.filter(row => row.data.completed_test), childId, child.birth_date, todayKey, timeZone).done : [],
     pregnancy = child ? pregnancyVisits(history, child, todayKey, timeZone) : [],
     unlinked = child ? unlinkedVisits(history, child, todayKey, timeZone, b.state.bootstrap!.personal_space_id) : [],
     // A family can still have visits after its last child is removed. Keep
@@ -221,6 +224,10 @@ function VisitHistory() {
           detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="calendar-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
       </Section> : null;
     })}
+    {looked && !!earlyTests.length && <Section title="Past visits">
+      <Grouped>{earlyTests.map(item => <Row key={item.event_id} numericDetail wrapDetail title={item.title}
+        detail={bookedWords(item, todayKey, timeZone)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
+    </Section>}
     {looked && !!pregnancy.length && <Section title={child?.birth_date ? "Pregnancy visits" : "Past appointments"}>
       <Grouped>{pregnancy.map((item) => <Row key={`${item.event_id}:${item.original_start}`} numericDetail wrapDetail title={item.title}
         detail={item.completed_test ? bookedWords(item, todayKey, timeZone) : eventDay(occurrenceDays(item, timeZone)[0], todayKey)} icon="checkmark-circle-outline" hint="Opens this visit" onPress={() => openVisit(item)} />)}</Grouped>
