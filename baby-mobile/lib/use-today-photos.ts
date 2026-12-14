@@ -237,6 +237,15 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
   });
 }
 
+/** Manual retries need the same acknowledgments as pending uploads. Only
+ * return ids from the selected child while its original access still holds. */
+export function confirmedToday(b: Baby, error: unknown, childId: string) {
+  const reply = (error as { saved?: Saved } | null)?.saved;
+  if (!reply || !("children" in reply)) return [];
+  const child = reply.children.find(one => one.id === childId);
+  return child && reply.valid(b.latest(), child) ? [...(reply.confirmed.get(childId) ?? [])] : [];
+}
+
 /** A save's answer, and if it failed after some babies were saved, those are kept on this phone before it's thrown. */
 async function saved(b: Baby, save: Promise<Saved | null>, state: DeviceState) {
   try {

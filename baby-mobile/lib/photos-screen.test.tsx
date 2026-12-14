@@ -1326,6 +1326,32 @@ describe("The album (Leon, Dec 9)", () => {
       expect(grid(renderer!.root).props.picked).toHaveLength(101);
     });
 
+    it.each([true, false])("keeps a co-parent removal between the first two replies on manual album retry unless reselected (%s)", async reselect => {
+      const items = Array.from({ length: 201 }, (_, i) => row("album-" + i, "journal", { moment: true }));
+      parent("parent", items);
+      const ids = items.map(item => item.id + "-file");
+      let photos: string[] = [], revision = 1;
+      const server = () => ({ id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: photos.slice(0, 12), today_more: photos.slice(12), today_revision: revision });
+      mock.baby.state.bootstrap = { ...mock.baby.state.bootstrap, shared_today: true, children: [server()] };
+      mock.baby.api.todayPhotos = vi.fn(async (_, { add, after }) => {
+        if (++revision === 3) photos = photos.filter(id => id !== ids[200]);
+        if (revision === 4) throw Error("offline");
+        photos.splice(after ? photos.indexOf(after) + 1 : 0, 0, ...add);
+        return server();
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { grid(renderer!.root).props.onPick(ids); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toEqual(ids.slice(100, 200));
+      if (reselect) {
+        await act(async () => { grid(renderer!.root).props.onPick(ids.slice(0, 200)); });
+        await act(async () => { grid(renderer!.root).props.onPick(ids); });
+      }
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(photos).toEqual(reselect ? ids : ids.slice(0, 200));
+    });
+
     it.each([true, false])("refreshes after a lost reply and keeps the action when editing a selection (adding %s)", async adding => {
       const items = Array.from({ length: 102 }, (_, i) => row("album-" + i, "journal", { moment: true }));
       parent("parent", items);

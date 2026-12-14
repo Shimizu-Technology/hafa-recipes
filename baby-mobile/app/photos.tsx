@@ -11,7 +11,7 @@ import { recordDay } from "../lib/tracker";
 import { entryRoute, filterItems, isPaper, sourceWords, type GalleryItem, type GallerySource, type GalleryType } from "../lib/gallery";
 import { useGallery } from "../lib/use-gallery";
 import { canChangeToday, canGoOnToday, canShow, captionFor, chosenFor, detailFor, holding as holdingList, listWith, notShared, pendingShares, pendingStatus, roomOnToday, todayFull, todayRefusal } from "../lib/today-photos";
-import { todayChangeSize, SavedNotKept, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { todayChangeSize, SavedNotKept, confirmedToday, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby, isCaregiver } from "../lib/spaces";
 import { ownUploads } from "../lib/family-access";
 import { canRemove, entriesToDelete, momentDeletion, removePhotos, undoRemoval } from "../lib/album";
@@ -47,7 +47,7 @@ function Album({ childId }: { childId?: string }) {
     timeZone = bootstrap?.profile.timezone, { rows, failed, items, retry } = useGallery(childId),
     [type, setType] = useState<GalleryType>("all"), [chosen, setSource] = useState<GallerySource | "all">("all"), [shown, setShown] = useState(pageSize),
     [known, setKnown] = useState(0), [, setTyped] = useState(0), [picking, setPicking] = useState<string[] | null>(null), [viewing, setViewing] = useState<string | null>(null), [peek, setPeek] = useState<{ id: string; open: boolean }>(),
-    selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
+    confirmed = useRef(new Set<string>()), selectionSession = useRef(0), [retryToday, setRetryToday] = useState<{ session: number; adding: boolean; attempted: Set<string> }>(),
     [removeMenu, setRemoveMenu] = useState(false),
     [notice, setNotice] = useState<{ text: string; at: number }>(), [busy, setBusy] = useState(false), working = useRef(false),
     // What she just did, on screen before its write lands: photos on their way off their entries, and Today's changes.
@@ -79,6 +79,10 @@ function Album({ childId }: { childId?: string }) {
   const gone = !!peek && !byId.has(peek.id);
   useEffect(() => { if (gone) setPeek(undefined); }, [gone]);
   useEffect(() => { if (!picking || (!showableOnToday.length && !removable.length)) setRemoveMenu(false); }, [picking, showableOnToday.length, removable.length]);
+  useEffect(() => {
+    const selected = new Set(picking);
+    for (const id of confirmed.current) if (!selected.has(id)) confirmed.current.delete(id);
+  }, [picking]);
   if (!child) return <Screen title="Photos & papers" back><Notice>This baby isn’t on this phone.</Notice></Screen>;
 
   /** One action at a time, however quick the taps. */
@@ -133,12 +137,14 @@ function Album({ childId }: { childId?: string }) {
     const large = largeSelection || ids.length > todayChangeSize;
     if (!large) setPicking(null);
     const attempted = new Set([...(retrySelection?.attempted ?? []), ...ids]);
-    const ordered = new Set(list.map(item => item.id).filter(id => attempted.has(id)));
+    const selected = list.map(item => item.id).filter(id => attempted.has(id));
     const settle = flip(ids, true);
     if (!large && !open.current) toast(ids.length > 1 ? `${ids.length} photos on Today.` : "On Today.");
     let answer = "none" as "added" | "none" | "full";
     return changeTodayPhotos(b, (now, state) => {
-      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id), fresh = [...ordered].filter((id) => !mine.includes(id)),
+      const mine = now.filter((one) => one.child === child!.id).map((one) => one.id),
+        ordered = new Set(selected.filter(id => !retrySelection || !confirmed.current.has(id) || mine.includes(id))),
+        fresh = [...ordered].filter((id) => !mine.includes(id)),
         next = listWith(now, child!.id, [...ordered, ...mine.filter(id => !ordered.has(id))]);
       if (!fresh.length) return null;
       if (fresh.length > roomOnToday({ ...state, bootstrap: holdingList(state.bootstrap!, now) }, child!.id)
@@ -151,7 +157,10 @@ function Album({ childId }: { childId?: string }) {
       else if (large) finishLarge("Photos added to Today.");
     }, (e) => {
       settle();
-      if (large && picking && session === selectionSession.current) setRetryToday({ session, adding: true, attempted });
+      if (large && picking && session === selectionSession.current) {
+        for (const id of confirmedToday(b, e, child!.id)) if (attempted.has(id)) confirmed.current.add(id);
+        setRetryToday({ session, adding: true, attempted });
+      }
       say(large ? interrupted : unchanged(e));
     });
   }
@@ -304,7 +313,7 @@ function Album({ childId }: { childId?: string }) {
     ];
   const label = (item: GalleryItem) => `${isPaper(item) ? "Paper" : "Photo"} from ${sourceWords[item.source]}, ${friendlyDate(recordDay(item.record.occurred_at, timeZone))}${onToday.has(item.id) ? ", on Today" : ""}`;
   return <Screen title="Photos & papers" subtitle={child.name} back scrollRef={scroller} onScrollY={picking ? (y) => { scrolled.current = y; } : undefined} scrollEnabled={!picking || !holding}
-    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
+    action={items.length ? <HeaderAction title={picking ? "Done" : "Select"} onPress={() => { selectionSession.current++; confirmed.current.clear(); setRetryToday(undefined); setPicking(picking ? null : []); }} /> : undefined}
     footer={picking && <View ref={dock} style={{ gap: 8 }}>
       <Copy kind="small" tone="muted" align="center" lines={1}>{picked.length ? `${picked.length} selected` : "Tap or slide across photos to choose them"}</Copy>
       <View style={{ flexDirection: "row", gap: 8 }}>

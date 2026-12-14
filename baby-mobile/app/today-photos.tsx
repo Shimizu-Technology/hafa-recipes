@@ -12,7 +12,7 @@ import { laborAttachmentIds } from "../lib/labor-media";
 import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
 import { canChangeToday, canGoOnToday, canShow, chosenPhotos, legacyTodayPhotos, listWith, notShared, pendingStatus, sharedToday, todayLimit, waitingFor } from "../lib/today-photos";
-import { changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
+import { confirmedToday, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
 import { Button, Copy, Loading, Notice, Row, Screen, useColors, useToast } from "@/components/ui";
@@ -33,7 +33,7 @@ export default function TodayPhotos() {
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
     [ever, setEver] = useState(onToday),
-    attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
+    confirmed = useRef(new Set<string>()), attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
   const photos = useMemo(() => items.filter(canShow), [items, known]),
@@ -66,6 +66,10 @@ export default function TodayPhotos() {
     const item = photos.find((one) => one.id === id);
     // Said before anything is ticked, so it's clear why this one won't go on.
     if (!picked.includes(id) && item && !canGoOnToday(bootstrap, childId ?? "", item)) return toast(notShared);
+    if (!picked.includes(id) && !broken.includes(id) && keep(picked).length + waiting.length < room) {
+      // An explicit re-selection is a new request, even after a removal.
+      if (confirmed.current.delete(id)) attemptedOff.current.add(id);
+    }
     setPicked((now) => now.includes(id) ? now.filter((one) => one !== id)
       : broken.includes(id) || keep(now).length + waiting.length >= room ? now : [...now, id]);
   };
@@ -87,7 +91,8 @@ export default function TodayPhotos() {
         if (!shared) return listWith(list, childId, kept);
         // Shared: what she ticked, and new ones that landed here still ticked, go first; what she unticked comes off.
         const mine = list.filter((one) => one.child === childId).map((one) => one.id),
-          on = kept.filter(id => !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
+          on = kept.filter(id => confirmed.current.has(id) ? mine.includes(id)
+            : !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
         for (const id of off) attemptedOff.current.add(id);
         for (const id of on) attempted.current.add(id);
         const prefix = new Set(on);
@@ -95,6 +100,7 @@ export default function TodayPhotos() {
       }, (one) => decided.has(one.record), retrySave.current ? childId : undefined);
       router.back();
     } catch (e) {
+      for (const id of confirmedToday(b, e, childId)) if (attempted.current.has(id)) confirmed.current.add(id);
       retrySave.current = true;
       toast(messageFor(e));
     } finally {
