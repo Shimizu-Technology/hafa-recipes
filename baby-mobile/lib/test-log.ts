@@ -1,4 +1,5 @@
-import type { EditorDraft } from "./models";
+import { canChangeBaby, generationOf, spacesLive } from "./spaces";
+import type { Bootstrap, EditorDraft } from "./models";
 import { doctorVisit, quickEvent } from "./events";
 
 /**
@@ -9,6 +10,22 @@ export const testSlot = (child: string) => `new:test:${child}`;
 export const isTestSlot = (slot: string) => slot.startsWith("new:test:");
 /** The baby a test's slot was kept for. */
 export const testSlotChild = (slot: string) => (isTestSlot(slot) ? slot.slice("new:test:".length) || undefined : undefined);
+
+/** A test follows the child's calendar, even when new personal notes default to Just me. */
+export function testTarget(boot: Bootstrap | undefined, slot: string) {
+  const child = boot?.children.find(one => one.id === testSlotChild(slot));
+  if (!boot || !child || !canChangeBaby(boot, child) || boot.active === false) return;
+  const space_id = spacesLive(boot) ? child.space_id : undefined;
+  if (spacesLive(boot) && !space_id) return;
+  return { child_id: child.id, space_id, generation: generationOf(boot, space_id),
+    shared: space_id ? space_id !== boot.personal_space_id : undefined };
+}
+
+export function matchesTest(d: EditorDraft, target: ReturnType<typeof testTarget>) {
+  return !!target && !d.existing && !d.event_edit && d.kind === "event" && d.data.category === "appointment" &&
+    !d.data.recurrence && !d.data.all_day && !d.data.reminder_minutes?.length && !d.data.for_member &&
+    d.child_id === target.child_id && d.space_id === target.space_id && d.shared === target.shared && d.generation === target.generation;
+}
 
 /** A new one: a timed appointment for this baby, now, on the minute, with no name, no reminder and nothing decided for her. */
 export function testDraft(draft: EditorDraft, child: string, now = new Date()): EditorDraft {

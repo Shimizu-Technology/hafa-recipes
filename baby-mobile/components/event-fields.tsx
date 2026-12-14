@@ -116,7 +116,7 @@ export function EventFields({ draft, change, today, quick = true, test = false }
     <Field label={test ? "Test or checkup" : "Name"} value={draft.title} maxLength={240} onChange={(title) => change({ title })} placeholder={test ? "What was done" : "What’s happening?"} />
     {!draft.existing && quick && <FilterChips label="Suggestions" value={selectedSuggestion(draft)} options={[quickEvents[0], ...used, ...quickEvents.slice(1)].map(({ title }) => ({ label: title, value: title }))}
       onChange={(title) => change(quickEvent(draft, title, used))} />}
-    {test && <Copy kind="small" tone="muted">Kept with this baby’s visits and on the calendar. Nothing is booked or reminded.</Copy>}
+    {test && <Copy kind="small" tone="muted">{draft.shared ? "Shared on this baby’s family calendar." : "Kept on your personal calendar."} No reminder will be set.</Copy>}
     {data.category === "appointment" && !test && <Copy kind="small" tone="muted">Keeps your questions and what the doctor said with this visit, and lets you book the next one.</Copy>}
     {data.all_day
       ? <DateField label="When" dateOnly value={key} onChange={(day) => change({ occurred_at: zonedInstant(day, 0, 0, zone).toISOString() })} trailing={<AllDay on onPress={() => change(allDayChanged(draft, false))} />} />

@@ -1845,6 +1845,57 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
   const chips = (label: string) => found("FilterChips", (p) => p.label === label);
   const field = (label: string) => found("Field", (p) => p.label === label);
   const when = () => found("DateField", (p) => p.label === "When");
+  it.each(["me", "fam", "other"])("keeps a test on the child’s own calendar (%s) from an empty draft link", async space => {
+    const b = setup([]);
+    withFamily(b);
+    const boot = b.state.bootstrap;
+    boot.spaces[2].role = "parent";
+    boot.profile.new_entries_shared = space === "me";
+    boot.children[0].space_id = space;
+    mock.params = { draft: "new:test:baby" };
+    await mount(Edit);
+    await act(async () => field("Test or checkup").props.onChange("Hearing check"));
+    await press("Button", "Save test");
+    expect(b.state.outbox[0]).toMatchObject({ space_id: space, generation: 1,
+      record: { child_id: "baby", kind: "event", data: { category: "appointment", all_day: false } } });
+  });
+
+  it.each(["role", "move", "generation", "removed"])("refuses a changed test destination during commit (%s)", async change => {
+    const b = setup([]);
+    withFamily(b);
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Test or checkup").props.onChange("Hearing check"));
+    b.commit.mockImplementationOnce(async (write: (s: DeviceState) => DeviceState) => {
+      const boot = b.state.bootstrap;
+      if (change === "role") boot.spaces[1].role = "caregiver";
+      if (change === "move") boot.children[0].space_id = "me";
+      if (change === "generation") boot.spaces[1].generation++;
+      if (change === "removed") boot.children = [];
+      b.state = write(b.state);
+    });
+    await press("Button", "Save test");
+    expect(b.state.outbox).toEqual([]);
+    expect(mock.back).not.toHaveBeenCalled();
+    expect(mock.toast).toHaveBeenCalledWith(expect.stringContaining("access changed"));
+  });
+
+  it("leaves a previously personal draft alone after the baby moves to a family", async () => {
+    const b = setup([]);
+    withFamily(b);
+    b.state.bootstrap.children[0].space_id = "me";
+    mock.params = route();
+    await mount(Edit);
+    await act(async () => field("Results (optional)").props.onChange("Normal"));
+    await act(async () => renderer!.unmount());
+    const kept = b.state.drafts["new:test:baby"];
+    expect(kept).toMatchObject({ space_id: "me", shared: false });
+    b.state.bootstrap.children[0].space_id = "fam";
+    await mount(Edit);
+    expect(field("Results (optional)")).toBeUndefined();
+    expect(b.state.drafts["new:test:baby"]).toEqual(kept);
+  });
+
   it("opens now, for this baby only, with the doctor, results, status and follow-up in sight and no reminder, and saves as a visit", async () => {
     const b = setup([]);
     withFamily(b);
@@ -1907,6 +1958,7 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     // As she left it: the same time and words, not now.
     expect(when().props.value).toBe(kept.occurred_at);
     expect(field("Results (optional)").props.value).toBe("Normal");
+    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
     await act(async () => field("Test or checkup").props.onChange("Weight check"));
     await press("Button", "Save test");
     expect(b.state.drafts["new:visit"]).toMatchObject({ id: "visit-draft", title: "OB checkup" });

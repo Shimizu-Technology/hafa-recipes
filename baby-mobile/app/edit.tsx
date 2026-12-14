@@ -51,8 +51,7 @@ import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
 import { screensToLeave, useDeleteEntry } from "../components/delete-entry";
-import { testDraft, testSlotChild, testTimeProblem, testWords } from "../lib/test-log";
-import { canChangeBaby } from "../lib/spaces";
+import { matchesTest, testDraft, testTarget, testTimeProblem, testWords } from "../lib/test-log";
 import { chosenEnd, contractionEndProblem, endFollowsStops, endSettable, secondsWords, startLocked, timedStartProblem, timerSetTimes, withTimerEnd } from "../lib/contractions";
 function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): EditorDraft {
   return {
@@ -193,8 +192,8 @@ export default function Edit() {
         // Add from a day that shows one baby means that baby, whichever is selected everywhere else.
         const linkedBaby = params.child && b.state.bootstrap!.children.some((known) => known.id === params.child) ? params.child : undefined;
         // A test is logged for the parent's own baby, the one its draft was kept for, and never moves to another.
-        const tested = door.test ? testSlotChild(openedSlot) : undefined, testBaby = tested && b.state.bootstrap!.children.find((one) => one.id === tested);
-        if (door.test && (!testBaby || !canChangeBaby(b.state.bootstrap, testBaby) || (d && d.child_id !== tested))) {
+        const target = door.test ? testTarget(b.state.bootstrap, openedSlot) : undefined;
+        if (door.test && (!target || params.from || (params.child && params.child !== target.child_id) || (d && !matchesTest(d, target)))) {
           retired.current = true;
           if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
           return;
@@ -209,7 +208,7 @@ export default function Edit() {
           const keptPrivate = d.shared === false || choiceFor(boot, d)?.shared === false;
           d = { ...moved, shared: keptPrivate ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
         }
-        const kind = entryMode ? "journal" : params.kind ?? "journal",
+        const kind = door.test ? "event" : entryMode ? "journal" : params.kind ?? "journal",
           child = linkedBaby ?? defaultChild(kind, b.state.selectedChild, b.state.bootstrap!.children, dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))),
           lastFeed = b.records
             .filter((r) => r.kind === "feeding" && r.child_id === child)
@@ -240,7 +239,8 @@ export default function Edit() {
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
-        if (made && d.kind === "event" && params.category === "appointment") d = testBaby ? testDraft(d, testBaby.id) : { ...d, ...quickEvent(d, doctorVisit) };
+        if (made && target) d = { ...testDraft(d, target.child_id), ...target };
+        else if (made && d.kind === "event" && params.category === "appointment") d = { ...d, ...quickEvent(d, doctorVisit) };
         // A first she can't keep here (a baby on the way, or Me) is a moment again, so nothing hidden decides what Save sends.
         if (d.first && !firstHeld(b.state.bootstrap, d)) d = { ...d, first: undefined };
         // Photos of the baby from Today's welcome or the birth record go on the birth day, so they stay with the birth.
@@ -661,6 +661,13 @@ export default function Edit() {
           // Kept to herself, a note from a family visit still shows there on her phone.
           // A follow-up placed in another space than its visit's leaves the visit's link behind, as the API asks.
           from = stamped && withVisitLink(withFollowedVisit(stamped, records), records, boot.personal_space_id, visitLink);
+        // Runs before Save and again inside the serialized commit. A changed destination
+        // must never turn a child's test into an unlinked appointment.
+        if (door.test) {
+          const target = testTarget(state.bootstrap, slotRef.current);
+          if (!from || !matchesTest(kept, target) || !matchesTest(from, target))
+            throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
+        }
         if (!from) return null;
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
@@ -938,7 +945,7 @@ export default function Edit() {
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!door.test && !draft.existing} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing || !!params.from || !!draft.title.trim()) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+      {(draft.existing || !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );
