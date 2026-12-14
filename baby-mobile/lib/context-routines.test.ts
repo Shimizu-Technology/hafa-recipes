@@ -1210,6 +1210,84 @@ describe("leaving the app inside an Undo window", () => {
     } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
 });
+describe("a care log behind a backlog of photos, with the other phone reading the API (Build 86)", () => {
+  let server: Map<string, BabyRecord>, landing: Map<string, () => void>, sends: string[];
+  const flush = () => act(async () => { await settle(); await vi.advanceTimersByTimeAsync(0); await settle(); }),
+    file = (id: string) => ({ id, uri: `file:///${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg" }),
+    album = { ...optimisticRecord({ id: "album", kind: "journal", title: "First bath", body: "", child_id: null, occurred_at: "2026-11-04T11:00:00.000Z", data: {} }), revision: 0 },
+    backlog = { id: "photos", generation: 1, type: "save" as const, record: album, files: ["p1", "p2", "p3", "p4"].map(file) },
+    feed = () => ({ ...careWrite("feeding", null, { method: "bottle" }, new Date("2026-11-04T12:09:00.000Z")), id: "feed" }),
+    land = (id: string) => act(async () => { landing.get(id)!(); await settle(); });
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-04T12:10:00.000Z"));
+    server = new Map();
+    landing = new Map();
+    sends = [];
+    mock.api.save = vi.fn(async (r: BabyRecord) => { sends.push(`save ${r.id}`); const row = { ...r, revision: (r.revision ?? 0) + 1, created_at: r.occurred_at, updated_at: r.occurred_at }; server.set(row.id, row); return row; });
+    mock.api.releaseAttachment = vi.fn(async () => undefined);
+    // A slow connection: each photo lands only when the test says so.
+    vi.mocked(uploadFile).mockReset().mockImplementation((_: unknown, f: { id: string }) => {
+      sends.push(`upload ${f.id}`);
+      return new Promise((done) => landing.set(f.id, () => done({ id: `server-${f.id}` } as never)));
+    });
+  });
+  it("sends a waiting care log before the photos queued ahead of it", async () => {
+    const waiting = { id: "care", generation: 1, type: "save" as const, record: optimisticRecord(feed()), files: [] };
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog, waiting] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(sends[0]).toBe("save feed");
+    expect(server.has("feed")).toBe(true);
+    for (const id of ["p1", "p2", "p3", "p4"]) { if (landing.has(id)) await land(id); await flush(); }
+    expect(server.has("album")).toBe(true);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("doesn't keep a feed logged mid-backlog waiting for every photo: it goes once the uploads in flight land", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(sends).toEqual(["upload p1", "upload p2"]);
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
+    // Undo still holds it for its whole window.
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); await settle(); });
+    expect(server.has("feed")).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); await settle(); });
+    await land("p1"); await land("p2"); await flush();
+    expect(server.has("feed")).toBe(true);
+    expect(sends.indexOf("save feed")).toBeLessThan(sends.indexOf("upload p3"));
+    // The photos carry on from where they were, none sent twice, and land as one save.
+    for (const id of ["p3", "p4"]) { await flush(); if (landing.has(id)) await land(id); }
+    await flush();
+    expect(sends.filter((s) => s.startsWith("upload")).sort()).toEqual(["upload p1", "upload p2", "upload p3", "upload p4"]);
+    expect(mock.api.save.mock.calls.filter(([r]: any[]) => r.id === "feed")).toHaveLength(1);
+    expect(server.get("album")?.data.attachment_ids).toEqual(["server-p1", "server-p2", "server-p3", "server-p4"]);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("sends a feed whose Undo already ended as the phone locks mid-backlog, not when the phone is next opened", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
+    await mount(); await flush();
+    await act(async () => { await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(8600); await settle(); });
+    expect(server.has("feed")).toBe(false);
+    (AppState as { currentState: string }).currentState = "background";
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      await land("p1"); await land("p2"); await flush();
+      expect(server.has("feed")).toBe(true);
+    } finally { (AppState as { currentState: string }).currentState = "active"; }
+  });
+  it("still holds a feed inside its Undo window while the backlog sends, and Undo keeps it off the API", async () => {
+    mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog] } as unknown as DeviceState;
+    await mount(); await flush();
+    let undo!: () => Promise<unknown>;
+    await act(async () => { undo = await logCare(baby, feed(), undefined, undefined, 8500); await settle(); });
+    await land("p1"); await land("p2"); await flush();
+    expect(server.has("feed")).toBe(false);
+    await act(async () => { await undo(); await settle(); });
+    for (const id of ["p3", "p4"]) { await flush(); if (landing.has(id)) await land(id); }
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); await settle(); });
+    expect(mock.api.save.mock.calls.some(([r]: any[]) => r.id === "feed")).toBe(false);
+    expect(server.has("album")).toBe(true);
+  });
+});
 describe("a deleted log that the API answers awkwardly", () => {
   const row = { ...optimisticRecord({ id: "diaper", kind: "diaper", title: "Diaper", body: "", child_id: null, occurred_at: "2026-11-04T12:00:00.000Z", data: { type: "wet" } }), revision: 3, space_id: undefined },
     theirs = { ...row, revision: 4, data: { type: "both" } },
@@ -2628,7 +2706,8 @@ describe("independent durable outbox records", () => {
     });
     await act(async () => { await baby.commit(s => ({ ...s, outbox: rows.map(record => ({ id: record.id, type: "save", generation: 1, record, files: [] })) })); });
     await act(async () => { await baby.sync(); });
-    expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual(["photo", "care", "source", "reminder"]);
+    // Care goes first (Build 86); the rest in the order they were made.
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual(["care", "photo", "source", "reminder"]);
     expect(mock.state?.outbox).toMatchObject([{ id: "photo", error: "Could not save this change" }]);
     await act(async () => { await baby.sync(); });
     expect(mock.api.save).toHaveBeenCalledTimes(4);

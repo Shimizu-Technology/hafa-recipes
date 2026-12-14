@@ -81,6 +81,8 @@ import {
   queueRemovedUploads,
   uploadedReferences,
   waitingForEarlier,
+  careFirst,
+  quickCare,
   waitingForImport,
   withNotice,
   withPendingBirths,
@@ -702,9 +704,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
       }
       restoreAfterSync = true;
       let serverChildren = latest.children;
-      for (const pending of [...ref.current.outbox]) {
+      // Each change once a pass, quick care first (`careFirst`). Care that could go now and hasn't in this pass (its Undo
+      // just ended, or it was logged while photos upload) goes before another upload starts, in the pass straight after.
+      const tried = new Set<string>(),
+        careWaiting = () => ref.current.outbox.some((m) => !tried.has(m.id) && quickCare(m, ref.current.fileUploads) &&
+          m.generation === generationOf(latest, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
+          !waitingForEarlier(ref.current.outbox, m) && !waitingForImport(ref.current.imports, m));
+      for (const pending of careFirst(ref.current.outbox, ref.current.fileUploads)) {
         const next = ref.current.outbox.find((m) => m.id === pending.id);
-        if (!next) continue;
+        if (!next || tried.has(next.id)) continue;
         if (!current() || reauthenticating.current) return;
         if (!onlineRef.current) break;
         if (next.generation !== generationOf(latest, next.space_id) || next.conflict || next.error || next.localOnly) continue;
@@ -717,13 +725,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
+        const quick = quickCare(next, ref.current.fileUploads);
+        if (!quick && careWaiting()) {
+          rerun.current = true;
+          break;
+        }
+        tried.add(next.id);
         if (visitWriteProblem(ref.current, next)) {
           await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: next.type === "save" ? visitLinkWords(next.record.kind) : visitLinkMessage, conflict: false } : m) }));
           continue;
         }
         const beforeWrite = ref.current.bootstrap?.spaces;
         try {
-          let result: BabyRecord | undefined, reread: BabySpace[] | undefined, didReread = false, sentFiles: LocalFile[] = [];
+          let result: BabyRecord | undefined, reread: BabySpace[] | undefined, didReread = false, sentFiles: LocalFile[] = [], yielded = false;
           if (next.type === "event_split") {
             let done: Awaited<ReturnType<typeof api.splitEvent>>;
             try {
@@ -891,6 +905,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
               // One taken off while an earlier file uploaded isn't sent, so it can't fail the save that holds the others (#996).
               const holds = (s: DeviceState) => s.outbox.some((m) => m.id === next.id && "files" in m && m.files.some((f) => f.id === file.id));
               if (!holds(ref.current)) return;
+              // The ones in flight land, and are kept; the rest wait for the pass after the care that's ready.
+              if (yielded || (!quick && careWaiting())) {
+                yielded = true;
+                return;
+              }
               let uploaded: Awaited<ReturnType<typeof uploadFile>>;
               try {
                 uploaded = await uploadFile(api, file, fenceOf(next));
@@ -913,6 +932,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
               });
             }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 });
+            // Saved only with every file it holds: it goes again, from what landed, straight after.
+            if (yielded) {
+              rerun.current = true;
+              break;
+            }
             const holding = ref.current.outbox.find((m) => m.id === next.id);
             if (holding && "files" in holding) files = files.filter((f) => holding.files.some((one) => one.id === f.id));
             sentFiles = files;
@@ -1202,11 +1226,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
   /** Leaving the app: held changes go now, in one last pass the background doesn't stop (`withHeldReleased`). */
   async function release() {
     // Offline, or before this phone knows its account, nothing could go now: the holds stay, and so does every Undo. With
-    // nothing held there's nothing to do.
+    // nothing held, and no care free to go (behind a pass still sending photos, say: Build 86), there's nothing to do.
     // Mid-start-up the pass below wouldn't run, so releasing would only take Undo away.
-    if (offlineRef.current || !onlineRef.current || !ref.current.bootstrap || initializing.current || withHeldReleased(ref.current) === ref.current) return;
-    await commit((s) => withHeldReleased(s));
-    heldReleased();
+    if (offlineRef.current || !onlineRef.current || !ref.current.bootstrap || initializing.current) return;
+    if (withHeldReleased(ref.current) !== ref.current) {
+      await commit((s) => withHeldReleased(s));
+      heldReleased();
+    } else if (!ref.current.outbox.some((m) => quickCare(m, ref.current.fileUploads) && !heldUntil(m) && !m.error && !m.conflict && !m.localOnly)) return;
     await pass(true);
   }
   const funcs = useRef({ refresh, sync, release, pass });
