@@ -18,6 +18,7 @@ vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read:
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
+  latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
   records: [], refresh: f.refresh,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
   api: { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined },
@@ -288,15 +289,31 @@ describe("a new baby in a family is checked against the family's babies first (#
     f.roster.mockResolvedValueOnce(list(1, [bean]));
     await ready();
     await save();
+    f.refresh.mockImplementationOnce(async () => { f.children = [bean]; });
     await act(async () => rows()[0].onPress());
+    expect(f.refresh).toHaveBeenCalledOnce();
     expect(f.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "bean" } });
     // Leaving, or a reload, keeps the draft on its own route.
     act(() => view.unmount());
     await act(async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); });
     expect((f.drafts?.new as ChildDraft | undefined)?.form.name).toBe("Bean");
     expect(f.child).not.toHaveBeenCalled();
+    f.params = { id: "bean" };
+    await open();
+    expect(view.root.findByType("BabyOverview" as never).props.child.id).toBe("bean");
+    act(() => view.unmount());
+    f.params = {};
     await open();
     expect(field("Name or nickname").props.value).toBe("Bean");
+  });
+
+  it("stays on the draft if the listed profile disappeared during refresh", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready();
+    await save();
+    await act(async () => rows()[0].onPress());
+    expect(f.push).not.toHaveBeenCalled();
+    expect(text()).toContain("This profile isn’t available");
   });
 
   it("fails closed when the API doesn't open the add, or answers without saying", async () => {
@@ -341,9 +358,11 @@ describe("a new baby in a family is checked against the family's babies first (#
     await act(async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); });
     expect((f.drafts?.new as ChildDraft | undefined)?.roster).toEqual({ space_id: "f", generation: 5, roster: proof(1) });
     act(() => view.unmount());
+    vi.setSystemTime(new Date("2026-11-06T00:00:00Z"));
     await open();
     expect(field("Name or nickname").props.value).toBe("Bean");
     await save();
+    expect(f.child.mock.calls[1][0]).toEqual(f.child.mock.calls[0][0]);
     expect(f.roster).toHaveBeenCalledOnce();
     expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ id: "new-id", name: "Bean" }), { generation: 5, space_id: "f" }, proof(1));
     expect(f.back).toHaveBeenCalledOnce();

@@ -178,6 +178,31 @@ function ChildEditor() {
       <Copy kind="small" numeric>Saved · {bothUnits("length", details.length_at_birth_cm, "cm")}</Copy>}
   </>;
 
+  // The roster can be newer than the profile cache. Refresh the authorized
+  // bootstrap before routing, without installing partial roster rows as profiles.
+  async function openListed(list: FamilyRoster, id: string) {
+    if (working.current) return;
+    const available = () => {
+      const state = b.latest();
+      return heldReview(list, familyTarget(state)) && state.bootstrap?.children.some(
+        (one) => one.id === id && one.space_id === list.space_id,
+      );
+    };
+    working.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (!available()) await b.refresh();
+      if (available()) router.push({ pathname: "/child", params: { id } });
+      else setError("This profile isn’t available. Check your family again.");
+    } catch {
+      setError("Couldn’t refresh the family. Try opening the profile again when connected.");
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
   /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
   const familyRoster = (list: FamilyRoster) => {
     const name = form.name.trim(), landed = list.items.some((item) => item.id === creationId), alike = lookAlikes(list.items, form);
@@ -185,7 +210,7 @@ function ChildEditor() {
       <Copy kind="label">Babies already in your family</Copy>
       {list.items.length ? list.items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
         detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
-        onPress={() => router.push({ pathname: "/child", params: { id: item.id } })} />)
+        onPress={() => openListed(list, item.id)} />)
         : <Copy kind="small" tone="muted">No babies in your family yet.</Copy>}
       {/* This phone's own earlier save that landed: the same baby, finished by the same id. */}
       {landed ? <Button title="Finish saving" busy={busy} onPress={() => confirm(list)} />
@@ -235,6 +260,13 @@ function ChildEditor() {
   }
   /** Her tap on the list she's looking at: this is a baby to add, checked against exactly that list. */
   function confirm(list: FamilyRoster) {
+    if (working.current) return;
+    // Once confirmed, today's suggested birth date is a specific date, even after midnight.
+    if (here && !edits.touched.includes("birth")) {
+      const pinned = touch(edits, "birth", (current) => ({ ...current, birth: form.birth }));
+      latest.current = { ...latest.current, edits: pinned };
+      setEdits(pinned);
+    }
     const held = { space_id: list.space_id, generation: list.generation, roster: list.roster };
     keepReview(held);
     void save(held);
