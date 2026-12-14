@@ -77,6 +77,7 @@ async def test_paused_misconfigured_or_pre074_writes_refuse_without_any_write(ba
     settings.baby_labor_receipt_hmac_key = KEY
     # The capability and client 3 select this route; they never grant access to it.
     for headers in ({**capable(), "X-Baby-Labor": "0"}, {**capable(), "X-Baby-Client": "2"},
+                    [*capable().items(), ("X-Baby-Client", "2")],
                     [*capable().items(), ("X-Baby-Labor", "0")]):
         assert (await c.post(PATH, json=queued, headers=headers)).status_code == 403
     reply = await c.post(PATH, json=queued, headers=capable())
@@ -262,3 +263,32 @@ async def test_check_queued_before_erase_cannot_return_after_rejoining_the_same_
     assert saved.json()["space_id"] == fresh["personal_space_id"] and saved.json()[LABOR_ASSOCIATION_FIELD]
     assert (await c.post(PATH, json=renewed, headers=capable())).json() == saved.json()
     assert (await _state(baby_api, family_id, record_id))["original"] is None
+
+@pytest.mark.parametrize("baby_api", [76], indirect=True)
+@pytest.mark.asyncio
+async def test_pause_recovers_only_an_authorized_exact_reply(writes_on):
+    api = writes_on
+    family, child, visit = await _family(api)
+    original, pending = uuid4(), uuid4()
+    saved = await _queued(api, original, child, family, visit_id=visit)
+    fresh = await _queued(api, pending, child, family)
+    post = api.client.post
+    first = await post(PATH, json=saved, headers=capable())
+    assert first.status_code == 200
+    api.settings.baby_labor_writes_enabled = False
+    before = await _state(api, family, original)
+    absent = await _state(api, family, pending)
+    feeds = await _feeds(api)
+
+    replay = await post(PATH, json=saved, headers=capable())
+    assert replay.status_code == 200 and replay.json() == first.json()
+    for body, status in ((fresh, 503), ({**saved, "event_timezone": "Asia/Tokyo"}, 409),
+                         ({**saved, "personal_generation": saved["personal_generation"] + 1}, 409)):
+        refused = await post(PATH, json=body, headers=capable())
+        assert refused.status_code == status
+        _content_free(refused)
+    api.settings.baby_labor_receipt_hmac_key = None
+    assert (await post(PATH, json=saved, headers=capable())).status_code == 503
+    assert await _feeds(api) == feeds
+    assert await _state(api, family, original) == before
+    assert await _state(api, family, pending) == absent

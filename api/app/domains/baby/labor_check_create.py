@@ -1,7 +1,7 @@
 """Locked create of a capable client's file-free private Check as its author's personal original (#1114).
 
 Nothing here reads a flag. ``POST /labor/checks`` in ``labor_router``, only for a capable
-``X-Baby-Labor: 1`` client once ``labor_writes_enabled`` is on, calls ``access_for(db, actor, client="3",
+``X-Baby-Labor: 1`` client with private-create protection, calls ``access_for(db, actor, client="3",
 space_id=child_space, generation=..., write=True)`` and then ``create_labor_check`` in the same
 transaction, commits on success, and rolls back and answers from the rejection's ``reason`` otherwise.
 Nothing falls back to a shared write.
@@ -166,7 +166,8 @@ def _revision_snapshot(parsed: LaborCheckCreateInput) -> dict[str, Any]:
     }
 
 
-async def create_labor_check(db, access, submitted: Mapping[str, Any], *, key: bytes) -> LaborCheckCreated:
+async def create_labor_check(db, access, submitted: Mapping[str, Any], *,
+                             key: bytes, replay_only: bool = False) -> LaborCheckCreated:
     """Create or replay a capable client's private check. ``submitted`` is the original request body."""
     if not await labor_storage_available(db):
         raise LaborWriteTargetRejected("storage_unavailable")
@@ -194,6 +195,9 @@ async def create_labor_check(db, access, submitted: Mapping[str, Any], *, key: b
     if original is not None or association is not None:
         raise LaborCheckCreateRejected("conflict")
 
+    # During a pause the caller may recover a committed reply, never insert a new row.
+    if replay_only:
+        raise LaborWriteTargetRejected("storage_unavailable")
     record = parsed.record
     async with _create_insert(db):
         stamp = now()

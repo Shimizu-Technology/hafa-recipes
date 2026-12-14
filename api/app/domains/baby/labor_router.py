@@ -29,6 +29,7 @@ from app.domains.baby.labor_projection import (
 from app.domains.baby.labor_storage import labor_capability_requested, labor_storage_available
 from app.domains.baby.labor_wire import (
     MAX_REVISION,
+    LaborHmacKeyError,
     labor_hmac_key_from_settings,
     labor_writes_enabled,
 )
@@ -192,7 +193,8 @@ class LaborCheckFence(DomainModel):
 async def _require_labor_write_headers(request: Request, user: User) -> str:
     if not family_enabled():
         raise HTTPException(404, "Not found")
-    if request.headers.get("X-Baby-Client") != "3":
+    clients = request.headers.getlist("X-Baby-Client")
+    if not clients or any(client != "3" for client in clients):
         raise HTTPException(403, "Update Baby before saving private checks")
     if not labor_capability_requested(request.headers):
         raise HTTPException(403, "Baby labor capability is required")
@@ -230,9 +232,13 @@ async def create_private_labor_check(
     """
     await db.rollback()
     settings = get_settings()
-    if not labor_writes_enabled(settings):
+    if getattr(settings, "baby_labor_private_creates_required", False) is not True:
         raise _refused("unavailable_writes")
-    key = labor_hmac_key_from_settings(settings)
+    try:
+        key = labor_hmac_key_from_settings(settings)
+    except LaborHmacKeyError:
+        raise _refused("unavailable_writes") from None
+    replay_only = not labor_writes_enabled(settings)
     try:
         body = await request.json()
     except ValueError:
@@ -270,7 +276,7 @@ async def create_private_labor_check(
             if (member.personal_space_id, member.generation) != (fence.personal_space_id, fence.personal_generation):
                 raise _refused("reset")
             try:
-                saved = await create_labor_check(db, access, submitted, key=key)
+                saved = await create_labor_check(db, access, submitted, key=key, replay_only=replay_only)
             except LaborCheckCreateRejected as rejected:
                 raise HTTPException(409, str(rejected)) from None
             except LaborWriteTargetRejected as rejected:
