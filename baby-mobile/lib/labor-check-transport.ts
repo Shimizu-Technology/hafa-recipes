@@ -1,0 +1,205 @@
+import { isValidLaborAssociationShape } from "./labor-association";
+import { recheckLaborCheckRequest, type LaborCheckWire, type QueuedLaborCheck } from "./labor-check-request";
+import type { BabyRecord, DeviceState } from "./models";
+import { same } from "./same";
+
+/**
+ * The one sender for a queued private Check, `POST /labor/checks` (#1114). Nothing else sends this body, and this never
+ * falls back to a generic or shared write.
+ *
+ * The body is serialized once, before anything waits, and that exact text goes out on the first try and the 401 retry.
+ * Before each attempt, including after every token wait, the captured request is rechecked against the phone's current
+ * state and this client's live write grant. Any doubt keeps it on the phone. The reply must be this author's personal
+ * original with the queued association, or the check is held. Every outcome carries a fixed message with no content.
+ */
+export type LaborCheckRetryReason =
+  | "offline"
+  | "pending"
+  | "writes_unavailable"
+  | "access_changed"
+  | "sign_in"
+  | "rate_limited"
+  | "server";
+export type LaborCheckHeldReason = "stale" | "invalid" | "conflict" | "refused" | "unavailable" | "mismatch";
+
+/**
+ * `saved`: the server holds this check, and `record` is its personal original with the queued association.
+ * `retry`: nothing is known to be wrong with the check. Keep it and send the same request later.
+ * `held`: never resend it automatically. Keep it on this phone for the parent.
+ */
+export type LaborCheckSendResult =
+  | { status: "saved"; record: BabyRecord }
+  | { status: "retry"; reason: LaborCheckRetryReason; message: string }
+  | { status: "held"; reason: LaborCheckHeldReason; message: string };
+
+export const laborCheckRetryMessages: Record<LaborCheckRetryReason, string> = {
+  offline: "Couldn’t reach Håfa Baby. This check is saved on this phone and will retry.",
+  pending: "This check is waiting for Birth day access to sync. It’s saved on this phone.",
+  writes_unavailable: "Private checks aren’t available yet. This check is saved on this phone and will retry.",
+  access_changed: "Birth day access changed. This check is saved on this phone and will retry after syncing.",
+  sign_in: "Sign in again to send this check. It’s saved on this phone.",
+  rate_limited: "Please wait a moment. This check is saved on this phone and will retry.",
+  server: "Håfa Baby couldn’t save this check. It’s saved on this phone and will retry.",
+};
+export const laborCheckHeldMessages: Record<LaborCheckHeldReason, string> = {
+  stale: "Family or Baby access changed after this check was saved. It’s kept on this phone only.",
+  invalid: "This check can’t be sent as saved. It’s kept on this phone only.",
+  conflict: "This check conflicts with one already saved. It’s kept on this phone only.",
+  refused: "Update Håfa Baby to send this check. It’s kept on this phone only.",
+  unavailable: "This child or visit isn’t available to you now. The check is kept on this phone only.",
+  mismatch: "Håfa Baby answered with something unexpected. This check is kept on this phone only.",
+};
+const retry = (reason: LaborCheckRetryReason): LaborCheckSendResult =>
+  ({ status: "retry", reason, message: laborCheckRetryMessages[reason] });
+const held = (reason: LaborCheckHeldReason): LaborCheckSendResult =>
+  ({ status: "held", reason, message: laborCheckHeldMessages[reason] });
+
+/** The server's fixed 409 for a membership race it retried once. Matched exactly; no other detail is read. */
+const accessRaceDetail = "Baby access changed. Refresh and try again.";
+
+type LaborCheckState = Pick<DeviceState, "bootstrap" | "changes" | "laborGrantFloor" | "removed">;
+
+export interface LaborCheckTransportDeps {
+  /** The full route URL. */
+  url: string;
+  getToken: (options?: { skipCache: boolean }) => Promise<string | null>;
+  /** False once the signed-in account changed. */
+  current: () => boolean;
+  transport: (input: string, init?: RequestInit) => Promise<Response>;
+  lease: () => number;
+  /** This client's live grant, from the newest bootstrap it sent, to write this association now. */
+  writable: (association: LaborCheckWire["association"], family: boolean) => boolean;
+  clerkRefused: (error: unknown) => boolean;
+  onSignInRequired: (required: boolean) => void;
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const sameInstant = (a: unknown, b: string) => typeof a === "string" && Date.parse(a) === Date.parse(b);
+
+/** The reply must be this author's personal original exactly as queued, with the queued association. */
+function expectedReply(raw: unknown, body: LaborCheckWire, author: string): raw is BabyRecord {
+  if (!isObject(raw) || !isObject(raw.data)) return false;
+  const { record, association } = body;
+  const data = raw.data;
+  const link = raw.labor_association;
+  return raw.id === record.id && raw.kind === "journal" && raw.child_id === null &&
+    raw.title === record.title && raw.body === record.body && sameInstant(raw.occurred_at, record.occurred_at) &&
+    raw.event_timezone === body.event_timezone &&
+    raw.space_id === body.personal_space_id && raw.generation === body.personal_generation && raw.created_by === author &&
+    typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) && raw.revision >= 1 &&
+    data.birth_step === "check" && data.just_me === true && same(data.check, record.data.check) &&
+    data.provenance === record.data.provenance && data.own_event_id === undefined &&
+    (raw.attachments === undefined || (Array.isArray(raw.attachments) && raw.attachments.length === 0)) &&
+    isValidLaborAssociationShape(link) && link.child_id === association.child_id &&
+    link.child_space_id === association.child_space_id && link.child_generation === association.child_generation &&
+    link.visit_id === association.visit_id && link.phase === association.phase &&
+    link.time_precision === association.time_precision;
+}
+
+function refusalOutcome(status: number, detail: unknown): LaborCheckSendResult {
+  if (status === 401) return retry("sign_in");
+  if (status === 429) return retry("rate_limited");
+  if (status === 503) return retry("writes_unavailable");
+  if (status >= 500) return retry("server");
+  if (status === 409) return detail === accessRaceDetail ? retry("access_changed") : held("conflict");
+  if (status === 404) return held("unavailable");
+  if (status === 403) return held("refused");
+  return held("invalid");
+}
+
+/**
+ * Send one queued private Check. `state` reads the phone's current state at each recheck. `author` is the signed-in
+ * parent's stable application user ID, which the saved original must name.
+ */
+export async function sendLaborCheck(
+  deps: LaborCheckTransportDeps,
+  queued: QueuedLaborCheck,
+  state: () => LaborCheckState,
+  author: string,
+): Promise<LaborCheckSendResult> {
+  if (!author) return held("invalid");
+  if (!deps.url) return retry("server");
+  let text: string, body: LaborCheckWire, captured: QueuedLaborCheck;
+  try {
+    // The exact request that goes out. A later change to `queued` can't reach it.
+    text = JSON.stringify(queued.body);
+    body = JSON.parse(text) as LaborCheckWire;
+    captured = { version: queued.version, access_version: queued.access_version, body };
+  } catch {
+    return held("invalid");
+  }
+  const family = body.membership_key !== undefined;
+  const leased = deps.lease();
+  /** Recheck before every send: still this account and space, still ready, still granted live writes. */
+  const gate = (): LaborCheckSendResult | undefined => {
+    if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
+    const recheck = recheckLaborCheckRequest(state(), captured);
+    if (recheck.status === "invalid") return held("invalid");
+    if (recheck.status === "stale") return held("stale");
+    if (recheck.status === "unresolved") return retry(recheck.reason === "writes_unavailable" ? "writes_unavailable" : "pending");
+    if (!deps.writable(body.association, family)) return retry("writes_unavailable");
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function attempt(options?: { skipCache: boolean }): Promise<Response | LaborCheckSendResult> {
+    const before = gate();
+    if (before) return before;
+    let token: string | null;
+    try {
+      token = await deps.getToken(options);
+    } catch (error) {
+      if (deps.clerkRefused(error)) {
+        deps.onSignInRequired(true);
+        return retry("sign_in");
+      }
+      return gate() ?? retry("offline");
+    }
+    if (token === null) {
+      deps.onSignInRequired(true);
+      return retry("sign_in");
+    }
+    // A bootstrap, changes page or account switch can land while the token was pending.
+    const after = gate();
+    if (after) return after;
+    const abort = new AbortController();
+    clearTimeout(timer);
+    timer = setTimeout(() => abort.abort(), 45000);
+    return deps.transport(deps.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Baby-Client": "3",
+        "X-Baby-Labor": "1",
+      },
+      body: text,
+      signal: abort.signal,
+    });
+  }
+  try {
+    let response = await attempt();
+    // A stale token or a signing-key outage. The same text goes again only after a fresh recheck.
+    if (response instanceof Response && response.status === 401) response = await attempt({ skipCache: true });
+    if (!(response instanceof Response)) return response;
+    let reply: unknown;
+    try {
+      reply = await response.json();
+    } catch {
+      reply = undefined;
+    }
+    // An answer for an earlier account or space is never applied. A resend replays it under a fresh recheck.
+    if (!deps.current() || deps.lease() !== leased) return retry("access_changed");
+    if (!response.ok) {
+      if (response.status === 401) deps.onSignInRequired(true);
+      return refusalOutcome(response.status, isObject(reply) ? reply.detail : undefined);
+    }
+    deps.onSignInRequired(false);
+    // A garbled body may follow a commit. Resending the same operation replays it.
+    if (reply === undefined) return retry("server");
+    return expectedReply(reply, body, author) ? { status: "saved", record: reply } : held("mismatch");
+  } catch {
+    return !deps.current() || deps.lease() !== leased ? retry("access_changed") : retry("offline");
+  } finally {
+    clearTimeout(timer);
+  }
+}

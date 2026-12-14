@@ -28,6 +28,8 @@ import type { CareDay } from "./tracker";
 import type { CareStats, StatsChoice } from "./care-stats";
 import type { ChangesAnswer } from "./changes";
 import { LABOR_LINK_REFRESH_MAX_BATCH_SIZE, type LaborLinkRefreshReply } from "./labor-link-refresh";
+import type { QueuedLaborCheck } from "./labor-check-request";
+import { sendLaborCheck } from "./labor-check-transport";
 import { disclosureVersion, type FamilyInvite, type FamilyMember, type FamilyReadiness, type InvitePreview } from "./family";
 import type { TappedReminder } from "./notification-route";
 import type { Moved } from "./outbox";
@@ -186,6 +188,19 @@ export function createBabyApi(
     const { space_id, generation } = fence;
     return laborWrites.spaces.get(space_id) === generation &&
       !!held.spaces?.some((space) => space.id === space_id && space.kind === "family" && space.role === "parent" && space.generation === generation);
+  };
+  /**
+   * A queued private Check (#1114) under the same live grant: a family child's space at its generation, or this phone's
+   * own personal space. Never the generic save's fence.
+   */
+  const canWriteLaborCheck = (association: { child_space_id: string; child_generation: number }, family: boolean) => {
+    const held = known();
+    if (family) return canWriteLabor(held, { space_id: association.child_space_id, generation: association.child_generation });
+    return !!laborWrites && laborWrites.epoch === epoch && canReadLaborLinks(held) &&
+      held?.labor_writes_available === true && held.labor_links_available === true && held.active !== false &&
+      association.child_space_id === held.personal_space_id &&
+      !!held.spaces?.some((space) => space.id === association.child_space_id && space.kind === "personal" &&
+        space.role === "parent" && space.generation === association.child_generation);
   };
   /** A journal birth step: the only rows whose family saves ask for the private labor representation. */
   const birthStep = (row: { kind: Kind; data: RecordWrite["data"] }) =>
@@ -691,6 +706,16 @@ export function createBabyApi(
       );
       return parseLaborLinkRefreshReply(raw, recordIds);
     },
+    /**
+     * Sends one queued private Check to `POST /labor/checks` exactly as built, rechecking it against `state` before each
+     * attempt. Answers with an outcome, never a thrown detail. See `sendLaborCheck`.
+     */
+    laborCheck: (queued: QueuedLaborCheck, state: Parameters<typeof sendLaborCheck>[2], author: string) =>
+      sendLaborCheck({
+        url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
+        getToken, current, transport, lease, clerkRefused, onSignInRequired,
+        writable: canWriteLaborCheck,
+      }, queued, state, author),
     /** A phone's push token, under the personal space's generation. What comes back is what its sign-out sends. */
     registerPushDevice: (installation: string, token: string, platform: "ios" | "android", generation: number) =>
       request<{ registration: string }>(`/push/devices/${encodeURIComponent(installation)}`, "PUT", { token, platform }, generation),

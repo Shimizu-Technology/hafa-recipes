@@ -1,0 +1,295 @@
+import { describe, expect, it, vi } from "vitest";
+import { createBabyApi } from "./api";
+import { buildLaborCheckRequest, type LaborCheckDraft, type QueuedLaborCheck } from "./labor-check-request";
+import { laborCheckHeldMessages, laborCheckRetryMessages } from "./labor-check-transport";
+import { emptyState, optimisticRecord, type BabyRecord, type Bootstrap, type DeviceState } from "./models";
+
+// Synthetic identities and text only (#1114).
+const personalId = "00000000-0000-4000-8000-000000000011";
+const familyId = "00000000-0000-4000-8000-000000000012";
+const familyChildId = "00000000-0000-4000-8000-000000000013";
+const ownChildId = "00000000-0000-4000-8000-000000000014";
+const arrivalId = "00000000-0000-4000-8000-000000000015";
+const recordId = "00000000-0000-4000-8000-000000000016";
+const operationId = "00000000-0000-4000-8000-000000000017";
+const author = "user-synth-author";
+const key = `mk1_${"a".repeat(64)}`;
+const rejoinedKey = `mk1_${"b".repeat(64)}`;
+const note = "Synthetic private note";
+const url = "https://service.example/api/v1/baby/labor/checks";
+
+const personal = { id: personalId, kind: "personal", role: "parent", generation: 1, access_version: 1 } as const;
+const family = { id: familyId, kind: "family", role: "parent", generation: 2, access_version: 3, membership_key: key } as const;
+const boot = (patch: Partial<Bootstrap> = {}): Bootstrap => ({
+  generation: 1, personal_space_id: personalId, active: true, ai_available: false,
+  labor_links_available: true, labor_writes_available: true,
+  profile: { display_name: "", timezone: "UTC", ai_consent: false },
+  spaces: [personal, family],
+  children: [
+    { id: familyChildId, name: "Synthetic baby", revision: 1, space_id: familyId, generation: 2 },
+    { id: ownChildId, name: "Synthetic own baby", revision: 1, space_id: personalId, generation: 1 },
+  ],
+  ...patch,
+});
+const arrival: BabyRecord = {
+  ...optimisticRecord({
+    id: arrivalId, kind: "journal", title: "Checked in", body: "", child_id: familyChildId,
+    occurred_at: "2026-12-13T13:00:00.000Z", data: { birth_step: "checked_in" },
+  }),
+  space_id: familyId, generation: 2,
+};
+const draft = (patch: Partial<LaborCheckDraft> = {}): LaborCheckDraft => ({
+  operationId, recordId, childId: familyChildId, eventTimezone: "Pacific/Guam",
+  occurredAt: "2026-12-14T00:30:00+10:00", title: "Check", body: note,
+  check: { dilation_cm: 4 }, phase: "pre_delivery", timePrecision: "exact", visitId: arrivalId, ...patch,
+});
+function queue(state: DeviceState, input = draft()): QueuedLaborCheck {
+  const result = buildLaborCheckRequest(state, input, [arrival]);
+  if (!result.ok) throw new Error(result.reason);
+  return result.queued;
+}
+/** What #1189 answers: the stored personal original in the queued zone, with its author-only association. */
+const reply = (queued: QueuedLaborCheck, patch: Record<string, unknown> = {}) => {
+  const { record, association, event_timezone, personal_space_id, personal_generation } = queued.body;
+  return {
+    ...record, occurred_at: "2026-12-14T00:30:00+10:00", event_timezone, revision: 1,
+    created_at: "2026-12-13T14:31:00Z", updated_at: "2026-12-13T14:31:00Z",
+    space_id: personal_space_id, generation: personal_generation, created_by: author,
+    labor_association: { access_version: 3, revision: 1, ...association },
+    ...patch,
+  };
+};
+
+function setup(patch: Partial<Bootstrap> = {}) {
+  let state: DeviceState = { ...emptyState(), bootstrap: boot(patch) };
+  let answers: (() => Promise<Response>)[] = [], live = true;
+  const token = vi.fn(async (_options?: { skipCache: boolean }): Promise<string | null> => "token-synth");
+  const signIn = vi.fn();
+  const transport = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    if (String(input).endsWith("/bootstrap")) return Response.json(state.bootstrap);
+    const next = answers.shift();
+    if (!next) throw new Error("unexpected request");
+    return next();
+  });
+  const api = createBabyApi("https://service.example", (options) => token(options), () => live, transport,
+    () => state.bootstrap, signIn);
+  const sends = () => transport.mock.calls.filter(([input]) => String(input) === url);
+  return {
+    api, transport, token, signIn, sends,
+    get state() { return state; },
+    set: (next: DeviceState) => { state = next; },
+    answer: (...next: (() => Promise<Response>)[]) => { answers = next; },
+    signOut: () => { live = false; },
+    send: (queued: QueuedLaborCheck, who = author) => api.laborCheck(queued, () => state, who),
+  };
+}
+const json = (value: unknown, status = 200) => async () => Response.json(value, { status });
+const ready = async (patch: Partial<Bootstrap> = {}) => {
+  const phone = setup(patch);
+  await phone.api.bootstrap();
+  phone.transport.mockClear();
+  phone.token.mockClear();
+  return phone;
+};
+
+describe("sendLaborCheck (#1114)", () => {
+  it("sends the queued family check once, unchanged, with only the labor headers, and returns the verified original", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(json(reply(queued)));
+    const result = await phone.send(queued);
+    expect(result).toMatchObject({ status: "saved", record: { id: recordId, child_id: null, space_id: personalId } });
+    const [[target, init]] = phone.sends();
+    expect(phone.transport).toHaveBeenCalledTimes(1);
+    expect(target).toBe(url);
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify(queued.body));
+    expect(JSON.parse(String(init?.body))).toEqual(queued.body);
+    expect(JSON.parse(String(init?.body)).membership_key).toBe(key);
+    expect(init?.headers).toEqual({
+      Authorization: "Bearer token-synth", "Content-Type": "application/json", "X-Baby-Client": "3", "X-Baby-Labor": "1",
+    });
+    expect(phone.signIn).toHaveBeenLastCalledWith(false);
+  });
+
+  it("sends a personal child's check with no membership key", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state, draft({ childId: ownChildId, visitId: null }));
+    phone.answer(json(reply(queued)));
+    expect((await phone.send(queued)).status).toBe("saved");
+    expect("membership_key" in JSON.parse(String(phone.sends()[0][1]?.body))).toBe(false);
+  });
+
+  it("keeps a lost reply retryable and resends byte-identical text, which replays to one original", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(async () => { throw new TypeError("network lost"); });
+    expect(await phone.send(queued)).toEqual({ status: "retry", reason: "offline", message: laborCheckRetryMessages.offline });
+    phone.answer(json(reply(queued)));
+    expect((await phone.send(queued)).status).toBe("saved");
+    const [first, second] = phone.sends();
+    expect(second[1]?.body).toBe(first[1]?.body);
+  });
+
+  it("retries a 401 with a fresh token and the same text", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(async () => new Response(null, { status: 401 }), json(reply(queued)));
+    expect((await phone.send(queued)).status).toBe("saved");
+    expect(phone.token.mock.calls).toEqual([[undefined], [{ skipCache: true }]]);
+    const [first, second] = phone.sends();
+    expect(second[1]?.body).toBe(first[1]?.body);
+  });
+
+  it("holds a rejoin that lands during the 401 retry's token wait, without a second send", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(async () => new Response(null, { status: 401 }));
+    phone.token.mockImplementationOnce(async () => "token-synth").mockImplementationOnce(async () => {
+      phone.set({ ...phone.state, changes: { cursor: {}, access: { [familyId]: 4 }, memberships: { [familyId]: rejoinedKey } } });
+      return "token-synth-fresh";
+    });
+    expect(await phone.send(queued)).toEqual({ status: "held", reason: "stale", message: laborCheckHeldMessages.stale });
+    expect(phone.sends()).toHaveLength(1);
+  });
+
+  it.each([
+    ["erase and re-enrol", (s: DeviceState) => ({ ...s, bootstrap: { ...s.bootstrap!, generation: 2, spaces: [{ ...personal, generation: 2 }, family] } }), "held"],
+    ["demotion to caregiver", (s: DeviceState) => ({ ...s, bootstrap: { ...s.bootstrap!, spaces: [personal, { ...family, role: "caregiver" as const }] } }), "held"],
+    ["membership key pending", (s: DeviceState) => ({ ...s, changes: { cursor: {}, access: { [familyId]: 4 } } }), "retry"],
+    ["writes withdrawn", (s: DeviceState) => ({ ...s, bootstrap: { ...s.bootstrap!, labor_writes_available: false } }), "retry"],
+  ])("rechecks after the first token wait: %s sends nothing", async (_name, change, status) => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.token.mockImplementationOnce(async () => {
+      phone.set(change(phone.state));
+      return "token-synth";
+    });
+    expect((await phone.send(queued)).status).toBe(status);
+    expect(phone.sends()).toHaveLength(0);
+  });
+
+  it("needs this client's live write grant, not just a held bootstrap", async () => {
+    const unfetched = setup();
+    const queued = queue(unfetched.state);
+    expect(await unfetched.send(queued)).toMatchObject({ status: "retry", reason: "writes_unavailable" });
+    expect(unfetched.transport).not.toHaveBeenCalled();
+
+    const fenced = await ready();
+    fenced.api.fenceBootstraps();
+    expect(await fenced.send(queue(fenced.state))).toMatchObject({ status: "retry", reason: "writes_unavailable" });
+
+    const granted = await ready();
+    const queued2 = queue(granted.state);
+    // Something newer than the granting bootstrap lands while the token is pending; the held copy still says yes.
+    granted.token.mockImplementationOnce(async () => { granted.api.fenceBootstraps(); return "token-synth"; });
+    expect(await granted.send(queued2)).toMatchObject({ status: "retry", reason: "writes_unavailable" });
+    expect(granted.sends()).toHaveLength(0);
+  });
+
+  it("stops on an account switch or a new Baby space during the token wait", async () => {
+    const switched = await ready();
+    const queued = queue(switched.state);
+    switched.token.mockImplementationOnce(async () => { switched.signOut(); return "token-synth"; });
+    expect(await switched.send(queued)).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect(switched.sends()).toHaveLength(0);
+
+    const enrolled = await ready();
+    enrolled.token.mockImplementationOnce(async () => {
+      void enrolled.api.enroll(1).catch(() => undefined);
+      return "token-synth";
+    });
+    expect(await enrolled.send(queue(enrolled.state))).toMatchObject({ status: "retry", reason: "access_changed" });
+    expect(enrolled.sends()).toHaveLength(0);
+  });
+
+  it("sends what was queued even if the caller's copy changes while the token is pending", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const original = JSON.stringify(queued.body);
+    phone.token.mockImplementationOnce(async () => {
+      queued.body.record.body = "Changed while waiting";
+      queued.body.membership_key = rejoinedKey;
+      return "token-synth";
+    });
+    phone.answer(json(reply(JSON.parse(JSON.stringify({ ...queued, body: JSON.parse(original) })))));
+    expect((await phone.send(queued)).status).toBe("saved");
+    expect(phone.sends()[0][1]?.body).toBe(original);
+  });
+
+  it("holds a tampered restore, or a missing author, without sending", async () => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    const tampered = { ...queued, body: { ...queued.body, record: { ...queued.body.record, child_id: familyChildId } } };
+    expect(await phone.send(tampered as unknown as QueuedLaborCheck)).toMatchObject({ status: "held", reason: "invalid" });
+    expect(await phone.send(queued, "")).toMatchObject({ status: "held", reason: "invalid" });
+    expect(phone.transport).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [503, "Private checks aren't available yet. Retry later.", "retry", "writes_unavailable"],
+    [500, "Internal synthetic failure", "retry", "server"],
+    [429, "Slow down", "retry", "rate_limited"],
+    [409, "Baby access changed. Refresh and try again.", "retry", "access_changed"],
+    [409, "Family membership changed after this check was queued", "held", "conflict"],
+    [409, "Baby data was reset after this check was queued", "held", "conflict"],
+    [404, "Item unavailable", "held", "unavailable"],
+    [403, "Baby labor capability is required", "held", "refused"],
+    [422, `Enter valid check details: ${note}`, "held", "invalid"],
+  ])("maps %i to a content-free outcome", async (code, detail, status, reason) => {
+    const phone = await ready();
+    phone.answer(json({ detail }, code));
+    const result = await phone.send(queue(phone.state));
+    const messages = status === "retry" ? laborCheckRetryMessages : laborCheckHeldMessages;
+    expect(result).toEqual({ status, reason, message: messages[reason as keyof typeof messages] });
+    if ("message" in result) expect(result.message).not.toContain(detail);
+  });
+
+  it("asks to sign in again after a second 401", async () => {
+    const phone = await ready();
+    phone.answer(async () => new Response(null, { status: 401 }), async () => new Response(null, { status: 401 }));
+    expect(await phone.send(queue(phone.state))).toMatchObject({ status: "retry", reason: "sign_in" });
+    expect(phone.signIn).toHaveBeenLastCalledWith(true);
+  });
+
+  it("asks to sign in when the session is refused, without sending", async () => {
+    const phone = await ready();
+    phone.token.mockRejectedValueOnce({ clerkError: true, status: 401 });
+    expect(await phone.send(queue(phone.state))).toMatchObject({ status: "retry", reason: "sign_in" });
+    expect(phone.signIn).toHaveBeenLastCalledWith(true);
+    expect(phone.sends()).toHaveLength(0);
+  });
+
+  it("keeps a garbled success retryable", async () => {
+    const phone = await ready();
+    phone.answer(async () => new Response("not json", { status: 200 }));
+    expect(await phone.send(queue(phone.state))).toMatchObject({ status: "retry", reason: "server" });
+  });
+
+  it.each<[string, (queued: QueuedLaborCheck) => Record<string, unknown>]>([
+    ["another record", (q) => ({ id: operationId })],
+    ["a family child on the original", () => ({ child_id: familyChildId })],
+    ["the family space", () => ({ space_id: familyId, generation: 2 })],
+    ["another author", () => ({ created_by: "user-synth-partner" })],
+    ["shared, not just me", (q) => ({ data: { ...q.body.record.data, just_me: false } })],
+    ["changed details", (q) => ({ data: { ...q.body.record.data, check: { dilation_cm: 5 } } })],
+    ["a visit link on the original", (q) => ({ data: { ...q.body.record.data, own_event_id: arrivalId } })],
+    ["another time", () => ({ occurred_at: "2026-12-14T00:31:00+10:00" })],
+    ["another zone", () => ({ event_timezone: "UTC" })],
+    ["no association", () => ({ labor_association: undefined })],
+    ["another child", (q) => ({ labor_association: { access_version: 3, revision: 1, ...q.body.association, child_id: ownChildId } })],
+    ["another visit", (q) => ({ labor_association: { access_version: 3, revision: 1, ...q.body.association, visit_id: null } })],
+    ["another phase", (q) => ({ labor_association: { access_version: 3, revision: 1, ...q.body.association, phase: "delivery" } })],
+  ])("holds a success naming %s", async (_name, patch) => {
+    const phone = await ready();
+    const queued = queue(phone.state);
+    phone.answer(json(reply(queued, patch(queued))));
+    expect(await phone.send(queued)).toEqual({ status: "held", reason: "mismatch", message: laborCheckHeldMessages.mismatch });
+  });
+
+  it("never names the check's text, child or visit in any outcome message", () => {
+    for (const message of [...Object.values(laborCheckRetryMessages), ...Object.values(laborCheckHeldMessages)]) {
+      expect(message).not.toMatch(new RegExp(`${note}|${familyChildId}|${arrivalId}|${recordId}`));
+    }
+  });
+});
