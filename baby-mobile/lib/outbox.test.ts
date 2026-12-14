@@ -865,9 +865,10 @@ describe("careFirst (Build 86)", () => {
     const order = careFirst([photo, note, feed, tap] as never).map((m) => m.id);
     expect(order).toEqual(["c", "t", "p", "n", "c", "t"]);
   });
-  it("counts care with a photo still to upload as a photo, and one already uploaded as care", () => {
+  it("keeps even uploaded diaper photos behind older albums on every replay", () => {
     expect(quickCare(feedPhoto as never)).toBe(false);
-    expect(quickCare(feedPhoto as never, { f: "server-f" })).toBe(true);
+    const diaper = { ...feedPhoto, record: rec("d", "diaper"), files: [{ ...photo.files[0], uploaded_id: "server-f" }] };
+    expect(careFirst([photo, diaper] as never).map(m => m.id)).toEqual(["p", "cp"]);
     expect(quickCare(note as never)).toBe(false);
   });
 });

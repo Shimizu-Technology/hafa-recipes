@@ -3012,6 +3012,19 @@ describe("a family's protocol, through the sync loop", () => {
       expect(baby.state.outbox.some(m => m.id === tap.id)).toBe(false);
     } finally { (AppState as { currentState: string }).currentState = "active"; }
   });
+  it("sends other released finishes before retrying a moved feed on lock", async () => {
+    const hold_until = new Date(Date.now() + 8500).toISOString();
+    const other = { ...tap, id: "second", record_id: "other", action: { ...tap.action, id: "second" }, hold_until };
+    const feedAction = vi.fn().mockRejectedValueOnce(movedError()).mockImplementation(() => new Promise(() => {}));
+    setup(live, { records: [feed(), { ...feed(), id: "other" }], outbox: [{ ...tap, hold_until }, other] }, { feedAction });
+    await mount(); await flush();
+    (AppState as { currentState: string }).currentState = "background";
+    try {
+      await act(async () => { mock.foreground!("background"); await settle(); });
+      await flush();
+      expect(feedAction.mock.calls.map(([id]) => id)).toEqual(["feed", "other"]);
+    } finally { (AppState as { currentState: string }).currentState = "active"; }
+  });
   it("retargets a tap whose feed moved, and sends the same action id to the new space", async () => {
     const applied = { ...feed(5, family), data: { ...feed().data, actions: [...feed().data.actions!, { ...tap.action, revision: 5 }] } };
     const feedAction = vi.fn().mockRejectedValueOnce(movedError()).mockResolvedValue(applied);

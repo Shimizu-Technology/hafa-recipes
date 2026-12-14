@@ -654,7 +654,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
   });
   function readyCare(boot: Bootstrap, tried?: Set<string>) {
     const state = ref.current;
-    return state.outbox.find((m) => !tried?.has(m.id) && quickCare(m, state.fileUploads) &&
+    return state.outbox.find((m) => !tried?.has(m.id) && quickCare(m) &&
       m.generation === generationOf(boot, m.space_id) && !m.conflict && !m.error && !m.localOnly && !heldUntil(m) &&
       !waitingForEarlier(state.outbox, m) && !waitingForImport(state.imports, m));
   }
@@ -712,7 +712,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       let serverChildren = latest.children;
       // Prioritize ready care inside this pass. A second pass can be blocked by routine reads
       // or iOS suspension. Resume interrupted uploads from the IDs already committed locally.
-      const work = careFirst(ref.current.outbox, ref.current.fileUploads);
+      const work = careFirst(ref.current.outbox);
       const tried = new Set<string>(), careWaiting = () => readyCare(latest, tried);
       for (let index = 0; ; index++) {
         // An upload can reject while another worker yields. Check for care that became
@@ -733,7 +733,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
-        const quick = quickCare(next, ref.current.fileUploads);
+        const quick = quickCare(next);
         const priority = !quick && careWaiting();
         if (priority) {
           work.splice(index, 0, priority);
@@ -1078,8 +1078,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
             // retargeted bounds repeated moves and preserves the original action ID.
             await commit((s) => { const held = s.outbox.find((m) => m.id === next.id); return held ? retargeted(s, held, e.moved, Crypto.randomUUID) : s; });
             if (quick && e.moved.generation === generationOf(latest, e.moved.space_id)) {
+              // Let other ready care take its first turn. The normal queue slot or
+              // careWaiting picks this retry up before uploads and maintenance.
               tried.delete(next.id);
-              index--;
             } else rerun.current = true;
             continue;
           }
