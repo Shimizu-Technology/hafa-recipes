@@ -510,6 +510,7 @@ export function createBabyApi(
     identity: () => request<{ id: string }>("/api/users/me/identity"),
     onboard: (installationId: string) => request<{ status: "created" | "existing"; app_user_id: string }>(
       "/api/auth/clerk-transition/onboard", "POST", { installation_id: installationId, intent: "create_account" }),
+    readBootstrap: () => request<Bootstrap>("/bootstrap", "GET"),
     bootstrap: () => request<Bootstrap>("/bootstrap", "POST", {}),
     /** When a bootstrap was sent, among this client's: a later one's answer is newer. 0 for one this client didn't fetch. */
     bootstrapOrder: (answer: Bootstrap) => bootstrapOrder.get(answer) ?? 0,

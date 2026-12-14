@@ -1727,9 +1727,9 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   });
   it("refreshes a legacy retry without writing a temporarily trashed photo out of Today", async () => {
     const account = shared(["moment-file", "milestone-file"]);
-    account.api.bootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [{ ...mia(), today_photos: ["moment-file"] }] }));
+    account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [{ ...mia(), today_photos: ["moment-file"] }] }));
     await changeTodayPhotos(account, list => list, undefined, "mia");
-    expect(account.api.bootstrap).toHaveBeenCalledOnce();
+    expect(account.api.readBootstrap).toHaveBeenCalledOnce();
     expect(account.api.todayPhotos).not.toHaveBeenCalled();
     expect(mia().today_photos).toEqual(["moment-file"]);
   });
@@ -2041,6 +2041,7 @@ describe("More than twelve on Today (Dec 14)", () => {
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, today_revision: 1,
         today_photos: more ? ids.slice(0, 12) : ids, ...more ? { today_more: ids.slice(12) } : {} }] } };
     let server = account.state.bootstrap.children[0];
+    account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [server] }));
     account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
       const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
       const index = after ? kept.includes(after) ? kept.indexOf(after) + 1 : kept.length : 0;
