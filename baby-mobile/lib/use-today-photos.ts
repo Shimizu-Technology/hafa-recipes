@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, roomOnToday, sharedToday, todayFull, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
 import { mergeChildToday, withToday } from "./child-today";
@@ -32,7 +32,14 @@ export function changedBabies(from: readonly TodayPhoto[], to: readonly TodayPho
   return changed;
 }
 /** What a save's answer puts on this phone: her profile, from an API before shared Today, or the babies it changed. */
-type Saved = { profile: Profile } | { children: Child[] };
+type Saved = { profile: Profile } | { children: Child[]; valid: (s: DeviceState, child: Child) => boolean };
+
+function todayGrant(state: DeviceState, child: Child) {
+  const boot = state.bootstrap, space = boot?.spaces?.find(one => one.id === child.space_id);
+  if (!boot || !sharedToday(boot) || !canChangeToday(boot, child) || child.today_photos === undefined) return null;
+  return JSON.stringify([boot.personal_space_id, boot.generation, child.space_id, child.generation,
+    space?.generation, space?.access_version, space?.membership_key]);
+}
 const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) ? e
   : new ApiError(todayRefusal(e.message), 422);
 /**
@@ -42,8 +49,9 @@ const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) 
  * changed, and nothing is sent. If what she adds no longer fits, the API keeps none of it (422) and she's told Today is
  * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
-async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState): Promise<Saved | null> {
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string): Promise<Saved | null> {
   const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
+  if (refresh && sharedToday(state.bootstrap)) changed[refresh] = from.filter(one => one.child === refresh).map(one => one.id);
   if (!Object.keys(changed).length) return null;
   if (!sharedToday(state.bootstrap)) {
     const change: ProfileChange & { today_photos_by_child: Record<string, string[]> } = { today_photos_by_child: changed };
@@ -53,26 +61,64 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       throw todayError(e);
     }
   }
-  const children: Child[] = [];
+  const children: Child[] = [], batch = 100, lease = b.api.lease();
+  const grants = new Map(state.bootstrap!.children.map(one => [one.id, todayGrant(state, one)]));
+  const valid = (s: DeviceState, child: Child) => {
+    if (b.current?.() === false) return false;
+    try { b.api.assertLease(lease); } catch { return false; }
+    const known = s.bootstrap?.children.find(one => one.id === child.id);
+    return !!known && !!grants.get(child.id) && grants.get(child.id) === todayGrant(s, known) &&
+      known.space_id === child.space_id && known.generation === child.generation;
+  };
   try {
     for (const [childId, ids] of Object.entries(changed)) {
       const child = state.bootstrap!.children.find((one) => one.id === childId), had = from.filter((one) => one.child === childId).map((one) => one.id),
-        add = ids.filter((id) => !had.includes(id)), remove = had.filter((id) => !ids.includes(id));
-      // Only the order differs: the API keeps its own (newest first), so there's nothing to send.
-      if (!child || (!add.length && !remove.length)) continue;
+        old = new Set(had), desired = new Set(ids),
+        add = ids.filter((id) => !old.has(id)), remove = had.filter((id) => !desired.has(id));
+      if (!child || (!refresh && !add.length && !remove.length)) continue;
       try {
-        children.push(await b.api.todayPhotos(child, { add, remove }, generation));
+        // Each run of new choices follows the previous kept photo. Send a
+        // long run tail first, so retries can insert its missing prefix.
+        const slot = children.length, runs: { after?: string; add: string[] }[] = [];
+        let after: string | undefined;
+        for (const id of ids) {
+          if (old.has(id)) { after = id; continue; }
+          if (!runs.length || runs[runs.length - 1].after !== after) runs.push({ after, add: [] });
+          runs[runs.length - 1].add.push(id);
+        }
+        const requests: { add: string[]; remove: string[]; after?: string }[] = [];
+        for (const run of runs) {
+          for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [],
+              ...(run.after && child.today_more !== undefined ? { after: run.after } : {}) });
+          }
+        }
+        for (let i = 0; i < remove.length; i += batch) {
+          const request = requests[i / batch] ??= { add: [], remove: [] };
+          request.remove = remove.slice(i, i + batch);
+        }
+        if (refresh) requests.push({ add: [], remove: [] });
+        for (const request of requests) {
+          if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403);
+          children[slot] = await b.api.todayPhotos(child, request, generation);
+          if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403);
+        }
       } catch (e) {
         // Which baby was turned away, so a 403 (she isn't its parent now) lets that baby's waiting photos go.
+        // A server refusal can precede the local role or membership update.
+        if (e instanceof ApiError && [401, 403, 404, 409, 410].includes(e.status)) {
+          children.splice(0);
+          unkept.delete(b.api);
+        }
         throw Object.assign(todayError(e) as Error, { child: childId });
       }
     }
   } catch (e) {
     // The babies already saved are kept: sending them again would change nothing more.
-    if (children.length) Object.assign(e as Error, { saved: { children } });
+    if (children.length) Object.assign(e as Error, { saved: { children, valid } });
     throw e;
   }
-  return { children };
+  return { children, valid };
 }
 /** The babies' shared lists from a save's answer, over what this phone has unless it already has a newer one. */
 export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceState {
@@ -82,7 +128,7 @@ export function withTodayOf(s: DeviceState, saved: readonly Child[]): DeviceStat
     return one ? withToday(known, mergeChildToday(known, one, sharedToday(s.bootstrap))) : known;
   }) } };
 }
-const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children);
+const install = (s: DeviceState, saved: Saved) => "profile" in saved ? { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } } : withTodayOf(s, saved.children.filter(one => saved.valid(s, one)));
 
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
@@ -116,7 +162,7 @@ async function reconcile(b: Baby) {
  * save took off. A shared list carries its own order, so it's kept unless this phone has a newer one.
  */
 function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): DeviceState {
-  if ("children" in held.saved) return withTodayOf(s, held.saved.children);
+  if ("children" in held.saved) return install(s, held.saved);
   return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
 
@@ -125,11 +171,21 @@ function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): Devi
  * the moment it's sent, never one a screen read earlier, so a choice that landed meanwhile isn't written over. Every write
  * of Today's photos goes through here.
  */
-export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean) {
+export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: DeviceState) => TodayPhoto[] | null, decided?: (one: PendingToday, s: DeviceState) => boolean, refresh?: string) {
   return serial(b, async () => {
     // `change` answers null to write nothing, say because what she asked for no longer fits.
     await reconcile(b);
-    const state = b.latest(), now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
+    let state = b.latest();
+    if (refresh && sharedToday(state.bootstrap)) {
+      // A missing reply can mean either a committed change or no change.
+      // Read the authoritative list before calculating the new selection.
+      const before = chosenPhotos(state.bootstrap);
+      const read = await saveChanged(b, before, before, state, refresh);
+      if (!read || !("children" in read) || !read.children.length) throw new ApiError(onlyParent, 403);
+      await keep(b, read, state.bootstrap!.profile, s => s);
+      state = b.latest();
+    }
+    const now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
     const result = await saved(b, saveChanged(b, now, next, state), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
@@ -168,7 +224,7 @@ export function useTodayPhotos(childId: string) {
     heldPending = !!held && ("children" in held.saved
       ? held.saved.children.some((one) => {
         const known = state.bootstrap?.children.find((child) => child.id === one.id);
-        return one.id === childId && !!known && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
+        return one.id === childId && !!known && "children" in held.saved && held.saved.valid(state, one) && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
       : state.bootstrap?.profile === held.over);
   return { deferred, chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
@@ -224,7 +280,7 @@ function settle(b: Baby) {
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap)), state), state);
+      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap)), state), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.

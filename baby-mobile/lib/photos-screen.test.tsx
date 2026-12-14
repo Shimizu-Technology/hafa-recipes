@@ -240,7 +240,7 @@ describe("Photos you can find", () => {
     account.state.bootstrap.profile.today_photos = Array.from({ length: 12 }, (_, n) => ({ id: `p${n}`, child: "leo" }));
     await act(async () => { renderer!.update(<Photo />); });
     await act(async () => { toggle().props.onPress(); });
-    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
     expect(account.api.profile).toHaveBeenCalledTimes(2);
   });
   it("doesn't offer Today for a diaper's or a concern's photo, or a paper", async () => {
@@ -310,7 +310,7 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { renderer!.update(<Photos />); });
     await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 390 * 4 } } }); });
     await act(async () => { viewerButton("Show on Today")!.props.onPress(); });
-    expect(all("Text").map((n) => n.props.children)).toContain("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(all("Text").map((n) => n.props.children)).toContain("Today is full. Take one off in Photos for Today first.");
     // No diaper's photo goes on Today.
     await act(async () => { all("FlatList")[0].props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 0 } } }); });
     expect(viewerButton("Show on Today")).toBeUndefined();
@@ -329,7 +329,7 @@ describe("The album (Leon, Dec 9)", () => {
     await act(async () => { renderer!.update(<Photos />); });
     const showOnToday = () => footer().props.children[1].props.children[0].props.children;
     await act(async () => { await showOnToday().props.onPress(); });
-    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
     expect(mock.baby.api.profile).not.toHaveBeenCalled();
     mock.baby.state.bootstrap.profile.today_photos = [];
     await act(async () => { renderer!.update(<Photos />); });
@@ -465,7 +465,7 @@ describe("The album (Leon, Dec 9)", () => {
     // Only the first write went; hers would have needed 13, so nothing changed and she's told.
     expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
     expect(mock.baby.state.bootstrap.profile.today_photos).toEqual(others);
-    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
   });
   it("shows a photo on Today and takes one off at once, with the write behind it, and puts it back and says so if the write fails (Leon, Dec 10)", async () => {
     parent();
@@ -508,7 +508,7 @@ describe("The album (Leon, Dec 9)", () => {
     expect(tile("moment-file").props.accessibilityLabel).toMatch(/, on Today$/);
     await act(async () => { refuse(); });
     expect(tile("moment-file").props.accessibilityLabel).not.toMatch(/on Today/);
-    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
   });
   it("counts one on its way off Today as room: on a full Today, Remove one and Show another goes through (Neon, #1050)", async () => {
     parent();
@@ -625,7 +625,7 @@ describe("The album (Leon, Dec 9)", () => {
     await hold("milestone-file");
     await choose("Show on Today");
     expect(mock.baby.api.profile).toHaveBeenCalledTimes(1);
-    expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+    expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
     // Remove asks first, holds one save, and offers Undo.
     await hold("journal-file");
     await choose("Remove photo");
@@ -1050,7 +1050,7 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { gesture().set.onFinalize(); });
       const buttons = () => footer().props.children[1].props.children;
       await act(async () => { await buttons()[0].props.children.props.onPress(); });
-      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+      expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
       expect(mock.baby.api.profile).not.toHaveBeenCalled();
       mock.baby.state.bootstrap.profile.today_photos = [];
       await act(async () => { renderer!.update(<Photos />); });
@@ -1143,7 +1143,7 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { tile("moment-file").props.onPress(); tile("milestone-file").props.onPress(); tile("journal-file").props.onPress(); });
       expect(leftBtn().props.title).toBe("Show all on Today");
       await act(async () => { await leftBtn().props.onPress(); });
-      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+      expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
       expect(mock.baby.api.profile).not.toHaveBeenCalled();
       expect(header().props.title).toBe("Done");
       // Unpick journal -> now moment (on Today) + milestone (1 off Today) -> needs 1 slot, fits!
@@ -1237,7 +1237,7 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { fails[1](new ApiError("Too many", 422)); await showAll; });
       expect(sunny("journal-file")).toBe(false);
       expect(sunny("moment-file")).toBe(true);
-      expect(mock.toast).toHaveBeenLastCalledWith("Today shows up to 12 photos. Take one off in Photos for Today first.");
+      expect(mock.toast).toHaveBeenLastCalledWith("Today is full. Take one off in Photos for Today first.");
     });
 
     it("uses the shared Today list for smart Select buttons when shared_today is enabled", async () => {
@@ -1261,6 +1261,36 @@ describe("The album (Leon, Dec 9)", () => {
       await act(async () => { await leftBtn().props.onPress(); });
       expect(mock.baby.api.todayPhotos).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mia" }), { add: [], remove: ["moment-file", "milestone-file"] }, 1);
       expect(mock.toast).toHaveBeenLastCalledWith("Taken off Today.");
+    });
+
+    it("shows more on a Today of 30 from an API that keeps more, including past 100 (Dec 14)", async () => {
+      parent();
+      const ids = Array.from({ length: 30 }, (_, n) => `on-${n}`);
+      let server: any = { id: "mia", name: "Mia", space_id: "fam", revision: 1, today_photos: ids.slice(0, 12), today_more: ids.slice(12), today_revision: 1 };
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap, shared_today: true, children: [server] } };
+      mock.baby.api.todayPhotos = vi.fn(async (_child: any, { add = [] }: { add?: string[] }) => {
+        const list = [...add, ...server.today_photos, ...server.today_more];
+        server = { ...server, today_photos: list.slice(0, 12), today_more: list.slice(12), today_revision: server.today_revision + 1 };
+        return server;
+      });
+      await mount();
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); tile("milestone-file").props.onPress(); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.baby.api.todayPhotos).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mia" }), { add: expect.arrayContaining(["moment-file", "journal-file", "milestone-file"]), remove: [] }, 1);
+      expect(mock.toast).toHaveBeenLastCalledWith("3 photos on Today.");
+      expect([...server.today_photos, ...server.today_more]).toHaveLength(33);
+      // Crossing 100 is still one small change.
+      const full = Array.from({ length: 99 }, (_, n) => `other-${n}`);
+      mock.baby.state = { ...mock.baby.state, bootstrap: { ...mock.baby.state.bootstrap,
+        children: [{ ...server, today_photos: full.slice(0, 12), today_more: full.slice(12), today_revision: 9 }] } };
+      mock.baby.api.todayPhotos.mockClear();
+      await act(async () => { renderer!.update(<Photos />); });
+      await act(async () => { header().props.onPress(); });
+      await act(async () => { tile("moment-file").props.onPress(); tile("journal-file").props.onPress(); });
+      await act(async () => { await leftBtn().props.onPress(); });
+      expect(mock.toast).toHaveBeenLastCalledWith("2 photos on Today.");
+      expect(mock.baby.api.todayPhotos).toHaveBeenCalledTimes(1);
     });
   });
   it("opens as Photos for Today to choose, from the old link too", async () => {

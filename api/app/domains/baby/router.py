@@ -122,7 +122,7 @@ from app.domains.baby.queries import (
 )
 from app.domains.baby.schemas import (
     END_SET_EARLIER,
-    MAX_TODAY_PHOTOS,
+    LEGACY_TODAY_PHOTOS,
     MAX_TRACKERS,
     NEW_KINDS,
     SERVER_PROFILE_FIELDS,
@@ -164,7 +164,7 @@ from app.domains.baby.stats import (
 )
 from app.domains.baby.suggestions import router as suggestions_router
 from app.domains.baby.today import (
-    TODAY_FULL,
+    LEGACY_TODAY_FULL,
     her_babies,
     is_parent,
     mirror_into,
@@ -191,8 +191,11 @@ def child_response(row, access=None, today=None):
         "revision": row.revision,
     }
     if today and row.id in today:
-        # Today's photos ride with the baby, and go only to its parents (today.py).
-        result.update(today_photos=today[row.id].photos, today_revision=today[row.id].revision)
+        # Today's photos ride with the baby, and go only to its parents (today.py): the first 12 where builds before
+        # 32+ read them, so one never takes off a photo it didn't show, and the rest in `today_more`.
+        photos = today[row.id].photos
+        result.update(today_photos=photos[:LEGACY_TODAY_PHOTOS], today_more=photos[LEGACY_TODAY_PHOTOS:],
+                      today_revision=today[row.id].revision)
     shown = caregiver_child_details(result["details"])
     if shown != result["details"] and parent_only_hidden(row, access):
         # What's copied from the hospital papers stays the parents', as the papers do, and so does the doctor's
@@ -848,8 +851,8 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         # Merged into the stored list, which this write's lock on her account keeps from changing meanwhile. All or
         # nothing: if another phone's choices leave too little room, none of this one's are kept.
         values["today_photos"] = today_photos_with(current_profile.today_photos, body.today_photos_by_child)
-        if len(values["today_photos"]) > MAX_TODAY_PHOTOS:
-            raise HTTPException(422, TODAY_FULL)
+        if len(values["today_photos"]) > LEGACY_TODAY_PHOTOS:
+            raise HTTPException(422, LEGACY_TODAY_FULL)
     if not shared_today and values.get("today_photos"):
         hidden_labor = await labor_linked_ids(
             db, access, member.generation,
