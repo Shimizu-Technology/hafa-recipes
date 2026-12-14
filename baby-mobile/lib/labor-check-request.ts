@@ -123,7 +123,11 @@ function canonicalZone(value: unknown): string | undefined {
 }
 
 export function isEventTimezone(value: unknown): value is string {
-  return typeof value === "string" && canonicalZone(value) === value;
+  if (typeof value !== "string") return false;
+  const preferred = canonicalZone(value);
+  // Intl may now prefer a different alias. Keep the spelling bound to the original request.
+  // A case-only discrepancy still fails because the server's zone lookup is case-sensitive.
+  return !!preferred && (preferred === value || preferred.toLowerCase() !== value.toLowerCase());
 }
 
 function validCheck(value: unknown): value is CheckDetails {
@@ -159,7 +163,7 @@ function validDraft(draft: LaborCheckDraft) {
     validText(draft.title, 240, true) && validText(draft.body, 100000, false) && validCheck(draft.check) &&
     (draft.provenance === undefined || provenances.has(draft.provenance)) &&
     phases.has(draft.phase) && draft.timePrecision === "exact" &&
-    (draft.visitId === null || (isUuid(draft.visitId) && draft.visitId !== draft.recordId));
+    (draft.visitId === null || (isUuid(draft.visitId) && draft.visitId.toLowerCase() !== draft.recordId.toLowerCase()));
 }
 
 /**
@@ -251,7 +255,7 @@ export function isQueuedLaborCheck(value: unknown): value is QueuedLaborCheck {
     data.birth_step === "check" && data.just_me === true && validCheck(data.check) &&
     (data.provenance === undefined || (typeof data.provenance === "string" && provenances.has(data.provenance))) &&
     isUuid(association.child_id) && isUuid(association.child_space_id) && isGeneration(association.child_generation) &&
-    (association.visit_id === null || (isUuid(association.visit_id) && association.visit_id !== record.id)) &&
+    (association.visit_id === null || (isUuid(association.visit_id) && association.visit_id.toLowerCase() !== record.id.toLowerCase())) &&
     typeof association.phase === "string" && phases.has(association.phase) && association.time_precision === "exact";
 }
 

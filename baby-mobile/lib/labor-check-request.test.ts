@@ -199,6 +199,26 @@ describe("recheckLaborCheckRequest", () => {
     expect(recheckLaborCheckRequest(phone(), queued)).toEqual({ status: "invalid" });
   });
 
+  it("preserves an older valid IANA spelling after the runtime changes its preferred alias", () => {
+    const queued = built();
+    const preferred = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Kyiv" }).resolvedOptions().timeZone;
+    const alias = preferred === "Europe/Kyiv" ? "Europe/Kiev" : "Europe/Kyiv";
+    queued.body.event_timezone = alias;
+    expect(recheckLaborCheckRequest(phone(), deepFreeze(queued))).toEqual({ status: "ready" });
+    expect(queued.body.event_timezone).toBe(alias);
+  });
+
+  it("refuses a self-visit regardless of UUID case on build and restore", () => {
+    const id = "abcdef00-0000-4000-8000-000000000006";
+    const visitId = id.toUpperCase();
+    expect(buildLaborCheckRequest(phone(), draft({ recordId: id, visitId }), [{ ...arrival, id: visitId }]))
+      .toEqual({ ok: false, reason: "invalid" });
+    const queued = built();
+    queued.body.record.id = id;
+    queued.body.association.visit_id = visitId;
+    expect(recheckLaborCheckRequest(phone(), queued)).toEqual({ status: "invalid" });
+  });
+
   it("waits for the child across a partial reset of the same grant", () => {
     const queued = deepFreeze(built());
     const changes = { cursor: {}, access: { [familyId]: 4 }, memberships: { [familyId]: key } };
