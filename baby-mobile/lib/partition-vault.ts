@@ -22,7 +22,7 @@ export function createPartitionVault(
   namespace: string,
   uuid: () => string,
   files: EncryptedFiles,
-  project: (section: string, value: unknown) => unknown = (_, v) => v,
+  project: (section: string, value: unknown, state: Record<string, unknown>) => unknown = (_, v) => v,
   /**
    * 2 fences this save from a build that only knows 1. The save and its key go in a store that build doesn't know
    * about, and only a marker is left where it looks: it refuses the vault, and its sign-out can't reach the save.
@@ -30,7 +30,9 @@ export function createPartitionVault(
   version: (state: Record<string, unknown>) => 1 | 2 = () => 1,
   family: EncryptedFiles = files,
   /** An older build cleaned up around the saved family work: what it was, and anything that build has saved since. */
-  recovered: (saved: Record<string, unknown>, older: Record<string, unknown> | null) => Record<string, unknown> = (saved) => saved
+  recovered: (saved: Record<string, unknown>, older: Record<string, unknown> | null) => Record<string, unknown> = (saved) => saved,
+  // An unchanged section may need re-projecting when another section changes.
+  dependency: (section: string, state: Record<string, unknown>) => unknown = () => undefined
 ) {
   const key = storageKey(namespace) + ".manifest", familyKey = storageKey(namespace) + ".family";
   let retired = false,
@@ -127,8 +129,11 @@ export function createPartitionVault(
           // JSON.stringify(undefined) has no JSON value. Optional own keys must behave like absent keys.
           if (content === undefined) continue;
           if (!/^\w+$/.test(section)) throw Error("Invalid private device section.");
-          if (old && references[section] === content && section in parts) { present.add(section); continue; }
-          const serialized = JSON.stringify(project(section, content));
+          if (old && references[section] === content && section in parts && dependency(section, references) === dependency(section, state)) {
+            present.add(section);
+            continue;
+          }
+          const serialized = JSON.stringify(project(section, content, state));
           if (serialized === undefined) continue;
           present.add(section);
           const id = uuid();

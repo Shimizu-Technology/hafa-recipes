@@ -17,7 +17,7 @@ import { withHospital } from "./birth";
 import { birthAccessNotice, birthDraftHidden, sameBirthGrant, caregiverPhotoView, filterCallSheetSymptoms, filterCheckUnits } from "./family-access";
 export function replaceRecord(records: BabyRecord[], record: BabyRecord) {
   return [record, ...records.filter((r) => r.id !== record.id)].sort((a, b) =>
-    b.occurred_at.localeCompare(a.occurred_at)
+    Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
   );
 }
 /** Who logged what's being changed, as the API last said: `undefined` would read as her own (logged-by.ts). */
@@ -967,6 +967,8 @@ export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceSt
   const outbox = state.outbox.map((m) => {
     // One that can't go anyway (refused, waiting on a choice, or for a family she left) keeps its hold, and its Undo.
     if (m.type === "import" || !heldUntil(m, now) || ("attempts" in m && m.attempts) || ("sent" in m && m.sent) || m.error || m.conflict || m.left_space || m.localOnly) return m;
+    const reservation = photoWindows.get(m.id);
+    if (reservation?.undo && reservation.stamp === m.hold_until && reservation.until === Infinity) return m;
     released = true;
     return { ...m, hold_until: new Date(now).toISOString() };
   });
@@ -976,9 +978,26 @@ export function withHeldReleased(state: DeviceState, now = Date.now()): DeviceSt
 export const undoable = (m: Mutation | undefined, now = Date.now()) =>
   !!m && m.type !== "import" && !!heldUntil(m, now) && !("sent" in m && m.sent) && !("attempts" in m && m.attempts) && !m.error && !m.conflict;
 /** Still inside its Undo window; the sync loop comes back for it. */
+// Keep new parts off the wire while the vault write finishes, even when cleanup
+// takes longer than Undo. On restart the toast is gone and the stored hold applies.
+const photoWindows = new Map<string, { stamp: string; until: number; undo: boolean }>();
+export function holdPhotoBatch(ids: Set<string>, stamp: string, undo = false) {
+  const window = { stamp, until: Infinity, undo };
+  for (const id of ids) photoWindows.set(id, window);
+  const clear = () => {
+    for (const id of ids) if (photoWindows.get(id) === window) photoWindows.delete(id);
+  };
+  return (until: number) => {
+    window.until = until;
+    if (!until) clear();
+    else setTimeout(clear, Math.max(0, until - Date.now()) + 1);
+  };
+}
+
 export function heldUntil(change: Mutation, now = Date.now()) {
   if (change.type === "import" || !change.hold_until) return 0;
-  const until = new Date(change.hold_until).getTime();
+  const batch = change.type === "save" && change.held_create && !change.sent && !change.attempts ? photoWindows.get(change.id) : undefined;
+  const until = batch?.stamp === change.hold_until ? batch.until : new Date(change.hold_until).getTime();
   return until > now ? until : 0;
 }
 export function waitingForEarlier(outbox: Mutation[], change: Mutation) {

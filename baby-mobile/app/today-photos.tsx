@@ -11,7 +11,7 @@ import { sourceWords } from "../lib/gallery";
 import { laborAttachmentIds } from "../lib/labor-media";
 import { pendingRecords } from "../lib/outbox";
 import { useGallery } from "../lib/use-gallery";
-import { canChangeToday, canGoOnToday, canShow, chosenPhotos, legacyTodayPhotos, listWith, notShared, pendingStatus, sharedToday, todayLimit, waitingFor } from "../lib/today-photos";
+import { canChangeToday, canGoOnToday, canShow, chosenPhotos, legacyTodayPhotos, listWith, notShared, pendingGroups, sharedToday, todayLimit, waitingFor } from "../lib/today-photos";
 import { confirmedToday, changeTodayPhotos, useAddPhotos, useTodayPhotos } from "../lib/use-today-photos";
 import { canChangeBaby } from "../lib/spaces";
 import { AlbumTile, Tick, tileCell } from "../components/album-tile";
@@ -28,7 +28,7 @@ const pageSize = 24;
 export default function TodayPhotos() {
   const b = useBaby(), c = useColors(), toast = useToast(), { child: childId } = useLocalSearchParams<{ child?: string }>(),
     bootstrap = b.state.bootstrap, child = bootstrap?.children.find((one) => one.id === childId),
-    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting } = useTodayPhotos(childId ?? ""),
+    { rows, failed, items, retry } = useGallery(childId), add = useAddPhotos(), { chosen: onToday, waiting, deferred } = useTodayPhotos(childId ?? ""),
     [picked, setPicked] = useState(() => onToday), [known, setKnown] = useState(0), [had, setHad] = useState(onToday),
     // Every photo this page has shown ticked. Only what she ticked or unticked against it is sent, so a change the other
     // parent made while it was open isn't undone.
@@ -36,7 +36,7 @@ export default function TodayPhotos() {
     removed = useRef(new Set<string>()), confirmed = useRef(new Set<string>()), attempted = useRef(new Set<string>()), attemptedOff = useRef(new Set<string>()), retrySave = useRef(false),
     [retryCount, setRetryCount] = useState(0),
     [busy, setBusy] = useState(false), working = useRef(false), [broken, setBroken] = useState<string[]>([]), [shown, setShown] = useState(pageSize);
-  const photos = useMemo(() => items.filter(canShow), [items, known]),
+  const photos = useMemo(() => items.filter(item => canShow(item) && (!deferred.has(item.id) || onToday.includes(item.id))), [items, known, deferred, onToday]),
     // Once the whole list is read, a choice that's gone (deleted, or no longer hers to see) isn't counted or kept.
     settled = !!rows && !failed, ids = new Set(photos.map((item) => item.id)),
     hidden = laborAttachmentIds(pendingRecords(b.state), b.state.outbox),
@@ -82,9 +82,8 @@ export default function TodayPhotos() {
       // New ones that had landed were on this page to untick, so what she saves decides them, not a settle after it.
       // The other babies' choices are as this phone holds them when it's sent; this one's are what she ticked.
       // Decided from what this page showed: one that lands while the save is out wasn't hers to untick, so it stays waiting.
-      const shown = b.state, landed = (shown.todayPending ?? []).flatMap((one) => {
-        const now = one.child === childId && pendingStatus(shown, one);
-        return now && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
+      const shown = b.state, landed = pendingGroups(shown).ready.flatMap(({ one, now }) => {
+        return one.child === childId && now !== "drop" && "landed" in now ? [{ record: one.record, ids: now.landed }] : [];
       }), decided = new Set(landed.map((one) => one.record)), arrived = new Set(landed.flatMap((one) => one.ids)),
         off = new Set([...ever, ...attempted.current].filter((id) => !kept.includes(id) && !removed.current.has(id))), shared = sharedToday(shown.bootstrap);
       await changeTodayPhotos(b, (list) => {
@@ -96,8 +95,11 @@ export default function TodayPhotos() {
             : !ever.includes(id) || arrived.has(id) || attemptedOff.current.has(id) || (attempted.current.has(id) && mine.includes(id)));
         for (const id of off) attemptedOff.current.add(id);
         for (const id of on) attempted.current.add(id);
-        const prefix = new Set(on);
-        return listWith(list, childId, [...on, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
+        // A landed photo may already anchor a partially saved pick. Keep
+        // its shared position so a new manual choice still goes first.
+        const existing = new Set(mine);
+        const prefix = new Set(on.filter(id => !arrived.has(id) || !existing.has(id)));
+        return listWith(list, childId, [...prefix, ...mine.filter(id => !off.has(id) && !prefix.has(id))]);
       }, (one) => decided.has(one.record), retrySave.current ? childId : undefined);
       router.back();
     } catch (e) {
@@ -130,7 +132,7 @@ export default function TodayPhotos() {
       : !photos.length && !waiting.length ? <Copy tone="muted">{failed ? "" : "No photos yet. Photos on moments, milestones and the journal can show here."}</Copy>
       : <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
         {/* Still uploading: ticked, and settled once they land, when each becomes the tile it'll stay. */}
-        {waiting.map((file) => <View key={file.id} accessible accessibilityRole="checkbox" accessibilityState={{ checked: true, disabled: true }}
+        {waiting.slice(0, shown).map((file) => <View key={file.id} accessible accessibilityRole="checkbox" accessibilityState={{ checked: true, disabled: true }}
           accessibilityLabel="New photo, uploading. It’s on Today." style={tileCell}>
           <View style={{ flex: 1, overflow: "hidden", backgroundColor: c.surface }}>
             <Image accessibilityIgnoresInvertColors cachePolicy="none" contentFit="cover" source={{ uri: file.uri }} style={{ flex: 1 }} />
@@ -147,6 +149,6 @@ export default function TodayPhotos() {
             onKnown={() => { if (knownNotPhoto(item.id)) setKnown((n) => n + 1); }} onError={() => setBroken((now) => now.includes(item.id) ? now : [...now, item.id])} />;
         })}
       </View>}
-    {photos.length > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
+    {Math.max(photos.length, waiting.length) > shown && <Button secondary title="Show more" onPress={() => setShown((n) => n + pageSize)} />}
   </Screen>;
 }

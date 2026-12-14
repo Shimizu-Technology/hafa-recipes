@@ -24,6 +24,12 @@ function fixture() {
   };
 }
 describe("private durable device vault", () => {
+  it("keeps the previous save when a write exceeds the readable manifest", async () => {
+    const f = fixture(), vault = createVault(f.storage, "one", f.uuid);
+    await vault.write("safe");
+    await expect(vault.write("x".repeat(2_000_000))).rejects.toThrow("too large");
+    expect(await vault.read()).toBe("safe");
+  });
   it("round trips emoji and long content without splitting Unicode or exceeding secure storage chunks", async () => {
     const f = fixture(),
       vault = createVault(f.storage, "person:one", f.uuid),

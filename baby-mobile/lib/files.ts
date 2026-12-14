@@ -128,6 +128,15 @@ export async function uploadFile(api: BabyApi, file: LocalFile, generation: Fenc
   }
   return api.upload(body, generation, file.id);
 }
+/** Bytes left on the phone, or null where it can't say. */
+export async function freeBytes(): Promise<number | null> {
+  if (Platform.OS === "web") return null;
+  try {
+    return await FileSystem.getFreeDiskStorageAsync();
+  } catch {
+    return null;
+  }
+}
 export async function removeLocal(owner: string, uri: string) {
   if (Platform.OS !== "web" && uri.startsWith(directory(owner)))
     await FileSystem.deleteAsync(uri, { idempotent: true });

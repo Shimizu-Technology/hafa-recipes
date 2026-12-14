@@ -7,6 +7,11 @@ const row = (id: string, kind: BabyRecord["kind"], data: RecordData, more: Parti
   id, kind, title: id, body: "", child_id: "mia", occurred_at: "2026-12-01T00:00:00Z", data: { ...data, attachment_ids: [`${id}-file`] },
   revision: 1, created_at: "", updated_at: "", space_id: "fam", ...more,
 });
+it("orders album parts by instant when the API omits zero fractional seconds", () => {
+  const items = galleryItems(["00Z", "00.001999Z", "00.002000Z", "00.001000Z"].map(s =>
+    row(s, "journal", { moment: true }, { occurred_at: "2026-12-01T00:00:" + s })), undefined, "mia", new Set());
+  expect(items.map(item => item.id)).toEqual(["00.002000Z-file", "00.001999Z-file", "00.001000Z-file", "00Z-file"]);
+});
 const kinds = [
   row("diaper", "diaper", { type: "dirty" }),
   row("concern", "journal", { concern: true }),

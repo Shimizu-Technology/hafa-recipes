@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ActionSheetIOS, ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
+import { ActionSheetIOS, ActivityIndicator, FlatList, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { Image } from "expo-image";
@@ -86,7 +86,7 @@ function DockButton({ icon, label, badge, disabled, onPress }: { icon: IconName;
  * can have waits in the dock, which rides on the keyboard with Save, or behind it in the details sheet. `details` is what
  * the sheet holds, and it's what every other kind has on its form, so the rules for each stay in one place.
  */
-export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
+export function JournalComposer({ draft, change, mode, rows, concern = false, moment = false, photoFirst = false, photoMax = photoLimit, sharing, caregivers, titleHidden, saved, error, busy, status, details, canDiscard, deleting, onAttach, onRemoveFile, onRemoveSaved, onSave, onDiscard }: {
   draft: EditorDraft;
   /**
    * Photo: the photos in a strip on top, one line under them, then `rows`, with no page to write on. Note: `rows` above the
@@ -101,6 +101,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   moment?: boolean;
   /** Opened by Add's Photo, with her photos on top: no keyboard comes up behind them, so Save is in sight when she's picked one. */
   photoFirst?: boolean;
+  /** As many photos as a Photo takes: Add's takes a big pick, saved as entries of `photoLimit`. */
+  photoMax?: number;
   /** Shared with family or Just me, on the page above the writing, so who'll read it is never behind a menu (#989). */
   sharing?: React.ReactNode;
   /** Whether caregivers see it too, on the page under its name, so the choice is never behind a menu. */
@@ -214,15 +216,21 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     const date = new Date(draft.occurred_at);
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
-  const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
-    {localFiles.map((file) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
-      {file.mime_type.startsWith("image/") ? <Image source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+  const localTile = (file: typeof localFiles[number]) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
+      {file.mime_type.startsWith("image/") ? <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
           <Icon name="document-outline" color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
         </View>}
-    </Tile>)}
+    </Tile>;
+  const addTile = count < photoMax ? <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
+            style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
+            <Icon name="add" size={26} />
+            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
+          </PressTarget> : null;
+  const tiles = () => <>
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
+    {localFiles.map(localTile)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
   // Under offline mode's banner, which has taken the top inset.
@@ -239,14 +247,16 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
         onLayout={(event) => { page.current.height = event.nativeEvent.layout.height; }} onScroll={(event) => { page.current.offset = event.nativeEvent.contentOffset.y; }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive"
         contentInsetAdjustmentBehavior="never" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 720, alignSelf: "center", paddingHorizontal: 22, paddingTop: space.header }}>
         {!mode && (concern || moment) && <View style={{ paddingBottom: 8 }}><Copy kind="small" tone="muted">{concern ? concernLabel : momentLabel}</Copy></View>}
-        {photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
+        {photo && localFiles.length > photoLimit && !savedIds.length ? (
+          <FlatList horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+            style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
+            contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}
+            data={localFiles} keyExtractor={(file) => file.id} renderItem={({ item }) => localTile(item)}
+            initialNumToRender={6} windowSize={3} maxToRenderPerBatch={6} ListFooterComponent={addTile} />
+        ) : photo && <ScrollView horizontal testID="photo-strip" showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ height: stripHeight, flexGrow: 0, marginHorizontal: -22 }}
           contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 10, gap: 14, alignItems: "flex-start" }}>
           {tiles()}
-          {count < photoLimit && <PressTarget accessibilityRole="button" accessibilityLabel="Add photos" onPress={() => onAttach("photo")}
-            style={{ width: 96, height: 96, borderRadius: radii.thumb, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.soft }}>
-            <Icon name="add" size={26} />
-            <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
-          </PressTarget>}
+          {addTile}
         </ScrollView>}
         {mode === "note" && <View style={{ paddingBottom: 12 }}>{rows}</View>}
         {/* Above the writing, so a line that wraps or a photo that arrives never moves it. */}
@@ -276,8 +286,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
       {!!(tooMuch || error) && <ScrollView style={{ flexGrow: 0, maxHeight: windowHeight * 0.25 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 6 }}><Notice error>{tooMuch || error}</Notice></ScrollView>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingTop: 6, paddingBottom: keyboard ? 6 : Math.max(6, safeArea.bottom),
         borderTopWidth: 0.5, borderColor: c.border, backgroundColor: c.background, width: "100%", maxWidth: 720, alignSelf: "center" }}>
-        <DockButton icon="image-outline" badge={count} onPress={attach} disabled={photo && count >= photoLimit}
-          label={photo ? count >= photoLimit ? `${count} photos, as many as one entry holds` : count ? `Add photos. ${count} added.` : "Add photos"
+        <DockButton icon="image-outline" badge={count} onPress={attach} disabled={photo && count >= photoMax}
+          label={photo ? count >= photoMax ? `${count} photos, as many as ${photoMax > photoLimit ? "one Photo takes" : "one entry holds"}` : count ? `Add photos. ${count} added.` : "Add photos"
             : count ? `Add a photo or file. ${count} added.` : "Add a photo or file"} />
         {roomy
           ? <PressTarget accessibilityRole="button" accessibilityLabel={`Date and time, ${when}`} onPress={pickDate} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center" }}>

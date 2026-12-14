@@ -656,3 +656,28 @@ async def test_one_change_takes_up_to_the_limit_and_no_more(fam):
     # A hundred unknown ids are a valid request: none of them is a photo she can show, so none goes on.
     assert (await change(fam, child, add=ids[:100])).status_code == 422
     assert await listed(fam, child, fam.h) == []
+
+
+async def test_next_surviving_batch_photo_keeps_newer_parent_addition_first(fam):
+    child = await baby(fam)
+    a, b, c, x = [(await moment(fam, child))[0] for _ in range(4)]
+    assert (await change(fam, child, add=[b, c])).status_code == 200
+    assert (await change(fam, child, fam.ho, add=[x], remove=[b])).status_code == 200
+    assert (await change(fam, child, add=[a], before=b, before_fallback=[c])).status_code == 200
+    assert await listed(fam, child, fam.ho) == [x, a, c]
+
+
+async def test_lost_batch_reply_after_coparent_removes_one_photo(fam):
+    child = await baby(fam)
+    a, b, c, x = [(await moment(fam, child))[0] for _ in range(4)]
+    assert (await change(fam, child, add=[b, c], automatic=[b, c])).status_code == 200
+    assert (await change(fam, child, fam.ho, add=[x], remove=[b])).status_code == 200
+    # Retry may regroup the photos. The first tail photo was already accepted.
+    assert (await change(fam, child, add=[a, b], automatic=[a, b], before=c)).status_code == 200
+    assert await listed(fam, child, fam.ho) == [x, a, c]
+    assert (await change(fam, child, add=[b], automatic=[b])).status_code == 200
+    assert await listed(fam, child, fam.h) == [x, a, c]
+    assert (await change(fam, child, add=[b])).status_code == 200
+    assert await listed(fam, child, fam.ho) == [b, x, a, c]
+    assert (await change(fam, child, add=[], automatic=[a])).status_code == 422
+    assert "today_auto_added" not in (await fam.c.get(API + "/bootstrap", headers=fam.h)).text

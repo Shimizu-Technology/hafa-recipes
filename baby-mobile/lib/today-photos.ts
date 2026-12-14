@@ -147,6 +147,41 @@ export function pendingStatus(state: Queue, pending: PendingToday):
   return { landed: (row?.data.attachment_ids ?? []).filter((id) => !knownNotPhoto(id) && !hidden.has(id)
     && (!pending.confirmed?.includes(id) || current?.includes(id))) };
 }
+/** The server prepends each addition. Decide a whole pick at once, including
+ * when Save in the chooser races the last upload. */
+export function pendingGroups(state: Queue) {
+  const pending = (state.todayPending ?? []).map(one => ({ one, now: pendingStatus(state, one) }));
+  // A quota pause can last a day. Let the finished photos appear while the rest wait for retry.
+  const paused = new Set(state.outbox.flatMap(m => m.type === "save" && m.attempts && m.hold_until ? [m.record.id] : []));
+  const waiting = new Set(pending.flatMap(({ one, now }) =>
+    one.batch && now !== "drop" && "waiting" in now && now.waiting.length && !paused.has(one.record) ? [one.batch] : []));
+  const deferred = new Set<string>();
+  const ready = pending.filter(({ one, now }) => {
+    if (!one.batch || !waiting.has(one.batch)) return true;
+    if (now !== "drop" && "landed" in now) for (const id of now.landed) deferred.add(id);
+    return false;
+  });
+  // A leading pick sends its tail first. After an interruption the first
+  // surviving photo from that tail is the insertion point for this pick only.
+  const tails = new Map<string, string>(), visible = new Map<string, Set<string>>();
+  for (const { one, now } of ready) {
+    if (!one.batch || one.after || one.before || now === "drop" || !("landed" in now)) continue;
+    const key = JSON.stringify([one.child, one.batch]);
+    if (tails.has(key)) continue;
+    // A bootstrap can confirm the tail even if its reply was lost.
+    const chosen = visible.get(one.child) ?? new Set(chosenFor(state.bootstrap, one.child));
+    visible.set(one.child, chosen);
+    const first = now.landed.find(id => chosen.has(id));
+    if (first) tails.set(key, first);
+  }
+  for (const part of ready) {
+    const { one } = part;
+    if (!one.batch || one.after || one.before) continue;
+    const before = tails.get(JSON.stringify([one.child, one.batch]));
+    if (before) part.one = { ...one, before };
+  }
+  return { ready, deferred };
+}
 /** Whether an entry waiting to go on Today can: its entry is in the baby's own space, as this phone has it now, and not a labor entry. */
 export const pendingShares = (state: DeviceState, pending: PendingToday) => {
   const row = pendingRecords(state).find((one) => one.id === pending.record);

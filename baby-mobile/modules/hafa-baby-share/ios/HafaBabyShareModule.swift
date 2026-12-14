@@ -3,6 +3,7 @@ import Foundation
 
 public final class HafaBabyShareModule: Module {
   private let group = "group.com.shimizutechnology.hafababy"
+  private let photos = BabyPhotoSelection()
   private let storageLock = NSLock()
   private var storage: BabyShareStore?
 
@@ -23,16 +24,31 @@ public final class HafaBabyShareModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("HafaBabyShare")
+    AsyncFunction("pickPhotos") { (token: String, promise: Promise) in
+      if !self.photos.open(from: self.appContext?.utilities?.currentViewController(), token: token,
+                           finish: { promise.resolve($0) }) {
+        promise.reject("ERR_PHOTOS_BUSY", "Please reopen Photos.")
+      }
+    }.runOnQueue(DispatchQueue.main)
+    AsyncFunction("preparePhoto") { (token: String, index: Int, promise: Promise) in
+      self.photos.export(token, index: index) { promise.resolve($0) }
+    }.runOnQueue(DispatchQueue.main)
+    AsyncFunction("closePhotos") { (token: String) in
+      self.photos.close(token)
+    }.runOnQueue(DispatchQueue.main)
     AsyncFunction("noteSignedIn") { () throws in try self.safely { try self.store().noteSignedIn() } }
     AsyncFunction("pending") { () throws -> [String: Any]? in try self.safely { try self.snapshot() } }
     Function("acknowledge") { (token: String) throws -> Bool in try self.safely { try self.store().acknowledge(token) } }
     Function("clear") { (keepWaiting: Bool?, recoveringOwner: String?) throws in
+      DispatchQueue.main.async { self.photos.reset() }
       try self.safely { _ = try BabyShareSession.disable(storage: self.store(), preserveUnassigned: keepWaiting ?? false, recoveringOwner: recoveringOwner) }
     }
     AsyncFunction("suspendSession") { () async throws in
+      await MainActor.run { self.photos.reset() }
       try await BabyShareSession.clear(storage: self.store(), lapse: true)
     }
     AsyncFunction("clearSession") { (preserveUnassigned: Bool?) async throws in
+      await MainActor.run { self.photos.reset() }
       try await BabyShareSession.clear(storage: self.store(), preserveUnassigned: preserveUnassigned ?? false)
     }
     AsyncFunction("sessionOwner") { () throws -> String? in

@@ -100,7 +100,7 @@ import ChooseTodayPhotos from "../app/today-photos";
 import { canChangeToday, listWith, legacyTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
 import { ApiError } from "./api";
-import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday } from "./use-today-photos";
+import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday, useTodayPhotos } from "./use-today-photos";
 import { stillThere } from "./use-gallery";
 import { forgetAttachmentTypes, rememberAttachmentType } from "./concerns";
 const stillThereForTest = (read: BabyRecord[], state: any) => stillThere(read, new Set(), state);
@@ -1426,6 +1426,17 @@ describe("Photos you can find", () => {
     await mount(<ChooseTodayPhotos />);
     expect(all("SavedThumb").map((n) => n.props.id)).toEqual(["moment-file", "milestone-file", "journal-file"]);
   });
+  it("pages local previews when a large pick returns to the chooser", async () => {
+    const account = setup("parent", []);
+    const records = Array.from({ length: 11 }, (_, i) => "part" + i);
+    account.state = { ...account.state, todayPending: records.map(record => ({ record, child: "mia", batch: "part0" })),
+      outbox: records.map((record, i) => saving(record, Array.from({ length: i === 10 ? 3 : 10 }, (_, k) => file(record + "-" + k)))) };
+    await mount(<ChooseTodayPhotos />);
+    const tiles = () => all("View").filter(n => n.props.accessibilityLabel === "New photo, uploading. It’s on Today.");
+    expect(tiles()).toHaveLength(24);
+    await act(async () => { all("Button").find(n => n.props.title === "Show more")!.props.onPress(); });
+    expect(tiles()).toHaveLength(48);
+  });
   it("in the chooser, Add photos stays put, and new ones come back ticked while they upload", async () => {
     const account = setup("parent", pick("moment"));
     await mount(<ChooseTodayPhotos />);
@@ -1703,10 +1714,17 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
     account.state = { ...account.state, bootstrap: { ...account.state.bootstrap, shared_today: true,
       children: [{ id: "mia", name: "Mia", space_id: "fam", revision: 1, generation: 1, ...role === "parent" ? { today_photos: ids, today_revision: 1 } : {} }] } };
     // The API's answer: the photos named come off, and those added go first, onto the list as it is there.
-    account.api.todayPhotos = vi.fn(async (child: any, { add, remove }: { add: string[]; remove: string[] }) => {
+    const receipts = new Set<string>();
+    account.api.todayPhotos = vi.fn(async (child: any, { add, remove, after, before, before_fallback = [], automatic = [] }: { add: string[]; remove: string[]; after?: string; before?: string; before_fallback?: string[]; automatic?: string[] }) => {
+      add = add.filter(id => !automatic.includes(id) || !receipts.has(id));
+      automatic.forEach(id => receipts.add(id));
       const now = account.server ?? account.state.bootstrap.children.find((one: any) => one.id === child.id);
       const kept = now.today_photos.filter((id: string) => !remove.includes(id));
-      account.server = { ...now, today_photos: [...add.filter((id) => !kept.includes(id)), ...kept], today_revision: now.today_revision + 1 };
+      if (before && !kept.includes(before)) before = before_fallback.find(id => kept.includes(id));
+      const offset = after && kept.includes(after) ? kept.indexOf(after) + 1
+        : before && kept.includes(before) ? kept.indexOf(before) : after ? kept.length : 0;
+      kept.splice(offset, 0, ...add.filter(id => !kept.includes(id)));
+      account.server = { ...now, today_photos: kept, today_revision: now.today_revision + 1 };
       return account.server;
     });
     return account;
@@ -1796,8 +1814,308 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
   const asked = (account: any, ...landed: BabyRecord[]) => {
     account.state = { ...account.state, todayPending: landed.map((one) => ({ record: one.id, child: "mia" })), records: landed };
   };
-  it("remembers the first reply when another parent removes its photo before the second reply", async () => {
+  it("keeps a partially landed pick together through a chooser save", async () => {
+    const account = shared([], [landedRow("a")]);
+    asked(account, landedRow("a"));
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "a" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    await mount(<ChooseTodayPhotos />);
+    await flush();
+    expect(all("SavedThumb").map(n => n.props.id)).not.toContain("a-file");
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); await flush(); });
+    expect(account.api.todayPhotos).not.toHaveBeenCalled();
+    expect(account.state.todayPending).toHaveLength(2);
+  });
+  it.each([{ error: "Storage full" }, { attempts: 1, hold_until: new Date(Date.now() + 60000).toISOString() }])(
+    "shows finished photos while the remaining upload is paused %o", async pause => {
+      const account = shared([], [landedRow("a")]);
+      asked(account, landedRow("a"));
+      mia().today_more = [];
+      account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "a" }));
+      account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1, ...pause,
+        files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+      await mount(<Today />);
+      await flush();
+      expect(account.api.todayPhotos.mock.calls[0][1].add).toEqual(["a-file"]);
+      expect(account.state.todayPending).toEqual([{ record: "b", child: "mia", batch: "a", after: "a-file" }]);
+      account.state = { ...account.state, records: [landedRow("a"), landedRow("b")], outbox: [] };
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+      expect(account.api.todayPhotos.mock.calls.at(-1)[1]).toMatchObject({ after: "a-file", add: ["b-file"] });
+      expect(account.server.today_photos).toEqual(["a-file", "b-file"]);
+    });
+  it.each([true, false])("keeps a resumed pick together when its last confirmed photo is removed ahead of an unrelated photo (vault failed %s)", async failed => {
+    const account = shared(["unrelated"]);
+    mia().today_more = [];
+    const first = landedRow("a"), last = landedRow("b");
+    const ids = Array.from({ length: 12 }, (_, i) => "picked-" + i);
+    first.data.attachment_ids = ids.slice(0, 10);
+    last.data.attachment_ids = ids.slice(10);
+    asked(account, first);
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: last, space_id: "fam", generation: 1, error: "Storage full",
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    if (failed) account.commit.mockImplementationOnce(async () => { throw Error("storage full"); });
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual([...ids.slice(0, 10), "unrelated"]);
+    account.server = { ...account.server, today_photos: [...ids.slice(0, 9), "unrelated"], today_revision: account.server.today_revision + 1 };
+    Object.assign(mia(), account.server);
+    account.state = { ...account.state, records: [first, last], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual([...ids.slice(0, 9), ...ids.slice(10), "unrelated"]);
+  });
+  it("uses the reply for placement even when a newer list lands before the vault commit", async () => {
+    const account = shared(["c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("a"));
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      error: "Storage full", files: [] }];
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(async (...args: unknown[]) => {
+      const reply = await apply(...args);
+      account.server = { ...reply, today_photos: ["x-file", "c-file"], today_revision: reply.today_revision + 1 };
+      Object.assign(mia(), account.server);
+      return reply;
+    });
+    await mount(<Today />);
+    await flush();
+    expect(mia().today_photos).toEqual(["x-file", "c-file"]);
+    expect(account.state.todayPending).toEqual([expect.objectContaining({ record: "b", after: "a-file", before: "c-file" })]);
+    account.state = { ...account.state, records: [landedRow("a"), landedRow("b")], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "b-file", "c-file"]);
+  });
+  it("does not display an acknowledged pending part removed before vault recovery", async () => {
     const account = shared([]);
+    mia().today_more = [];
+    asked(account, landedRow("a"));
+    account.commit.mockImplementationOnce(async () => { throw Error("storage full"); });
+    await expect(changeTodayPhotos(account, () => [{ id: "a-file", child: "mia" }], () => true)).rejects.toBeInstanceOf(SavedNotKept);
+    Object.assign(mia(), { today_photos: ["x-file"], today_revision: 5 });
+    let chosen: string[] = [];
+    function ReadChoices() { chosen = useTodayPhotos("mia").chosen; return null; }
+    await mount(<ReadChoices />);
+    expect(chosen).toEqual(["x-file"]);
+    expect(account.state.todayPending).toHaveLength(1);
+  });
+  it("keeps resumed photos behind the surviving part when the last photo was removed", async () => {
+    const account = shared(["a-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"), landedRow("c"));
+    account.state.todayPending = ["b", "c"].map(record => ({ record, child: "mia", batch: "a", after: "gone-file" }));
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
+  });
+  it("prepends a manual album add independently of another part waiting before the same photo", async () => {
+    const account = shared(["c-file"], [landedRow("u"), landedRow("b")]);
+    mia().today_more = [];
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["x-file", "c-file"] };
+    await changeTodayPhotos(account, now => [{ id: "u-file", child: "mia" }, ...now]);
+    expect(account.server.today_photos).toEqual(["u-file", "x-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(1);
+  });
+  it("keeps the first anchor on a server that only understands before", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 102 }, (_, i) => "picked-" + i);
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    send.mockImplementationOnce(apply).mockImplementationOnce(async () => {
+      await apply(mia(), { add: ["theirs"], remove: [] });
+      throw new ApiError("Extra input", 422);
+    });
+    await changeTodayPhotos(account, () => ids.map(id => ({ id, child: "mia" })));
+    expect(send.mock.calls[1][1].before_fallback).toEqual([ids[101]]);
+    expect(send.mock.calls[2][1]).toEqual({ add: ids.slice(0, 100), remove: [], before: ids[100] });
+    expect(account.server.today_photos).toEqual(["theirs", ...ids]);
+  });
+  it.each(["between requests", "removed anchor", "lost tail", "before retry", "synced before retry", "lost first reply"])("keeps a leading pick together when another parent prepends %s", async timing => {
+    const account = shared([]);
+    mia().today_more = [];
+    const removed = timing === "removed anchor" || timing === "lost tail";
+    const ids = Array.from({ length: removed ? 102 : 101 }, (_, i) => "picked-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick" }));
+    const send = account.api.todayPhotos, apply = send.getMockImplementation();
+    if (timing === "lost first reply" || timing === "lost tail") send.mockImplementationOnce(async (...args: unknown[]) => {
+      await apply(...args);
+      await apply(mia(), { add: ["theirs"], remove: removed ? [ids[100]] : [] });
+      throw Error("Lost reply.");
+    });
+    else send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
+      expect(account.server.today_photos).toEqual(ids.slice(100));
+      await apply(mia(), { add: ["theirs"], remove: timing === "removed anchor" ? [ids[100]] : [] });
+      if (timing !== "removed anchor" && timing !== "between requests") throw Error("No signal.");
+      return apply(...args);
+    });
+    await mount(<Today />);
+    await flush();
+    if (timing !== "removed anchor" && timing !== "between requests") {
+      expect(account.state.todayPending).toHaveLength(11);
+      if (timing === "synced before retry" || timing === "lost first reply" || timing === "lost tail") Object.assign(mia(), account.server);
+      account.changeTick = 1;
+      await act(async () => { renderer!.update(<Today />); });
+      await flush();
+    }
+    expect(account.server.today_photos).toEqual(["theirs", ...ids.filter((_, i) => !removed || i !== 100)]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("keeps a synced tail behind a co-parent addition when the chooser adds another photo", async () => {
+    const ids = Array.from({ length: 101 }, (_, i) => "picked-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    const account = shared(["x-file", ids[100]], [landedRow("u"), landedRow("x"), ...entries]);
+    mia().today_more = [];
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick" }));
+    account.syncing = true;
+    await mount(<Today />);
+    await flush();
+    expect(shown()).toEqual(["x-file", ...ids]);
+    await act(async () => { renderer!.update(<ChooseTodayPhotos />); });
+    await flush();
+    await act(async () => {
+      renderer!.root.findAll(one => one.props.id === "u-file" && typeof one.props.onPress === "function")[0].props.onPress();
+    });
+    await act(async () => { all("Screen")[0].props.footer.props.onPress(); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["u-file", "x-file", ...ids]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it.each([true, false])("resumes after a confirmed hundred and respects a shared removal (%s)", async removed => {
+    const account = shared(["anchor"]);
+    mia().today_more = [];
+    const ids = Array.from({ length: 101 }, (_, i) => "resumed-" + i);
+    const entries = Array.from({ length: 11 }, (_, i) => {
+      const entry = landedRow("part-" + i);
+      entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
+      return entry;
+    });
+    asked(account, ...entries);
+    account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick", after: "anchor" }));
+    const send = account.api.todayPhotos, original = send.getMockImplementation();
+    send.mockImplementationOnce(original).mockRejectedValueOnce(new Error("No signal."));
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["anchor", ...ids.slice(0, 100)]);
+    expect(account.state.todayPending).toHaveLength(11);
+    if (removed) {
+      account.server = { ...account.server, today_photos: account.server.today_photos.filter((id: string) => id !== ids[30]), today_revision: account.server.today_revision + 1 };
+      Object.assign(mia(), account.server);
+    }
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["anchor", ...ids.filter(id => !removed || id !== ids[30])]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("retries an anchored resume on the earlier unlimited API without before", async () => {
+    const account = shared(["a-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.api.todayPhotos.mockRejectedValueOnce(new ApiError("Extra input", 422));
+    await mount(<Today />);
+    await flush();
+    expect(account.api.todayPhotos.mock.calls[0][1].before).toBe("c-file");
+    expect(account.api.todayPhotos.mock.calls[1][1]).toEqual({ after: "a-file", add: ["b-file"], automatic: ["b-file"], remove: [] });
+    expect(account.server.today_photos).toEqual(["a-file", "b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("respects a manual add removed by a co-parent while the rest of a pick uploads", async () => {
+    const account = shared([]);
+    mia().today_more = [];
+    const first = landedRow("a"), last = landedRow("b");
+    const ids = Array.from({ length: 12 }, (_, i) => "picked-" + i);
+    first.data.attachment_ids = ids.slice(0, 10);
+    last.data.attachment_ids = ids.slice(10);
+    asked(account, first);
+    account.state.todayPending = ["a", "b"].map(record => ({ record, child: "mia", batch: "pick" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: last, space_id: "fam", generation: 1,
+      files: [{ id: "last", uri: "file:///last.jpg", name: "last.jpg", mime_type: "image/jpeg" }] }];
+    await changeTodayPhotos(account, list => listWith(list, "mia", [ids[0]]));
+    expect(account.server.today_photos).toEqual([ids[0]]);
+    account.server = { ...account.server, today_photos: [], today_revision: account.server.today_revision + 1 };
+    Object.assign(mia(), account.server);
+    account.state = { ...account.state, records: [first, last], outbox: [] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(ids.slice(1));
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("uses the surviving next photo when the former predecessor is gone", async () => {
+    const account = shared(["x-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["x-file", "y-file", "c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "y-file", "b-file", "c-file"]);
+  });
+  it("keeps a resumed leading part beside the next one when another parent prepends a photo", async () => {
+    const account = shared(["c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["x-file", "c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["x-file", "b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("keeps the middle part in order when the server loses the preceding photo before sync", async () => {
+    const account = shared(["a-file", "c-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("b"));
+    account.state.todayPending = [{ record: "b", child: "mia", batch: "a", after: "a-file", before: "c-file" }];
+    account.server = { ...mia(), today_photos: ["c-file"] };
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["b-file", "c-file"]);
+    expect(account.state.todayPending).toHaveLength(0);
+  });
+  it("inserts the middle part before a later upload when the first part has been removed", async () => {
+    const account = shared(["p-file"]);
+    mia().today_more = [];
+    asked(account, landedRow("c"));
+    account.state.todayPending = ["b", "c"].map(record => ({ record, child: "mia", batch: "a", after: "a-file" }));
+    account.state.outbox = [{ type: "save", id: "save-b", record: landedRow("b"), space_id: "fam", generation: 1,
+      attempts: 1, hold_until: new Date(Date.now() + 60000).toISOString(),
+      files: [{ id: "middle", uri: "file:///middle.jpg", name: "middle.jpg", mime_type: "image/jpeg" }] }];
+    await mount(<Today />);
+    await flush();
+    expect(account.server.today_photos).toEqual(["p-file", "c-file"]);
+    expect(account.state.todayPending[0].before).toBe("c-file");
+    account.state = { ...account.state, records: [landedRow("b"), landedRow("c")], outbox: [] };
+    await act(async () => { renderer!.update(<Today />); });
+    await flush();
+    expect(account.server.today_photos).toEqual(["p-file", "b-file", "c-file"]);
+  });
+  it("adds all parts of a pick in their original order", async () => {
+    const account = shared([], [landedRow("a"), landedRow("b")]);
+    asked(account, landedRow("a"), landedRow("b"));
+    account.state.todayPending = account.state.todayPending.map((one: object) => ({ ...one, batch: "a" }));
+    await mount(<Today />);
+    await flush();
+    expect(account.api.todayPhotos.mock.calls[0][1].add).toEqual(["a-file", "b-file"]);
+  });
+  it.each([true, false])("remembers the first reply after a removal before the second reply (anchored %s)", async anchored => {
+    const base = anchored ? ["anchor"] : [];
+    const account = shared(base);
     mia().today_more = [];
     const ids = Array.from({ length: 201 }, (_, i) => "photo-" + i);
     const entries = Array.from({ length: 21 }, (_, i) => {
@@ -1805,21 +2123,22 @@ describe("Today shared between the parents (Leon, Dec 11)", () => {
       entry.data.attachment_ids = ids.slice(i * 10, i * 10 + 10);
       return entry;
     });
-    asked(account, ...entries.reverse());
+    asked(account, ...entries.slice().reverse());
+    if (anchored) account.state.todayPending = entries.map(entry => ({ record: entry.id, child: "mia", batch: "pick", after: "anchor" }));
     const send = account.api.todayPhotos, apply = send.getMockImplementation();
     send.mockImplementationOnce(apply).mockImplementationOnce(async (...args: unknown[]) => {
-      expect(account.server.today_photos).toEqual([ids[200]]);
-      account.server = { ...account.server, today_photos: [], today_revision: account.server.today_revision + 1 };
+      expect(account.server.today_photos).toEqual(anchored ? ["anchor", ...ids.slice(0, 100)] : [ids[200]]);
+      account.server = { ...account.server, today_photos: anchored ? ["anchor", ...ids.slice(1, 100)] : [], today_revision: account.server.today_revision + 1 };
       return apply(...args);
     }).mockRejectedValueOnce(new Error("No signal."));
     await mount(<Today />);
     await flush();
     expect(send).toHaveBeenCalledTimes(3);
-    expect(mia().today_photos).toEqual(ids.slice(100, 200));
+    expect(mia().today_photos).toEqual(anchored ? ["anchor", ...ids.slice(1, 200)] : ids.slice(100, 200));
     account.changeTick = 1;
     await act(async () => { renderer!.update(<Today />); });
     await flush();
-    expect(account.server.today_photos).toEqual(ids.slice(0, 200));
+    expect(account.server.today_photos).toEqual(anchored ? ["anchor", ...ids.slice(1)] : ids.slice(0, 200));
     expect(account.state.todayPending).toHaveLength(0);
   });
 
@@ -2042,9 +2361,10 @@ describe("More than twelve on Today (Dec 14)", () => {
         today_photos: more ? ids.slice(0, 12) : ids, ...more ? { today_more: ids.slice(12) } : {} }] } };
     let server = account.state.bootstrap.children[0];
     account.api.readBootstrap = vi.fn(async () => ({ ...account.state.bootstrap, children: [server] }));
-    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after }: { add: string[]; remove: string[]; after?: string }) => {
+    account.api.todayPhotos = vi.fn(async (_child: any, { add, remove, after, before }: { add: string[]; remove: string[]; after?: string; before?: string }) => {
       const kept = [...server.today_photos, ...server.today_more ?? []].filter((one: string) => !remove.includes(one));
-      const index = after ? kept.includes(after) ? kept.indexOf(after) + 1 : kept.length : 0;
+      const index = after && kept.includes(after) ? kept.indexOf(after) + 1
+        : before && kept.includes(before) ? kept.indexOf(before) : after ? kept.length : 0;
       kept.splice(index, 0, ...add.filter(one => !kept.includes(one)));
       server = { ...server, today_photos: kept.slice(0, 12), today_more: kept.slice(12), today_revision: server.today_revision + 1 };
       return server;
@@ -2113,7 +2433,6 @@ describe("More than twelve on Today (Dec 14)", () => {
     const answer = await account.api.todayPhotos(mia(), { add: ["new"], remove: [], after: "gone" });
     expect(answer.today_photos).toEqual([id(0) + "-file", "new"]);
   });
-
   it("installs the personal reply when the family role changes in the commit queue", async () => {
     const account = many(2, []);
     const boot = account.state.bootstrap;

@@ -74,6 +74,7 @@ export function createVault(storage: SecretStorage, namespace: string, uuid: () 
           content = Array.from(JSON.stringify({ namespace, data: value })),
           id = uuid().replace(/-/g, ""),
           count = Math.max(1, Math.ceil(content.length / 400));
+        if (count > 5000) throw Error("This phone’s save is too large. Let pending uploads finish before adding more.");
         for (let i = 0; i < count; i++) {
           guard();
           await storage.setItemAsync(`${key}.${id}.${i}`, content.slice(i * 400, (i + 1) * 400).join(""));

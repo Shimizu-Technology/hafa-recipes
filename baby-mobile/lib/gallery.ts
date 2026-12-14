@@ -52,7 +52,8 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
     laborIds = laborAttachmentIds(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
   const sorted = rows.filter((row) => !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
-    .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
+      || subMillisecond(b.occurred_at) - subMillisecond(a.occurred_at));
   for (const record of sorted) {
     const source = sourceOf(record);
     if (!source) continue;
@@ -145,3 +146,9 @@ export function filterItems(items: readonly GalleryItem[], type: GalleryType, so
 /** Where an item's entry opens. */
 export const entryRoute = (record: Pick<BabyRecord, "id" | "kind">) =>
   ({ pathname: record.kind === "event" ? "/event/[id]" as const : "/record/[id]" as const, params: { id: record.id } });
+
+
+// PostgreSQL preserves microseconds beyond the precision of Date.parse.
+function subMillisecond(stamp: string) {
+  return Number((/\.\d{3}(\d{1,3})/.exec(stamp)?.[1] ?? "").padEnd(3, "0"));
+}

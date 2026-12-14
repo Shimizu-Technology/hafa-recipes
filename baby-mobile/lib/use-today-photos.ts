@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { ApiError, type ProfileChange } from "./api";
 import type { Child, DeviceState, Profile, TodayPhoto } from "./models";
-import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingStatus, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
+import { canChangeToday, chosenFor, chosenPhotos, laborPhoto, todayRefusal, notShared, onlyParent, pendingShares, pendingGroups, pendingStatus, roomOnToday, sharedToday, todayFull, todayLimit, waitingFor, withLanded, type PendingToday } from "./today-photos";
 import { isLaborRecordId, laborAttachmentIds } from "./labor-media";
 import { pendingRecords } from "./outbox";
 import { mergeChildToday, todayIds, withToday } from "./child-today";
@@ -50,7 +50,7 @@ const todayError = (e: unknown) => !(e instanceof ApiError && e.status === 422) 
  * full, or that a Just me photo can't go on it: a failed save, so whatever was waiting to go on Today still waits.
  */
 export const todayChangeSize = 100;
-async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string): Promise<Saved | null> {
+async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly TodayPhoto[], state: DeviceState, refresh?: string, includePending = false): Promise<Saved | null> {
   const changed = changedBabies(from, to), generation = state.bootstrap!.generation;
   if (refresh && sharedToday(state.bootstrap)) changed[refresh] = from.filter(one => one.child === refresh).map(one => one.id);
   if (!Object.keys(changed).length) return null;
@@ -81,22 +81,59 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
       try {
         // Each run of new choices follows the previous kept photo. Send a
         // leading run tail first. Anchored runs can follow the preceding chunk.
-        const slot = children.length, runs: { after?: string; add: string[] }[] = [];
+        const slot = children.length, runs: { after?: string; before?: string; resume?: string; add: string[] }[] = [];
+        // Only the landed photos of the paused part own its insertion point.
+        // A manual addition to the same child still prepends normally.
+        const automatic = new Set<string>();
+        const anchors = new Map<string, string>();
+        const tails = new Map<string, string[]>();
+        const preferBefore = new Set<string>();
+        if (child.today_more !== undefined && state.todayPending?.some(part => part.child === childId && (part.before || part.batch))) {
+          for (const { one, now } of pendingGroups(state).ready) {
+            if (one.child !== childId || now === "drop" || !("landed" in now)) continue;
+            if (includePending && one.batch) for (const id of now.landed) automatic.add(id);
+            if (!one.before || !old.has(one.before)) continue;
+            for (const id of now.landed) {
+              anchors.set(id, one.before);
+              if (!one.after || !old.has(one.after)) preferBefore.add(id);
+              if (one.batch && old.has(id) && desired.has(id) && id !== one.before) {
+                const tail = tails.get(one.before) ?? [];
+                if (tail.length < batch) tail.push(id);
+                tails.set(one.before, tail);
+              }
+            }
+          }
+        }
         let after: string | undefined;
         for (const id of ids) {
-          if (old.has(id)) { after = id; continue; }
-          if (!runs.length || runs[runs.length - 1].after !== after) runs.push({ after, add: [] });
+          if (old.has(id)) {
+            // A co-parent may remove the preceding photo before our request arrives.
+            const previous = runs[runs.length - 1];
+            if (previous && !previous.before) previous.before = id;
+            after = id;
+            continue;
+          }
+          const resume = anchors.get(id);
+          const last = runs[runs.length - 1];
+          if (!last || last.after !== after || last.resume !== resume) runs.push({ after, resume, add: [] });
           runs[runs.length - 1].add.push(id);
         }
-        const requests: { add: string[]; remove: string[]; after?: string }[] = [];
+        const requests: { add: string[]; remove: string[]; after?: string; before?: string; before_fallback?: string[] }[] = [];
         for (const run of runs) {
-          if (run.after && child.today_more !== undefined) {
+          const resumedBefore = run.resume && run.resume === run.before;
+          if ((run.after || resumedBefore) && child.today_more !== undefined) {
+            const fallback = run.before && tails.get(run.before);
             for (let i = 0; i < run.add.length; i += batch)
-              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : run.after });
+              requests.push({ add: run.add.slice(i, i + batch), remove: [], after: i ? run.add[i - 1] : resumedBefore && preferBefore.has(run.add[0]) ? undefined : run.after,
+                before: run.before, ...(fallback ? { before_fallback: fallback } : {}) });
             continue;
           }
           for (let i = Math.ceil(run.add.length / batch) - 1; i >= 0; i--) {
-            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [] });
+            // Keep the chunks together if another parent prepends between replies.
+            const before = child.today_more !== undefined && run.add[(i + 1) * batch];
+            const rest = before ? run.add.slice((i + 1) * batch + 1, (i + 2) * batch) : [];
+            requests.push({ add: run.add.slice(i * batch, (i + 1) * batch), remove: [],
+              ...(before ? { before } : {}), ...(rest.length ? { before_fallback: rest } : {}) });
           }
         }
         for (let i = 0; i < remove.length; i += batch) {
@@ -125,7 +162,21 @@ async function saveChanged(b: Baby, from: readonly TodayPhoto[], to: readonly To
         removed.set(childId, takenOff);
         for (const request of requests) {
           if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
-          children[slot] = await b.api.todayPhotos(child, request, generation);
+          // Older servers may support only the first anchor, or neither hint.
+          const once = request.add.filter(id => automatic.has(id));
+          const payload = once.length ? { ...request, automatic: once } : request;
+          const { before_fallback, ...single } = payload;
+          const { before, ...plain } = single;
+          const variants = [...(before_fallback ? [payload] : []), ...(before ? [single] : []), plain];
+          for (const variant of variants) {
+            try {
+              children[slot] = await b.api.todayPhotos(child, variant, generation);
+              break;
+            } catch (error) {
+              if (variant === plain || !(error instanceof ApiError) || error.status !== 422 || error.local) throw error;
+              if (!valid(b.latest(), child)) throw new ApiError("Access changed. Open Today again.", 403, true);
+            }
+          }
           if (!valid(b.latest(), children[slot])) throw new ApiError("Access changed. Open Today again.", 403, true);
           for (const id of todayIds(children[slot])) accepted.add(id);
           for (const id of request.remove) takenOff.add(id);
@@ -163,8 +214,9 @@ function install(s: DeviceState, saved: Saved): DeviceState {
   if ("profile" in saved) return { ...s, bootstrap: { ...s.bootstrap!, profile: saved.profile } };
   const children = saved.children.filter(one => saved.valid(s, one));
   const next = withTodayOf(s, children);
-  if (!saved.partial || !s.todayPending?.length) return next;
-  // Persist acknowledgments with the partial reply. A later sync can bring
+  if (!s.todayPending?.length) return next;
+  // A manual save can acknowledge a photo from a deferred batch, too.
+  // Persist acknowledgments with every reply. A later sync can bring
   // a co-parent's removal before the rest of this entry is retried.
   const lists = new Map(children.map(child => [child.id, saved.confirmed.get(child.id)]));
   return { ...next, todayPending: s.todayPending.map(one => {
@@ -177,17 +229,111 @@ function install(s: DeviceState, saved: Saved): DeviceState {
   }) };
 }
 
+// Remember the last visible photo when only part of a pick could upload.
+function finishPending(s: DeviceState, reply: Saved | null, decided: (one: PendingToday, state: DeviceState) => boolean) {
+  const anchors = new Map<string, string>();
+  // A newer sync may already have removed the just-saved part. Use the
+  // reply for placement only, while keeping the newer choices on screen.
+  const placement = reply && "children" in reply && s.bootstrap ? { ...s, bootstrap: { ...s.bootstrap,
+    children: s.bootstrap.children.map(child => reply.children.find(row => row.id === child.id) ?? child),
+  } } : s;
+  // A later part can finish first. Remember its first photo on earlier
+  // pending parts, even if the preceding photo is removed by another parent.
+  const earlier = new Map<string, PendingToday[]>();
+  const todayPending = (s.todayPending ?? []).flatMap(one => {
+    const key = JSON.stringify([one.child, one.batch]);
+    if (!decided(one, s)) {
+      const after = anchors.get(key);
+      const waiting = after ? { ...one, after } : { ...one };
+      if (after) {
+        // Keep both sides of the insertion point. If the last photo of
+        // the pick disappears, resume before the unrelated photos after it.
+        const order = chosenFor(placement.bootstrap, one.child);
+        const following = order[order.indexOf(after) + 1];
+        if (following) waiting.before = following;
+      }
+      if (one.batch) {
+        const parts = earlier.get(key) ?? [];
+        parts.push(waiting);
+        earlier.set(key, parts);
+      }
+      return [waiting];
+    }
+    if (one.batch && pendingShares(s, one)) {
+      const now = pendingStatus(placement, one);
+      const chosen = new Set(chosenFor(placement.bootstrap, one.child));
+      if (now !== "drop" && "landed" in now) {
+        const visible = now.landed.filter(id => chosen.has(id));
+        if (visible.length) {
+          for (const part of earlier.get(key) ?? []) {
+            const order = [...chosen];
+            if (!part.before || !chosen.has(part.before) || order.indexOf(visible[0]) < order.indexOf(part.before))
+              part.before = visible[0];
+          }
+          earlier.delete(key);
+          anchors.set(key, visible[visible.length - 1]);
+        }
+      }
+    }
+    return [];
+  });
+  return { ...s, todayPending };
+}
+
+function positionResumed(state: DeviceState, list: TodayPhoto[]) {
+  if (!state.todayPending?.some(one => one.after || one.before || one.batch)) return list;
+  const groups = new Map<string, { child: string; after?: string; before?: string; ids: Set<string> }>();
+  for (const { one, now } of pendingGroups(state).ready) {
+    if ((!one.after && !one.before) || now === "drop" || !("landed" in now)) continue;
+    const key = JSON.stringify([one.child, one.after, one.before]);
+    const group = groups.get(key) ?? { child: one.child, after: one.after, before: one.before, ids: new Set<string>() };
+    for (const id of now.landed) group.ids.add(id);
+    groups.set(key, group);
+  }
+  for (const { child, after, before, ids } of groups.values()) {
+    // A previous request may have committed only a prefix of this pick.
+    // Keep every confirmed photo in place and insert each missing run beside it.
+    const chosen = new Set(chosenFor(state.bootstrap, child));
+    const move = (photo: TodayPhoto) => photo.child === child && ids.has(photo.id) && !chosen.has(photo.id);
+    const rest = list.filter(photo => !move(photo));
+    const additions = new Map(list.filter(move).map(photo => [photo.id, photo]));
+    let preceding = after;
+    const run: TodayPhoto[] = [];
+    function insert(following?: string) {
+      if (!run.length) return;
+      const index = rest.findIndex(photo => photo.child === child && photo.id === preceding);
+      const next = rest.findIndex(photo => photo.child === child && photo.id === following);
+      const slot = index >= 0 ? index + 1 : next >= 0 ? next : preceding ? rest.length : 0;
+      rest.splice(slot, 0, ...run);
+      run.length = 0;
+    }
+    for (const id of ids) {
+      const addition = additions.get(id);
+      if (addition) run.push(addition);
+      else if (chosen.has(id)) {
+        insert(id);
+        preceding = id;
+      }
+    }
+    insert(before);
+    list = rest;
+  }
+  return list;
+}
+
 /** The API saved her change but this phone couldn't keep it: Today has changed, and this phone catches up. */
 export class SavedNotKept extends Error {
   constructor() { super("Today changed, but this phone couldn’t save that yet. It catches up the next time Håfa opens."); }
 }
 /** Per account: what the API answered to a save this phone couldn't keep, and the profile it was to replace. */
-const unkept = new WeakMap<object, { saved: Saved; over: Profile }>();
+type HeldSave = { saved: Saved; over: Profile; pending?: Map<PendingToday, PendingToday | undefined> };
+const unkept = new WeakMap<object, HeldSave>();
 /** Keeps a save's answer on this phone. If the API took the save but this phone can't keep it, that's held for `reconcile`. */
 async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: DeviceState) => DeviceState) {
-  let accessChanged = false;
+  let accessChanged = false, before = b.latest();
   try {
     await b.commit((s) => {
+      before = s;
       // Access can change while another vault write is ahead of this one.
       // Never settle a pending choice using a reply we can no longer install.
       if (result && "children" in result && result.children.some(child => !result.valid(s, child))) {
@@ -200,7 +346,18 @@ async function keep(b: Baby, result: Saved | null, over: Profile, change: (s: De
     });
   } catch (e) {
     if (!result || (e instanceof ApiError && e.local)) throw e;
-    unkept.set(b.api, { saved: result, over });
+    // Retain just the pending decisions made against this reply. Recomputing
+    // after a refresh loses the position of a photo removed in the meantime.
+    const pending = new Map<PendingToday, PendingToday | undefined>();
+    if ("children" in result && !result.partial && !accessChanged && before.todayPending?.length) {
+      const next = change(install(before, result));
+      const byRecord = new Map(next.todayPending?.map(one => [one.record, one]));
+      for (const one of before.todayPending) {
+        const replacement = byRecord.get(one.record);
+        if (replacement !== one) pending.set(one, replacement);
+      }
+    }
+    unkept.set(b.api, { saved: result, over, pending });
     // The server acknowledged the requests even if the vault write failed.
     throw Object.assign(new SavedNotKept(), { saved: result });
   }
@@ -221,8 +378,17 @@ async function reconcile(b: Baby) {
  * replace, not one that reads the same: a read since installs a new one, even when her other phone has put back what this
  * save took off. A shared list carries its own order, so it's kept unless this phone has a newer one.
  */
-function unkeptOver(s: DeviceState, held: { saved: Saved; over: Profile }): DeviceState {
-  if ("children" in held.saved) return install(s, held.saved);
+function unkeptOver(s: DeviceState, held: HeldSave): DeviceState {
+  if ("children" in held.saved) {
+    const saved = held.saved, next = install(s, saved);
+    if (!held.pending?.size || !next.todayPending) return next;
+    const valid = new Set(saved.children.filter(child => saved.valid(s, child)).map(child => child.id));
+    // A new request for the same record must not inherit an old decision.
+    return { ...next, todayPending: next.todayPending.flatMap((one, index) => {
+      const original = s.todayPending![index];
+      return valid.has(one.child) && held.pending!.has(original) ? held.pending!.get(original) ?? [] : one;
+    }) };
+  }
   return s.bootstrap?.profile === held.over ? { ...s, bootstrap: { ...s.bootstrap!, profile: held.saved.profile } } : s;
 }
 
@@ -247,9 +413,9 @@ export function changeTodayPhotos(b: Baby, change: (list: TodayPhoto[], state: D
     }
     const now = chosenPhotos(state.bootstrap), next = change(visibleChoices(state, now), state);
     if (!next) return false;
-    const result = await saved(b, saveChanged(b, now, next, state), state);
+    const result = await saved(b, saveChanged(b, now, decided ? positionResumed(state, next) : next, state, undefined, !!decided), state);
     // What this save decided leaves the waiting list with it, so a failed save keeps them waiting.
-    await keep(b, result, state.bootstrap!.profile, (s) => decided ? { ...s, todayPending: (s.todayPending ?? []).filter((one) => !decided(one, s)) } : s);
+    await keep(b, result, state.bootstrap!.profile, (s) => decided ? finishPending(s, result, decided) : s);
     return true;
   });
 }
@@ -280,22 +446,31 @@ async function saved(b: Baby, save: Promise<Saved | null>, state: DeviceState) {
  * `pending` is any she asked for that's on its way or has landed.
  */
 export function useTodayPhotos(childId: string) {
-  const b = useBaby(), state = b.state, landed: string[] = [], held = unkept.get(b.api);
-  for (const one of state.todayPending ?? []) {
-    const now = one.child === childId ? pendingStatus(state, one) : "drop";
+  const b = useBaby(), landed: string[] = [], held = unkept.get(b.api);
+  const state = held ? unkeptOver(b.state, held) : b.state;
+  const { ready, deferred } = pendingGroups(state);
+  for (const { one, now } of ready) {
+    if (one.child !== childId) continue;
     // One the next settle lets go (kept Just me since, or she's no longer its parent) isn't shown as on its way.
     if (now !== "drop" && "landed" in now && pendingShares(state, one)) landed.push(...now.landed);
   }
-  const bootstrap = held ? unkeptOver(state, held).bootstrap : state.bootstrap,
+  const bootstrap = state.bootstrap,
     hidden = laborAttachmentIds(pendingRecords(state), state.outbox),
     waiting = waitingFor(state, childId).filter((file) => !hidden.has(file.id) && !(file.uploaded_id && hidden.has(file.uploaded_id))),
     heldPending = !!held && ("children" in held.saved
       ? held.saved.children.some((one) => {
-        const known = state.bootstrap?.children.find((child) => child.id === one.id);
+        const known = b.state.bootstrap?.children.find((child) => child.id === one.id);
         return one.id === childId && !!known && "children" in held.saved && held.saved.valid(state, one) && mergeChildToday(known, one, sharedToday(state.bootstrap)) !== known;
       })
-      : state.bootstrap?.profile === held.over);
-  return { chosen: [...new Set([...landed, ...chosenFor(bootstrap, childId)])].filter((id) => !hidden.has(id)), waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
+      : b.state.bootstrap?.profile === held.over);
+  // Leave an already shared tail in the server's order. Only the missing
+  // part belongs in front until positionResumed places it next to the tail.
+  const existing = new Set(chosenFor(bootstrap, childId));
+  const ids = [...new Set(landed.filter(id => !existing.has(id))), ...existing].filter(id => !hidden.has(id));
+  const chosen = landed.length && ready.some(({ one }) => one.child === childId && (one.after || one.before))
+    ? positionResumed(state, ids.map(id => ({ id, child: childId }))).map(photo => photo.id)
+    : ids;
+  return { deferred, chosen, waiting, pending: waiting.length > 0 || landed.length > 0, unkept: heldPending };
 }
 
 /**
@@ -326,16 +501,29 @@ function settle(b: Baby) {
     if (!b.bootstrapFresh()) return;
     await reconcile(b);
     const state = b.latest(), done: string[] = [], ready: { child: string; ids: string[] }[] = [];
-    for (const one of state.todayPending ?? []) {
-      const now = pendingStatus(state, one);
+    // A multi-entry pick is one ordered addition. Earlier parts can land while
+    // later ones still upload, and each separate addition would prepend itself.
+    const groups = new Map<string, string[]>();
+    for (const { one, now } of pendingGroups(state).ready) {
       // One kept Just me since she asked can't go on a shared Today, and the API would turn the rest away with it.
-      if (now === "drop" || "landed" in now) { done.push(one.record); if (now !== "drop" && pendingShares(state, one)) ready.push({ child: one.child, ids: now.landed }); }
+      if (now === "drop") { done.push(one.record); continue; }
+      if (!("landed" in now)) continue;
+      done.push(one.record);
+      if (!pendingShares(state, one)) continue;
+      const key = one.batch && JSON.stringify([one.child, one.batch]);
+      const ids = key ? groups.get(key) : undefined;
+      if (ids) ids.push(...now.landed);
+      else {
+        const photos = [...now.landed];
+        if (key) groups.set(key, photos);
+        ready.push({ child: one.child, ids: photos });
+      }
     }
     if (!done.length) return;
     const now = chosenPhotos(state.bootstrap);
     let result: Saved | null;
     try {
-      result = await saved(b, saveChanged(b, now, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap)), state), state);
+      result = await saved(b, saveChanged(b, now, positionResumed(state, withLanded(visibleChoices(state, now), ready, sharedToday(state.bootstrap), todayLimit(state.bootstrap))), state, undefined, true), state);
     } catch (e) {
       // Turned away because she isn't that baby's parent (made a caregiver since this phone last read): sending it again
       // never goes through, so that baby's waiting photos are let go. Any other failure keeps them waiting.
@@ -345,7 +533,7 @@ function settle(b: Baby) {
       }
       throw e;
     }
-    await keep(b, result, state.bootstrap!.profile, (s) => ({ ...s, todayPending: (s.todayPending ?? []).filter((one) => !done.includes(one.record)) }));
+    await keep(b, result, state.bootstrap!.profile, (s) => (finishPending(s, result, one => done.includes(one.record))));
   // A failure keeps them waiting: the next sync, refresh or reconnect tries again.
   }).catch(() => undefined).finally(() => {
     mine.running = false;

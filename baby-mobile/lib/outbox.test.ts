@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { BabyRecord, DeviceState } from "./models";
 import { withFeedAction } from "./feed-reducer";
 import {
+  replaceRecord,
   careFirst,
   quickCare,
   rejectedAction,
@@ -49,6 +50,11 @@ const row = optimisticRecord({
   data: { source_text: "A hidden tip about hospital bag packing", topics: ["Birth"] },
 });
 describe("offline care and source recovery", () => {
+  it("keeps photo batches ordered when the server omits zero milliseconds", () => {
+    const records = [".002Z", ".001Z", "Z"].reduce((all, suffix) =>
+      replaceRecord(all, { ...row, id: suffix, occurred_at: "2026-10-20T00:00:00" + suffix }), [] as BabyRecord[]);
+    expect(records.map(record => record.id)).toEqual([".002Z", ".001Z", "Z"]);
+  });
   it("keeps a single mutation for a repeated durable submission", () => {
     const m: Mutation = { id: "retry", generation: 1, type: "save", record: row, files: [] };
     const first = addMutation(emptyState(), m);

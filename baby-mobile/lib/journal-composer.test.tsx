@@ -11,7 +11,7 @@ const scope = vi.hoisted(() => ({
   sheet: vi.fn(), pickPhotos: vi.fn(), alerts: [] as { title: string; buttons: { text: string; onPress?: () => void }[] }[],
 }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", TextInput: "TextInput", Modal: "Modal",
+  Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", FlatList: "FlatList", TextInput: "TextInput", Modal: "Modal",
   ActivityIndicator: "ActivityIndicator", KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => ({ fontScale: scope.fontScale }), useColorScheme: () => "dark",
   ActionSheetIOS: { showActionSheetWithOptions: scope.sheet },
@@ -36,8 +36,11 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/context", () => ({ useBaby: () => scope.account }));
+const openSelection = vi.hoisted(() => vi.fn(async (_token: string, _register: (close: () => Promise<void>) => void): Promise<any> => null));
+vi.mock("../lib/photo-selection", () => ({ openSelection }));
 const files = vi.hoisted(() => ({ preserveFile: vi.fn(), removeLocal: vi.fn(), fileDigest: vi.fn(async (_uri: string): Promise<string | null> => null),
-  sendablePhoto: vi.fn(async <T,>(photo: T) => photo), dropTemporary: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined) }));
+  sendablePhoto: vi.fn(async <T,>(photo: T) => photo), dropTemporary: vi.fn(async (_: { uri: string; temporary?: boolean }) => undefined),
+  freeBytes: vi.fn(async (): Promise<number | null> => null) }));
 vi.mock("@/lib/files", () => files);
 vi.mock("@/lib/reminders", () => ({ requestReminders: vi.fn() }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
@@ -1570,13 +1573,13 @@ describe("D1: one Photo editor and one Note editor", () => {
     }
     forgetUploadDigests();
   });
-  it("Photo: her library opens for up to 10 photos and nothing else, and they sit in a fixed strip with Add photos", async () => {
+  it("Photo: her library opens for the system photo limit and nothing else, and they sit in a fixed strip with Add photos", async () => {
     const account = family([mia]);
     photoMode();
     picks("a", "b", "c");
     await open();
     await settle();
-    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 10 });
+    expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 0 });
     const strip = renderer!.root.findAll((node) => node.props.testID === "photo-strip" && String(node.type) === "ScrollView")[0];
     expect(strip.props.horizontal).toBe(true);
     expect(strip.props.style.height).toBe(stripHeight);
@@ -1594,10 +1597,10 @@ describe("D1: one Photo editor and one Note editor", () => {
     // More from the dock: photos or the camera, never a file.
     await act(async () => control("Add photos. 3 added.").props.onPress());
     expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo"]);
-    // The next pick asks for only as many as are left.
+    // The next pick also uses the system limit.
     picks("d");
     await act(async () => { await control("Add photos").props.onPress(); });
-    expect(scope.pickPhotos.mock.calls[1][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 7 });
+    expect(scope.pickPhotos.mock.calls[1][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 0 });
   });
   it("Photo: closing her library leaves the editor with its Add photos tile, and no blank draft", async () => {
     family([mia]);
@@ -1849,9 +1852,10 @@ describe("D1: one Photo editor and one Note editor", () => {
       await act(async () => about().props.onChange("ana"));
       expect(isOn("First")).toBe(false);
     });
-    it("holds ten photos at most: the dock says so and opens nothing, from the library or the camera", async () => {
+    it("holds ten photos at most for a first: the dock says so and opens nothing, from the library or the camera", async () => {
       const account = family([mia]);
-      photoMode();
+      // Milestones' Add a first: a first is one entry, so it keeps one entry's ten.
+      scope.params = { kind: "milestone", child: "mia" };
       picks(..."abcdefghij".split(""));
       await open();
       await settle();
@@ -1867,12 +1871,12 @@ describe("D1: one Photo editor and one Note editor", () => {
     });
   });
   describe("CodeRabbit round", () => {
-    it("keeps the last of ten slots usable, counts saved photos toward them, and keeps no more than fit", async () => {
+    it("keeps the last of a first's ten slots usable, counts saved photos toward them, and keeps no more than fit", async () => {
       const account = family([mia]);
       // Their thumbnails load on their own time.
       account.api.attachment = vi.fn(() => new Promise(() => {}));
       // Eight already saved on the draft, one new one waiting to upload: room for one more.
-      account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z", on_today: true,
+      account.state.drafts["new:photo-mode"] = { id: "kept", kind: "journal", title: "", body: "", child_id: "mia", occurred_at: "2026-12-09T09:30:00.000Z", on_today: true, first: true,
         data: { moment: true, attachment_ids: "12345678".split("").map((n) => `saved-${n}`) }, files: [{ id: "w", uri: "file:///kept/w.jpg", name: "w.jpg", mime_type: "image/jpeg", size: 1 }] };
       scope.params = { draft: "new:photo-mode", kind: "journal" };
       await open();
@@ -1958,13 +1962,13 @@ describe("D1: one Photo editor and one Note editor", () => {
     beforeEach(() => { scope.pickPhotos.mockReset(); });
     const held = (data: EditorDraft["data"]): EditorDraft => ({ id: "kept", kind: "journal", title: "Beach day", body: "Beach day with Mia", child_id: "mia",
       occurred_at: "2026-12-09T09:30:00.000Z", data, files: [] });
-    it("Today's strip and Photos & papers' Add photos open Photo, on Today, for up to 10", async () => {
+    it("Today's strip and Photos & papers' Add photos open Photo, on Today, with the system picker limit", async () => {
       const account = family([mia]);
       scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
       picks("a");
       await open();
       await settle();
-      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 10 });
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], selectionLimit: 0 });
       expect(isOn("Show on Today")).toBe(true);
       expect(account.state.drafts["new:photo-mode"].files).toHaveLength(1);
       expect(account.state.drafts["new:moment:photos"]).toBeUndefined();
@@ -2184,6 +2188,279 @@ describe("D1: one Photo editor and one Note editor", () => {
         act(() => renderer!.unmount());
         renderer = undefined;
       }
+    });
+  });
+  describe("Add's Photo: a big pick", () => {
+    const many = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `p${String(from + i).padStart(2, "0")}`);
+    /** Library photos, each with the library's own name for it, kept as they're asked for. */
+    const library = (ids: string[]) => scope.pickPhotos.mockResolvedValueOnce({ canceled: false,
+      assets: ids.map((id) => ({ uri: `file:///${id}.jpg`, assetId: `LIB/${id}`, fileName: `${id}.jpg`, mimeType: "image/jpeg", fileSize: 1024 })) });
+    const keptAs = (id: string) => ({ id, uri: `file:///kept/${id}.jpg`, name: `${id}.jpg`, mime_type: "image/jpeg", size: 1024 });
+    const idOf = (file: { uri: string }) => file.uri.replace("file:///", "").replace(".jpg", "");
+    const draftIds = (account: any) => account.state.drafts["new:photo-mode"].files.map((file: { id: string }) => file.id);
+    // Picks and kept files queued by an earlier test that never asked for them aren't this one's.
+    beforeEach(() => { scope.pickPhotos.mockReset(); files.preserveFile.mockReset(); });
+    afterEach(() => { files.preserveFile.mockReset(); files.freeBytes.mockReset(); forgetUploadDigests(); });
+
+    it("keeps the rest when native export fails midway and releases the picker", async () => {
+      const account = family([mia]);
+      photoMode();
+      const close = vi.fn();
+      openSelection.mockResolvedValueOnce({
+        assets: many(12).map(assetId => ({ assetId, type: "image" })), close,
+        prepare: async (index: number) => index === 6 ? null : { uri: "file:///" + many(12)[index] + ".jpg", temporary: true },
+      });
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(12).filter(id => id !== "p07"));
+      expect(close).toHaveBeenCalledOnce();
+    });
+    it("reports only the room left on a legacy Today", async () => {
+      const account = family([mia]);
+      account.state.bootstrap.profile.today_photos = Array.from({ length: 11 }, (_, n) => ({ id: "prev" + n, child: "mia" }));
+      scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
+      picks(...many(20));
+      await open(); await settle();
+      await saveAs("Save photo");
+      expect(scope.toast.mock.calls.at(-1)![0]).toContain("Only 1 more photo fits");
+      expect(account.state.outbox).toHaveLength(2);
+    });
+    it("queues every batch from Photos & papers on Today beyond 100 photos", async () => {
+      const account = family([mia]);
+      scope.params = { kind: "journal", moment: "1", photo: "many", today: "1", child: "mia" };
+      picks(...many(103));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(103));
+      expect(renderer!.root.findByType("FlatList" as React.ElementType).props.data).toHaveLength(103);
+      await saveAs("Save photo");
+      const saves = account.state.outbox.filter((m: { type: string }) => m.type === "save");
+      expect(saves).toHaveLength(11);
+      expect(account.state.todayPending).toEqual(saves.map((m: { record: BabyRecord }) => ({ record: m.record.id, child: "mia", batch: saves[0].record.id })));
+    });
+    it("allows a full Undo window after a slow vault write", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(11));
+      await open(); await settle();
+      const original = account.commit.getMockImplementation();
+      account.commit.mockImplementationOnce(async (...args: unknown[]) => {
+        await original(...args);
+        vi.setSystemTime(Date.now() + 9000);
+      });
+      await saveAs("Save photo");
+      const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
+      expect(undo.until - Date.now()).toBeGreaterThanOrEqual(7900);
+      await act(async () => { await undo.onPress(); await scope.account.drain(); });
+      expect(account.state.outbox).toEqual([]);
+    });
+    it("honors an Undo tap queued behind another vault write", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(11));
+      await open(); await settle();
+      await saveAs("Save photo");
+      const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
+      vi.setSystemTime(undo.until - 250);
+      const original = account.commit.getMockImplementation();
+      account.commit.mockImplementationOnce(async (...args: unknown[]) => {
+        vi.setSystemTime(undo.until + 1000);
+        await original(...args);
+      });
+      await act(async () => { await undo.onPress(); await scope.account.drain(); });
+      expect(account.state.outbox).toEqual([]);
+    });
+    it("does not open Photos after leaving during the storage check", async () => {
+      const account = family([mia]);
+      photoMode();
+      let resume!: (bytes: number) => void;
+      files.freeBytes.mockImplementationOnce(() => new Promise<number>(done => { resume = done; }));
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      await act(async () => { resume(2_000_000_000); await account.drain(); });
+      expect(openSelection).not.toHaveBeenCalled();
+    });
+    it("closes Photos while the native selection is still open", async () => {
+      family([mia]);
+      photoMode();
+      let resume!: () => void;
+      const close = vi.fn(async () => { resume(); });
+      openSelection.mockImplementationOnce(async (_, register) => {
+        register(close);
+        await new Promise<void>(done => { resume = done; });
+        return null;
+      });
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      expect(close).toHaveBeenCalledOnce();
+    });
+    it("releases the native picker before a stalled export finishes", async () => {
+      const account = family([mia]);
+      photoMode();
+      const close = vi.fn(async () => undefined);
+      let resume!: () => void;
+      openSelection.mockResolvedValueOnce({
+        assets: many(12).map(assetId => ({ assetId, type: "image" })), close,
+        prepare: async (index: number) => {
+          if (index === 5) await new Promise<void>(done => { resume = done; });
+          return { uri: "file:///" + many(12)[index] + ".jpg", temporary: true };
+        },
+      });
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      await open(); await settle();
+      expect(draftIds(account)).toEqual(many(5));
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      expect(close).toHaveBeenCalledOnce();
+      await act(async () => { resume(); await account.drain(); });
+      expect(close).toHaveBeenCalledOnce();
+    });
+    it("drops a late native file move after reopening the same draft", async () => {
+      const account = family([mia]);
+      photoMode();
+      let release!: () => void;
+      openSelection.mockResolvedValueOnce({
+        assets: [{ assetId: "old", type: "image" }], close: vi.fn(),
+        prepare: async () => ({ uri: "file:///old.jpg", temporary: true }),
+      });
+      files.preserveFile.mockImplementationOnce(async () => {
+        await new Promise<void>(done => { release = done; });
+        return keptAs("old");
+      });
+      await open(); await settle();
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      picks("new");
+      await open(); await settle();
+      await act(async () => { release(); await scope.account.drain(); });
+      await settle();
+      expect(draftIds(account)).toEqual(["new"]);
+      expect(files.removeLocal).toHaveBeenCalledWith("parent", "file:///kept/old.jpg");
+    });
+    it("takes 32 at once, keeps them a few at a time, and saves them in order as entries of ten in one write", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(32));
+      await open();
+      await settle();
+      expect(scope.pickPhotos.mock.calls[0][0]).toMatchObject({ mediaTypes: ["images"], allowsMultipleSelection: true, selectionLimit: 0 });
+      expect(draftIds(account)).toEqual(many(32));
+      // Kept on the draft five at a time, with the phone's space looked at before each five.
+      const kept = account.saveDraft.mock.calls.filter(([key, draft]: [string, EditorDraft | null]) => key === "new:photo-mode" && draft).map(([, draft]: [string, EditorDraft]) => draft.files.length);
+      expect(kept).toEqual(expect.arrayContaining([5, 10, 15, 20, 25, 30, 32]));
+      expect(files.freeBytes).toHaveBeenCalledTimes(8);
+      expect(lines().some((line) => String(line).startsWith("Getting photos ready"))).toBe(false);
+      expect(control("Add photos. 32 added.")).toBeTruthy();
+      expect(control("Add photos. 32 added.")!.props.disabled).toBeFalsy();
+      await type("What happened", "Beach day");
+      const writes = account.commit.mock.calls.length;
+      await saveAs("Save photo");
+      expect(account.commit.mock.calls.length).toBe(writes + 1);
+      const saves = account.state.outbox.filter((m: { type: string }) => m.type === "save");
+      expect(saves.map((m: { files: { id: string }[] }) => m.files.map((file) => file.id))).toEqual([many(10), many(10, 11), many(10, 21), many(2, 31)]);
+      expect(new Set(saves.map((m: { id: string }) => m.id)).size).toBe(4);
+      expect(new Set(saves.map((m: { record: { id: string } }) => m.record.id)).size).toBe(4);
+      for (const m of saves) expect(m).toMatchObject({ space_id: "fam", record: { kind: "journal", title: "Beach day", child_id: "mia", data: { moment: true } } });
+      // Newest first is the order she picked them, all on the day she chose.
+      const at = saves.map((m: { record: { occurred_at: string } }) => m.record.occurred_at);
+      expect([...at].sort().reverse()).toEqual(at);
+      expect(new Set(at.map((one: string) => one.slice(0, 10))).size).toBe(1);
+      expect(account.state.drafts["new:photo-mode"]).toBeUndefined();
+      expect(scope.back).toHaveBeenCalled();
+      expect(scope.toast.mock.calls.at(-1)![0]).toContain("Saved as 4 entries.");
+      // Undo takes back every entry it was saved as.
+      const undo = scope.toast.mock.calls.at(-1)!.find((arg: { label?: string }) => arg?.label === "Undo");
+      await act(async () => { await undo.onPress(); await scope.account.drain(); });
+      expect(undo.held).toBe(true);
+      expect(account.commit.mock.calls.length).toBe(writes + 2);
+      expect(account.state.outbox).toEqual([]);
+      expect(account.state.todayPending ?? []).toEqual([]);
+    });
+    it("leaving while a big pick is made ready keeps what's on the draft, and picking again adds only what's missing", async () => {
+      const account = family([mia]);
+      photoMode();
+      let release!: () => void, held = true;
+      library(many(12));
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => {
+        const id = idOf(file);
+        if (id === "p08" && held) { held = false; await new Promise<void>((done) => { release = done; }); }
+        return keptAs(id);
+      });
+      await open();
+      await settle();
+      expect(lines()).toContain("Getting photos ready · 5 of 12");
+      expect(draftIds(account)).toEqual(many(5));
+      await act(async () => renderer!.unmount());
+      renderer = undefined;
+      await act(async () => { release(); for (let i = 0; i < 10; i++) await Promise.resolve(); await scope.account.drain(); });
+      // The page kept its five. The three made ready after it went aren't on any draft, so they aren't kept on the phone.
+      expect(draftIds(account)).toEqual(many(5));
+      expect(files.removeLocal.mock.calls.map((call: unknown[]) => call[1])).toEqual(many(3, 6).map((id) => `file:///kept/${id}.jpg`));
+      expect(files.preserveFile).toHaveBeenCalledTimes(8);
+      // She opens the draft from Journal and picks the same twelve: only the seven missing are added, after the five.
+      scope.params = { draft: "new:photo-mode", kind: "journal" };
+      library(many(12));
+      await open();
+      await settle();
+      scope.toast.mockClear();
+      await act(async () => { await control("Add photos").props.onPress(); });
+      await settle();
+      expect(draftIds(account)).toEqual(many(12));
+      expect(scope.toast).toHaveBeenLastCalledWith("5 of those are already here, so they weren’t added again.");
+    });
+    it("prepares a smaller group when only two photos fit", async () => {
+      const account = family([mia]);
+      photoMode();
+      library(many(12));
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      files.freeBytes.mockResolvedValueOnce(206 * 1024 ** 2).mockResolvedValueOnce(206 * 1024 ** 2).mockResolvedValueOnce(200 * 1024 ** 2);
+      await open();
+      await settle();
+      expect(draftIds(account)).toEqual(many(2));
+    });
+    it("stops when the phone is nearly full, keeps what's ready, and says how many to add again", async () => {
+      const account = family([mia]);
+      photoMode();
+      library(many(12));
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => keptAs(idOf(file)));
+      files.freeBytes.mockResolvedValueOnce(2_000_000_000).mockResolvedValueOnce(2_000_000_000).mockResolvedValueOnce(210_000_000);
+      await open();
+      await settle();
+      expect(draftIds(account)).toEqual(many(5));
+      expect(files.preserveFile).toHaveBeenCalledTimes(5);
+      expect(scope.toast).toHaveBeenCalledWith("Your phone is almost out of space, so 7 photos weren’t added. Free up some space, then add them again.");
+    });
+    it("passes over a photo that can't be made ready, or is too big to send, and keeps the rest in order", async () => {
+      const account = family([mia]);
+      photoMode();
+      library(many(12));
+      files.preserveFile.mockImplementation(async (_owner: string, file: { uri: string }) => {
+        const id = idOf(file);
+        if (id === "p03") throw Error("disk error");
+        return id === "p09" ? { ...keptAs(id), size: 9 * 1024 * 1024 } : keptAs(id);
+      });
+      await open();
+      await settle();
+      expect(draftIds(account)).toEqual(many(12).filter((id) => id !== "p03" && id !== "p09"));
+      expect(files.removeLocal).toHaveBeenCalledWith("parent", "file:///kept/p09.jpg");
+      expect(scope.toast).toHaveBeenCalledWith("2 photos couldn’t be added. Add them again to try once more.");
+      expect(renderer!.root.findAll((node) => String(node.type) === "Notice")).toHaveLength(0);
+    });
+    it("asks a first with more than ten to take some off or turn First off, and saves nothing", async () => {
+      const account = family([mia]);
+      photoMode();
+      picks(...many(12));
+      await open();
+      await settle();
+      await toggle("First");
+      await type("What happened", "First beach");
+      await act(async () => control("Save photo").props.onPress());
+      await settle();
+      expect(account.state.outbox).toHaveLength(0);
+      expect(renderer!.root.findAll((node) => String(node.type) === "Notice").map((node) => node.props.children))
+        .toContain("A first holds up to 10 photos. Take some off, or turn off First to keep them all.");
+      expect(draftIds(account)).toHaveLength(12);
     });
   });
 });

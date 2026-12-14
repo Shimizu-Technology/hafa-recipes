@@ -214,6 +214,14 @@ describe("Baby wire boundaries", () => {
     );
     await expect(api.save(row, 1)).rejects.toThrow("local version is safe");
   });
+  it("keeps automatic picks pending on servers without replay protection", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      detail: [{ type: "extra_forbidden", loc: ["body", "automatic"] }],
+    }, { status: 422 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.todayPhotos({ id: "baby" }, { add: ["a"], automatic: ["a"], remove: [] }, 1))
+      .rejects.toMatchObject({ status: 409, local: true });
+  });
   it("requires the expanded handler even for a one-photo removal after rollback", async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       detail: [{ type: "extra_forbidden", loc: ["body", "after"] }],
@@ -350,6 +358,23 @@ describe("daily AI limit privacy boundary", () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,
       async () => Response.json(body, { status: 429 }));
     await expect(api.records()).rejects.toMatchObject({ status: 429, message: "Please wait a moment before trying again." });
+  });
+  it("surfaces an older server’s ambiguous upload allowance for manual recovery", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: "Private file allowance reached; remove unused attachments" }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({
+      code: "baby_storage_full", message: "Upload limit reached. Check available storage or retry tomorrow." });
+  });
+  it("recognizes the daily attachment limit separately from concurrent uploads", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: "Daily file allowance reached" }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({ code: "baby_daily_files" });
+  });
+  it("distinguishes storage from temporary upload limits without echoing server text", async () => {
+    const api = createBabyApi("https://service.example", async () => "token", () => true,
+      async () => Response.json({ detail: { code: "baby_storage_full", message: "private" } }, { status: 429 }));
+    await expect(api.upload(new FormData(), 1, "photo")).rejects.toMatchObject({
+      code: "baby_storage_full", message: "Baby file storage is full. Free up space, then retry this upload." });
   });
   it("keeps malformed 429 bodies private", async () => {
     const api = createBabyApi("https://service.example", async () => "token", () => true,

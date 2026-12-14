@@ -55,3 +55,25 @@ it.each(["fresh", "empty build40", "no-op upgrade", "personal fence", "family fe
   expect(secrets.size).toBeGreaterThan(0);
   expect([...disk.values()].some((value) => value.includes('"diaper"'))).toBe(false);
 });
+
+it("retains backdated photo parts until their Today write settles, even when only pending IDs change", async () => {
+  const secrets = new Map<string, string>();
+  const secret = { getItemAsync: async (k: string) => secrets.get(k) ?? null, setItemAsync: async (k: string, v: string) => { secrets.set(k, v); }, deleteItemAsync: async (k: string) => { secrets.delete(k); } };
+  const vault = () => createDeviceVault(secret, "photos", randomUUID);
+  const parts = Array.from({ length: 11 }, (_, index) => ({
+    id: "part-" + index, kind: "journal" as const, title: "", body: "", child_id: "baby", space_id: "f",
+    occurred_at: "2026-10-01T00:00:00Z", revision: 1, created_at: "", updated_at: "",
+    data: { moment: true, attachment_ids: Array.from({ length: index === 10 ? 2 : 10 }, (_, n) => "photo-" + (index * 10 + n)) },
+  }));
+  const newer = Array.from({ length: 200 }, (_, i) => ({ ...parts[0], id: "new-" + i, occurred_at: "2026-11-01T00:00:00Z", data: {} }));
+  const state: DeviceState = { ...emptyState(), bootstrap: boot, records: [...newer, ...parts] };
+  const writer = vault();
+  await writer.write(state);
+  const todayPending = parts.map(({ id }) => ({ record: id, child: "baby", batch: "pick" }));
+  await writer.write({ ...state, todayPending });
+  const reopened = (await vault().read<DeviceState>())!;
+  expect(reopened.todayPending).toEqual(todayPending);
+  expect(reopened.records.slice(200)).toEqual(parts);
+  await writer.write({ ...state, todayPending: [] });
+  expect((await vault().read<DeviceState>())!.records).toEqual(newer);
+});

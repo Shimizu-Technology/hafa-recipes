@@ -246,6 +246,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reconnects = useRef(0), freshIn = useRef<{ api?: BabyApi; at: number }>({ at: -1 }),
     vault = useRef<ReturnType<typeof createDeviceVault> | null>(null),
     serialized = useRef<Promise<unknown>>(Promise.resolve()),
+    dailyPhotoRetry = useRef<{ api: BabyApi; until: number } | null>(null),
     busy = useRef(false),
     pushRegistered = useRef(false),
     reporting = useRef(false),
@@ -735,6 +736,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         if (heldUntil(next) || waitingForEarlier(ref.current.outbox, next) || waitingForImport(ref.current.imports, next)) continue;
+        // New picks and parts that were still inside Undo also respect the
+        // account's upload pause once their own hold expires.
+        const pause = dailyPhotoRetry.current;
+        if (pause?.api === api && pause.until > Date.now() && next.type === "save" && next.record.kind === "journal" &&
+            next.record.data.moment && next.files.some(f => !f.uploaded_id && !ref.current.fileUploads?.[f.id])) {
+          await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save" && !heldUntil(m)
+            ? { ...retryLater(m), hold_until: new Date(pause.until).toISOString() } : m) }));
+          continue;
+        }
         const quick = quickCare(next);
         const priority = quick ? moved.has(next.id) && firstAttempt() : careWaiting();
         if (priority) {
@@ -943,7 +953,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
                 return holds(s) || uploadedReferences(after).has(uploaded.id) ? after
                   : { ...after, fileReleases: [...new Set([...(after.fileReleases ?? []), uploaded.id])] };
               });
-            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 });
+            }, { busy: (failure) => failure instanceof ApiError && !failure.local && failure.status === 429 && failure.code !== "baby_storage_full" && failure.code !== "baby_daily_files" });
             // Check again after the last pair, before starting the album request.
             const waiting = !quick && careWaiting();
             if (yielded || waiting) {
@@ -1126,6 +1136,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await commit((s) => ({ ...s, outbox: s.outbox.map((m) => (m.id === next.id && m.type !== "import" ? retryLater(m) : m)) }));
             continue;
           }
+          // Large photo selections can span the daily file allowance. Keep the
+          // same file IDs and resume on a later pass, without blocking care.
+          if (status === 429 && !(e instanceof ApiError && e.code === "baby_storage_full") && next.type === "save" && next.record.kind === "journal" && next.record.data.moment && next.files.length) {
+            const now = Date.now();
+            if (e instanceof ApiError && e.code === "baby_daily_files")
+              dailyPhotoRetry.current = { api, until: Date.parse(retryLater(next, now).hold_until!) };
+            await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && m.type === "save" ? retryLater(m, now) : m) }));
+            continue;
+          }
           // An edit 404 can come from an unavailable attachment rather than a deleted record.
           // Only mark `gone` and evict the cached row when a follow-up read confirms 404/410.
           let gone = false;
@@ -1231,7 +1250,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
       busy.current = false;
       if (alive.current) setSyncing(false);
       // Come back for anything still inside its Undo window, not only on the next 15-second pass.
-      const held = ref.current.outbox.map((change) => heldUntil(change)).filter(Boolean);
+      const held = ref.current.outbox.map((change) => heldUntil(change)).filter(until => until > 0 && Number.isFinite(until));
       clearTimeout(heldSync.current);
       if (held.length && alive.current)
         heldSync.current = setTimeout(() => void funcs.current.sync(), Math.max(0, Math.min(...held) - Date.now()) + 50);

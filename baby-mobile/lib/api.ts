@@ -340,7 +340,7 @@ export function createBabyApi(
             check();
             assertLease(captured);
             if (path.endsWith("/today-photos") && Array.isArray(error?.detail) &&
-                error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && issue.loc?.at(-1) === "after"))
+                error.detail.some((issue: { type?: string; loc?: string[] }) => issue?.type === "extra_forbidden" && ["after", "automatic"].includes(issue.loc?.at(-1) ?? "")))
               throw new ApiError("Today’s photos can’t be changed on this server version. Try again later.", 409, true);
             relatedSpace = error?.detail === "Related items must be in the same Baby space";
             known = knownDetails.has(error?.detail) ? error.detail : "";
@@ -365,6 +365,13 @@ export function createBabyApi(
             const error = await response.json();
             check();
             assertLease(captured);
+            if (path === "/attachments" && error?.detail?.code === "baby_storage_full")
+              throw new ApiError("Baby file storage is full. Free up space, then retry this upload.", 429, false, undefined, "baby_storage_full");
+            if (path === "/attachments" && error?.detail === "Daily file allowance reached")
+              throw new ApiError("Daily upload limit reached. Photos will retry later.", 429, false, undefined, "baby_daily_files");
+            // Earlier servers used one response for both daily and total limits.
+            if (path === "/attachments" && error?.detail === "Private file allowance reached; remove unused attachments")
+              throw new ApiError("Upload limit reached. Check available storage or retry tomorrow.", 429, false, undefined, "baby_storage_full");
             dailyLimit = error?.detail?.code === "baby_ai_daily_limit";
             refusal = sourceRefusalMessages[error?.detail?.code] ?? "";
           } catch (failure) {
@@ -575,7 +582,7 @@ export function createBabyApi(
      * Adds and takes off photos on one baby's shared Today, at an API with `shared_today`: only these change, so the other
      * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.
      */
-    todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[]; after?: string }, g: number) =>
+    todayPhotos: (child: Pick<Child, "id" | "space_id" | "generation">, change: { add: string[]; remove: string[]; after?: string; before?: string; before_fallback?: string[]; automatic?: string[] }, g: number) =>
       // Even an unanchored removal needs the expanded-list handler. A
       // rolled-back server rejects this key before it can truncate the list.
       request<Child>(`/children/${child.id}/today-photos`, "POST", { ...change, after: change.after ?? null }, rowFence(child, g)),
