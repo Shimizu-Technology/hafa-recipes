@@ -45,6 +45,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("./use-gallery", () => ({ useGallery: () => m.gallery }));
 vi.mock("../lib/use-gallery", () => ({ useGallery: () => m.gallery }));
 vi.mock("../lib/use-today-photos", () => ({
+  todayChangeSize: 100,
   SavedNotKept: class extends Error {},
   changeTodayPhotos: vi.fn(async () => true),
   useAddPhotos: () => vi.fn(),

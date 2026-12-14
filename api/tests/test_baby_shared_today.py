@@ -572,6 +572,18 @@ async def test_legacy_save_after_overflow_between_two_mirrors(fam):
     assert await listed(fam, child, fam.ho) == [ids[12], *ids[1:12]]
 
 
+async def test_legacy_removal_after_another_parent_adds_a_second_photo(fam):
+    child = await baby(fam)
+    a, b = [(await moment(fam, child))[0] for _ in range(2)]
+    assert (await change(fam, child, add=[a])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    assert (await change(fam, child, fam.ho, add=[b])).status_code == 200
+    assert (await fam.c.post(API + "/bootstrap", headers=fam.h)).status_code == 200
+    saved = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: [a]}})
+    assert saved.status_code == 200
+    assert await listed(fam, child, fam.ho) == [a]
+
+
 async def test_small_mirrors_before_and_after_temporary_overflow(fam):
     child = await baby(fam)
     ids = [(await moment(fam, child))[0] for _ in range(14)]
