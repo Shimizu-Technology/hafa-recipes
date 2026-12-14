@@ -139,8 +139,8 @@ async def test_time_and_precision_survive_detach_demotion_and_link_only_bumps(ba
 @pytest.mark.asyncio
 async def test_changed_stale_and_ambiguous_history_fails_closed(baby_api):
     family_id, child_id, _ = await checks._family(baby_api)
-    moved, ahead, twin, other_life, gone, tampered = [
-        await _check(baby_api, family_id, child_id) for _ in range(6)]
+    moved, ahead, twin, other_life, gone, tampered, malformed = [
+        await _check(baby_api, family_id, child_id) for _ in range(7)]
     kept = await _check(baby_api, family_id, child_id)
 
     # The record's instant changed without a matching revision.
@@ -156,12 +156,14 @@ async def test_changed_stale_and_ambiguous_history_fails_closed(baby_api):
     await _append(baby_api, other_life, lifecycle_id=uuid4())
     async with baby_api.sessions() as db:
         await db.execute(BabyLaborRevision.__table__.delete().where(BabyLaborRevision.record_id == gone))
+        await db.execute(update(BabyLaborRevision).where(BabyLaborRevision.record_id == malformed)
+                         .values(content_digest="é" * 64))
         # Immutable history edited in place no longer matches its digest.
         await db.execute(update(BabyLaborRevision).where(BabyLaborRevision.record_id == tampered)
                          .values(snapshot=BabyLaborRevision.snapshot.op("||")({"event_timezone": "Asia/Tokyo"})))
         await db.commit()
 
-    assert set(await _times(baby_api, [moved, ahead, twin, other_life, gone, tampered, kept])) == {kept}
+    assert set(await _times(baby_api, [moved, ahead, twin, other_life, gone, tampered, malformed, kept])) == {kept}
 
 
 @pytest.mark.parametrize("baby_api", [76], indirect=True)

@@ -171,7 +171,7 @@ async def resolve_labor_check_times(
             continue
         expected = canonical_digest(
             {"snapshot": dict(row.snapshot), "attachment_ids": row.attachment_ids, "audience": row.audience})
-        if not hmac.compare_digest(row.content_digest, expected):
+        if not row.content_digest.isascii() or not hmac.compare_digest(row.content_digest, expected):
             continue
         projected = _snapshot_time(row.snapshot, record)
         if projected is not None:
