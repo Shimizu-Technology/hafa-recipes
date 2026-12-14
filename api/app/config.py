@@ -274,6 +274,9 @@ class Settings(BaseSettings):
     baby_api_enabled: bool = False
     baby_family_enabled: bool = False
     baby_invites_enabled: bool = False
+    # Refuse a new family child without proof of the roster a parent reviewed (#1203). Turned on only after updated
+    # builds are installed and every process that doesn't enforce it has drained; see app/domains/baby/roster.py.
+    baby_child_roster_review_enforced: bool = False
     # Rehearsal gate: comma-separated application user ids. While set, only these accounts can make or take an invite.
     baby_family_test_users: str = ""
     baby_worker_enabled: bool = False

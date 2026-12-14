@@ -120,6 +120,7 @@ from app.domains.baby.queries import (
     timing_bounds,
     timing_filter,
 )
+from app.domains.baby.roster import ROSTER_CHANGED, check_roster, roster_snapshot
 from app.domains.baby.schemas import (
     END_SET_EARLIER,
     LEGACY_TODAY_PHOTOS,
@@ -988,13 +989,25 @@ async def children(user: User, db: Database, access: Access = None):
     return {"items": await child_responses(db, access, rows)}
 
 
+@router.get("/children/roster")
+async def child_roster(user: User, db: Database, access: Access = None):
+    """The family's active children as a parent reviews them before adding one, with the proof to save against."""
+    if not access.enabled or access.target is None:
+        raise HTTPException(422, "Choose a Baby space")
+    if access.target.role != "parent":
+        raise HTTPException(403, "Only a parent can create a child profile")
+    rows, proof = await roster_snapshot(db, access)
+    return {"space_id": access.target.id, "generation": access.target.generation, "roster": proof,
+            "items": await child_responses(db, access, rows)}
+
+
 @router.post("/children")
 async def create_child(body: ChildCreate, user: User, db: Database, generation: Generation,
                        access: Access = None):
     member = access.member
     details = child_details({}, body.details)
     # Hashed only when there are some, so a retry from before this field still matches its row.
-    fingerprint = digest(body.model_dump(mode="json", exclude={"details"}) | ({"details": details} if details else {}))
+    fingerprint = digest(body.model_dump(mode="json", exclude={"details", "roster"}) | ({"details": details} if details else {}))
     if not access.enabled:
         access.check_generation(generation)
     if access.enabled and access.target.role != "parent":
@@ -1012,6 +1025,10 @@ async def create_child(body: ChildCreate, user: User, db: Database, generation: 
             raise HTTPException(410, "This child profile was removed; create a new profile")
         return (await child_responses(db, access, [prior]))[0]
     access.check_generation(generation)
+    if access.enabled:
+        await check_roster(db, access, body.roster)
+    elif body.roster is not None:
+        raise HTTPException(409, {"code": ROSTER_CHANGED, "message": "Check the family's children, then save again"})
     count = await db.scalar(
         select(func.count())
         .select_from(BabyChild)
@@ -1029,7 +1046,7 @@ async def create_child(body: ChildCreate, user: User, db: Database, generation: 
         # Whoever adds a pregnancy is probably her, but not certainly: the family is asked to confirm.
         details = {**details, "expecting_member": user.id, "expecting_confirmed": False}
     row = BabyChild(
-        **body.model_dump(exclude={"details"}),
+        **body.model_dump(exclude={"details", "roster"}),
         details=details,
         app_user_id=user.id,
         space_id=space_id,

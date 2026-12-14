@@ -388,6 +388,9 @@ class ChildCreate(DomainModel):
     due_date: date | None = None
     # Checked by clean_child_details, so a bad value gets its own plain-word answer.
     details: dict | None = None
+    # The proof from GET /children/roster of the family list a parent reviewed (#1203). An API from before it refuses
+    # the key, so a newer phone never takes a save there for a checked one. Not part of the save's identity.
+    roster: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("name")
     @classmethod
