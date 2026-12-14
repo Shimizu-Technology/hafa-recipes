@@ -492,6 +492,7 @@ export default function DoctorSummary() {
     const check = accessFence(liveState, b.state);
     const snap = makeSnapshot("");
     try {
+      if (held?.failed && !held.offline) throw new SummaryStaleError("Refresh your notes before sharing.");
       const prepared = new Date();
       const page = buildPage(null, prepared, selectedHospitalLines);
       const doctor = doctorOnPage ? pageDoctor : null;
@@ -561,6 +562,16 @@ export default function DoctorSummary() {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
       if (preview.mode === "full" || preview.snapshot.heldServer) await verifyRecords(preview.snapshot, assertConfirmFresh);
+      else if (!params.visit) {
+        // Standalone summaries can reconnect before the next sync. A failed
+        // authorization check must never be treated as a connectivity loss.
+        try {
+          await verifyRecords(preview.snapshot, assertConfirmFresh);
+        } catch (error) {
+          if (!held?.offline || !(error instanceof ApiError && error.status === 0)) throw error;
+          assertConfirmFresh();
+        }
+      }
       if (params.visit) await verifyVisit(preview.snapshot, assertConfirmFresh);
       const result = await shareOnePagePdf(preview.html, b.owner, preview.fileName, assertConfirmFresh);
       setPreview(null);

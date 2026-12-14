@@ -278,6 +278,21 @@ describe("her own logs", () => {
     expect(mock.shared).toEqual([]);
     expect(confirmButton()).toBeUndefined();
   });
+  it.each([0, 403])("blocks stale standalone Me notes after a failed read (%s)", async status => {
+    mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Unavailable", status));
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    if (status === 0) {
+      expect(confirmButton()).toBeDefined();
+      mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+      await act(async () => { await confirmButton()!.props.onPress(); });
+    }
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
   it.each([true, false])("keeps another parent's questions out of standalone Me (online %s)", async (online) => {
     const rows = [
       { ...question, id: "own", child_id: null, created_by: "owner", body: "My question", title: "Own" },
@@ -286,7 +301,7 @@ describe("her own logs", () => {
     ];
     mock.baby.state.records = rows;
     mock.baby.api.records = vi.fn(async (filters: any) => {
-      if (!online) throw Error("offline");
+      if (!online) throw new ApiError("offline", 0);
       return { items: filters.kinds.includes("question") ? rows : [], has_more: false };
     });
     await mount();
@@ -704,7 +719,7 @@ describe("when the full page can't be right", () => {
 });
 
 describe("questions and notes with no network", () => {
-  const offline = () => { mock.error = "You're offline."; mock.stats = undefined; mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline."))); mock.baby.api.records = vi.fn(() => Promise.reject(Error("You're offline."))); };
+  const offline = () => { mock.error = "You're offline."; mock.stats = undefined; mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline."))); mock.baby.api.records = vi.fn(() => Promise.reject(new ApiError("You're offline.", 0))); };
   const outgoing = () => button("Share questions and notes")!;
   const send = () => sharePicked();
   function cachedVisit(parent = false) {
@@ -779,7 +794,7 @@ describe("questions and notes with no network", () => {
     await send();
     expect(mock.shared).toHaveLength(chosen ? 1 : 0);
   });
-  it("lists what's on this phone and what's queued, and shares the ones ticked, asking Håfa for nothing", async () => {
+  it("lists what's on this phone and what's queued, and shares the ones ticked after checking for reconnection", async () => {
     offline();
     mock.baby.state.records = [question, secret];
     mock.baby.state.outbox = [queued("q2", "question", "Still queued", "New one")];
@@ -788,7 +803,7 @@ describe("questions and notes with no network", () => {
     expect(outgoing().props.disabled).toBe(false);
     mock.baby.api.records.mockClear();
     await send();
-    expect(mock.baby.api.records).not.toHaveBeenCalled();
+    expect(mock.baby.api.records).toHaveBeenCalled();
     expect(mock.baby.api.careStats).not.toHaveBeenCalled();
     expect(mock.shared[0]).toContain("Mia: questions and notes");
     expect(mock.shared[0]).toContain("Is this rash fine?");
@@ -1115,7 +1130,7 @@ describe("hospital details opt-in and exact preview (#1112)", () => {
     mock.error = "You're offline.";
     mock.stats = undefined;
     mock.baby.api.careStats = vi.fn(() => Promise.reject(Error("You're offline.")));
-    mock.baby.api.records = vi.fn(() => Promise.reject(Error("You're offline.")));
+    mock.baby.api.records = vi.fn(() => Promise.reject(new ApiError("You're offline.", 0)));
     await mount();
 
     expect(section("Your journal")!.findAll((n) => String(n.type) === "Choice").map((n) => n.props.label)).toEqual(["Park walk"]);
