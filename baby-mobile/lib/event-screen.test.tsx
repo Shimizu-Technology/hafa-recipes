@@ -1905,6 +1905,13 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     await mount(Edit);
     expect(field("Results (optional)")).toBeUndefined();
     expect(b.state.drafts["new:test:baby"]).toEqual(kept);
+    await press("Button", "Discard this draft");
+    await act(async () => { mock.alerts.at(-1)[2][1].onPress(); });
+    expect(b.state.drafts["new:test:baby"]).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    await mount(Edit);
+    expect(field("Results (optional)")).toBeDefined();
+    expect(b.state.outbox).toEqual([]);
   });
 
   it("opens now, for this baby only, with the doctor, results, status and follow-up in sight and no reminder, and saves as a visit", async () => {

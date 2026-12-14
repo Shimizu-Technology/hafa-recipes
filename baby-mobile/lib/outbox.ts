@@ -411,6 +411,13 @@ const moveData = ({ just_me: _, ...data }: BabyRecord["data"] = {}) => data;
 const onlyMoved = (seen: BabyRecord, row: Moved["record"], revision: number) => revision === seen.revision + 1 && (["title", "body", "child_id"] as const).every((key) => seen[key] === row[key]) &&
   // The same moment can be written two ways: the API writes `Z` in a response and `+00:00` in this one.
   !!row.occurred_at && instant(seen.occurred_at) === instant(row.occurred_at) && same(moveData(seen.data), moveData(row.data));
+// A detached personal copy is an ordinary appointment. Keep the results and
+// notes without claiming the child is still on this calendar.
+function detachedData(data: RecordData) {
+  if (!data.completed_test) return data;
+  const { completed_test: _, ...visit } = data;
+  return visit;
+}
 const bounces = 4;
 /**
  * A queued change follows its row to another space, with what's queued after it. A move adds a revision of its own, so
@@ -427,13 +434,13 @@ export function retargeted(state: DeviceState, change: Mutation, moved: Moved, u
   // Private writing whose baby moved to a family stops for her to review in Sync, without the baby, rather than follow it
   // there: a journal entry, or a post, event or question she kept Just me while in a family (#989).
   const keptPrivate = change.type === "save" && change.space_id === state.bootstrap?.personal_space_id &&
-    (change.record.kind === "journal" || (["source", "event", "question"].includes(change.record.kind) && familySpaces(state.bootstrap)[0]?.role === "parent"));
+    (change.record.data.completed_test || change.record.kind === "journal" || (["source", "event", "question"].includes(change.record.kind) && familySpaces(state.bootstrap)[0]?.role === "parent"));
   if (!isRow && change.type === "save" && (keptPrivate || visitLinked.includes(change.record.kind) && change.record.data.event_id))
     return { ...state, outbox: state.outbox.map((m): Mutation => {
       if (!chain.has(m.id)) return m;
       const stopped = { ...m, error: change.record.data.event_id ? visitLinkWords(change.record.kind) : privateBabyWords(change.record.kind, m.type), conflict: false };
       return stopped.type === "save" && !change.record.data.event_id && stopped.record.child_id === moved.record.id
-        ? { ...stopped, record: { ...stopped.record, child_id: null } } : stopped;
+        ? { ...stopped, record: { ...stopped.record, child_id: null, data: detachedData(stopped.record.data) } } : stopped;
     }) };
   // One new id per waiting file, whichever save in the chain holds it, so it uploads once into the new space.
   const renamed = new Map<string, string>();
@@ -541,7 +548,7 @@ export function keepInPersonal(state: DeviceState, change: Mutation, uuid: () =>
   const gone = new Set(chain.map((m) => m.id)), kept: Mutation = { id: uuid(), generation: bootstrap.generation, space_id: bootstrap.personal_space_id, type: "save", base: { after: [] },
     files: last.files.map(({ uploaded_id: _, ...file }) => ({ ...file, id: uuid() })),
     record: { id: uuid(), kind: last.record.kind, title: last.record.title, body: last.record.body, child_id: child, occurred_at: last.record.occurred_at,
-      data: { ...data, ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
+      data: { ...(child ? data : detachedData(data)), ...(last.record.kind === "routine" ? { enabled: false } : {}), ...(last.record.kind === "source" ? { status: "saved" } : {}) } } };
   const next: DeviceState = { ...state, fileUploads, outbox: [...state.outbox.filter((m) => !gone.has(m.id)), kept] };
   return missing ? withNotice(next, `Saved to your own space. Add its ${missing === 1 ? "file" : `${missing} files`} again.`) : next;
 }
@@ -646,8 +653,8 @@ export const withoutHeldDraft = (state: DeviceState, id: string) => state.heldDr
 export function canSendHeldToFamily(state: DeviceState, held: NonNullable<DeviceState["heldDrafts"]>[number]) {
   const family = state.bootstrap?.spaces?.find((one) => one.id === held.draft.space_id && one.kind === "family");
   return state.bootstrap?.active !== false && !!held.uncertain && !!family && family.generation === held.draft.generation && (family.role === "parent" ||
-    family.role === "caregiver" && caregiverCanWrite(held.draft.kind) && (held.followups ?? []).every((m) =>
-      m.type === "save" ? caregiverCanWrite(m.record.kind) : ["feed_action", "session_action", "delete", "event_split"].includes(m.type)));
+    family.role === "caregiver" && !held.draft.data.completed_test && caregiverCanWrite(held.draft.kind) && (held.followups ?? []).every((m) =>
+      m.type === "save" || m.type === "delete" ? !m.record.data.completed_test && caregiverCanWrite(m.record.kind) : ["feed_action", "session_action", "delete", "event_split"].includes(m.type)));
 }
 /** An explicit Save decision for ambiguous old work. Original delivery IDs preserve idempotency. */
 export function sendHeldToFamily(state: DeviceState, id: string): DeviceState {

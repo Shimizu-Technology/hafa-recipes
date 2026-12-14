@@ -1779,7 +1779,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
             raise HTTPException(403, "Only a parent can edit a completed test")
         if ("child_id" in body.model_fields_set and body.child_id != row.child_id) or (
                 isinstance(body.data, dict) and (body.data.get("recurrence") or body.data.get("reminder_minutes")
-                                                or body.data.get("category", "appointment") != "appointment")):
+                                                or body.data.get("category") != "appointment")):
             raise HTTPException(422, "A completed test stays with its child and cannot repeat or set reminders")
     if birth_record and access.enabled and access.grant(row).role == "caregiver":
         raise HTTPException(403, "Only a parent can change the birth record")

@@ -23,7 +23,7 @@ import { deleteWithUndo } from "./record-menu";
  */
 export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, row: BabyRecord, owner: string) {
   const caregiver = familySpaces(bootstrap).some((space) => space.id === row.space_id && space.role === "caregiver");
-  return !caregiver || (row.kind === "event" ? row.data.birth_record !== true && !parentsVisit(bootstrap, row, owner) : caregiverCanWrite(row.kind));
+  return !caregiver || (row.kind === "event" ? row.data.birth_record !== true && !row.data.completed_test && !parentsVisit(bootstrap, row, owner) : caregiverCanWrite(row.kind));
 }
 
 /** What a log is called in its toast: the name it has on its page. */

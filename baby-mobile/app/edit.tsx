@@ -95,6 +95,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
     [babyNotice, setBabyNotice] = useState(""),
     [busy, setBusy] = useState(false),
@@ -195,7 +196,10 @@ export default function Edit() {
         const target = door.test ? testTarget(b.state.bootstrap, openedSlot) : undefined;
         if (door.test && (!target || params.from || (params.child && params.child !== target.child_id) || (d && !matchesTest(d, target)))) {
           retired.current = true;
-          if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
+          if (target && d && !params.from && !params.id && (!params.child || params.child === target.child_id) && !matchesTest(d, target)) {
+            staleTest.current = b.state.drafts[openedSlot];
+            if (active) setError("This draft no longer matches this calendar. Discard it to start a new test from Add.");
+          } else if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
           return;
         }
         if (d && linkedBaby && !d.existing && d.child_id !== linkedBaby && !door.test) {
@@ -868,7 +872,16 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              await b.saveDraft(slotRef.current, null);
+              if (staleTest.current) {
+                await b.commit(s => {
+                  const slot = slotRef.current;
+                  if (!testTarget(s.bootstrap, slot) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(staleTest.current))
+                    throw new Error("The draft changed. Open it again from Add.");
+                  const drafts = { ...s.drafts };
+                  delete drafts[slot];
+                  return { ...s, drafts };
+                });
+              } else await b.saveDraft(slotRef.current, null);
             } catch (error) {
               retired.current = false;
               throw error;
@@ -931,6 +944,7 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
+        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
         {deleteButton}
       </Screen>
     );

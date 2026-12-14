@@ -164,5 +164,7 @@ async def test_completed_test_stays_on_child_calendar_and_requires_a_parent(baby
     url = f"{API}/records/{body['id']}"
     assert (await c.patch(url, headers=mine, json={"revision": 1, "child_id": None})).status_code == 422
     assert (await c.patch(url, headers=theirs, json={"revision": 1, "title": "Changed"})).status_code == 403
+    missing = {"timezone": "Pacific/Guam", "results": "Received"}
+    assert (await c.patch(url, headers=mine, json={"revision": 1, "data": missing})).status_code == 422
     updated = await c.patch(url, headers=mine, json={"revision": 1, "data": {"category": "appointment", "timezone": "Pacific/Guam"}})
     assert updated.status_code == 200 and updated.json()["data"]["completed_test"] is True

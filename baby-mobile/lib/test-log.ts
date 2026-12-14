@@ -24,7 +24,7 @@ export function testTarget(boot: Bootstrap | undefined, slot: string) {
 export function matchesTest(d: EditorDraft, target: ReturnType<typeof testTarget>) {
   return !!target && !d.existing && !d.event_edit && d.kind === "event" && d.data.category === "appointment" &&
     d.data.completed_test && !d.data.recurrence && !d.data.reminder_minutes?.length && !d.data.for_member &&
-    d.child_id === target.child_id && d.space_id === target.space_id && d.shared === target.shared && d.generation === target.generation;
+    d.child_id === target.child_id && d.space_id === target.space_id && (d.shared === target.shared || (d.shared === undefined && target.shared === false)) && d.generation === target.generation;
 }
 
 /** A new one: a timed appointment for this baby, now, on the minute, with no name, no reminder and nothing decided for her. */
