@@ -255,6 +255,41 @@ describe("her own logs", () => {
     await act(async () => choices().find((n) => n.props.label === "Blood pressure")!.props.onPress());
     expect(button("Share questions and notes")!.props.disabled).toBe(true);
   });
+  it.each(["synced", "server only"])("blocks a Me PDF when a question moves to a child (%s)", async (source) => {
+    mock.params = { child: "me" };
+    let current: BabyRecord = { ...question, child_id: null };
+    mock.baby.state.records = [current];
+    mock.baby.api.records = vi.fn(async (filters: any) => ({
+      items: filters.kinds.includes("question") ? [current] : [], has_more: false,
+    }));
+    await mount();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeDefined();
+    current = { ...current, revision: current.revision + 1, child_id: "baby" };
+    if (source === "synced") {
+      mock.baby.state = { ...mock.baby.state, records: [current] };
+      await update();
+    } else {
+      await act(async () => { await confirmButton()!.props.onPress(); });
+    }
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
+  });
+  it("shares only linked questions for another parent's appointment", async () => {
+    mock.params = { visit: "other", visitOnly: "1", visitTitle: "Other parent visit" };
+    const read = mock.baby.api.records;
+    mock.baby.api.records = vi.fn(async (filters: any) => filters.kinds.includes("question")
+      ? { items: [{ ...question, child_id: null, data: { event_id: "other" }, body: "Shared visit question" }], has_more: false }
+      : read(filters));
+    await mount();
+    expect(whose()).toBeUndefined();
+    expect(mock.readChoice).toBeNull();
+    expect(button("Share PDF")).toBeUndefined();
+    expect(sections()).not.toContain("Your own logs");
+    await sharePicked();
+    expect(mock.shared[0]).toContain("Shared visit question");
+    expect(mock.shared[0]).not.toMatch(/118\/76|Mia/);
+  });
   it("opens a parent visit on Me and leaves the visit there when switching to a child", async () => {
     mock.params = { visit: "parent", visitTitle: "Parent follow-up", at: new Date().toISOString() };
     await mount();

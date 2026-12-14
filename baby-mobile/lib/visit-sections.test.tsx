@@ -377,6 +377,8 @@ describe("which questions fit which visit", () => {
     b.owner = "leon";
     await mount(<Page visit={{ id: "visit", child_id: null, data: { for_member: "kami" }, created_by: "leon" }} />);
     expect(row("leons")).toBeUndefined();
+    await act(async () => row("Doctor summary").props.onPress());
+    expect(mock.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ visitOnly: "1", visit: "visit" }) }));
     await act(async () => renderer!.unmount());
     // Made before visits named whose they are: its maker's.
     await mount(<Page visit={{ id: "visit", child_id: null, created_by: "leon" }} />);
