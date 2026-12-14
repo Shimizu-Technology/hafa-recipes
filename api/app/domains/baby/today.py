@@ -333,11 +333,18 @@ async def older_save(db, access, member, body):
         sent = by_baby(grouped(body.today_photos or []))
         for child in held:
             sent.setdefault(child, [])
-    for child in await her_babies(db, access, lock=True):
+    # A modern edit can overflow the legacy window between mirrors. GET
+    # bootstrap never persists a mirror. Check the live window under the same
+    # space locks as the save, across all babies sharing the 12 slots.
+    children = await her_babies(db, access, lock=True)
+    lists = await today_lists(db, access, children)
+    visible = grouped(own_list({"today_photos": mirrored(children, lists)}))
+    for child in children:
         if str(child.id) not in sent:
             continue
         had, ids = held.get(str(child.id), []), sent[str(child.id)]
-        overflowed = (member.profile.get("today_legacy_overflow") or {}).get(str(child.id))
+        overflowed = ((member.profile.get("today_legacy_overflow") or {}).get(str(child.id))
+                      or len(lists[child.id].photos) > len(visible.get(str(child.id), [])))
         await change_today(db, access, child, add=[i for i in ids if i not in seen.get(str(child.id), [])],
                            remove=[i for i in had if not overflowed and i not in ids], refuse_hidden=False)
 

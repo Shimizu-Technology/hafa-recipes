@@ -534,6 +534,19 @@ async def test_more_than_twelve_keep_her_order_and_older_builds_see_only_twelve(
     assert await listed(fam, child, fam.h) == [i for i in chosen if i != chosen[5]]
 
 
+async def test_legacy_save_checks_live_overflow_before_next_mirror(fam):
+    child = await baby(fam)
+    assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
+    ids = [(await moment(fam, child))[0] for _ in range(14)]
+    assert (await change(fam, child, add=ids[2:])).status_code == 200
+    assert len((await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]) == 12
+    assert (await change(fam, child, fam.ho, add=ids[1:2])).status_code == 200
+    assert (await fam.c.get(API + "/bootstrap", headers=fam.h)).status_code == 200
+    stale = await fam.c.patch(API + "/profile", headers=fam.h, json={"today_photos_by_child": {child: ids[:1]}})
+    assert stale.status_code == 200
+    assert await listed(fam, child, fam.ho) == ids
+
+
 async def test_legacy_empty_window_cannot_clear_another_phones_choices(fam):
     child = await baby(fam)
     assert not (await fam.c.post(API + "/bootstrap", headers=fam.h)).json()["profile"]["today_photos"]
