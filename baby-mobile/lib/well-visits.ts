@@ -37,7 +37,7 @@ export const visitEvent = (visit: Pick<WellVisit, "title">, childId: string, day
 export const visitOnCalendar = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) => !!calendarVisit(rows, visit, childId);
 /** The appointment this visit already is on this child's calendar, if it is. */
 export const calendarVisit = (rows: readonly BabyRecord[], visit: Pick<WellVisit, "title">, childId: string | null) =>
-  rows.find((row) => row.kind === "event" && row.child_id === childId && row.title === visit.title);
+  rows.find((row) => row.kind === "event" && !row.data.completed_test && row.child_id === childId && row.title === visit.title);
 
 /**
  * This baby's doctor's visits on the calendar, from the birth on: the ones from today on soonest first (`booked`), and the
@@ -122,8 +122,9 @@ export function sameCheckup(title: string, visit: Pick<WellVisit, "title">) {
   const age = ageIn(title);
   return !!age && age === ageIn(visit.title) && /\b(well (visit|child|baby|check)|check ?up)\b/.test(words);
 }
-/** The visit on the calendar a suggested age already is: the next one booked, else the latest one past. */
+/** An explicit completion takes precedence on the age card. Bookings stay on the calendar. */
 export const bookedVisit = (visits: ReturnType<typeof babyVisits>, visit: Pick<WellVisit, "title">) =>
+  visits.done.find(item => item.completed_test && sameCheckup(item.title, visit)) ??
   visits.booked.find((item) => sameCheckup(item.title, visit)) ?? visits.done.find((item) => sameCheckup(item.title, visit));
 /** "Booked · Jan 18", or "Done · Jan 18" once the day has passed, with the year only when it isn't this one. */
 export function bookedWords(item: EventOccurrence, todayKey: string, timeZone?: string | null) {

@@ -359,6 +359,26 @@ describe("the visits on this baby's calendar (#909 Q4)", () => {
     expect(button("Done · Mar 9")).toBeDefined();
   });
 
+  it("shows the completed checkup even when the original booking is still on the calendar", async () => {
+    m.zone = "America/Los_Angeles";
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-03-07" };
+    m.rows = [visit("book", "First-week well visit", "2027-03-09T16:00:00Z"),
+      visit("done", "Newborn checkup", "2027-03-09T16:00:00Z", { completed_test: true })];
+    await mount();
+    expect(renderer!.root.findAll(n => String(n.type) === "DateField").find(n => n.props.label === "Checkup date")!.props.value).toBe("2027-03-10");
+    expect(button("Done · Mar 10")).toBeDefined();
+  });
+
+  it("keeps the first-week date editable after a prenatal test with the same title", async () => {
+    m.zone = "America/Los_Angeles";
+    m.child = { id: "kid", name: "Isla", birth_date: "2027-03-07" };
+    m.rows = [visit("early", "First-week well visit", "2027-03-05T16:00:00Z", { completed_test: true })];
+    await mount();
+    expect(rows("Pregnancy visits")[0][1]).toMatch(/^Done · Mar 6/);
+    expect(renderer!.root.findAll(n => String(n.type) === "DateField").find(n => n.props.label === "Checkup date")!.props.disabled).toBe(false);
+    expect(button("On your calendar")).toBeUndefined();
+  });
+
   it("uses a matched first-week visit's own date, read only, above the Done button", async () => {
     m.rows = [visit("newborn", "Newborn checkup", "2027-01-24T23:00:00Z")];
     await mount();
