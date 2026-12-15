@@ -677,7 +677,11 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     protected = set(snapshot.get("protected_files", ()))
     if is_labor_record(SimpleNamespace(kind=record.kind, data=data)):
         protected.clear()
-    if data.get("attachment_ids") and (detached or choice.confirm is not None):
+    else:
+        protected.update(await labor_linked_ids(db, access, item.generation, data.get("attachment_ids") or []))
+    # A caregiver's confirmation must never depend on the parents' separate holds.
+    candidates = data.get("attachment_ids") if grant.role == "parent" else item.attachment_ids
+    if (set(candidates or []) - protected) and (detached or choice.confirm is not None):
         where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
         await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
                             "audience": where}, "subject" if detached else "changed", where)
@@ -686,21 +690,26 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     excluded = set(snapshot.get("split_files", ()))
     # A protected link was live elsewhere at removal. Keep its independent hold
     # until the original deadline while returning the rest of the entry.
-    for key in protected.intersection(held):
-        separate = BabyTrash(id=uuid4(), space_id=item.space_id, generation=item.generation, kind="file",
-                             record_id=item.record_id, deleted_by=item.deleted_by, attachment_ids=[key],
-                             deleted_at=item.deleted_at, purge_after=item.purge_after,
+    def keep_protected(source, keys):
+        for key in keys:
+            db.add(BabyTrash(id=uuid4(), space_id=item.space_id, generation=item.generation, kind="file",
+                             record_id=item.record_id, deleted_by=source.deleted_by, attachment_ids=[key],
+                             deleted_at=source.deleted_at, purge_after=source.purge_after,
                              snapshot={**file_snapshot(access, record, snapshot), "parents": True,
-                                       "protected_files": [key], "shared": [key]})
-        db.add(separate)
+                                       "protected_files": [key], "shared": [key]}))
+
+    keep_protected(item, protected.intersection(held))
     for extra in await parents_photos(db, item, at):
         excluded.update(extra.attachment_ids)
-        if detached or protected.intersection(extra.attachment_ids):
+        # Older holds can mix ordinary and protected uploads in a single cleanup job.
+        blocked = protected.intersection(extra.attachment_ids)
+        if detached or not set(extra.attachment_ids) - blocked:
             continue
         try:
             await cancel_cleanup(db, extra, at)
         except HTTPException:
             continue
+        keep_protected(extra, blocked)
         held.update(extra.attachment_ids)
         excluded.difference_update(extra.attachment_ids)
         absorbed.append(extra)
@@ -866,8 +875,12 @@ async def restore_file(db, access, grant, item, record, at, choice):
         return await restricted(db, access, grant, item, rows, at)
     same = record is not None and record.space_id == item.space_id and record.generation == item.generation
     live = same and record.deleted_at is None and (parent or record.kind == "milestone")
-    if item.snapshot.get("protected_files") or (item.snapshot.get("labor") and (not live or not is_labor_record(record))):
-        raise gone("stays_on_entry")
+    # A Birth day photo may return to its own live Birth day entry, even if another
+    # Birth day entry also uses it. Check both removal-time and current links.
+    if not (live and item.snapshot.get("labor") and is_labor_record(record)):
+        if (item.snapshot.get("labor") or item.snapshot.get("protected_files")
+                or await labor_linked_ids(db, access, item.generation, item.attachment_ids)):
+            raise gone("stays_on_entry")
     if not live:
         if not parent:
             raise gone("entry_gone")

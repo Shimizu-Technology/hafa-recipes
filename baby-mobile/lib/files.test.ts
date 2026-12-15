@@ -405,10 +405,21 @@ describe("opening a family file", () => {
   it("never downloads a private recovery into a shareable file", async () => {
     native.download.mockClear();
     native.share.mockClear();
-    const api = { lease: () => 1, attachment: async () => ({ private_recovery: true }) } as unknown as BabyApi;
+    const api = { lease: () => 1, attachment: async () => ({ private_recovery: true, mime_type: "image/jpeg" }) } as unknown as BabyApi;
     await expect(openAttachment(api, "private", async () => "token", "owner", () => true)).rejects.toThrow("Journal");
     expect(native.download).not.toHaveBeenCalled();
     expect(native.share).not.toHaveBeenCalled();
+  });
+
+  it("opens a recovered PDF in the existing system document sheet", async () => {
+    native.download.mockReset().mockResolvedValue({ status: 200 });
+    native.share.mockReset().mockResolvedValue(undefined);
+    native.remove.mockReset().mockResolvedValue(undefined);
+    const api = { lease: () => 1, assertLease: () => undefined,
+      attachment: async () => ({ mime_type: "application/pdf", private_recovery: true }),
+      attachmentUrl: () => "https://api.test/paper", fileHeaders: () => ({}) } as unknown as BabyApi;
+    await openAttachment(api, "paper", async () => "token", "owner", () => true);
+    expect(native.share).toHaveBeenCalledWith(expect.any(String), { mimeType: "application/pdf" });
   });
 
   it("asks at this phone's client level, or the API can't find it", async () => {

@@ -135,8 +135,13 @@ since lost.
     The original cleanup must still be waiting before staging and again at commit. A Birth day link recorded at
     removal stays protected even if the Birth day entry is later deleted.
     Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
-    original expiry. A dismissed parent photo cannot return through another record that uses the same file.
-    Journal previews a private recovery without a share button. A parent who later becomes a caregiver
+    original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
+    or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.
+    A dismissed parent photo cannot return through another record that uses the same file.
+    Journal previews a private image with `size=journal` after the same access checks as any download.
+    Older builds cannot open that image through their share action. The gallery query excludes private
+    recoveries before counting and paging. PDFs keep the system document action.
+    A parent who later becomes a caregiver
     loses access to the copy even if they made it.
     The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
   - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`

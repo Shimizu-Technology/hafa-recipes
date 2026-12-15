@@ -48,13 +48,13 @@ export function PrivateAttachment({ id, viewOnly = false }: { id: string; viewOn
     {metadata && <>
       {metadata.mime_type.startsWith("image/") && token && <Image
         accessibilityLabel={metadata.name}
-        source={{ uri: b.api.attachmentUrl(id), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }}
+        source={{ uri: b.api.attachmentUrl(id) + (viewOnly || metadata.private_recovery ? "?size=journal" : ""), headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } }}
         cachePolicy="none" contentFit="contain"
         style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }}
         onError={() => setError("This photo could not load. Try opening it again.")}
       />}
       <Copy kind="small">{metadata.name}</Copy>
-      {!viewOnly && !metadata.private_recovery && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
+      {(!metadata.mime_type.startsWith("image/") || (!viewOnly && !metadata.private_recovery)) && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
         icon="open-outline" busy={busy} onPress={() => void open()} />}
     </>}
     {!!error && <><Notice error>{error}</Notice><Button secondary title="Try again" onPress={() => setAttempt(a => a + 1)} /></>}

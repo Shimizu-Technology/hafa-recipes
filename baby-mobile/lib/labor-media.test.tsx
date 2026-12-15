@@ -365,7 +365,17 @@ describe("mobile surfaces: Photos & papers, Photos for Today, and saved photo li
     m.baby.api.fileHeaders = () => ({});
     await act(async () => { renderer = create(<PrivateAttachment id="photo" viewOnly={viewOnly} />); });
     expect(all("Image")).toHaveLength(1);
+    expect(all("Image")[0].props.source.uri).toBe(viewOnly || restricted ? "test://photo?size=journal" : "test://photo");
     expect(all("Button").map(button => button.props.title)).toEqual(viewOnly || restricted ? [] : ["Open or share photo"]);
+  });
+
+  it("keeps Open available for a recovered visit PDF without an image preview", async () => {
+    const { PrivateAttachment } = await vi.importActual<typeof import("../components/private-attachment")>("../components/private-attachment");
+    m.baby.keeps = () => false;
+    m.baby.api.attachment = async () => ({ mime_type: "application/pdf", name: "Visit.pdf", private_recovery: true });
+    await act(async () => { renderer = create(<PrivateAttachment id="paper" viewOnly />); });
+    expect(all("Image")).toHaveLength(0);
+    expect(all("Button").map(button => button.props.title)).toEqual(["Open Visit.pdf"]);
   });
 
   it("hides Show on Today on /photo for a labor photo link while keeping PrivateAttachment for authorized parents", async () => {

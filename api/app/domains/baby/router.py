@@ -571,7 +571,8 @@ def with_files(access):
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
+    return [ids[0].isnot(None), readable, ~BabyRecord.data.contains({"private_recovery": True}),
+            ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
 
 
 def revision_matches(row, revision):

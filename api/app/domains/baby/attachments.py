@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
-from sqlalchemy import String, Text, and_, cast, func, or_, select, text, update
+from sqlalchemy import String, Text, and_, cast, false, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -112,6 +112,19 @@ def private_recovery_link():
     ).correlate(BabyAttachment).exists()
 
 
+async def held_private_copy(db):
+    """A deleted recovery has no live journal link. Its original permissions last through trash."""
+    from app.domains.baby.trash import BabyTrash, available
+
+    if not await available(db):
+        return false()
+    return select(BabyTrash.id).where(
+        BabyTrash.space_id == BabyAttachment.space_id, BabyTrash.generation == BabyAttachment.generation,
+        BabyTrash.snapshot["data"].contains({"private_recovery": True}),
+        BabyTrash.attachment_ids.contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
+    ).correlate(BabyAttachment).exists()
+
+
 async def private_copy(db, identifier):
     return await db.scalar(select(BabyAttachment.id).where(
         BabyAttachment.id == identifier, private_recovery_link())) is not None
@@ -140,6 +153,10 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or await private_copy(db, row.id)):
         raise HTTPException(404, "Attachment unavailable")
     if deleting:
+        if grant.role == "caregiver" and row.state == "deleted" and await db.scalar(
+            select(BabyAttachment.id).where(BabyAttachment.id == identifier, await held_private_copy(db))
+        ):
+            raise HTTPException(404, "Attachment unavailable")
         if row.app_user_id != access.actor and not (grant.space.kind == "family" and grant.role == "parent"):
             raise HTTPException(403, "Only the uploader or a family parent can delete this file")
     reference = True
@@ -696,6 +713,9 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
                                   space_id=access.target.id if access.target is not None else None)
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
+        raise HTTPException(404, "Attachment unavailable")
+    # Older clients pass the default download to the system share sheet.
+    if size != "journal" and row.mime_type.startswith("image/") and await private_copy(db, identifier):
         raise HTTPException(404, "Attachment unavailable")
     if size == "thumb" and row.mime_type.startswith("image/"):
         payload, media_type = await thumbnail_bytes(row)

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 
 from app.domains.baby.access import access_for, caregiver_labor_attachments, family_enabled
-from app.domains.baby.attachments import attachment_visibility, metadata
+from app.domains.baby.attachments import attachment_visibility, held_private_copy, metadata
 from app.domains.baby.chat import conversation_response, conversation_scope, message_response
 from app.domains.baby.dependencies import Database, User
 from app.domains.baby.imports import import_response
@@ -106,6 +106,8 @@ async def changes(db: Database, access: ChangesAccess,
                     scope &= ((model.app_user_id == access.actor) | (model.state != "deleted")) & attachment_visibility(access)
                 else:
                     scope &= (model.state == "deleted") | attachment_visibility(access)
+                if grant.role == "caregiver":
+                    scope &= ~(await held_private_copy(db))
             query = select(model).where(scope, model.space_id == grant.id,
                 model.change_seq > start, model.change_seq <= ceiling)
             if viewer and model is BabyRecord:
