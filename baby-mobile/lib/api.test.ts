@@ -681,6 +681,23 @@ describe("the client level", () => {
     });
     describe("Ask's reviewed changes (#1214)", () => {
       const granted = { consent_version: 1, granted: true, offered: true, state: "1.1.1" };
+      it.each(["1.1.2", "1.1.3"])("an older read at %s cannot replace a paused withdrawal before a queued grant saves", async state => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, { ...answer([]), ask_actions: { ...granted, granted: false } });
+        await initial;
+        const grant = api.grantAskActions("1.1.1", 1);
+        await send(1, { ...granted, state: "1.1.2" });
+        await grant;
+        const earlier = api.readBootstrap(), paused = api.bootstrap();
+        await send(3, answer([]));
+        await paused;
+        const count = api.bootstrapsAnswered();
+        await send(2, { ...answer([]), ask_actions: { ...granted, state } });
+        await expect(earlier).rejects.toMatchObject({ status: 410, local: true });
+        expect(api.observedConsent()).toBeUndefined();
+        if (state === "1.1.2") expect(api.bootstrapsAnswered()).toBe(count);
+      });
       it.each([true, false])("keeps the higher server revision across overlapping reads (revocation arrives first %s)", async first => {
         const { api, answer: send } = queued();
         const initial = api.bootstrap();

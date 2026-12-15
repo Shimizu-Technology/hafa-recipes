@@ -465,8 +465,12 @@ export function createBabyApi(
             // An earlier request can read the server later. Its membership data cannot land,
             // but its higher consent revision rules out an older grant even during the reread.
             const state = answer.ask_actions?.state;
-            if (!askActionsNewer(state, highestConsent ?? known()?.ask_actions?.state)) throw stale;
-            observedConsent = highestConsent = state;
+            const revisions = [highestConsent, askActionsState, known()?.ask_actions?.state].filter(Boolean);
+            if (!revisions.length || !revisions.every(previous => askActionsNewer(state, previous))) throw stale;
+            highestConsent = state;
+            // An omitted permission may mean withdrawal during a rollout pause. An older
+            // request cannot establish that it is offered again, even with a higher revision.
+            if (observedConsent) observedConsent = state;
             bootstrapsAnswered++;
             throw new ApiError("Your AI permission changed. Reading it again.", 410, true, undefined, "consent_reordered");
           }
