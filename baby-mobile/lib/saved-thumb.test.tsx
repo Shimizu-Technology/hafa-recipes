@@ -306,3 +306,20 @@ it("withdraws the replacement preview when another same-audience denial arrives"
   expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(0);
   expect(b.api.attachment.mock.calls.length).toBeLessThanOrEqual(4);
 });
+
+it("requires fresh approval after a terminal sign-in failure, even during an outage", async () => {
+  const b = account();
+  b.online = true;
+  const tile = () => <SavedThumb id="a" verify previewLabel="Journal" />;
+  await draw(tile());
+  expect(images()).toHaveLength(1);
+  b.api.attachment.mockRejectedValueOnce({ status: 401 });
+  await draw(tile());
+  expect(images()).toHaveLength(0);
+  b.api.attachment.mockRejectedValueOnce({ status: 0 });
+  await draw(tile());
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAllByType("PressTarget" as any)).toHaveLength(0);
+  await draw(tile());
+  expect(images()).toHaveLength(1);
+});
