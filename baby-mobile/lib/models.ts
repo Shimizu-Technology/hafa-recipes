@@ -389,6 +389,7 @@ export interface LaborAssociation {
   time_precision: LaborTimePrecision;
 }
 export interface RecordData {
+  private_recovery?: boolean;
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
   completed_test?: boolean;

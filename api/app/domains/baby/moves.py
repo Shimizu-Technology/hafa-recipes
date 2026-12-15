@@ -267,6 +267,8 @@ async def clean_links(db, access, row, source, batch_ids):
 
 def check_move(access, row, destination):
     source = access.grant(row)
+    if row.data.get("private_recovery"):
+        raise HTTPException(403, "Recovered photos stay in their original space")
     if source.role != "parent" or destination.role != "parent":
         raise HTTPException(403, "Only parents can move shared entries")
     if row.kind == "journal" and row.app_user_id != access.actor:

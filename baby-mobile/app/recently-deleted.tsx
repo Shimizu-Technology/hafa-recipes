@@ -120,7 +120,7 @@ export default function RecentlyDeleted() {
   // The sheet closes on a choice; a further question opens it again with the new place.
   const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { setAsked(undefined); restore(item, choice); };
   const sheet = asked && restoreSheet(asked.question, bootstrap?.children ?? [],
-    familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again);
+    familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again, asked.item.kind === "entry");
   const who = parent ? " Both parents see what’s deleted from your family." : caregiver ? " You see only what you deleted." : "";
   return <Screen title="Recently Deleted" back>
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
@@ -143,8 +143,9 @@ export default function RecentlyDeleted() {
       actions={asked && sheet ? [
         ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
           disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
-        { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
-          onPress: () => answer(asked.item, { to: "restricted" }) },
+        ...(asked.item.kind === "file" && !(asked.question.code === "confirm_destination" && asked.question.original_only) ? [
+          { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
+          onPress: () => answer(asked.item, { to: "restricted" }) }] : []),
       ] : []} />
   </Screen>;
 }

@@ -50,7 +50,7 @@ from app.domains.baby.provider import (
 )
 from app.domains.baby.queries import (
     child_timing,
-    is_labor_record,
+    excluded_from_ask,
     legacy_client,
     not_labor_condition,
     records_query,
@@ -508,7 +508,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     if request.record_id:
         child_scope = focus
         focus = await owned(db, BabyRecord, owner, generation, request.record_id)
-        if is_labor_record(focus):
+        if excluded_from_ask(focus):
             raise HTTPException(404, "Item unavailable")
         if legacy and focus.kind not in V1_KINDS:
             raise HTTPException(404, "Item unavailable")
@@ -533,7 +533,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     for position, row in enumerate(rows):
-        if is_labor_record(row):
+        if excluded_from_ask(row):
             continue
         from app.domains.baby.access import visit_for_reader
 
@@ -667,7 +667,7 @@ def reviewed_proposal(raw, *, events=False):
     if raw.get("kind") not in {"journal", "question"} and not is_event:
         raise ValueError("Unsupported proposal")
     proposal = RecordCreate.model_validate({**raw, "occurred_at": raw["occurred_at"]} if is_event else {**raw, "occurred_at": now()})
-    if is_labor_record(proposal):
+    if excluded_from_ask(proposal):
         raise NotOffered("Ask doesn't suggest Birth day entries")
     if is_event and (proposal.data.get("recurrence") or proposal.data.get("exceptions")):
         raise ValueError("A suggested event is one date; she can make it repeat while reviewing")
@@ -885,7 +885,7 @@ async def readable_or_none(db, model, scope, generation, identifier):
         if not identifier:
             return None
         row = await owned(db, model, scope, generation, identifier)
-        if model is BabyRecord and is_labor_record(row):
+        if model is BabyRecord and excluded_from_ask(row):
             return None
         return row.id
     except HTTPException:
@@ -1139,7 +1139,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
         focus = await owned(db, BabyRecord, readable, generation, body.record_id)
-        if is_labor_record(focus) or not allows(child_focus, focus):
+        if excluded_from_ask(focus) or not allows(child_focus, focus):
             raise HTTPException(404, "Item unavailable")
     if not use_v2:
         context, displays, requested_range = await retrieve(

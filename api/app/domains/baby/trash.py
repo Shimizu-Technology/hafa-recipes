@@ -45,6 +45,7 @@ from app.domains.baby.access import (
     is_labor_linked_attachment,
     is_labor_record,
     labor_linked_attachment,
+    labor_linked_ids,
     labor_media_ids,
     refresh_labor_media_access,
     touch,
@@ -211,11 +212,15 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
     for file in await still_used(db, access, generation, identifiers):
         (others if access.target.role != "parent" and file.app_user_id != access.actor else held).append(file)
+    linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
+    if linked:
+        snapshot = {**snapshot, "protected_files": sorted(linked)}
     item = trash_row(access, row, "entry", held, shared(snapshot, held), await hold(db, access.actor, held, at), at)
     db.add(item)
     if others:
         db.add(trash_row(access, row, "file", others,
-                         shared({**file_snapshot(access, row, snapshot), "parents": True, "of": str(item.id)}, others),
+                         shared({**file_snapshot(access, row, snapshot), "parents": True, "of": str(item.id),
+                                 "protected_files": sorted(linked)}, others),
                          await hold(db, access.actor, others, at), at))
     return True
 
@@ -234,7 +239,10 @@ async def keep_files(db, access, generation, row, identifiers, before=None, *, u
              if access.target.role == "parent" or file.app_user_id == access.actor]
     for file in held:
         job = await hold(db, access.actor, [file], at)
-        db.add(trash_row(access, row, "file", [file], shared(before, [file]), job, at))
+        origin = before
+        if await is_labor_linked_attachment(db, file):
+            origin = {**before, "protected_files": [str(file.id)]}
+        db.add(trash_row(access, row, "file", [file], shared(origin, [file]), job, at))
     return True
 
 
@@ -559,7 +567,7 @@ async def recently_deleted_file(identifier: UUID, file_id: UUID, user: User, db:
         "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
-async def cancel_cleanup(db, item, at):
+async def waiting_cleanup(db, item, at):
     """Under the job's row lock: once the worker has it, or its time is up, it's too late."""
     if item.cleanup_job_id is None:
         return
@@ -567,6 +575,13 @@ async def cancel_cleanup(db, item, at):
                           .with_for_update().execution_options(populate_existing=True))
     if not waiting(job, at):
         raise gone("erased", 410)
+    return job
+
+
+async def cancel_cleanup(db, item, at):
+    job = await waiting_cleanup(db, item, at)
+    if job is None:
+        return
     # Done with nothing to erase, as an upload's receipt is once its file is in.
     job.status, job.storage_prefixes, job.next_attempt_at = "completed", [], None
     job.completed_at, job.updated_at, job.last_error = at, at, None
@@ -639,7 +654,7 @@ async def parents_photos(db, item, at):
     ).order_by(BabyTrash.id).with_for_update()))
 
 
-async def restore_entry(db, access, item, record, at):
+async def restore_entry(db, access, grant, item, record, at, choice):
     """Its words, baby, visit and files back on its row. Returns the row and the items that went back with it."""
     if record.deleted_at is None:
         # Back already, without what this held: those files' cleanup is due now.
@@ -650,9 +665,20 @@ async def restore_entry(db, access, item, record, at):
     await retire_build85_mappings_for_record(db, record, at=at)
     snapshot = item.snapshot
     data = dict(snapshot.get("data") or {})
+    child_id = await live_child(db, access, record.kind, snapshot.get("child_id"), item.space_id)
+    detached = bool(snapshot.get("child_id") and child_id is None)
+    if snapshot.get("protected_files") and not is_labor_record(SimpleNamespace(kind=record.kind, data=data)):
+        raise gone("stays_on_entry")
+    if data.get("attachment_ids") and (detached or choice.confirm is not None):
+        where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
+        await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
+                            "audience": where}, "subject" if detached else "changed", where)
     await cancel_cleanup(db, item, at)
     held, absorbed = set(item.attachment_ids), [item]
     for extra in await parents_photos(db, item, at):
+        if detached or extra.snapshot.get("protected_files"):
+            data["attachment_ids"] = [key for key in data.get("attachment_ids", []) if key not in extra.attachment_ids]
+            continue
         try:
             await cancel_cleanup(db, extra, at)
         except HTTPException:
@@ -661,7 +687,6 @@ async def restore_entry(db, access, item, record, at):
         absorbed.append(extra)
     if "attachment_ids" in data:
         data["attachment_ids"] = await put_back(db, access, item, await returnable(db, item, data["attachment_ids"], held))
-    child_id = await live_child(db, access, record.kind, snapshot.get("child_id"), item.space_id)
     for key in ("event_id", "from_visit"):
         if data.get(key) and not await live_event(db, item.space_id, item.generation, data[key],
                                                   child_id if key == "event_id" else None):
@@ -710,21 +735,30 @@ def confirm_token(item, record, place):
                                       record.generation, place["child_id"], place["audience"]]).encode()).hexdigest()
 
 
-async def shown_child(db, access, value):
+async def shown_place(db, access, value, audience):
     """A baby named to this reader only if they can still read it, so a confirmation never names a hidden one."""
-    return value if value and value in await readable_children(db, access, [value]) else None
+    if value and value not in await readable_children(db, access, [value]):
+        return {"child_id": None, "child_unavailable": True, "audience": audience}
+    return {"child_id": value, "audience": audience}
 
 
-def needs_private_copy(item, rows, actor):
-    # A former uploader can still open a ready file by ID. A split hold can
-    # also be named in the deleted milestone's original list of files.
-    return item.snapshot.get("of") or any(row.app_user_id != actor or row.state == "ready" for row in rows)
+async def confirm_place(db, access, grant, item, record, choice, place, why, original_audience):
+    if grant.role != "parent":
+        raise gone("needs_parent", 403)
+    token = confirm_token(item, record, place)
+    if choice.confirm != token:
+        raise HTTPException(409, {
+            "code": "confirm_destination", "reason": why, "confirm": token,
+            "removed": await shown_place(db, access, item.snapshot.get("child_id"), original_audience),
+            "restore_to": await shown_place(db, access, place["child_id"], place["audience"]),
+            **({"original_only": True} if item.kind == "entry" or item.snapshot.get("labor") else {}),
+        })
 
 
 async def check_restricted(db, item, rows):
     if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
         raise gone("unverified_origin")
-    if item.snapshot.get("labor"):
+    if item.snapshot.get("labor") or item.snapshot.get("protected_files"):
         raise gone("stays_on_entry")
     for row in rows:
         if await is_labor_linked_attachment(db, row):
@@ -738,7 +772,8 @@ async def prepare_recovery(db, access, item, grant, files):
         return access
     rows = files_for(access, grant, item, files)
     await check_restricted(db, item, rows)
-    if not needs_private_copy(item, rows, access.actor):
+    await waiting_cleanup(db, item, now())
+    if not rows:
         return access
     actor, client, space = access.actor, access.client, grant.id
     snapshots = [SimpleNamespace(id=row.id, object_key=row.object_key, byte_hash=row.byte_hash,
@@ -769,18 +804,15 @@ async def restricted(db, access, grant, item, rows, at):
     from app.domains.baby.moves import claim_copy
 
     await check_restricted(db, item, rows)
-    if needs_private_copy(item, rows, access.actor):
-        await check_room(db, access, item, rows)
-        files = [str(await claim_copy(db, access, row, grant)) for row in rows]
-        await detach_split_files(db, item)
-        await release(db, [item], at)
-    else:
-        await cancel_cleanup(db, item, at)
-        files = await put_back(db, access, item, rows)
-        await db.delete(item)
+    # A new identity cannot revive a previous Today selection or a saved uploader URL.
+    await waiting_cleanup(db, item, now())
+    await check_room(db, access, item, rows)
+    files = [str(await claim_copy(db, access, row, grant)) for row in rows]
+    await detach_split_files(db, item)
+    await release(db, [item], at)
     snapshot = item.snapshot
     occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
-    data = {"attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
+    data = {"private_recovery": True, "attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
     record = BabyRecord(
         id=uuid4(), app_user_id=access.actor, space_id=item.space_id, generation=item.generation, kind="journal",
         title="Recovered photo" if len(files) == 1 else "Recovered photos", body="", occurred_at=occurred, data=data,
@@ -808,6 +840,8 @@ async def restore_file(db, access, grant, item, record, at, choice):
         return await restricted(db, access, grant, item, rows, at)
     same = record is not None and record.space_id == item.space_id and record.generation == item.generation
     live = same and record.deleted_at is None and (parent or record.kind == "milestone")
+    if item.snapshot.get("protected_files") or (item.snapshot.get("labor") and (not live or not is_labor_record(record))):
+        raise gone("stays_on_entry")
     if not live:
         if not parent:
             raise gone("entry_gone")
@@ -816,6 +850,8 @@ async def restore_file(db, access, grant, item, record, at, choice):
     kept = [str(value) for value in record.data.get("attachment_ids") or []]
     merged = kept + [str(row.id) for row in rows if str(row.id) not in kept]
     if len(merged) > MAX_FILES.get(record.kind, 20):
+        if item.snapshot.get("labor"):
+            raise gone("stays_on_entry")
         if not parent:
             raise gone("entry_full")
         raise HTTPException(409, {"code": "restricted_only", "reason": "full"})
@@ -826,17 +862,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
             raise gone("needs_parent", 403)
         raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain"})
     if why is not None or choice.confirm is not None:
-        if not parent:
-            raise gone("needs_parent", 403)
-        token = confirm_token(item, record, place)
-        if choice.confirm != token:
-            raise HTTPException(409, {
-                "code": "confirm_destination", "reason": why or "changed", "confirm": token,
-                "removed": {"child_id": await shown_child(db, access, item.snapshot.get("child_id")),
-                            "audience": item.snapshot.get("audience")},
-                "restore_to": {"child_id": await shown_child(db, access, place["child_id"]),
-                               "audience": place["audience"]},
-            })
+        await confirm_place(db, access, grant, item, record, choice, place, why or "changed", item.snapshot["audience"])
     await cancel_cleanup(db, item, at)
     files = await put_back(db, access, item, rows)
     merged = kept + [value for value in files if value not in kept]
@@ -872,7 +898,9 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
             await release(db, [item], at)
             await db.commit()
             raise gone("erased", 410)
-        record, _ = await restore_entry(db, access, item, record, at)
+        if choice and choice.to == "restricted":
+            raise gone("stays_on_entry")
+        record, _ = await restore_entry(db, access, grant, item, record, at, choice or RestoreChoice())
     else:
         record = await restore_file(db, access, grant, item, record, at, choice or RestoreChoice())
     await db.commit()

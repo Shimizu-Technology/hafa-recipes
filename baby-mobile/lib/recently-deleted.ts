@@ -24,21 +24,21 @@ export function trashCaption(item: TrashItem, timeZone?: string | null) {
 }
 
 /** Where a photo was when it came off, or where it would go now: its baby and who sees the entry's photos. */
-export interface RestorePlace { child_id: string | null; audience: "owner" | "parents" | "caregivers" | null }
+export interface RestorePlace { child_unavailable?: boolean; child_id: string | null; audience: "owner" | "parents" | "caregivers" | null }
 /**
  * Why a photo can't simply go back (#1239): its entry now has another baby or more people would see it, so a parent
  * confirms that exact place; or its entry was deleted, moved, is full or can't be checked, so it can only come back
  * apart, as a private entry of its own in the same space.
  */
 export type RestoreQuestion =
-  | { code: "confirm_destination"; reason: "subject" | "audience" | "changed"; confirm: string; removed: RestorePlace; restore_to: RestorePlace }
+  | { code: "confirm_destination"; original_only?: boolean; reason: "subject" | "audience" | "changed"; confirm: string; removed: RestorePlace; restore_to: RestorePlace }
   | { code: "restricted_only"; reason: "deleted" | "moved" | "full" | "uncertain" };
 
 const audiences = ["owner", "parents", "caregivers"] as const;
 const place = (value: unknown): RestorePlace | null => {
   const one = value as Partial<RestorePlace> | null;
   if (!one || typeof one !== "object") return null;
-  return { child_id: typeof one.child_id === "string" ? one.child_id : null,
+  return { ...(one.child_unavailable === true ? { child_unavailable: true } : {}), child_id: typeof one.child_id === "string" ? one.child_id : null,
     audience: audiences.includes(one.audience as RestorePlace["audience"] & string) ? one.audience as RestorePlace["audience"] : null };
 };
 
@@ -49,7 +49,7 @@ export function restoreQuestion(code: string | undefined, detail: unknown): Rest
     return { code, reason: value.reason as "deleted" };
   if (code === "confirm_destination" && ["subject", "audience", "changed"].includes(value.reason as string) && typeof value.confirm === "string") {
     const removed = place(value.removed), restoreTo = place(value.restore_to);
-    if (removed && restoreTo) return { code, reason: value.reason as "subject", confirm: value.confirm, removed, restore_to: restoreTo };
+    if (removed && restoreTo) return { code, ...(value.original_only === true ? { original_only: true } : {}), reason: value.reason as "subject", confirm: value.confirm, removed, restore_to: restoreTo };
   }
   return null;
 }
@@ -60,21 +60,22 @@ const audienceWords = { owner: "Only you", parents: "Parents", caregivers: "Pare
 export function placeLine(where: RestorePlace, children: readonly Pick<Child, "id" | "name" | "birth_date">[]) {
   const child = where.child_id ? children.find((one) => one.id === where.child_id) : undefined,
     twin = child && children.some((one) => one.id !== child.id && one.name.trim() === child.name.trim()),
-    name = !where.child_id ? "No child assigned" : !child ? "Another child"
+    name = where.child_unavailable ? "Previous profile unavailable" : !where.child_id ? "No child assigned" : !child ? "Another child"
       : twin && child.birth_date ? `${child.name}, born ${friendlyDate(child.birth_date)}` : child.name;
   return `${name} · ${where.audience ? audienceWords[where.audience] : "Not recorded"}`;
 }
 
 /** The sheet's words and its one action, the old place read first. `family` decides who a private photo is for. */
 export function restoreSheet(question: RestoreQuestion, children: readonly Pick<Child, "id" | "name" | "birth_date">[],
-  family: boolean, again = false) {
+  family: boolean, again = false, entry = false) {
   const apart = family ? "Seen only by parents, with no child assigned." : "Seen only by you, with no child assigned.";
   if (question.code === "confirm_destination") {
     const to = placeLine(question.restore_to, children);
     return {
-      title: again ? "Its entry changed again" : "Check where this photo will go",
+      title: again ? "Its entry changed again" : entry ? "Check where this entry will go" : "Check where this photo will go",
       message: [`When removed: ${placeLine(question.removed, children)}`, `Restore to: ${to}`,
         question.reason === "changed" ? "The entry changed while you were deciding. Check the destination again."
+          : question.reason === "subject" && !question.restore_to.child_id ? "It will no longer be assigned to a child."
           : question.reason === "subject" ? "Its entry is now about a different child." : "More people would see it there."].join("\n"),
       confirm: `Restore to ${to}`, apart,
     };

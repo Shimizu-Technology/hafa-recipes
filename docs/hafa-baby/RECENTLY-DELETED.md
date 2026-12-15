@@ -104,7 +104,9 @@ since lost.
   entry's baby (`check_visit_link`); a question's `from_visit` only if that visit is still live. Each file comes back
   only if its row is still there in the same space: a file held by this delete returns to `ready`; one another entry
   kept is already `ready`; anything else is dropped from the list. Every file that goes back is stamped again. The
-  parents' photos a caregiver's delete took off come back with the entry, whoever restores it. The delayed cleanup jobs
+  parents' photos a caregiver's delete took off come back with the entry only if the destination still matches.
+  If the profile is gone, the screen says “Previous profile unavailable”. A parent must confirm detaching the entry
+  before restoring it with photos. Separate parent holds then keep their own expiry. The delayed cleanup jobs
   are cancelled under their row locks, so the worker can't claim one mid-restore.
 - **A file (#1239):** each removal records where the photo was: its entry's baby (`child_id`), who saw the entry's photos
   (`audience`: `owner` in a personal space, `parents`, or `caregivers` for a kind or entry shown to them) and whether it
@@ -128,7 +130,10 @@ since lost.
     `stays_on_entry`: it only goes back on its own entry, so it stays out of Photos & papers.
   - Older journal holds without a Birth day marker stay in Recently Deleted until expiry (`unverified_origin`).
     Their saved child may reflect a later assignment. Neither an empty request nor private recovery can bypass this.
-  - Recovery of a different uploader’s photo, a live shared file or a separate milestone hold uses a new private copy.
+  - Every private recovery uses a new file ID and a read-only journal item marked `private_recovery`.
+    Today, Ask, ordinary sharing and child galleries exclude it. It can still be opened and deleted from Journal.
+    The original cleanup must still be waiting before staging and again at commit. A Birth day link recorded at
+    removal stays protected even if the Birth day entry is later deleted.
     The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
   - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
     or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.

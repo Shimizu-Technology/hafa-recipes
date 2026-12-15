@@ -1800,6 +1800,8 @@ async def patch_record(
 async def edit_record(db, access, generation, client, identifier, body, relocked=False):
     access.check_generation(generation)
     row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
+    if row.data.get("private_recovery"):
+        raise HTTPException(403, "Recovered photos stay private")
     # Before the revision, so a caregiver's queued edit from an older build is refused for good, not sent to refresh.
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)

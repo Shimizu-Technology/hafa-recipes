@@ -240,6 +240,16 @@ describe("Recently Deleted", () => {
         { id: "l2", name: "Lani", birth_date: "2026-03-01", revision: 1 }];
       return api;
     }
+    it("distinguishes an unavailable child and offers only the allowed entry destination", async () => {
+      const api = setup({ items: [item("a", { kind: "entry" })] });
+      api.restoreTrash.mockRejectedValueOnce(new ApiError("changed", 409, false, undefined, "confirm_destination",
+        { reason: "subject", confirm: "fresh", original_only: true, removed: { child_id: null, child_unavailable: true, audience: "parents" },
+          restore_to: { child_id: null, audience: "parents" } }));
+      await mount();
+      await choose(0, "Restore");
+      expect(question().props.message).toContain("Previous profile unavailable");
+      expect(question().props.actions.map((one: { title: string }) => one.title)).toEqual(["Restore to No child assigned · Parents"]);
+    });
     it("compares where it was with where it would go, and restores only to that confirmed place", async () => {
       const api = withChildren();
       api.restoreTrash.mockRejectedValueOnce(asks("t1", "l"));
