@@ -231,7 +231,7 @@ export function createBabyApi(
    * have been read on either side of it. One lands only when its Ask permission state proves it was read after; the
    * rest are read again (`consent_reread`). `askActionsState` is what the latest change answered with, or nothing.
    */
-  let consentWrites = 0, consentOrder = 0, consentFencedThrough = 0, askActionsState: string | undefined;
+  let consentOrder = 0, consentFencedThrough = 0, askActionsState: string | undefined;
   // A response may wait behind vault writes. Remember consent as soon as we hear it.
   let observedConsent: string | undefined, highestConsent: string | undefined;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
@@ -592,11 +592,10 @@ export function createBabyApi(
    * (`ask_actions_superseded`) rather than undoing it here.
    */
   async function consentWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
-    const mine = ++consentWrites;
-    consentOrder++;
+    const mine = ++consentOrder;
     const settle = (result?: T) => {
       consentFencedThrough = bootstrapsSent;
-      if (mine !== consentWrites) {
+      if (mine !== consentOrder) {
         // The server may have applied these in either order. Neither a queued save nor a
         // bootstrap already in flight can establish the final permission.
         consentOrder++;

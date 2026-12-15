@@ -836,6 +836,17 @@ describe("the client level", () => {
         await send(0, answer([]));
         await expect(sentBefore).rejects.toMatchObject({ code: "consent_reread" });
       });
+      it("does not trust a grant after the overlapping AI-off reply arrived first", async () => {
+        const { api, answer: send } = queued();
+        const delayed = api.bootstrap(), off = api.profile({ ai_consent: false }, 1);
+        const grant = api.grantAskActions("1.1.0", 1);
+        await send(1, { ai_consent: false });
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(2, granted);
+        await expect(grant).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(0, { ...answer([]), ask_actions: granted });
+        await expect(delayed).rejects.toMatchObject({ code: "consent_reread" });
+      });
       it.each([200, 503])("a late AI-off response (%s) retires a concurrent grant's bootstrap proof", async status => {
         const { api, answer: send } = queued();
         const delayed = api.bootstrap();
