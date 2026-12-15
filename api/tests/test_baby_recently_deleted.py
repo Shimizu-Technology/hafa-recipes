@@ -1647,3 +1647,27 @@ async def test_private_recovery_never_creates_a_share_only_media_item(fam, mime)
     result = await restore_photo(fam, item, to="restricted")
     assert result.status_code == 409 and result.json()["detail"]["code"] == "stays_on_entry"
     assert (await restore_photo(fam, item)).status_code == 200
+
+
+async def test_personal_photo_confirmation_loses_its_family_child(fam):
+    first, second = await child_named(fam, "K"), await child_named(fam, "L")
+    personal = {**fam.h, "X-Baby-Space": str(fam.personal)}
+    files = [await recheck.upload(fam.api, fam.personal, "owner") for _ in range(2)]
+    note = await save(fam, personal, title="Bath", child_id=first, data={"attachment_ids": files, "just_me": True})
+    edited = await fam.c.patch(f"{API}/records/{note['id']}", headers=personal, json={
+        "revision": note["revision"], "child_id": second, "data": {**note["data"], "attachment_ids": files[:1]}})
+    assert edited.status_code == 200, edited.text
+    item, = await held(fam)
+    prompt = await restore_photo(fam, item, personal)
+    assert prompt.status_code == 409, prompt.text
+    token = prompt.json()["detail"]["confirm"]
+    deleted = await fam.c.delete(f"{API}/children/{second}?revision=1", headers=fam.ho)
+    assert deleted.status_code == 204, deleted.text
+    for choice in [{"confirm": token}, {}]:
+        refused = await restore_photo(fam, item, personal, **choice)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == {"code": "restricted_only", "reason": "unavailable"}
+    remaining, = await held(fam)
+    assert remaining.purge_after == item.purge_after
+    recovered = await restore_photo(fam, item, personal, to="restricted")
+    assert recovered.status_code == 200 and recovered.json()["record"]["child_id"] is None

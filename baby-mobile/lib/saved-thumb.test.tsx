@@ -8,6 +8,7 @@ vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("../components/ui", () => ({ Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({ muted: "#999" }) }));
+import { knownNotPhoto } from "./concerns";
 import { SavedThumb } from "../components/saved-thumb";
 import { clearPhotoCaches } from "./photo-cache";
 
@@ -89,4 +90,16 @@ it("uses private Journal previews and drops an enlarged photo when permissions c
   await act(async () => renderer!.update(tile()));
   expect(images()).toHaveLength(0);
   expect(renderer!.root.findAll(node => String(node.type) === "PhotoViewer")).toHaveLength(0);
+});
+
+it("passes over a private PDF before the first Journal image on a cold cache", async () => {
+  account();
+  function Mixed() {
+    const [, learned] = React.useState(0);
+    const id = ["pdf", "a"].find(key => !knownNotPhoto(key))!;
+    return <SavedThumb id={id} journalOnly previewLabel="Photo" onKnown={() => learned(n => n + 1)} />;
+  }
+  await draw(<Mixed />);
+  expect(images()[0].source.uri).toBe("https://api/a?size=journal-thumb");
+  expect(renderer!.root.find(node => String(node.type) === "PressTarget").props.accessibilityLabel).toContain("full screen");
 });

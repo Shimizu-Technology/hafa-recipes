@@ -1,3 +1,4 @@
+import { removedFrom } from "../lib/changes";
 import { PhotoPreview } from "./photo-preview";
 import { useContext, useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, FlatList, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
@@ -144,9 +145,12 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   // Once it's uploaded, a new photo is in both lists until the record settles. It's one photo, and the copy here shows offline.
   const localFiles = draft.files, held = new Set(localFiles.map((file) => file.uploaded_id ?? b.state.fileUploads?.[file.id])),
     liveEntry = draft.existing ? b.records.find(row => row.id === draft.id) : undefined,
+    seenLive = useRef<string | undefined>(undefined),
+    missing = draft.existing && !liveEntry && (seenLive.current === draft.id || removedFrom(b.state, draft.space_id, draft.id)),
     savedIds = (draft.data.attachment_ids ?? []).filter((id) => !held.has(id)),
     count = savedIds.length + localFiles.length,
     shown = useRef(count), roomy = fontScale < dateWordsFit, photo = mode === "photo";
+  useEffect(() => { if (liveEntry) seenLive.current = liveEntry.id; }, [liveEntry?.id]);
   // A photo she's just added can be below a long entry, and she should see it arrive.
   useEffect(() => {
     if (count > shown.current && !photo) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 100);
@@ -233,7 +237,8 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
           </PressTarget> : null;
   const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>{liveEntry && liveEntry.revision > (draft.revision ?? 0) && !liveEntry.data.attachment_ids?.includes(id)
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>
+      {missing || (liveEntry && liveEntry.revision > (draft.revision ?? 0) && !liveEntry.data.attachment_ids?.includes(id))
       ? <Icon name="image-outline" color={c.muted} />
       : <SavedThumb key={liveEntry?.revision ?? "uncached"} id={id} verify previewLabel={`Photo ${index + 1}`} />}</Tile>)}
     {localFiles.map(localTile)}

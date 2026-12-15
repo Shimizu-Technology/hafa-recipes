@@ -32,7 +32,7 @@ export interface RestorePlace { child_unavailable?: boolean; child_id: string | 
  */
 export type RestoreQuestion =
   | { code: "confirm_destination"; original_only?: boolean; reason: "subject" | "audience" | "changed"; confirm: string; removed: RestorePlace; restore_to: RestorePlace }
-  | { code: "restricted_only"; reason: "deleted" | "moved" | "full" | "uncertain" };
+  | { code: "restricted_only"; reason: "deleted" | "moved" | "full" | "uncertain" | "unavailable" };
 
 const audiences = ["owner", "parents", "caregivers"] as const;
 const place = (value: unknown): RestorePlace | null => {
@@ -45,7 +45,7 @@ const place = (value: unknown): RestorePlace | null => {
 /** Only the fields this screen reads, from the API's own codes; anything else is no question at all. */
 export function restoreQuestion(code: string | undefined, detail: unknown): RestoreQuestion | null {
   const value = (detail ?? {}) as Record<string, unknown>;
-  if (code === "restricted_only" && ["deleted", "moved", "full", "uncertain"].includes(value.reason as string))
+  if (code === "restricted_only" && ["deleted", "moved", "full", "uncertain", "unavailable"].includes(value.reason as string))
     return { code, reason: value.reason as "deleted" };
   if (code === "confirm_destination" && ["subject", "audience", "changed"].includes(value.reason as string) && typeof value.confirm === "string") {
     const removed = place(value.removed), restoreTo = place(value.restore_to);
@@ -81,6 +81,7 @@ export function restoreSheet(question: RestoreQuestion, children: readonly Pick<
     };
   }
   const why = { deleted: "Its entry was deleted.", moved: "Its entry is no longer here.", full: "Its entry is full.",
+    unavailable: "The child profile for this entry is no longer available.",
     uncertain: "Who would see it there can’t be checked." }[question.reason];
   return { title: "This photo can’t go back on its entry", message: `${why} You can still recover it as a private photo.`, confirm: null, apart };
 }

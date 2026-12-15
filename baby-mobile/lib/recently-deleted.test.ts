@@ -28,6 +28,8 @@ describe("Recently Deleted", () => {
   });
   it("reads only a known question's own fields", () => {
     expect(restoreQuestion("restricted_only", { reason: "moved", where: "elsewhere" })).toEqual({ code: "restricted_only", reason: "moved" });
+    const gone = restoreQuestion("restricted_only", { reason: "unavailable" });
+    expect(restoreSheet(gone!, [], false)).toMatchObject({ confirm: null, message: expect.stringContaining("child profile") });
     expect(restoreQuestion("restricted_only", { reason: "anything" })).toBeNull();
     expect(restoreQuestion("confirm_destination", { reason: "subject", removed: {}, restore_to: {} })).toBeNull();
     expect(restoreQuestion("confirm_destination", { reason: "audience", confirm: "t", removed: { child_id: null, audience: "parents" },

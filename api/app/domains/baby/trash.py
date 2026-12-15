@@ -633,7 +633,7 @@ async def live_child(db, access, kind, child_id, space_id):
     if not child_id:
         return None
     child = await db.scalar(select(BabyChild).where(
-        BabyChild.id == UUID(str(child_id)), access.condition(BabyChild), BabyChild.deleted_at.is_(None)))
+        BabyChild.id == UUID(str(child_id)), access.condition(BabyChild), BabyChild.deleted_at.is_(None)).with_for_update(read=True))
     if child is None or (child.space_id != space_id and not (kind == "journal" and access.target.space.kind == "personal")):
         return None
     return child.id
@@ -896,6 +896,14 @@ async def restore_file(db, access, grant, item, record, at, choice):
         if not parent:
             raise gone("entry_full")
         raise HTTPException(409, {"code": "restricted_only", "reason": "full"})
+    # A personal Journal can still name a deleted family child without a record revision change.
+    # Lock the destination through commit, including on empty requests from earlier clients.
+    if record.child_id and not await live_child(db, access, record.kind, record.child_id, record.space_id):
+        if not parent:
+            raise gone("needs_parent", 403)
+        if item.snapshot.get("labor"):
+            raise gone("stays_on_entry")
+        raise HTTPException(409, {"code": "restricted_only", "reason": "unavailable"})
     place = destination(grant, record)
     why = changed(item, place)
     if why == "uncertain":

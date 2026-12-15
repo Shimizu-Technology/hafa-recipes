@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
-import { knownNotPhoto, knownPhoto } from "../lib/concerns";
+import { knownNotPhoto, knownPhoto, rememberAttachmentType } from "../lib/concerns";
 import { attachmentInfo, fileToken, peekFileToken, savedPhotoSource, type PhotoSize } from "../lib/photo-cache";
 import { PhotoPreview, photoAudience } from "./photo-preview";
 import { Icon, useColors } from "./ui";
@@ -39,7 +39,9 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     if (now === "file") return;
     // Already showing from memory: only the whole photo, for a large look, is still to come.
     const known = !!now, coming = known ? fileToken(b) : (verify || journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
-      if (active) onKnown?.();
+      if (!active) return null;
+      if ((verify || journalOnly) && b.keeps?.() !== false) rememberAttachmentType(id, item.mime_type);
+      onKnown?.();
       return item.mime_type.startsWith("image/") ? fileToken(b) : null;
     });
     void coming.then((token) => {
