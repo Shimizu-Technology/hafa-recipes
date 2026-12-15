@@ -164,15 +164,21 @@ def photo_ids(data):
 
 async def hidden_removal_viewers(db, access, row, removed):
     """A visible field edit or deletion still need not reset readers who never saw these files."""
-    if (not removed or not access.enabled or row.kind not in HIDDEN_PHOTO_KINDS
-            or shown_to_caregivers(row) or not await available(db)):
+    if not removed or not access.enabled or not await available(db):
+        return set()
+    # A labor link hides even a photo on a shared Moment or milestone.
+    # Any remaining visible removal still requires the usual cache reset.
+    candidates = {str(value) for value in removed}
+    if row.kind not in HIDDEN_PHOTO_KINDS or row.kind == "milestone":
+        candidates -= await labor_linked_ids(db, access, row.generation, candidates)
+    if candidates and (row.kind not in HIDDEN_PHOTO_KINDS or shown_to_caregivers(row)):
         return set()
     viewers = select(BabySpaceMember.app_user_id).where(
         BabySpaceMember.space_id == row.space_id, BabySpaceMember.role == "caregiver",
         BabySpaceMember.status == "active")
-    if row.kind == "milestone":
+    if candidates and row.kind == "milestone":
         viewers = viewers.where(BabySpaceMember.app_user_id.not_in(select(BabyAttachment.app_user_id).where(
-            BabyAttachment.id.in_(removed), BabyAttachment.app_user_id.is_not(None))))
+            BabyAttachment.id.in_(candidates), BabyAttachment.app_user_id.is_not(None))))
     return set(await db.scalars(viewers))
 
 

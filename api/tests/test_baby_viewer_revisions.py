@@ -441,3 +441,27 @@ async def test_hidden_parent_photo_keeps_caregiver_widget_undo(care, upload, vis
         assert edited.status_code == 200, edited.text
     undone = await care.undo(logged["id"])
     assert undone.status_code == (404 if visible_edit else 204), undone.text
+
+
+@pytest.mark.parametrize("delete,visible", [(True, False), (False, False), (True, True), (False, True)])
+async def test_shown_milestone_resets_only_for_visible_removals(baby_api, family, upload, delete, visible):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    photo = await upload()
+    await save(c, mine, "journal", {"birth_step": "check", "check": {"dilation_cm": 4}, "attachment_ids": [photo]})
+    photos = [photo, await upload()] if visible else [photo]
+    milestone = await save(c, mine, "milestone", {"caregivers": True, "attachment_ids": photos}, "First tooth")
+    await make_caregiver(baby_api, family)
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    params = {field: json.dumps({p["id"]: p[field] for p in pages}) for field in ("cursor", "access_version")}
+    path = f"{API}/records/{milestone['id']}"
+    if delete:
+        result = await c.delete(path, headers=mine, params={"revision": 1})
+        assert result.status_code == 204, result.text
+    else:
+        result = await c.patch(path, headers=mine, json={"revision": 1, "title": "Tooth",
+                                                        "data": {**milestone["data"], "attachment_ids": []}})
+        assert result.status_code == 200, result.text
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    page = next(p for p in changes["spaces"] if p["id"] == str(family))
+    assert page["reset"] is visible
+    assert photo not in json.dumps(page)
