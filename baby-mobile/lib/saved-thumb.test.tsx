@@ -270,3 +270,39 @@ it.each([true, false])("starts a new read on reconnect while a shared retry is p
   await act(async () => settleRetry());
   expect(images()).toHaveLength(authorized ? 1 : 0);
 });
+
+it("keeps an approved open preview if the API is unreachable despite connectivity", async () => {
+  const b = account();
+  b.online = true;
+  const tile = () => <SavedThumb id="a" verify previewLabel="Journal" />;
+  await draw(tile());
+  act(() => renderer!.root.findByType("PressTarget" as any).props.onPress());
+  b.online = false;
+  await act(async () => renderer!.update(tile()));
+  b.online = true;
+  b.api.attachment.mockRejectedValueOnce({ status: 0 });
+  await act(async () => renderer!.update(tile()));
+  expect(images()).toHaveLength(1);
+  expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(1);
+  b.state = { changes: { access: "different" } };
+  b.api.attachment.mockRejectedValueOnce({ status: 0 });
+  await act(async () => renderer!.update(tile()));
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(0);
+});
+
+it("withdraws the replacement preview when another same-audience denial arrives", async () => {
+  const b = account();
+  const denied: Array<() => void> = [];
+  const pending = () => new Promise((_, reject) => denied.push(() => reject({ status: 404 })));
+  b.api.attachment.mockImplementationOnce(pending).mockImplementationOnce(pending);
+  await draw(<><SavedThumb id="a" verify previewLabel="Journal" /><SavedThumb id="a" verify /></>);
+  await act(async () => denied[0]());
+  expect(images()).toHaveLength(2);
+  act(() => renderer!.root.findByType("PressTarget" as any).props.onPress());
+  b.api.attachment.mockRejectedValue({ status: 404 });
+  await act(async () => denied[1]());
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(0);
+  expect(b.api.attachment.mock.calls.length).toBeLessThanOrEqual(4);
+});

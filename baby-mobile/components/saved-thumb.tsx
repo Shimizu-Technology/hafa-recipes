@@ -66,8 +66,9 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
       if (!active || known) return;
       // A denied read must withdraw the preview. Only use a verified memory
       // thumbnail for the same audience during a network interruption.
-      const cached = verify && !journalOnly && !error?.status && b.online === false &&
-        grant?.allows() ? ready(b, id, "thumb") : null;
+      const interrupted = error?.status === 0 || (b.online === false && !error?.status);
+      const cached = interrupted && grant?.allows()
+        ? (now && now !== "file" ? now : ready(b, id, "thumb")) : null;
       setSource(cached ?? "file");
       if (!cached) onError?.();
     });

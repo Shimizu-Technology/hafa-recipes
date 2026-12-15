@@ -77,13 +77,14 @@ export function previewGrant(b: Account, id: string, audience: string) {
       return () => { grant.revoked.delete(listener); };
     },
     revoke: () => {
-      if (!valid()) return;
-      // Responses can cross in either direction. Withdraw first, then let
-      // visible readers verify again if a success overlapped this denial.
-      const recheck = grant.approved !== approvalsAtStart || grant.issued > read;
+      // An earlier denial may already have replaced this grant. A second
+      // denial still applies to the same account, photo and audience.
+      const visible = scope.previews.get(id);
+      if (!current(b, scope) || !visible || visible.audience !== audience) return;
+      const recheck = visible !== grant || grant.approved !== approvalsAtStart || grant.issued > read;
       scope.previews.delete(id);
-      grant.revoked.forEach(listener => listener(recheck));
-      grant.revoked.clear();
+      visible.revoked.forEach(listener => listener(recheck));
+      visible.revoked.clear();
     },
   };
 }
