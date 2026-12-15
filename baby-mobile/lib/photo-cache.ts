@@ -47,24 +47,26 @@ export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
   return found;
 }
 
-interface PreviewGrant { audience: string; issued: number; approved: number; recheck?: Promise<Attachment>; revoked: Set<(recheck: boolean) => void> }
+interface PreviewGrant { audience: string; independentReads: number; approved: number; recheck?: Promise<Attachment>; revoked: Set<(recheck: boolean) => void> }
 
 /** Readers of the same image share revocation. A denial retires the grant
  * even for reads started earlier that have not yet received their answer. */
 export function previewGrant(b: Account, id: string, audience: string) {
   const scope = scopeOf(b.api);
   const prior = scope.previews.get(id);
-  const grant: PreviewGrant = prior?.audience === audience ? prior : { audience, issued: 0, approved: 0, revoked: new Set() };
+  const grant: PreviewGrant = prior?.audience === audience ? prior : { audience, independentReads: 0, approved: 0, revoked: new Set() };
   const approvalsAtStart = grant.approved;
-  let read = grant.issued;
+  let read = grant.independentReads;
   scope.previews.set(id, grant);
   const valid = () => current(b, scope) && scope.previews.get(id) === grant;
   return {
     valid,
     metadata: (rechecking: boolean) => {
       if (rechecking && grant.recheck) return grant.recheck;
-      read = ++grant.issued;
-      if (!rechecking) return b.api.attachment(id);
+      if (!rechecking) {
+        read = ++grant.independentReads;
+        return b.api.attachment(id);
+      }
       // Readers invalidated together get one answer, avoiding a new round of
       // crossed replies if several copies of the tile are mounted.
       grant.recheck = b.api.attachment(id).finally(() => { grant.recheck = undefined; });
@@ -81,7 +83,11 @@ export function previewGrant(b: Account, id: string, audience: string) {
       // denial still applies to the same account, photo and audience.
       const visible = scope.previews.get(id);
       if (!current(b, scope) || !visible || visible.audience !== audience) return;
-      const recheck = visible !== grant || grant.approved !== approvalsAtStart || grant.issued > read;
+      // Only a competing approval or independent read warrants another check.
+      // A pending retry alone cannot turn staggered denials into a retry loop.
+      const recheck = visible === grant
+        ? grant.approved !== approvalsAtStart || grant.independentReads > read
+        : visible.approved > 0 || visible.independentReads > 0;
       scope.previews.delete(id);
       visible.revoked.forEach(listener => listener(recheck));
       visible.revoked.clear();

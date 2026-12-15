@@ -323,3 +323,22 @@ it("requires fresh approval after a terminal sign-in failure, even during an out
   await draw(tile());
   expect(images()).toHaveLength(1);
 });
+
+it.each([401, 403, 404, 410])("bounds staggered %i denials while the shared check is pending", async status => {
+  const b = account(), denied: Array<() => void> = [];
+  b.online = true;
+  b.api.attachment.mockImplementation(() => new Promise((_, reject) => {
+    denied.push(() => reject({ status }));
+  }));
+  await draw(<><SavedThumb id="a" verify /><SavedThumb id="a" verify /></>);
+  expect(denied).toHaveLength(2);
+  await act(async () => denied[0]());
+  expect(denied).toHaveLength(3);
+  await act(async () => denied[1]());
+  await act(async () => denied[2]());
+  expect(denied).toHaveLength(3);
+  expect(images()).toHaveLength(0);
+  b.api.attachment.mockResolvedValue({ mime_type: "image/webp" });
+  await draw(<SavedThumb id="a" verify />);
+  expect(images()).toHaveLength(1);
+});
