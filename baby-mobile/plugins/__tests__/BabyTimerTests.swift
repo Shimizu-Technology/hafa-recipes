@@ -339,6 +339,42 @@ struct BabyTimerTests {
       try check(BabyTimerPlan.plan(current: ["a": noted], feeds: want("a", moved), keep: []) == [.update("a", moved)], "and goes when it does")
       try check(BabyTimerPlan.plan(current: ["b": s], feeds: want("a", s), keep: []) == [.end("b"), .start(attributes("a"), s)], "end and start in one pass")
 
+      let undoStore = try store("undo-reconciled-switch")
+      let now = Date()
+      let first = try undoStore.enqueueFeedAction(recordId: "a", action: "switch", side: "right", sideBefore: "left", now: now)!
+      let firstId = first.feedAction!.actionId
+      let seen = BabyAppFeed(binding: first.binding, recordId: "a", included: [firstId], latest: firstId, side: "right", paused: false)
+      try undoStore.localStarts([], owner: "leon", projections: [seen])
+      try check(try undoStore.undoFeedTap(id: first.id, now: .wall(now)) != nil, "Undo after reconciliation")
+      try check(try undoStore.state().appFeeds?.first?.side == "left", "widget returns to Left")
+      do {
+        try undoStore.localStarts([], owner: "leon", projections: [seen])
+        try check(false, "a late projection cannot restore an undone Switch")
+      } catch BabyCareError.invalidSnapshot {}
+      try check(try undoStore.enqueueFeedAction(recordId: "a", action: "switch", side: "right", now: now.addingTimeInterval(2)) != nil,
+                "Switch to Right again immediately after Undo")
+
+      // Switch is still within Undo when the app makes a later decision offline.
+      for action in ["pause", "finish"] {
+        let care = try store("switch-then-" + action)
+        let now = Date()
+        let queued = try care.enqueueFeedAction(recordId: "a", action: "switch", side: "right", now: now)!
+        let id = queued.feedAction!.actionId
+        var app = BabyAppFeed(binding: queued.binding, recordId: "a", included: [id], latest: id, side: "right", paused: false)
+        try care.localStarts([], owner: "leon", projections: [app])
+        try check(try care.feedTaps().first?.undoHeld == true, "reading the switch alone keeps Undo")
+        app.latest = action
+        app.paused = action == "pause"
+        if !app.paused { app.side = nil }
+        try care.localStarts([], owner: "leon", projections: [app])
+        let paused = moved.settingPaused(true, at: moved.sideStartedAt.addingTimeInterval(2))
+        let feeds = app.paused ? want("a", paused, [id, action]) : [:]
+        let keep = BabyTimerPlan.held(taps: try care.feedTaps(), feeds: feeds, known: ["a"], included: [id])
+        let plan = BabyTimerPlan.plan(current: ["a": moved], feeds: feeds, keep: keep)
+        try check(plan == (app.paused ? [.update("a", paused)] : [.end("a")]), "app decision replaces Switch Undo on card")
+        try check(try care.undoFeedTap(id: queued.id, now: .wall(now)) == nil && care.pending().count == 1, "old Undo cannot erase the switch")
+      }
+
       // Which activities are still this phone's to draw.
       func tap(_ record: String, _ action: String, _ id: String, queued: Bool) -> BabyTimerTap {
         BabyTimerTap(recordId: record, actionId: id, action: action, queued: queued)

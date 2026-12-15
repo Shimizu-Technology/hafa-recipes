@@ -325,6 +325,7 @@ struct BabyAppFeed: Codable, Hashable {
   var binding: BabyCareBinding
   var recordId: String
   var included: Set<String>
+  var latest: String? = nil
   var pending: Bool = false
   var side: String?
   var paused: Bool
@@ -350,6 +351,15 @@ struct BabyCareState: Codable, Hashable {
   var localFeedIds: Set<String>?
   var appFeeds: [BabyAppFeed]?
   var unobserved: [BabyCareSentFeedTap]?
+
+  // A later action in the app replaces Switch Undo, just as a later Lock Screen tap does.
+  // The switch itself stays queued and still counts towards the time on each side.
+  func supersededSwitch(_ pending: BabyCarePendingTap) -> Bool {
+    guard let tap = pending.feedAction, tap.action == "switch",
+      let app = appFeeds?.first(where: { $0.binding == pending.binding && $0.recordId == tap.recordId }),
+      let latest = app.latest else { return false }
+    return app.included.contains(tap.actionId) && latest != tap.actionId
+  }
 }
 
 /// A feed Start, Switch or Stop from here the API has: until the app's rows have it too, the Lock Screen keeps it.
@@ -678,6 +688,13 @@ final class BabyCareStore: @unchecked Sendable {
       guard let session = state.session, session.identity.owner == owner else { return false }
       let before = state
       let feeds = projections.filter { $0.binding == session.binding }
+      // Undo can land between the app reading feedChanges and returning its combined view.
+      let included = Set(feeds.flatMap(\.included)).subtracting(observed)
+      if !included.isEmpty {
+        let waiting = try readPendingStrictly().compactMap { $0.feedAction?.actionId }
+        let accepted = (state.unobserved ?? []).map(\.actionId)
+        guard included.isSubset(of: Set(waiting + accepted)) else { throw BabyCareError.invalidSnapshot }
+      }
       state.appFeeds = feeds.isEmpty ? nil : feeds
       state.localFeedIds = ids.isEmpty ? nil : ids
       state.unobserved?.removeAll { observed.contains($0.actionId) }
@@ -957,9 +974,10 @@ final class BabyCareStore: @unchecked Sendable {
   /// Returns what was taken out, the tap first.
   func undoFeedTap(id: String, now: BabyCareInstant = .now()) throws -> [BabyCarePendingTap]? {
     try withFileLock {
-      guard let session = try readState().session else { return nil }
+      var state = try readState()
+      guard let session = state.session else { return nil }
       let pending = try readPending()
-      guard let tap = pending.first(where: { $0.id == id && $0.identity == session.identity }), tap.feedTap != nil,
+      guard let tap = pending.first(where: { $0.id == id && $0.identity == session.identity }), tap.feedTap != nil, !state.supersededSwitch(tap),
         tap.heldForUndo(at: now) else { return nil }
       let record = tap.feedStart?.recordId
       let taken = pending.filter { $0.id == id || (record != nil && $0.identity == tap.identity && $0.feedAction?.recordId == record) }
@@ -971,6 +989,16 @@ final class BabyCareStore: @unchecked Sendable {
         let next = pending[(position + 1)...].first(where: { $0.identity == tap.identity && $0.feedAction?.recordId == action.recordId }),
         let index = kept.firstIndex(where: { $0.id == next.id }) {
         kept[index].sideBefore = tap.sideBefore
+      }
+      // Restore the side used by the widget and tap guard under the same lock as Undo.
+      // Write this first: if the queue write fails, replay still applies the queued switch.
+      if let action = tap.feedAction, action.action == "switch", var feeds = state.appFeeds,
+        let index = feeds.firstIndex(where: { $0.binding == tap.binding && $0.recordId == action.recordId && $0.included.contains(action.actionId) }) {
+        feeds[index].included.remove(action.actionId)
+        feeds[index].latest = nil
+        feeds[index].side = tap.sideBefore ?? (action.side == "left" ? "right" : "left")
+        state.appFeeds = feeds
+        try write(state, BabyCareShared.stateFile)
       }
       try writePending(kept)
       return taken
@@ -1048,7 +1076,7 @@ final class BabyCareStore: @unchecked Sendable {
       let instant = BabyCareInstant.now()
       let queued = try readPending().filter { $0.identity == session.identity }.compactMap { pending -> BabyTimerTap? in
         guard var tap = pending.feedTap else { return nil }
-        tap.undoHeld = pending.heldForUndo(at: instant)
+        tap.undoHeld = pending.heldForUndo(at: instant) && !state.supersededSwitch(pending)
         return tap
       }
       let sent = (state.sentFeedTaps ?? []).filter { tap in

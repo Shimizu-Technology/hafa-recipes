@@ -615,7 +615,7 @@ describe("the feed Live Activity (M4)", () => {
     const resumed = withRecordAction(feed, { id: "r1", action: "resume", at: now.toISOString() });
     await widget.activities(state(), [resumed], "leon");
     expect(native.reconcileFeedActivities.mock.calls[0][0]).toMatchObject({
-      observed: [], projections: [{ included: ["p1"], paused: false, side: "right" }],
+      observed: [], projections: [{ included: ["p1"], latest: "r1", paused: false, side: "right" }],
       feeds: [{ left_seconds: 240, right_seconds: 60, action_ids: ["c1", "c2", "p1", "r1"] }],
     });
     const synced = withRecordAction(resumed, pause);

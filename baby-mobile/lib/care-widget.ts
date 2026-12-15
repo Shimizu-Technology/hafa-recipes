@@ -2,7 +2,7 @@ import * as Native from "../modules/hafa-baby-care/src";
 import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
-import { feedActivityState, newestFirst, runningFeed, withRecordAction } from "./feed-reducer";
+import { feedActivityState, newestFirst, orderActions, runningFeed, withRecordAction } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
@@ -394,7 +394,8 @@ export function createCareWidget(env: CareWidgetEnvironment) {
         const included = changes.filter(c => c.record_id === row.id && row.data.actions?.some(a => a.id === c.id)).map(c => c.id);
         if (!included.length && !edits.has(row.id) && !local.includes(row.id)) return [];
         const active = feed && feed.record.id === row.id ? feed : undefined;
-        return [{ binding, record_id: row.id, included, pending: edits.has(row.id) || local.includes(row.id), side: active?.segments.at(-1)?.side, paused: !!active?.paused }];
+        return [{ binding, record_id: row.id, included, latest: orderActions(row.data.actions ?? []).at(-1)?.id,
+          pending: edits.has(row.id) || local.includes(row.id), side: active?.segments.at(-1)?.side, paused: !!active?.paused }];
       });
       const desired = { ...feedActivities(state, merged, { owner, now, showChildName }), local, owner, observed, projections };
       const sent = JSON.stringify(desired);

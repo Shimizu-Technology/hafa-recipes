@@ -109,7 +109,7 @@ enum BabyCareTimeline {
       !log.undone && log.refusedAt == nil
         && instant(log.at).map { date.timeIntervalSince($0) >= 0 && date.timeIntervalSince($0) < BabyCareShared.undoShown } == true
     }
-    var feedUndo = Self.feedUndo(at: date, pending: mine)
+    var feedUndo = Self.feedUndo(at: date, pending: mine.filter { !state.supersededSwitch($0) })
     // One Undo at a time: the newer tap's.
     if let diaper = undo.flatMap({ instant($0.at) }), let feed = feedUndo {
       if diaper > feed.at { feedUndo = nil } else { undo = nil }
