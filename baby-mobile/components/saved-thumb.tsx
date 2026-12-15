@@ -31,12 +31,16 @@ export function SavedThumb(props: ThumbProps) {
 
 function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown, onError }: ThumbProps) {
   const b = useBaby(), c = useColors(), [source, setSource] = useState<Source>(() => verify || journalOnly ? null : ready(b, id, "thumb")),
-    [full, setFull] = useState<Source>(null);
+    [full, setFull] = useState<Source>(null), [verification, setVerification] = useState(0);
   useEffect(() => {
     let active = true;
     const now = source;
     const grant = verify && !journalOnly ? previewGrant(b, id, photoAudience(b)) : undefined;
-    const unsubscribe = grant?.subscribe(() => { setSource("file"); setFull(null); });
+    const unsubscribe = grant?.subscribe(recheck => {
+      setSource("file");
+      setFull(null);
+      if (recheck && b.online !== false && now !== "file") setVerification(n => n + 1);
+    });
     const stop = () => { active = false; unsubscribe?.(); };
     if (grant?.allows() && b.online === false && now && now !== "file") return stop;
     setFull(null);
@@ -54,8 +58,8 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
       if (!known) setSource(token ? savedPhotoSource(b, id, journalOnly ? "journal-thumb" : "thumb", token) : "file");
       if (sharp && token && !journalOnly) setFull(savedPhotoSource(b, id, "full", token));
     }).catch((error) => {
-      if (!active || known) return;
       if (error?.status === 403 || error?.status === 404 || error?.status === 410) grant?.revoke();
+      if (!active || known) return;
       // A denied read must withdraw the preview. Only use a verified memory
       // thumbnail for the same audience during a network interruption.
       const cached = verify && !journalOnly && !error?.status && b.online === false &&
@@ -64,7 +68,7 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
       if (!cached) onError?.();
     });
     return stop;
-  }, [id, verify || journalOnly ? b.online : undefined]);
+  }, [id, verification, verify || journalOnly ? b.online : undefined]);
   if (!source || source === "file")
     return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>{source === "file" && <Icon name="document-outline" color={c.muted} />}</View>;
   const picture = <View style={{ flex: 1 }}>

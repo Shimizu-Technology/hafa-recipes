@@ -168,14 +168,16 @@ it("ignores an earlier denial after a new audience is authorized", async () => {
   expect(images()).toHaveLength(1);
 });
 
-it("keeps a later verified thumbnail when an earlier active reader gets a late denial", async () => {
+it.each([true, false])("rechecks crossed responses before trusting a thumbnail (authorized %s)", async authorized => {
   const b = account();
   let deny!: () => void;
   b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
   await draw(<><SavedThumb id="a" verify /><SavedThumb id="a" verify /></>);
   expect(images()).toHaveLength(1);
+  if (!authorized) b.api.attachment.mockRejectedValue({ status: 404 });
   await act(async () => deny());
-  expect(images()).toHaveLength(1);
+  expect(b.api.attachment.mock.calls.length).toBeGreaterThan(2);
+  expect(images()).toHaveLength(authorized ? 2 : 0);
 });
 
 it("lets a waiting thumbnail use the viewer retry before the original read returns", async () => {
@@ -188,4 +190,25 @@ it("lets a waiting thumbnail use the viewer retry before the original read retur
   expect(images()).toHaveLength(1);
   await act(async () => release());
   expect(images()[0].source.headers.Authorization).toBe(`Bearer ${token}`);
+});
+
+it("honors a reconnect denial even after going offline again", async () => {
+  const b = account();
+  b.online = true;
+  const connect = async (online: boolean) => {
+    b.online = online;
+    await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+  };
+  await draw(<SavedThumb id="a" verify />);
+  await connect(false);
+  let deny!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
+  await connect(true);
+  await connect(false);
+  expect(images()).toHaveLength(1);
+  await act(async () => deny());
+  expect(images()).toHaveLength(0);
+  b.api.attachment.mockRejectedValue(new Error("offline"));
+  await draw(<SavedThumb id="a" verify />);
+  expect(images()).toHaveLength(0);
 });
