@@ -27,7 +27,7 @@ export const ASK_ACTIONS_BODY =
   "Ask can prepare a change for you to review, such as logging a feed, correcting an amount, adding to a list or moving an appointment. " +
   "OpenAI receives your request and the Baby records Ask needs to prepare it, as it does for answers. " +
   "Nothing is saved until you check the child, time, amounts and exact change and tap Confirm. " +
-  "A confirmed change is saved as your entry and is shared like one you type yourself, so other parents in your family see it the same way. " +
+  "A confirmed change is saved as your entry and is shared like one you type yourself, so other parents in your family see it the same way, as do caregivers for the entries they can see. " +
   "Undo reverses only that change, and not after someone else has edited the record. " +
   "You can turn this off at any time in Settings. Ask's answers stay on, and you can always log by hand. Turning off AI processing turns this off too.";
 

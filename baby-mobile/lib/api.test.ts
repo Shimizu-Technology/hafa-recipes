@@ -700,6 +700,32 @@ describe("the client level", () => {
         await send(3, answer([]));
         expect(api.bootstrapOrder(await after)).toBe(3);
       });
+      it.each([
+        ["revoked on another phone after it", "1.1.2", true],
+        ["read before it landed", "1.1.0", false],
+      ])("keeps a bootstrap sent while a grant was out only if its state isn't older: %s", async (_, state, kept) => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, answer([]));
+        await initial;
+        const grant = api.grantAskActions("1.1.0", 1), during = api.bootstrap();
+        await send(1, granted);
+        await grant;
+        await send(2, { ...answer([]), ask_actions: { ...granted, granted: false, state } });
+        if (kept) await expect(during).resolves.toMatchObject({ ask_actions: { granted: false, state } });
+        else await expect(during).rejects.toMatchObject({ status: 410, local: true });
+        expect(api.bootstrapFence()).toBe(1);
+      });
+      it.each([
+        [422, "Review the current permission for changes before accepting it", "ask_actions_review", /Review Ask’s answers permission first/],
+        [403, { code: "ask_actions_unavailable" }, "ask_actions_unavailable", /can’t prepare changes for this account right now/],
+      ])("says what to do when a grant is refused with %s", async (status, detail, code, words) => {
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async () =>
+          Response.json({ detail }, { status }), () => live as never);
+        const refused = api.grantAskActions("1.1.0", 1);
+        await expect(refused).rejects.toMatchObject({ status, local: false, code });
+        await expect(api.grantAskActions("1.1.0", 1)).rejects.toThrow(words);
+      });
       it("leaves bootstraps alone for any other profile save", async () => {
         const { api, answer: send } = queued();
         const sentBefore = api.bootstrap(), saving = api.profile({ ai_consent: true }, 1);

@@ -180,6 +180,17 @@ export interface AskActions {
   /** What the disclosure was opened against. A grant sends it back, and the API refuses one made against anything since. */
   state?: string;
 }
+/**
+ * Whether review state `a` comes after `b`. Each is the API's `generation.epoch.revision`, and every grant, revoke and AI
+ * change raises one of them, so the later of two answers is the one with the larger state, whichever arrived first.
+ */
+export function askActionsNewer(a: string | undefined, b: string | undefined) {
+  const parts = (state: string | undefined) => /^\d+\.\d+\.\d+$/.test(state ?? "") ? state!.split(".").map(Number) : undefined;
+  const x = parts(a), y = parts(b);
+  if (!x || !y) return false;
+  const at = x.findIndex((n, i) => n !== y[i]);
+  return at >= 0 && x[at] > y[at];
+}
 
 export interface Bootstrap {
   profile: Profile;

@@ -27,6 +27,8 @@ it.each(["Allow changes", "Keep off", "dismiss"])("asks separately before allowi
   expect(alert.calls).toHaveLength(1);
   expect(alert.calls[0]).toMatchObject({ title: ASK_ACTIONS_TITLE, body: ASK_ACTIONS_BODY });
   expect(alert.calls[0].body).toContain("Nothing is saved until");
+  // Who sees a confirmed change, caregivers included, before anyone grants it.
+  expect(alert.calls[0].body).toContain("as do caregivers for the entries they can see");
   if (choice === "dismiss") alert.calls[0].options!.onDismiss!();
   else press(choice);
   await expect(result).resolves.toBe(choice === "Allow changes");

@@ -1,4 +1,4 @@
-import { ASK_ACTIONS_WORDING } from "./models";
+import { ASK_ACTIONS_WORDING, askActionsNewer } from "./models";
 import type {
   AskActions,
   Attachment,
@@ -226,6 +226,8 @@ export function createBabyApi(
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
   let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0, askActionsWrites = 0;
+  /** The newest Ask permission state a grant or revoke answered with: a bootstrap holding an older one is older than it. */
+  let askActionsState: string | undefined;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -409,6 +411,11 @@ export function createBabyApi(
           if (detail.code === "ask_actions_changed")
             throw new ApiError("This permission changed. Review it again before allowing changes.", 409, false, undefined, "ask_actions_changed");
         }
+        // Refused for a reason she can act on: say which. Answers and manual logging don't depend on it.
+        if (path === "/ask/actions/consent" && response.status === 422)
+          throw new ApiError("Review Ask’s answers permission first, then allow changes. Answers and manual logging keep working.", 422, false, undefined, "ask_actions_review");
+        if (path === "/ask/actions/consent" && response.status === 403)
+          throw new ApiError("Ask can’t prepare changes for this account right now. Answers and manual logging keep working.", 403, false, undefined, "ask_actions_unavailable");
         const safe = refusal || (
           response.status === 409
             ? "This record or account changed elsewhere. Your local version is safe. Review it before saving again."
@@ -448,6 +455,7 @@ export function createBabyApi(
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
         if (path === "/bootstrap") {
           if (sent < newestBootstrap || sent <= fencedThrough) throw stale;
+          if (askActionsNewer(askActionsState, answer.ask_actions?.state)) throw stale;
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) {
             const before = accessVersions.get(`${id}:${now}`);
             if (before !== undefined && version < before) throw stale;
@@ -544,12 +552,21 @@ export function createBabyApi(
   }
 
   /**
-   * A grant, a revoke or AI turned off (#1214). Once it's answered, no bootstrap sent before can land over it, and an answer
-   * to one sent before a later one of these is set aside (`ask_actions_superseded`) rather than undoing it on this phone.
+   * A grant, a revoke or AI turned off (#1214). Once it's answered, no bootstrap sent before it can land over it, and an
+   * answer to one sent before a later one of these is set aside (`ask_actions_superseded`) rather than undoing it here.
+   * A bootstrap sent while it was out may hold this change or a newer one from another phone. With a state to compare, it
+   * lands unless it's older; without one (AI off, or a paused revoke) it's stopped too, so this phone errs toward off and
+   * the next sync shows anything newer.
    */
   async function askActionsWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
-    const mine = ++askActionsWrites, result = await send();
-    fencedThrough = bootstrapsSent;
+    const mine = ++askActionsWrites, before = bootstrapsSent, result = await send();
+    const state = (result as { state?: unknown } | undefined)?.state;
+    if (ordered && typeof state === "string") {
+      fencedThrough = Math.max(fencedThrough, before);
+      if (!askActionsNewer(askActionsState, state)) askActionsState = state;
+    } else {
+      fencedThrough = bootstrapsSent;
+    }
     if (ordered && mine !== askActionsWrites)
       throw new ApiError("A newer change to this permission was made.", 409, true, undefined, "ask_actions_superseded");
     return result;
