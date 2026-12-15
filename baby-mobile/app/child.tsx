@@ -336,7 +336,8 @@ function ChildEditor() {
         // A newer sync may win before or after this request settles. Keep
         // displaying the live family rows, without claiming the list is complete.
         const merged = await refresh;
-        if (target) setConflict({ target, merged });
+        // Discard clears the failed draft while the account refresh can still be running.
+        if (target && failed.current) setConflict({ target, merged });
         if (conflictRefresh.get(b.api) === refresh) conflictRefresh.delete(b.api);
       }
       // Read the profile again: a new revision to save over, or that it's gone.

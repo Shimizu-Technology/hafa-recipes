@@ -313,6 +313,24 @@ describe("a new baby in a family is checked against the family's babies first (#
     expect((f.drafts?.new as ChildDraft | undefined)?.roster).toBeUndefined();
   });
 
+  it("keeps a discarded draft reset when the conflict refresh finishes", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    await act(async () => button("Discard what you typed")[0].props.onPress());
+    await act(async () => f.alert.mock.lastCall![2][1].onPress());
+    await act(async () => { f.children = [bean]; finish(true); });
+    expect(rows()).toEqual([]);
+    expect(field("Name or nickname").props.value).toBe("");
+    expect(f.drafts?.new).toBeUndefined();
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+  });
+
   it("finishes the conflict refresh before a parent can review and retry", async () => {
     let finish!: (merged: boolean) => void;
     f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
