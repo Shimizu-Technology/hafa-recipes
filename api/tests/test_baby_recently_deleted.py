@@ -1627,13 +1627,15 @@ async def test_recovery_checks_original_cleanup_before_copy(fam, monkeypatch, ex
     assert stage.await_count == (0 if expired else 1)
 
 
+@pytest.mark.parametrize("shared_holds", [False, True])
 @pytest.mark.parametrize("remove_entry", [True, False])
-async def test_birth_day_protection_created_during_private_copy(fam, monkeypatch, remove_entry):
+async def test_birth_day_protection_created_during_private_copy(fam, monkeypatch, remove_entry, shared_holds):
     from app.domains.baby import moves
 
     photo, pair = await on_two_moments(fam)
     await take_off(fam, pair[0], photo)
     item, = await held(fam)
+    fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
     stage = moves.stage_copies
     receipts = []
 
@@ -1658,6 +1660,39 @@ async def test_birth_day_protection_created_during_private_copy(fam, monkeypatch
         assert (await db.get(BabyTrash, item.id)).purge_after == item.purge_after
         assert (await db.get(DeletionCleanupJob, receipts[0])).status == "queued"
         assert not await db.scalar(select(BabyRecord.id).where(BabyRecord.data.contains({"private_recovery": True})))
+
+
+@pytest.mark.parametrize("remove_entry", [True, False])
+async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, remove_entry):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    pair = [await save(fam, fam.hc, "milestone", title="First", child_id=child,
+                       data={"milestone_id": key, "attachment_ids": [photo]})
+            for key in ("6m-motor-1", "2m-social-1")]
+    await remove_photo(fam, fam.hc, pair[0], [])
+    original, = await held(fam)
+    path = f"{API}/trash/{original.id}"
+    picture = f"{path}/files/{photo}"
+    caregiver = reads(fam)["caregiver"]
+    assert (await fam.c.get(picture, headers=caregiver)).status_code == 200
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    if remove_entry:
+        await delete(fam, fam.h, step)
+    else:
+        await remove_photo(fam, fam.h, step, [])
+    await delete(fam, fam.hc, pair[1])
+    # Simulate a hold written before older removals were marked at unlink.
+    async with fam.api.sessions() as db:
+        older = await db.get(BabyTrash, original.id)
+        assert photo in older.snapshot["protected_files"]
+        older.snapshot = {k: v for k, v in older.snapshot.items() if k != "protected_files"}
+        await db.commit()
+    assert str(original.id) not in {item["id"] for item in await listed(fam, caregiver)}
+    assert (await fam.c.get(picture, headers=caregiver)).status_code == 404
+    assert (await fam.c.post(path + "/restore", headers=fam.hc)).status_code == 404
+    assert (await fam.c.delete(path, headers=fam.hc)).status_code == 404
+    assert (await fam.c.get(picture, headers=reads(fam)["owner"])).status_code == 200
 
 
 async def test_labor_link_at_removal_outlives_birth_entry(fam):

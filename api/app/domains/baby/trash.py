@@ -201,12 +201,9 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
-async def birth_protections(db, row, identifiers, at, *, lock=False):
-    """Protected IDs and the deleted Birth day entries that can reclaim their bytes."""
-    wanted = {str(value) for value in identifiers}
-    protected, entries = set(), {}
+async def matching_removals(db, row, wanted, at, *, lock):
     if not wanted:
-        return protected, entries
+        return []
     keys = cast(sorted(wanted), ARRAY(Text))
     query = select(BabyTrash).where(
         BabyTrash.space_id == row.space_id, BabyTrash.generation == row.generation,
@@ -214,7 +211,28 @@ async def birth_protections(db, row, identifiers, at, *, lock=False):
         or_(BabyTrash.attachment_ids.op("?|")(keys),
             BabyTrash.snapshot["data"]["attachment_ids"].op("?|")(keys)),
     ).order_by(BabyTrash.purge_after.desc(), BabyTrash.id)
-    for item in await db.scalars(query.with_for_update() if lock else query):
+    return await db.scalars(query.with_for_update() if lock else query)
+
+
+async def protect_existing_removals(db, row, identifiers, at):
+    """A removed Birth day link protects earlier recoveries even when new shared holds are off."""
+    wanted = {str(value) for value in identifiers}
+    for item in await matching_removals(db, row, wanted, at, lock=True):
+        snapshot = item.snapshot
+        if snapshot.get("labor") or is_labor_record(SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
+            continue
+        protected = set(snapshot.get("protected_files", ()))
+        protected.update(wanted.intersection(named(item)))
+        item.snapshot = {**snapshot, "protected_files": sorted(protected)}
+
+
+async def birth_protections(db, row, identifiers, at, *, lock=False):
+    """Protected IDs and the deleted Birth day entries that can reclaim their bytes."""
+    wanted = {str(value) for value in identifiers}
+    protected, entries = set(), {}
+    if not wanted:
+        return protected, entries
+    for item in await matching_removals(db, row, wanted, at, lock=lock):
         snapshot = item.snapshot
         protected.update(wanted.intersection(snapshot.get("protected_files", ())))
         if item.kind == "file":
@@ -268,7 +286,9 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     shared_files = await still_used(db, access, generation, identifiers)
     linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
     retired = held + others
-    if not is_labor_record(SimpleNamespace(kind=row.kind, data=snapshot.get("data"))):
+    if is_labor_record(SimpleNamespace(kind=row.kind, data=snapshot.get("data"))):
+        await protect_existing_removals(db, row, identifiers, at)
+    else:
         linked.update(await retained_birth_photos(db, access.actor, row, identifiers, retired, at))
     held, others = [], []
     for file in retired + shared_files:
@@ -304,7 +324,11 @@ async def keep_files(db, access, generation, row, identifiers, before=None, *, u
     before = before or file_snapshot(access, row)
     held, at = [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, unchanged=unchanged)
-    protected = set() if before.get("labor") else await retained_birth_photos(db, access.actor, row, identifiers, held, at)
+    if before.get("labor"):
+        await protect_existing_removals(db, row, identifiers, at)
+        protected = set()
+    else:
+        protected = await retained_birth_photos(db, access.actor, row, identifiers, held, at)
     # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
     held += [file for file in await still_used(db, access, generation, identifiers)
              if access.target.role == "parent" or file.app_user_id == access.actor]
@@ -553,10 +577,19 @@ async def attachments_of(db, access, items):
     query = select(BabyAttachment).where(BabyAttachment.id.in_(wanted))
     # A deleted milestone may still name a live file shared with a labor entry.
     # Upload ownership alone must not restore caregiver access, even by saved URL.
-    helping = [grant.id for grant in access.spaces if grant.role == "caregiver"]
+    helping = {grant.id: grant.generation for grant in access.spaces if grant.role == "caregiver"}
     if helping:
-        query = query.where(or_(BabyAttachment.space_id.not_in(helping), ~labor_linked_attachment()))
-    return {str(row.id): row for row in await db.scalars(query.execution_options(populate_existing=True))}
+        query = query.where(or_(BabyAttachment.space_id.not_in(list(helping)), ~labor_linked_attachment()))
+    files = {str(row.id): row for row in await db.scalars(query.execution_options(populate_existing=True))}
+    # Older removals may predate the protection marker. Check their current
+    # recovery rights in one batch per caregiver space, including direct URLs.
+    for space, generation in helping.items():
+        scoped = [file for file in files.values() if file.space_id == space and file.generation == generation]
+        if scoped:
+            protected, _ = await birth_protections(db, scoped[0], [file.id for file in scoped], now())
+            for key in protected:
+                files.pop(key, None)
+    return files
 
 
 async def held_item(db, access, identifier, *, write=False, at=None):
