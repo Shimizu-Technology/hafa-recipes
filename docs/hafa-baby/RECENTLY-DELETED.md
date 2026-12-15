@@ -134,6 +134,10 @@ since lost.
     Today, Ask, ordinary sharing and child galleries exclude it. It can still be opened and deleted from Journal.
     The original cleanup must still be waiting before staging and again at commit. A Birth day link recorded at
     removal stays protected even if the Birth day entry is later deleted.
+    Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
+    original expiry. A dismissed parent photo cannot return through another record that uses the same file.
+    Journal previews a private recovery without a share button. A parent who later becomes a caregiver
+    loses access to the copy even if they made it.
     The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
   - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
     or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.

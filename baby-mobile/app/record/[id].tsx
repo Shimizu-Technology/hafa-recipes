@@ -374,7 +374,7 @@ export default function RecordDetail() {
             </Card>
           ))}
           {(data.attachment_ids ?? []).map((attachmentId) => (
-            <PrivateAttachment key={attachmentId} id={attachmentId} />
+            <PrivateAttachment key={attachmentId} id={attachmentId} viewOnly={data.private_recovery} />
           ))}
         </Section>
       )}

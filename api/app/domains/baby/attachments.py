@@ -103,6 +103,20 @@ async def refresh_access(db, access, generation, space_id=None):
                             stored_space_id=space_id, generation=generation, write=True)
 
 
+def private_recovery_link():
+    """Private recovery copies never inherit uploader access for a caregiver."""
+    return select(BabyRecord.id).where(
+        BabyRecord.space_id == BabyAttachment.space_id, BabyRecord.generation == BabyAttachment.generation,
+        BabyRecord.deleted_at.is_(None), BabyRecord.data.contains({"private_recovery": True}),
+        BabyRecord.data["attachment_ids"].contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
+    ).correlate(BabyAttachment).exists()
+
+
+async def private_copy(db, identifier):
+    return await db.scalar(select(BabyAttachment.id).where(
+        BabyAttachment.id == identifier, private_recovery_link())) is not None
+
+
 def attachment_visibility(access):
     record = select(BabyRecord.id).where(
         access.condition(BabyRecord, photos=True), BabyRecord.space_id == BabyAttachment.space_id,
@@ -113,7 +127,8 @@ def attachment_visibility(access):
     if getattr(access, "enabled", False):
         caregiver_spaces = [grant.id for grant in access.spaces if grant.role == "caregiver"]
         if caregiver_spaces:
-            visible = and_(visible, ~and_(BabyAttachment.space_id.in_(caregiver_spaces), labor_linked_attachment(BabyAttachment)))
+            visible = and_(visible, ~and_(BabyAttachment.space_id.in_(caregiver_spaces),
+                                         or_(labor_linked_attachment(BabyAttachment), private_recovery_link())))
     return visible
 
 
@@ -122,7 +137,7 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if not access.enabled:
         return await access.row(db, BabyAttachment, identifier, write=write) if write else row
     grant = access.grant(row)
-    if grant.role == "caregiver" and await is_labor_linked_attachment(db, row):
+    if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or await private_copy(db, row.id)):
         raise HTTPException(404, "Attachment unavailable")
     if deleting:
         if row.app_user_id != access.actor and not (grant.space.kind == "family" and grant.role == "parent"):
@@ -597,7 +612,10 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
-    return metadata(row, access)
+    result = metadata(row, access)
+    if await private_copy(db, row.id):
+        result["private_recovery"] = True
+    return result
 
 
 # A photo's small picture for album tiles and Today's cards: about three times a tile's width.

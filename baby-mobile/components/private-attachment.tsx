@@ -7,7 +7,7 @@ import { rememberAttachmentType } from "../lib/concerns";
 import { Button, Card, Copy, Loading, Notice } from "./ui";
 
 /** Authorized images never enter a public URL or the shared image disk cache. */
-export function PrivateAttachment({ id }: { id: string }) {
+export function PrivateAttachment({ id, viewOnly = false }: { id: string; viewOnly?: boolean }) {
   const b = useBaby();
   const [metadata, setMetadata] = useState<Attachment>();
   const [token, setToken] = useState<string>();
@@ -54,8 +54,8 @@ export function PrivateAttachment({ id }: { id: string }) {
         onError={() => setError("This photo could not load. Try opening it again.")}
       />}
       <Copy kind="small">{metadata.name}</Copy>
-      <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
-        icon="open-outline" busy={busy} onPress={() => void open()} />
+      {!viewOnly && !metadata.private_recovery && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
+        icon="open-outline" busy={busy} onPress={() => void open()} />}
     </>}
     {!!error && <><Notice error>{error}</Notice><Button secondary title="Try again" onPress={() => setAttempt(a => a + 1)} /></>}
   </Card>;

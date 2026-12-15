@@ -402,6 +402,15 @@ describe("clearing what's retired", () => {
 });
 
 describe("opening a family file", () => {
+  it("never downloads a private recovery into a shareable file", async () => {
+    native.download.mockClear();
+    native.share.mockClear();
+    const api = { lease: () => 1, attachment: async () => ({ private_recovery: true }) } as unknown as BabyApi;
+    await expect(openAttachment(api, "private", async () => "token", "owner", () => true)).rejects.toThrow("Journal");
+    expect(native.download).not.toHaveBeenCalled();
+    expect(native.share).not.toHaveBeenCalled();
+  });
+
   it("asks at this phone's client level, or the API can't find it", async () => {
     native.download.mockReset().mockResolvedValue({ status: 200 });
     native.share.mockReset().mockResolvedValue(undefined);

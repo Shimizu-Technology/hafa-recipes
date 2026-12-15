@@ -230,6 +230,7 @@ export interface CareContactsChange {
   people?: People;
 }
 export interface Attachment {
+  private_recovery?: boolean;
   id: string;
   name: string;
   mime_type: string;

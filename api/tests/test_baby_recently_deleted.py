@@ -1469,3 +1469,77 @@ async def test_labor_link_at_removal_outlives_birth_entry(fam):
     await delete(fam, fam.h, step)
     for choice in [{}, {"to": "restricted"}]:
         assert (await restore_photo(fam, item, **choice)).json()["detail"]["code"] == "stays_on_entry"
+
+
+async def test_mixed_birth_milestone_restores_text_and_ordinary_photo(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = await child_named(fam, "K")
+    protected, ordinary = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(2)]
+    milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [protected, ordinary]})
+    await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [protected]})
+    await delete(fam, fam.h, milestone)
+    entry, = await held(fam)
+    result = await restore_photo(fam, entry)
+    assert result.status_code == 200, result.text
+    row = result.json()["record"]
+    assert row["title"] == "Sits" and row["data"]["attachment_ids"] == [ordinary]
+    retained, = await held(fam)
+    assert retained.attachment_ids == [protected] and retained.purge_after == entry.purge_after
+    assert (await restore_photo(fam, retained, to="restricted")).status_code == 409
+
+
+async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    await save(fam, fam.h, title="Other", data={"attachment_ids": [photo]})
+    milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    await delete(fam, fam.hc, milestone)
+    entries = await held(fam)
+    entry = next(row for row in entries if row.kind == "entry")
+    apart = next(row for row in entries if row.kind == "file")
+    async with fam.api.sessions() as db:
+        (await db.get(BabyChild, UUID(child))).deleted_at = now()
+        await db.commit()
+    token = (await restore_photo(fam, entry)).json()["detail"]["confirm"]
+    assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
+    restored = await restore_photo(fam, entry, confirm=token)
+    assert restored.status_code == 200, restored.text
+    assert not restored.json()["record"]["data"]["attachment_ids"]
+
+
+async def test_private_copy_deadline_passes_during_claim(fam, monkeypatch):
+    from app.domains.baby import moves
+
+    await moment_for(fam, await child_named(fam, "K"))
+    item, = await held(fam)
+    due = (await job_of(fam, item)).next_attempt_at
+    original = moves.claim_copy
+
+    async def delayed(*args):
+        identifier = await original(*args)
+        monkeypatch.setattr(trash, "now", lambda: due)
+        return identifier
+
+    monkeypatch.setattr(moves, "claim_copy", delayed)
+    refused = await restore_photo(fam, item, to="restricted")
+    assert refused.status_code == 410, refused.text
+    assert (await held(fam))[0].id == item.id
+    assert (await job_of(fam, item)).next_attempt_at == due
+
+
+async def test_private_copy_restorer_loses_uploader_access_on_demotion(fam):
+    await moment_for(fam, await child_named(fam, "K"))
+    item, = await held(fam)
+    restored = await restore_photo(fam, item, fam.ho, to="restricted")
+    private, = restored.json()["record"]["data"]["attachment_ids"]
+    path = f"{API}/attachments/{private}"
+    assert (await fam.c.get(path + "/metadata", headers=reads(fam)["other"])).json()["private_recovery"]
+    await demote(fam)
+    for suffix in ("", "/metadata", "?size=thumb"):
+        assert (await fam.c.get(path + suffix, headers=reads(fam)["other"])).status_code == 404
+    assert private not in (await fam.c.get(API + "/changes", headers=reads(fam)["other"])).text
+    assert private not in (await fam.c.get(API + "/export", headers=reads(fam)["other"])).text
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200

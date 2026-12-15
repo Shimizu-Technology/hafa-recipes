@@ -33,6 +33,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid-1" }));
 vi.mock("../lib/files", () => ({ openAttachment: vi.fn() }));
+vi.mock("@/lib/files", () => ({ openAttachment: vi.fn() }));
 vi.mock("expo-router", () => ({
   router: { push: m.push, back: m.back },
   useLocalSearchParams: () => m.params,
@@ -64,6 +65,7 @@ vi.mock("@/components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 vi.mock("../components/motion", () => ({ useAppActive: () => true, useReducedMotion: () => false }));
 
 const ui = vi.hoisted(() => ({
+  Card: "Card",
   Button: "Button",
   Copy: "Copy",
   FilterChips: "FilterChips",
@@ -353,6 +355,17 @@ describe("mobile surfaces: Photos & papers, Photos for Today, and saved photo li
     await act(async () => renderer?.unmount());
     renderer = undefined;
     vi.unstubAllGlobals();
+  });
+
+  it.each([[true, false], [false, true], [false, false]])("shows the image and respects sharing limits from the entry (%s) and metadata (%s)", async (viewOnly, restricted) => {
+    const { PrivateAttachment } = await vi.importActual<typeof import("../components/private-attachment")>("../components/private-attachment");
+    m.baby.keeps = () => false;
+    m.baby.api.attachment = async () => ({ mime_type: "image/jpeg", name: "photo", private_recovery: restricted });
+    m.baby.api.attachmentUrl = () => "test://photo";
+    m.baby.api.fileHeaders = () => ({});
+    await act(async () => { renderer = create(<PrivateAttachment id="photo" viewOnly={viewOnly} />); });
+    expect(all("Image")).toHaveLength(1);
+    expect(all("Button").map(button => button.props.title)).toEqual(viewOnly || restricted ? [] : ["Open or share photo"]);
   });
 
   it("hides Show on Today on /photo for a labor photo link while keeping PrivateAttachment for authorized parents", async () => {

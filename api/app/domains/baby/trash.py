@@ -215,13 +215,20 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
     if linked:
         snapshot = {**snapshot, "protected_files": sorted(linked)}
+    if others:
+        # Retain the exclusion even if Delete now removes the separate hold while a parent is deciding.
+        snapshot = {**snapshot, "split_files": [str(file.id) for file in others]}
     item = trash_row(access, row, "entry", held, shared(snapshot, held), await hold(db, access.actor, held, at), at)
     db.add(item)
-    if others:
-        db.add(trash_row(access, row, "file", others,
-                         shared({**file_snapshot(access, row, snapshot), "parents": True, "of": str(item.id),
-                                 "protected_files": sorted(linked)}, others),
-                         await hold(db, access.actor, others, at), at))
+    for protected in (False, True):
+        group = [file for file in others if (str(file.id) in linked) == protected]
+        if not group:
+            continue
+        origin = {**file_snapshot(access, row, snapshot), "parents": True, "of": str(item.id)}
+        if protected:
+            origin["protected_files"] = [str(file.id) for file in group]
+        db.add(trash_row(access, row, "file", group, shared(origin, group),
+                         await hold(db, access.actor, group, at), at))
     return True
 
 
@@ -667,26 +674,40 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     data = dict(snapshot.get("data") or {})
     child_id = await live_child(db, access, record.kind, snapshot.get("child_id"), item.space_id)
     detached = bool(snapshot.get("child_id") and child_id is None)
-    if snapshot.get("protected_files") and not is_labor_record(SimpleNamespace(kind=record.kind, data=data)):
-        raise gone("stays_on_entry")
+    protected = set(snapshot.get("protected_files", ()))
+    if is_labor_record(SimpleNamespace(kind=record.kind, data=data)):
+        protected.clear()
     if data.get("attachment_ids") and (detached or choice.confirm is not None):
         where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
         await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
                             "audience": where}, "subject" if detached else "changed", where)
     await cancel_cleanup(db, item, at)
     held, absorbed = set(item.attachment_ids), [item]
+    excluded = set(snapshot.get("split_files", ()))
+    # A protected link was live elsewhere at removal. Keep its independent hold
+    # until the original deadline while returning the rest of the entry.
+    for key in protected.intersection(held):
+        separate = BabyTrash(id=uuid4(), space_id=item.space_id, generation=item.generation, kind="file",
+                             record_id=item.record_id, deleted_by=item.deleted_by, attachment_ids=[key],
+                             deleted_at=item.deleted_at, purge_after=item.purge_after,
+                             snapshot={**file_snapshot(access, record, snapshot), "parents": True,
+                                       "protected_files": [key], "shared": [key]})
+        db.add(separate)
     for extra in await parents_photos(db, item, at):
-        if detached or extra.snapshot.get("protected_files"):
-            data["attachment_ids"] = [key for key in data.get("attachment_ids", []) if key not in extra.attachment_ids]
+        excluded.update(extra.attachment_ids)
+        if detached or protected.intersection(extra.attachment_ids):
             continue
         try:
             await cancel_cleanup(db, extra, at)
         except HTTPException:
             continue
         held.update(extra.attachment_ids)
+        excluded.difference_update(extra.attachment_ids)
         absorbed.append(extra)
     if "attachment_ids" in data:
-        data["attachment_ids"] = await put_back(db, access, item, await returnable(db, item, data["attachment_ids"], held))
+        allowed = [value for value in data["attachment_ids"] if value not in protected and value not in excluded
+                   and (not detached or value in held)]
+        data["attachment_ids"] = await put_back(db, access, item, await returnable(db, item, allowed, held))
     for key in ("event_id", "from_visit"):
         if data.get(key) and not await live_event(db, item.space_id, item.generation, data[key],
                                                   child_id if key == "event_id" else None):
@@ -805,7 +826,8 @@ async def restricted(db, access, grant, item, rows, at):
 
     await check_restricted(db, item, rows)
     # A new identity cannot revive a previous Today selection or a saved uploader URL.
-    await waiting_cleanup(db, item, now())
+    job = await waiting_cleanup(db, item, now())
+    deadline = min(item.purge_after, job.next_attempt_at) if job else item.purge_after
     await check_room(db, access, item, rows)
     files = [str(await claim_copy(db, access, row, grant)) for row in rows]
     await detach_split_files(db, item)
@@ -818,6 +840,10 @@ async def restricted(db, access, grant, item, rows, at):
         title="Recovered photo" if len(files) == 1 else "Recovered photos", body="", occurred_at=occurred, data=data,
         child_id=None, creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
     await touch(record, access.target)
+    # Claiming copies and flushing may wait. A late restore rolls the entire transaction back.
+    await db.flush()
+    if now() >= deadline:
+        raise gone("erased", 410)
     return record
 
 
