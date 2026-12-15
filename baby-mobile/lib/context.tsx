@@ -76,7 +76,7 @@ import {
   producedRevision,
   retriedSave,
   retryLater,
-  switchTooLate,
+  feedTapTooLate,
   unresolvedAttempts,
   queueRemovedUploads,
   uploadedReferences,
@@ -1064,7 +1064,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // A paper taken off while this save was on its way comes off again (`keepTakenOff`).
           const takenOff = Crypto.randomUUID();
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
-            ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
+            ...(next.type === "feed_action" && result && feedTapTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? acknowledgedBirthDrafts(s, next, result) : {}),
             ...(result ? { settled: withSettled(s, next.id, settledRecord(s, next, result)).settled } : {}),
             ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
