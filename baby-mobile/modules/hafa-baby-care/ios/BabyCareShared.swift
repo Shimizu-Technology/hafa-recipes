@@ -228,6 +228,7 @@ struct BabyCareRunning: Codable, Hashable {
   var segments: [BabyCareSegment]?
   var currentSide: String?
   var mine: Bool
+  var paused: Bool? = nil
 }
 
 /// While expecting: the due date (YYYY-MM-DD), and the week, day and days to go on the profile's calendar when it was made.
@@ -335,6 +336,8 @@ struct BabyCareState: Codable, Hashable {
   /// API's own answer says a Start it took from here has stopped just by leaving it out (#954): the app's rows can be
   /// older than its "as of" when its record fetch failed after its bootstrap worked.
   var snapshotFetched: Bool?
+  // Starts in the app outbox must reach the server before this queue posts their taps.
+  var localFeedIds: Set<String>?
 }
 
 /// A feed Start, Switch or Stop from here the API has: until the app's rows have it too, the Lock Screen keeps it.
@@ -654,6 +657,15 @@ final class BabyCareStore: @unchecked Sendable {
     return (state, session, token)
   }
 
+  func localStarts(_ ids: Set<String>, owner: String) throws {
+    try withFileLock {
+      var state = try readState()
+      guard state.session?.identity.owner == owner, (state.localFeedIds ?? []) != ids else { return }
+      state.localFeedIds = ids.isEmpty ? nil : ids
+      try write(state, BabyCareShared.stateFile)
+    }
+  }
+
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
 
   /// The widget must draw a snapshot and its local actions from the same instant.
@@ -748,7 +760,8 @@ final class BabyCareStore: @unchecked Sendable {
       try write(BabyCareState(snapshot: snapshot, session: BabyCareSession(apiBaseUrl: apiBaseURL, binding: snapshot.binding, identity: identity,
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
-                              recentLogs: recentLogs, sentFeedTaps: sentFeedTaps), BabyCareShared.stateFile)
+                              recentLogs: recentLogs, sentFeedTaps: sentFeedTaps,
+                              localFeedIds: held == identity && current.session?.binding == snapshot.binding ? current.localFeedIds : nil), BabyCareShared.stateFile)
     }
   }
 
@@ -890,12 +903,17 @@ final class BabyCareStore: @unchecked Sendable {
       // ActivityKit may still show the old side after the repeat window. The queue
       // already holds the requested change, even across processes.
       if action == "switch", let side, queued.last?.side == side { return nil }
-      let repeated = queued.contains { tap in
+      // A pause and resume name the desired state. A fast pause, resume, pause
+      // is intentional, even when all three arrive within the repeat window.
+      let transition = action == "pause" || action == "resume"
+      let lastTransition = queued.last { $0.action == "pause" || $0.action == "resume" }?.action
+      if (transition && lastTransition == action) || (action == "switch" && lastTransition == "pause") { return nil }
+      let repeated = !transition && queued.contains { tap in
         tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
       }
       if repeated { return nil }
       return try append(kind: .feedAction, recordId: recordId, body: BabyTimerRequests.feedAction(action, side: side, at: now), now: now,
-                        session: session, hold: true, sideBefore: sideBefore)
+                        session: session, hold: !transition, sideBefore: sideBefore)
     }
   }
 
@@ -1092,6 +1110,7 @@ final class BabyCareStore: @unchecked Sendable {
       // Refused (401 or 403): nothing goes until the app configures a new token, which clears this.
       guard !state.requiresReconnect, let (_, current, token) = try readSession(), current == session else { return .noToken }
       // Held by another sender, or for its Undo: nothing after it goes either, so order is kept.
+      if let feed = pending[index].feedAction, state.localFeedIds?.contains(feed.recordId) == true { return .idle }
       if pending[index].held(at: now) || pending[index].heldForUndo(at: now) { return .idle }
       pending[index].claim = claim
       pending[index].claimBoot = now.boot
@@ -1492,9 +1511,10 @@ extension BabyTimerAttributes.ContentState {
     }
     guard let first = taps.first, taps.contains(where: { $0.id == tapId }) else { return undo?.tapId == tapId ? restored() : self }
     // The only tap, and the card's Undo is for it: that Undo holds the feed from just before it, exactly.
-    if taps.count == 1, undo?.tapId == tapId { return restored() }
+    if taps.last?.id == tapId, undo?.tapId == tapId { return restored() }
     func apply(_ state: Self, _ tap: (id: String, action: String, side: String?, sideBefore: String?, at: Date)) -> Self {
       if tap.action == "finish" { return state.ended(at: tap.at) }
+      if tap.action == "pause" || tap.action == "resume" { return state.settingPaused(tap.action == "pause", at: tap.at) }
       return tap.side == state.side ? state : state.switched(at: tap.at)
     }
     // Before the first tap: with no Switch among them, the side the card shows; else the side the first was tapped on,
@@ -1504,6 +1524,7 @@ extension BabyTimerAttributes.ContentState {
     let firstSwitch = taps.first { $0.action == "switch" }?.side
     var before = self
     before.side = firstSwitch == nil ? side : first.sideBefore ?? offeredFirst ?? (firstSwitch == "left" ? "right" : "left")
+    before.paused = first.action == "resume" ? true : nil
     before.sideStartedAt = first.at
     before.leftSeconds = 0
     before.rightSeconds = 0

@@ -13,7 +13,7 @@ enum BabyTimerWords {
   /// "Feeding · Left side", "Mia · Feeding · Left side" with the name setting on, "Feed ended", or "Feed stopped" while
   /// its Undo is open.
   static func headline(_ state: BabyTimerAttributes.ContentState, stale: Bool, undoOpen: Bool = false) -> String {
-    let main = state.endedAt != nil ? ended(state, undoOpen: undoOpen) : stale ? stillFeeding : "Feeding · \(side(state.side)) side"
+    let main = state.endedAt != nil ? ended(state, undoOpen: undoOpen) : state.isPaused ? "Paused · \(side(state.side)) side" : stale ? stillFeeding : "Feeding · \(side(state.side)) side"
     return state.childLabel.isEmpty ? main : "\(state.childLabel) · \(main)"
   }
 
@@ -23,6 +23,7 @@ enum BabyTimerWords {
   /// as on the Lock Screen), or "Feed stopped" / "Feed ended".
   static func islandHeading(_ state: BabyTimerAttributes.ContentState, stale: Bool, undoOpen: Bool) -> String {
     if state.endedAt != nil { return ended(state, undoOpen: undoOpen) }
+    if state.isPaused { return "Paused · \(side(state.side))" }
     return stale ? stillFeeding : "\(side(state.side)) side"
   }
 
@@ -51,6 +52,11 @@ enum BabyTimerWords {
   static func switchTitle(_ state: BabyTimerAttributes.ContentState) -> String { "Switch to \(other(state.side))" }
 
   /// "14m", "1h 5m": a whole feed's length, for the ended state (a running one counts live on screen).
+  static func frozen(_ seconds: Double) -> String {
+    let count = max(0, Int(seconds))
+    return String(format: "%d:%02d", count / 60, count % 60)
+  }
+
   static func length(_ seconds: Double) -> String {
     let minutes = max(0, Int(seconds / 60))
     return minutes < 60 ? "\(minutes)m" : minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
@@ -76,6 +82,7 @@ enum BabyTimerWords {
       let (left, right) = state.seconds(at: ended)
       return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right)).\(note)"
     }
+    if state.isPaused { return "\(name)Feeding paused, \(side(state.side).lowercased()) side.\(note)" }
     if stale { return "\(name)Still feeding? Started \(started). Open Håfa Baby to finish it." }
     return "\(name)Feeding, \(side(state.side).lowercased()) side, started \(started).\(note)"
   }

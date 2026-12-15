@@ -36,6 +36,11 @@ struct BabyTimerAttributes: Codable, Hashable {
     var note: String?
     /// A Start, Switch or Stop tapped here moments ago, still held on this phone: "Feed stopped · Undo" until `until`.
     var undo: Undo? = nil
+    // Nil on older cards. While paused both totals are closed and sideStartedAt is the pause instant.
+    var paused: Bool? = nil
+    var isPaused: Bool { paused == true && endedAt == nil }
+    var activeStart: Date { sideStartedAt.addingTimeInterval(-leftSeconds - rightSeconds) }
+    var activeSeconds: Double { leftSeconds + rightSeconds }
 
     /// What a held tap changed, so Undo puts it back exactly: the tap, and the moving fields from before it.
     struct Undo: Codable, Hashable {
@@ -47,16 +52,31 @@ struct BabyTimerAttributes: Codable, Hashable {
       var sideStartedAt: Date
       var leftSeconds: Double
       var rightSeconds: Double
+      var paused: Bool?
+      var staleAt: Date?
     }
 
     /// Seconds on each side at `date`, the current side's running time included.
     func seconds(at date: Date) -> (left: Double, right: Double) {
-      let running = max(0, (endedAt ?? date).timeIntervalSince(sideStartedAt))
+      let running = paused == true ? 0 : max(0, (endedAt ?? date).timeIntervalSince(sideStartedAt))
       return side == "left" ? (leftSeconds + running, rightSeconds) : (leftSeconds, rightSeconds + running)
+    }
+
+    func settingPaused(_ pause: Bool, at date: Date) -> ContentState {
+      guard endedAt == nil, pause != isPaused else { return self }
+      var next = self
+      (next.leftSeconds, next.rightSeconds) = seconds(at: date)
+      next.paused = pause ? true : nil
+      next.sideStartedAt = date
+      next.staleAt = next.activeStart.addingTimeInterval(BabyTimerRequests.stillFeedingAfter)
+      next.note = nil
+      next.undo = nil
+      return next
     }
 
     /// After a Switch at `date`: the side that was running is added to its total, and the other side starts.
     func switched(at date: Date) -> ContentState {
+      guard !isPaused, endedAt == nil else { return self }
       var next = self, (left, right) = seconds(at: date)
       next.leftSeconds = left
       next.rightSeconds = right
@@ -83,7 +103,7 @@ struct BabyTimerAttributes: Codable, Hashable {
     func undoable(_ tapId: String, action: String, until: Date, before: ContentState) -> ContentState {
       var next = self
       next.undo = Undo(tapId: tapId, action: action, until: until, side: before.side, sideStartedAt: before.sideStartedAt,
-                       leftSeconds: before.leftSeconds, rightSeconds: before.rightSeconds)
+                       leftSeconds: before.leftSeconds, rightSeconds: before.rightSeconds, paused: before.paused, staleAt: before.staleAt)
       return next
     }
 
@@ -95,6 +115,8 @@ struct BabyTimerAttributes: Codable, Hashable {
       next.sideStartedAt = undo.sideStartedAt
       next.leftSeconds = undo.leftSeconds
       next.rightSeconds = undo.rightSeconds
+      next.paused = undo.paused
+      next.staleAt = undo.staleAt ?? staleAt
       next.endedAt = nil
       next.note = nil
       next.undo = nil
@@ -144,7 +166,11 @@ enum BabyTimerRequests {
   /// How long a feed ended from the Lock Screen stays there (design 3, stage 2: 15 minutes after the end).
   static let endedShown: TimeInterval = 15 * 60
 
-  private static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+  private static func iso(_ date: Date) -> String {
+    // A quick pause and resume in one second must sort by time, not random UUID.
+    date.timeIntervalSince1970.rounded() == date.timeIntervalSince1970
+      ? ISO8601DateFormatter().string(from: date) : BabyCareShared.preciseInstant(date)
+  }
 
   /// `CareRecordCreate` with a `FeedStart`: a running breastfeed on `side`, with its one start action.
   static func feedStart(recordId: String, actionId: String = UUID().uuidString.lowercased(), side: String, at: Date) -> BabyCareJSON {
@@ -196,9 +222,9 @@ struct BabyTimerWanted: Equatable {
 /// app has rows for, running or not. An entry that doesn't read is left out, which ends its activity rather than showing
 /// something wrong.
 enum BabyTimerDesired {
-  static func decode(_ data: Data) -> (feeds: [String: BabyTimerWanted], known: Set<String>) {
+  static func decode(_ data: Data) -> (feeds: [String: BabyTimerWanted], known: Set<String>, local: Set<String>, owner: String?) {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rows = root["feeds"] as? [[String: Any]] else {
-      return ([:], [])
+      return ([:], [], [], nil)
     }
     var feeds: [String: BabyTimerWanted] = [:]
     for row in rows {
@@ -211,11 +237,11 @@ enum BabyTimerDesired {
       feeds[record] = BabyTimerWanted(
         attributes: BabyTimerAttributes(recordId: record, kind: "feeding", spaceId: space, childId: child, generation: generation),
         state: .init(side: side, startedAt: started, sideStartedAt: sideStarted, leftSeconds: left, rightSeconds: right,
-                     staleAt: stale, childLabel: row["child_label"] as? String ?? "", endedAt: nil, note: nil),
+                     staleAt: stale, childLabel: row["child_label"] as? String ?? "", endedAt: nil, note: nil, paused: row["paused"] as? Bool == true ? true : nil),
         actionIds: Set(row["action_ids"] as? [String] ?? []))
     }
     let known = Set((root["known"] as? [String] ?? []) + feeds.keys)
-    return (feeds, known)
+    return (feeds, known, Set(root["local"] as? [String] ?? []), root["owner"] as? String)
   }
 }
 

@@ -86,6 +86,34 @@ struct BabyTimerTests {
     let utc = TimeZone(identifier: "UTC")!, english = Locale(identifier: "en_US_POSIX")
 
     do {
+      let start = at("2026-12-06T03:00:00Z")
+      func minute(_ n: Double) -> Date { start.addingTimeInterval(n * 60) }
+      let initial = BabyTimerRequests.startContent(side: "left", at: start)
+      let paused = initial.settingPaused(true, at: minute(3))
+      try check(paused.seconds(at: minute(10)) == (180, 0) && paused.isPaused, "frozen while paused")
+      try check(paused.switched(at: minute(5)) == paused && paused.settingPaused(true, at: minute(6)) == paused, "ignore stale switch and repeat pause")
+      try check(BabyTimerWords.frozen(paused.activeSeconds) == "3:00" && BabyTimerWords.headline(paused, stale: true) == "Paused · Left side", "paused heading and clock")
+      let stopped = paused.ended(at: minute(10)).undoable("end", action: "finish", until: minute(11), before: paused)
+      try check(stopped.endedAt == minute(10) && stopped.activeSeconds == 180 && stopped.restored() == paused, "stop and undo while paused")
+      let resumed = paused.settingPaused(false, at: minute(10))
+      try check(resumed.activeStart == minute(7) && resumed.staleAt == minute(67), "both clocks exclude the break")
+      let done = resumed.switched(at: minute(12)).ended(at: minute(16))
+      try check(done.seconds(at: minute(40)) == (300, 240) && done.activeSeconds == 540, "nine active minutes")
+      let care = try store("pauses")
+      let record = try care.enqueueFeedStart(now: start)!.recordId
+      let later = minute(3).addingTimeInterval(0.25)
+      let first = try care.enqueueFeedAction(recordId: record, action: "pause", now: minute(3))!
+      try check(first.holdUntil == nil && first.feedAction?.side == nil, "pause is reversible immediately and names no side")
+      try check(try care.enqueueFeedAction(recordId: record, action: "pause", now: later) == nil, "duplicate pause")
+      let second = try care.enqueueFeedAction(recordId: record, action: "resume", now: later)!
+      try check(at(second.feedAction!.at) == later, "subsecond resume")
+      try check(try care.enqueueFeedAction(recordId: record, action: "pause", now: later.addingTimeInterval(1)) != nil, "quick second pause")
+      let queued = try care.pending(), snap = try care.state().snapshot!
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: queued)?.paused == true, "widget sees queued pause offline")
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: Array(queued.dropLast()))?.paused == false, "widget sees queued resume")
+    }
+
+    do {
       // The attributes: IDs only, Codable, and the content small (the whole activity must stay under 4 KB).
       let attributes = BabyTimerAttributes(recordId: "feed-1", kind: "feeding", spaceId: "space-a", childId: "child-a", generation: 1)
       let encoded = try JSONEncoder().encode(attributes)
@@ -171,6 +199,21 @@ struct BabyTimerTests {
         }
         try check(try unborn.pending().isEmpty, "nothing queued for \(stage)")
       }
+    }
+
+    do {
+      let care = try store("local-start")
+      try care.localStarts(["app-feed"], owner: "leon")
+      let pause = try care.enqueueFeedAction(recordId: "app-feed", action: "pause")!
+      try care.localStarts([], owner: "other")
+      let api = FakeAPI()
+      let client = BabyCareSyncClient(store: care, transport: api.transport)
+      let held = await client.flushPending()
+      try check(held.remaining == 1 && api.log.isEmpty && care.pending().first?.id == pause.id, "wait for the app's Start")
+      api.log = ["start app-feed"]
+      try care.localStarts([], owner: "leon")
+      let sent = await client.flushPending()
+      try check(sent.sent == 1 && api.log.last == "pause app-feed -", "pause follows accepted app start")
     }
 
     do {

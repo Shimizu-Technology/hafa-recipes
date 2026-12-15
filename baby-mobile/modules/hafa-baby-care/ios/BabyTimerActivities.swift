@@ -40,7 +40,7 @@ enum BabyTimerActivities {
   /// The system marks it stale when its Undo runs out, and past `staleAt` while running, where the views ask "Still
   /// feeding?". An ended one with no Undo isn't stale.
   private static func content(_ state: BabyTimerAttributes.ContentState) -> ActivityContent<BabyTimerAttributes.ContentState> {
-    ActivityContent(state: state, staleDate: state.undo?.until ?? (state.endedAt == nil ? state.staleAt : nil))
+    ActivityContent(state: state, staleDate: state.undo?.until ?? (state.endedAt == nil && !state.isPaused ? state.staleAt : nil))
   }
 
   /// Starts one, or updates the one there. False when Live Activities are off or the system refused.
@@ -96,7 +96,10 @@ enum BabyTimerActivities {
   /// checks the session again, since the actor lets a sign-out run while this one waits. False when the work isn't all
   /// done (a start refused or skipped, or a waiting tap held a change back), so the app sends the list again.
   @discardableResult
-  static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>), store: BabyCareStore = .shared) async -> Bool {
+  static func reconcile(_ desired: (feeds: [String: BabyTimerWanted], known: Set<String>, local: Set<String>, owner: String?), store: BabyCareStore = .shared) async -> Bool {
+    if let owner = desired.owner {
+      do { try store.localStarts(desired.local, owner: owner) } catch { return false }
+    }
     guard let taps = try? store.feedTaps() else { return false }
     if BabyTimerPlan.revoked(try? store.state()) {
       await endAll()
