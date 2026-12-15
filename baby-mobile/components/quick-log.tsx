@@ -76,13 +76,18 @@ type DiaperType = (typeof diaperChoices)[number]["type"];
  * at the largest text and the choices stay in the panel's first screen (#909).
  */
 export const twoAcrossTextLimit = 1.6;
+// Status cards and panels can render separately. All their save buttons use
+// the same write guard, including a panel opened while another tap is pending.
+const QuickWritePending = createContext(false);
+
 /** One big choice inside a panel or running card. `strong` marks the suggested one. */
-export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, disabled, pending, onPress }: { label: string; detail?: string;
+export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; height?: number;
   /** One of too many for a row, so it wraps rather than splitting a word. */
   wraps?: boolean; twoColumns?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
+  const disabled = useContext(QuickWritePending) || !!unavailable,
+    c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
   return <PressTarget accessibilityRole="button" accessibilityState={{ busy: !!pending, disabled: !!disabled }} accessibilityLabel={pending ?? spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} disabled={disabled} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
@@ -765,7 +770,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       onTexture={(texture) => amend((row) => ({ data: withDiaperTexture(row.data, texture) }))}
       onTextureNote={(note) => amend((row) => row.data.texture === "other" ? { data: withDiaperTexture(row.data, "other", note) } : {})}
       onNote={(note) => amend((row) => (row.body === note ? {} : { body: note }))} />;
-  return <>
+  return <QuickWritePending.Provider value={!!flow.pending}>
     {/* Docked at the bottom, what just saved grows upward over the running card, which stays put. Read top-down (the
       large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
       it was tapped on. */}
@@ -801,7 +806,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
           : <Option label={openSleeps.length === 2 ? "End both" : openSleeps.length > 2 ? `End all ${openSleeps.length}` : openSleep ? "End" : "Start"} strong disabled={!!flow.pending} pending={flow.pending?.id === openSleep?.id && flow.pending?.action === "sleep" ? "Ending…" : undefined} onPress={() => void sleep()} />}
       </View>
     </Panel>}
-  </>;
+  </QuickWritePending.Provider>;
 }
 
 /** Large layouts give the status and optional trackers room inside the page. */

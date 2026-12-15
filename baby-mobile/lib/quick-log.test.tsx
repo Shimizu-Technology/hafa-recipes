@@ -166,6 +166,29 @@ it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", 
   }
 );
 
+it("makes other save controls visibly unavailable while a feed ends, then enables them", async () => {
+  const b = setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("Done")!.props.onPress(); });
+  expect(target("End")?.props.disabled).toBe(true);
+  await press("Diaper");
+  expect(target("Pee")?.props.accessibilityState.disabled).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(6000); release(false); });
+  await refresh();
+  expect(target("End")?.props.disabled).toBe(false);
+  expect(target("Pee")?.props.disabled).toBe(false);
+  await press("End");
+  expect(pendingRecords(b.state).find(row => row.kind === "sleep")?.data.end_at).toBeDefined();
+  expect(feedActions()).toHaveLength(1);
+});
+
 it("releases the pending button on a failed Stop and lets the parent retry", async () => {
   const b = setup();
   await mount();

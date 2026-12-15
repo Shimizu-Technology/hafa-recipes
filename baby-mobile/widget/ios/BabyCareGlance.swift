@@ -277,7 +277,12 @@ enum BabyCareTimeline {
     // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
     // so a fetch would send nothing and reload the timeline for nothing (M4). On the phone's own clock, as the sender's.
     if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
-      !head.heldForUndo(at: clock) { return true }
+      !head.heldForUndo(at: clock) {
+      // A failed POST followed by a successful GET redraws us with the same queue.
+      // Suppress that immediate retry, even for an old snapshot. App sync is independent.
+      if let failed = head.lastFailedAt, abs(now.timeIntervalSince(failed)) < 30 { return false }
+      return true
+    }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }

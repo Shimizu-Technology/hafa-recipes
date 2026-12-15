@@ -601,6 +601,21 @@ struct BabyCareGlanceTests {
     }
 
     do {
+      let retry = try store("failed-send-good-fetch")
+      let tapped = Date()
+      try retry.enqueueDiaper(type: "wet", now: tapped)
+      let partial = BabyCareSyncClient(store: retry, transport: { request in
+        let get = request.httpMethod == "GET"
+        return (get ? glanceSnapshot() : Data(), HTTPURLResponse(url: request.url!, statusCode: get ? 200 : 503, httpVersion: nil, headerFields: nil)!)
+      })
+      let changed = await partial.refresh()
+      let input = try retry.timelineInput(), now = Date()
+      try check(changed && input.pending.first?.attempts == 1, "the GET succeeded but the POST still waits")
+      try check(!BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(now)), "a redraw cannot immediately retry a failed POST")
+      try check(BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(now.addingTimeInterval(60))), "a later timeline can retry")
+    }
+
+    do {
       // A scheduled refresh can take a short wait. Pending taps are drawn locally first.
       let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000); return true }, later: {})
       try check(fast, "a quick send is waited for")
