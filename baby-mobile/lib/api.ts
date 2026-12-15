@@ -650,7 +650,7 @@ export function createBabyApi(
     },
     feedAction: (recordId: string, value: FeedAction, g: Fence) =>
       request<BabyRecord>(`/records/${recordId}/feed-action`, "POST",
-        { action_id: value.id, action: value.action, at: value.at, ...(value.side ? { side: value.side } : {}) }, g),
+        { action_id: value.id, action: value.action, at: value.at, ...((value.action === "switch" || value.action === "start") && value.side ? { side: value.side } : {}) }, g),
     sessionAction: (recordId: string, value: SessionAction, g: Fence) =>
       request<BabyRecord>(`/records/${recordId}/session-action`, "POST",
         { action_id: value.id, action: value.action, at: value.at, ...(value.target ? { target: value.target } : {}), ...(value.base ? { base: value.base } : {}) }, g),

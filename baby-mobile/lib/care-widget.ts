@@ -52,6 +52,7 @@ export interface CareSnapshot {
   today: { feeds: number; total: number; wet: number; dirty: number; diapers: { at: string; type: string | null }[] };
   running: {
     record_id: string; kind: "feeding" | "sleep"; started_at: string; mine: boolean;
+    paused?: boolean;
     segments?: { side: string; started_at: string; ended_at: string | null }[]; current_side?: string;
   }[];
   show_child_name: boolean;
@@ -116,6 +117,7 @@ export function buildCareSnapshot(state: Pick<DeviceState, "bootstrap">, rows: B
       ...(feed ? [{
         record_id: feed.record.id, kind: "feeding" as const, started_at: feed.started_at, mine: mine(feed.record),
         segments: feed.segments.slice(-10).map((segment) => ({ side: segment.side, started_at: segment.started_at, ended_at: segment.ended_at ?? null })),
+        ...(feed.paused ? { paused: true } : {}),
         current_side: feed.segments[feed.segments.length - 1].side,
       }] : []),
     ].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at) || (a.record_id < b.record_id ? 1 : -1)).slice(0, 3);
@@ -195,7 +197,11 @@ export function careTapLabel(tap: Pick<PendingCareTap, "kind" | "body">) {
     const type = body.data?.type;
     return type === "both" ? "Wet and dirty diaper" : type === "dirty" ? "Dirty diaper" : "Wet diaper";
   }
-  if (tap.kind === "feed_action") return body.action === "switch" ? "Switched sides" : "Feed finished";
+  if (tap.kind === "feed_action") {
+    if (body.action === "pause") return "Feed paused";
+    if (body.action === "resume") return "Feed resumed";
+    return body.action === "switch" ? "Switched sides" : "Feed finished";
+  }
   if (tap.kind === "undo") return "Undo diaper";
   return "Timer tap";
 }

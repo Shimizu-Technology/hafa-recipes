@@ -279,7 +279,7 @@ export interface SuggestedCategory {
 }
 export interface FeedAction {
   id: string;
-  action: "start" | "switch" | "finish";
+  action: "start" | "switch" | "pause" | "resume" | "finish";
   at: string;
   side?: "left" | "right";
   /** The revision this tap made, set by the API. A retry can't be told from the row alone, so this is the proof. */
