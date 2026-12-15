@@ -445,8 +445,8 @@ def may_see(access, grant, item, files):
         return True
     return (item.deleted_by == access.actor and not item.snapshot.get("parents")
             and item.snapshot.get("kind") in CAREGIVER_KEPT
-            and (item.kind != "file" or all(value in files and files[value].app_user_id == access.actor
-                                            for value in item.attachment_ids)))
+            and (item.kind != "file" or (not item.snapshot.get("protected_files") and all(
+                value in files and files[value].app_user_id == access.actor for value in item.attachment_ids))))
 
 
 def named(item):
@@ -493,9 +493,11 @@ def files_for(access, grant, item, files):
     rows = {value: files[value] for value in wanted if value in files and files[value].space_id == item.space_id
             and files[value].generation == item.generation}
     held = set(item.attachment_ids)
+    # The live Birth day link can disappear before this independent hold expires.
+    protected = set(item.snapshot.get("protected_files", ()))
     return [rows[value] for value in wanted if value in rows
             and (rows[value].state == "ready" or rows[value].state == "deleted" and value in held)
-            and (grant.role == "parent" or rows[value].app_user_id == access.actor)]
+            and (grant.role == "parent" or (value not in protected and rows[value].app_user_id == access.actor))]
 
 
 async def readable_children(db, access, values):

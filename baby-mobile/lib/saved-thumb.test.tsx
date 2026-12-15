@@ -176,7 +176,7 @@ it.each([true, false])("rechecks crossed responses before trusting a thumbnail (
   expect(images()).toHaveLength(1);
   if (!authorized) b.api.attachment.mockRejectedValue({ status: 404 });
   await act(async () => deny());
-  expect(b.api.attachment.mock.calls.length).toBeGreaterThan(2);
+  expect(b.api.attachment).toHaveBeenCalledTimes(3);
   expect(images()).toHaveLength(authorized ? 2 : 0);
 });
 
@@ -211,4 +211,33 @@ it("honors a reconnect denial even after going offline again", async () => {
   b.api.attachment.mockRejectedValue(new Error("offline"));
   await draw(<SavedThumb id="a" verify />);
   expect(images()).toHaveLength(0);
+});
+
+it.each(["denial first", "denial last"])("rechecks from an offline placeholder with two reconnects, %s", async order => {
+  const b = account();
+  b.online = false;
+  b.api.attachment.mockRejectedValue(new Error("offline"));
+  await draw(<SavedThumb id="a" verify />);
+  const connect = async (online: boolean) => {
+    b.online = online;
+    await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+  };
+  let deny!: () => void, approve!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
+  await connect(true);
+  await connect(false);
+  const photo = { mime_type: "image/webp" };
+  b.api.attachment.mockImplementationOnce(() => new Promise(resolve => { approve = () => resolve(photo); }))
+    .mockResolvedValue(photo);
+  await connect(true);
+  if (order === "denial first") {
+    await act(async () => deny());
+    await act(async () => approve());
+  } else {
+    await act(async () => approve());
+    expect(images()).toHaveLength(1);
+    await act(async () => deny());
+  }
+  expect(b.api.attachment).toHaveBeenCalledTimes(5);
+  expect(images()).toHaveLength(1);
 });

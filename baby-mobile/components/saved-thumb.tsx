@@ -39,14 +39,14 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     const unsubscribe = grant?.subscribe(recheck => {
       setSource("file");
       setFull(null);
-      if (recheck && b.online !== false && now !== "file") setVerification(n => n + 1);
+      if (recheck && b.online !== false) setVerification(n => n + 1);
     });
     const stop = () => { active = false; unsubscribe?.(); };
     if (grant?.allows() && b.online === false && now && now !== "file") return stop;
     setFull(null);
     if (now === "file" && !verify && !journalOnly) return;
     // Already showing from memory: only the whole photo, for a large look, is still to come.
-    const known = !!now && !verify && !journalOnly, coming = known ? fileToken(b) : (verify || journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
+    const known = !!now && !verify && !journalOnly, coming = known ? fileToken(b) : (grant ? grant.metadata(verification > 0) : journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
       if (!active || (grant && !grant.valid())) return null;
       if ((verify || journalOnly) && b.keeps?.() !== false) rememberAttachmentType(id, item.mime_type);
       onKnown?.();
