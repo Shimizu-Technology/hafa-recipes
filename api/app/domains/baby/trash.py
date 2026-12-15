@@ -23,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    and_,
     delete,
     func,
     or_,
@@ -46,6 +47,7 @@ from app.domains.baby.attachments import (
     MAX_TOTAL_BYTES,
     acquire_asset_lock,
     asset_scope,
+    attachment_references,
     cleanup_job,
     read_bytes,
     retire_unreferenced_attachments,
@@ -60,7 +62,14 @@ from app.domains.baby.labor_storage import (
     purge_record_labor_state,
 )
 from app.domains.baby.lifecycle import check_visit_link, now
-from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace, Base
+from app.domains.baby.models import (
+    BabyAttachment,
+    BabyChild,
+    BabyImport,
+    BabyRecord,
+    BabySpace,
+    Base,
+)
 from app.domains.baby.security import BabyRoute
 from app.media_lifecycle import acquire_recipe_media_lock
 from app.models.deletion import DeletionCleanupJob
@@ -120,7 +129,9 @@ def file_snapshot(row):
 
 
 async def hold(db, actor, files, at):
-    """One cleanup for the files a delete just retired, due when they're purged instead of now."""
+    """One cleanup for the files a delete just retired, due when they're purged instead of now. A file another entry
+    still uses gets none: its bytes stay while anything uses or holds it, and `settle` erases them after the last."""
+    files = [row for row in files if row.state == "deleted"]
     if not files:
         return None
     job = cleanup_job(actor, [stored_prefix(row) for row in files], after=at + timedelta(days=TRASH_DAYS))
@@ -135,6 +146,26 @@ def trash_row(access, row, kind, files, snapshot, job, at):
                      cleanup_job_id=job.id if job else None, deleted_at=at, purge_after=at + timedelta(days=TRASH_DAYS))
 
 
+async def still_used(db, access, generation, identifiers):
+    """The files a save or delete just took off this entry that another entry or an import still uses, each locked."""
+    candidates = sorted({UUID(str(value)) for value in identifiers})
+    if not candidates:
+        return []
+    rows = list(await db.scalars(select(BabyAttachment).where(
+        BabyAttachment.id.in_(candidates), asset_scope(access, generation, BabyAttachment),
+        BabyAttachment.state == "ready", attachment_references(access, generation, BabyAttachment.id),
+    ).order_by(BabyAttachment.id).execution_options(populate_existing=True)))
+    for file in rows:
+        await acquire_asset_lock(db, file.id)
+    return rows
+
+
+def shared(snapshot, files):
+    """Marks the files held without a cleanup of their own, because another entry still used them."""
+    ids = [str(file.id) for file in files if file.state != "deleted"]
+    return {**snapshot, "shared": ids} if ids else snapshot
+
+
 async def keep_entry(db, access, generation, row, snapshot, identifiers):
     """After `delete_record` wipes a journal entry, milestone or question: keep what it held, files and all.
 
@@ -146,10 +177,14 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
         return False
     held, others, at = [], [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others)
-    item = trash_row(access, row, "entry", held, snapshot, await hold(db, access.actor, held, at), at)
+    # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
+    for file in await still_used(db, access, generation, identifiers):
+        (others if access.target.role != "parent" and file.app_user_id != access.actor else held).append(file)
+    item = trash_row(access, row, "entry", held, shared(snapshot, held), await hold(db, access.actor, held, at), at)
     db.add(item)
     if others:
-        db.add(trash_row(access, row, "file", others, {**file_snapshot(row), "parents": True, "of": str(item.id)},
+        db.add(trash_row(access, row, "file", others,
+                         shared({**file_snapshot(row), "parents": True, "of": str(item.id)}, others),
                          await hold(db, access.actor, others, at), at))
     return True
 
@@ -160,9 +195,12 @@ async def keep_files(db, access, generation, row, identifiers):
         return False
     held, at = [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
+    # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
+    held += [file for file in await still_used(db, access, generation, identifiers)
+             if access.target.role == "parent" or file.app_user_id == access.actor]
     for file in held:
         job = await hold(db, access.actor, [file], at)
-        db.add(trash_row(access, row, "file", [file], file_snapshot(row), job, at))
+        db.add(trash_row(access, row, "file", [file], shared(file_snapshot(row), [file]), job, at))
     return True
 
 
@@ -176,7 +214,79 @@ async def release(db, items, at):
     for item in items:
         await db.delete(item)
     await db.flush()
+    await settle(db, items, at)
     await purge_labor(db, items)
+
+
+async def settle(db, items, at):
+    """These held files without a cleanup of their own, because another entry still used them. Once nothing holds one
+    any more and it's `deleted`, it goes now; the cleanup checks again under the file's lock before erasing."""
+    prefixes = {}
+    for identifier in sorted({UUID(value) for item in items for value in (item.snapshot or {}).get("shared") or []}):
+        file = await db.get(BabyAttachment, identifier, populate_existing=True)
+        if file is None or file.state != "deleted" or await db.scalar(select(BabyTrash.id).where(
+                BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation,
+                BabyTrash.purge_after > at, BabyTrash.attachment_ids.contains([str(identifier)])).limit(1)):
+            continue
+        try:
+            prefixes.setdefault(file.app_user_id, []).append(stored_prefix(file))
+        except HTTPException:
+            continue
+    for owner, values in prefixes.items():
+        db.add(cleanup_job(owner, values))
+
+
+async def retained(db, prefix):
+    """Asked by the cleanup worker under the file's lock, just before it erases a Baby file: is it still on a live
+    entry or a running import, or held in Recently Deleted, in its own space at that space's generation? Then it stays.
+
+    An erased space or account has no row or a newer generation left, so its erasure goes ahead as before.
+    """
+    if not await db.scalar(text("SELECT to_regclass('public.baby_attachments') IS NOT NULL")):
+        return False
+    file = await db.get(BabyAttachment, UUID(prefix.split("/")[3]), populate_existing=True)
+    if file is None or file.space_id is None:
+        return False
+    try:
+        if stored_prefix(file) != prefix:
+            return False
+    except HTTPException:
+        return False
+    space = await db.get(BabySpace, file.space_id, populate_existing=True)
+    if space is None or space.status != "active" or space.generation != file.generation:
+        return False
+    named = func.jsonb_build_array(str(file.id))
+
+    def here(model):
+        return and_(model.space_id == file.space_id, model.generation == file.generation)
+
+    checks = [
+        select(BabyRecord.id).where(here(BabyRecord), BabyRecord.deleted_at.is_(None),
+                                    BabyRecord.data["attachment_ids"].contains(named)).exists(),
+        select(BabyImport.id).where(here(BabyImport), BabyImport.status.in_(["queued", "processing"]),
+                                    BabyImport.request["attachment_ids"].contains(named)).exists(),
+    ]
+    if await table_exists(db):
+        checks.append(select(BabyTrash.id).where(here(BabyTrash), BabyTrash.purge_after > now(),
+                                                 BabyTrash.attachment_ids.contains(named)).exists())
+    return bool(await db.scalar(select(or_(*checks))))
+
+
+async def drop_file(db, file):
+    """An explicit Delete of a file ends every removal of it still held: it goes with the file, now."""
+    if not await table_exists(db):
+        return
+    value = str(file.id)
+    for item in list(await db.scalars(select(BabyTrash).where(
+            BabyTrash.space_id == file.space_id, BabyTrash.attachment_ids.contains([value]),
+    ).order_by(BabyTrash.id).with_for_update())):
+        rest = [other for other in item.attachment_ids if other != value]
+        if item.kind == "file" and not rest:
+            await db.delete(item)
+            continue
+        item.attachment_ids = rest
+        if value in (item.snapshot.get("shared") or []):
+            item.snapshot = {**item.snapshot, "shared": [other for other in item.snapshot["shared"] if other != value]}
 
 
 async def purge_labor(db, items):
@@ -229,12 +339,13 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     the labor history of a personal entry they held."""
     if not await table_exists(db):
         return 0
+    at = at or now()
     # A file restore may hold the record before requesting the entry. Never wait on
     # either lock in the sweep, and leave busy entries intact for the next pass.
     candidates = (await db.execute(
         select(BabyTrash.id, BabyTrash.record_id)
         .join(BabyRecord, BabyRecord.id == BabyTrash.record_id)
-        .where(BabyTrash.purge_after <= (at or now()))
+        .where(BabyTrash.purge_after <= at)
         .order_by(BabyTrash.purge_after, BabyTrash.id).limit(limit)
         .with_for_update(skip_locked=True)
     )).all()
@@ -250,6 +361,7 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     expired = [row.id for row in candidates if row.record_id not in busy]
     purged = (await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)).returning(
         BabyTrash.kind, BabyTrash.space_id, BabyTrash.generation, BabyTrash.record_id, BabyTrash.snapshot))).all()
+    await settle(db, purged, at)
     await purge_labor(db, purged)
     await db.commit()
     return len(purged)
@@ -390,7 +502,8 @@ async def recently_deleted_file(identifier: UUID, file_id: UUID, user: User, db:
         file = next((row for row in files_for(access, grant, item, files) if row.id == file_id), None)
         if file is None:
             raise HTTPException(404, "Attachment unavailable")
-        if file.state == "deleted":
+        # A file another entry still used when it came off has no cleanup of its own: it's kept while this is.
+        if file.state == "deleted" and str(file.id) not in (item.snapshot.get("shared") or []):
             job = await db.get(DeletionCleanupJob, item.cleanup_job_id, populate_existing=True) if item.cleanup_job_id else None
             if not waiting(job, now()):
                 raise HTTPException(404, "Attachment unavailable")
@@ -434,6 +547,9 @@ async def returnable(db, item, identifiers, held):
             continue
         if row.state == "ready" or row.state == "deleted" and value in held:
             rows[value] = row
+    # Under the locks the cleanup takes: once its time is up, the cleanup may already have erased what it held.
+    if item.purge_after <= now():
+        raise gone("erased", 410)
     return [rows[value] for value in dict.fromkeys(str(value) for value in identifiers) if value in rows]
 
 

@@ -712,6 +712,9 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
     row = await attachment_for(db, access, identifier, write=True, deleting=True)
     await acquire_asset_lock(db, identifier)
     if row.state != "deleted":
+        from app.domains.baby.trash import drop_file
+
+        await drop_file(db, row)
         db.add(cleanup_job(user.id, [stored_prefix(row)]))
         row.state = "deleted"
         await touch(row, access.grant(row) if access.enabled else None)

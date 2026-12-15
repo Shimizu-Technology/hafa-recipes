@@ -21,7 +21,16 @@ the worker erased the files within seconds, and S3 versioning is off.
   temperature, growth, custom), events and visits, saved posts and categories, lists and routines, babies, chats. A
   diaper or an event deleted with its photos or papers still loses them. Restoring those has side effects that a photo
   doesn't: running feeds, visit links let go on delete, a series and its reminders, imports and categories.
-- `DELETE /attachments/{id}`, a draft upload's `release`, and the seven-day reclaim of unused uploads are unchanged.
+- **A photo another entry still uses (#1237):** taking it off one entry (or deleting a kept entry that has it) still
+  makes its own item with its own 30 days, even though the file stays `ready` for the other entry. That item has no
+  cleanup job of its own and lists the file under `snapshot.shared`. Each removal is separate: taking the same photo off
+  two entries on different days gives two items with two expiry dates, and restoring either puts it back on its own
+  entry. Before the cleanup worker erases any Baby file, it checks again under the file's lock. If a live entry or a
+  running import in the file's space and generation still uses it, or an unexpired item still holds it, the worker
+  leaves it. When the last such item expires or is deleted now and nothing uses the file, `settle` queues its cleanup
+  at once. An erased space, an erased account or Erase Baby data leaves no row or a newer generation, so those erasures
+  go ahead at once as before. `DELETE /attachments/{id}` still erases the file at once and ends every item that held it.
+- A draft upload's `release` and the seven-day reclaim of unused uploads are unchanged.
 
 ## Data model (migration 072, additive)
 

@@ -815,3 +815,210 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam):
     for suffix in ("", "?size=thumb"):
         assert (await fam.c.get(path + suffix, headers=caregiver)).status_code == 404
     assert items[0]["files"] == []
+
+
+async def take_off(fam, record, photo):
+    kept = [value for value in record["data"]["attachment_ids"] if value != photo]
+    taken = await fam.c.patch(f"{API}/records/{record['id']}", headers=fam.h,
+                              json={"revision": record["revision"], "data": {**record["data"], "attachment_ids": kept}})
+    assert taken.status_code == 200, taken.text
+    return taken.json()
+
+
+async def on_two_moments(fam):
+    """One photo on two moments, each with a photo of its own too."""
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    pair = []
+    for title in ("Bath", "Park"):
+        own = await recheck.upload(fam.api, fam.family, "owner")
+        pair.append(await save(fam, fam.h, title=title, data={"moment": True, "attachment_ids": [own, photo]}))
+    return photo, pair
+
+
+async def taken_off_both(fam, first):
+    """Taken off each moment five days apart, `first` first. Returns the photo, the moments in that order, and the two
+    holds, earlier first."""
+    photo, pair = await on_two_moments(fam)
+    order = pair if first == 0 else pair[::-1]
+    await take_off(fam, order[0], photo)
+    async with fam.api.sessions() as db:
+        earlier = await db.scalar(select(BabyTrash))
+        earlier.deleted_at -= timedelta(days=5)
+        earlier.purge_after -= timedelta(days=5)
+        await db.commit()
+    await take_off(fam, order[1], photo)
+    return photo, order, await held(fam)
+
+
+async def stored(fam, photo):
+    from app.domains.baby import storage
+
+    async with fam.api.sessions() as db:
+        return storage.local_path((await db.get(BabyAttachment, UUID(photo))).object_key).exists()
+
+
+async def run_cleanup(fam, *, due=True):
+    """Every queued Baby cleanup made due (a 30-day wait over, or a stale one), then run by a fresh worker."""
+    if due:
+        async with fam.api.sessions() as db:
+            for job in await recheck_jobs(fam):
+                (await db.get(DeletionCleanupJob, job.id)).next_attempt_at = now() - timedelta(seconds=1)
+            await db.commit()
+    worker = recheck.privacy.cleanup.DurableDeletionCleanupWorker()
+    while (claimed := await worker.claim_next_job()) is not None:
+        await worker.execute_claimed_job(claimed)
+
+
+async def entry_photos(fam, record):
+    found = await fam.c.get(f"{API}/records/{record['id']}", headers=reads(fam)["other"])
+    assert found.status_code == 200, found.text
+    return found.json()["data"]["attachment_ids"]
+
+
+@pytest.mark.parametrize("first", [0, 1])
+async def test_each_removal_of_a_shared_photo_gets_its_own_30_days(fam, first):
+    photo, order, (earlier, later) = await taken_off_both(fam, first)
+    # Taken off the first moment while the other still had it: held all the same, without a cleanup of its own.
+    assert (earlier.kind, earlier.attachment_ids, str(earlier.record_id)) == ("file", [photo], order[0]["id"])
+    assert earlier.cleanup_job_id is None and earlier.snapshot["shared"] == [photo]
+    assert (later.kind, later.attachment_ids, str(later.record_id)) == ("file", [photo], order[1]["id"])
+    assert "shared" not in later.snapshot and (await job_of(fam, later)).next_attempt_at == later.purge_after
+    assert timedelta(days=5) <= later.purge_after - earlier.purge_after < timedelta(days=5, minutes=1)
+    for who in ("owner", "other"):
+        listing = await listed(fam, reads(fam)[who])
+        assert {item["id"]: [file["id"] for file in item["files"]] for item in listing} == {
+            str(earlier.id): [photo], str(later.id): [photo]}
+        picture = await fam.c.get(f"{API}/trash/{earlier.id}/files/{photo}", headers=reads(fam)[who])
+        assert picture.status_code == 200
+    # Restoring the earlier removal puts it back on its own moment, and the other removal's stale cleanup leaves it.
+    restored = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    assert photo in await entry_photos(fam, order[0]) and photo not in await entry_photos(fam, order[1])
+    await run_cleanup(fam)
+    assert await stored(fam, photo)
+    assert (await fam.c.get(f"{API}/attachments/{photo}", headers=reads(fam)["other"])).status_code == 200
+    async with fam.api.sessions() as db:
+        assert await purge_due(db, at=later.purge_after) == 1
+    await run_cleanup(fam)
+    assert await held(fam) == [] and await stored(fam, photo)
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyAttachment, UUID(photo))).state == "ready"
+
+
+@pytest.mark.parametrize("first", [0, 1])
+async def test_restoring_the_later_removal_leaves_the_earlier_one_its_own_window(fam, first):
+    photo, order, (earlier, later) = await taken_off_both(fam, first)
+    restored = await fam.c.post(f"{API}/trash/{later.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    assert photo in await entry_photos(fam, order[1]) and photo not in await entry_photos(fam, order[0])
+    assert (await job_of(fam, later)).status == "completed"
+    assert [item["id"] for item in await listed(fam, reads(fam)["owner"])] == [str(earlier.id)]
+    # Its window ends with the photo in use: nothing is erased.
+    async with fam.api.sessions() as db:
+        assert await purge_due(db, at=earlier.purge_after) == 1
+    assert await recheck_jobs(fam) == []
+    await run_cleanup(fam)
+    assert await stored(fam, photo) and photo in await entry_photos(fam, order[1])
+
+
+async def test_one_removal_erased_now_keeps_the_photo_until_the_other_ends(fam):
+    photo, order, (earlier, later) = await taken_off_both(fam, 0)
+    assert (await fam.c.delete(f"{API}/trash/{later.id}", headers=fam.h)).status_code == 204
+    await run_cleanup(fam, due=False)
+    # The earlier removal still holds it: it can still be seen and taken back.
+    assert await stored(fam, photo)
+    assert (await fam.c.get(f"{API}/trash/{earlier.id}/files/{photo}", headers=reads(fam)["other"])).status_code == 200
+    # Once that one ends too, the last to let go queues the cleanup, and the photo goes.
+    async with fam.api.sessions() as db:
+        assert await purge_due(db, at=earlier.purge_after) == 1
+    (job,) = await recheck_jobs(fam)
+    assert [prefix.split("/")[3] for prefix in job.storage_prefixes] == [photo] and job.next_attempt_at is None
+    await run_cleanup(fam, due=False)
+    assert not await stored(fam, photo)
+
+
+async def test_erasing_the_last_removal_now_erases_the_photo_now(fam):
+    photo, order, (earlier, later) = await taken_off_both(fam, 1)
+    for item in (later, earlier):
+        assert (await fam.c.delete(f"{API}/trash/{item.id}", headers=fam.h)).status_code == 204
+    await run_cleanup(fam, due=False)
+    assert await held(fam) == [] and not await stored(fam, photo)
+
+
+async def test_restore_and_erase_of_a_shared_photo_at_the_same_time(fam):
+    import asyncio
+
+    photo, order, (earlier, later) = await taken_off_both(fam, 0)
+    restored, erased = await asyncio.gather(
+        fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h),
+        fam.c.delete(f"{API}/trash/{later.id}", headers=fam.ho))
+    assert (restored.status_code, erased.status_code) == (200, 204), (restored.text, erased.text)
+    await run_cleanup(fam, due=False)
+    assert await stored(fam, photo) and photo in await entry_photos(fam, order[0])
+    # The same removal restored and erased at once: exactly one of them happens.
+    _, _, (first, second) = await taken_off_both(fam, 0)
+    results = await asyncio.gather(fam.c.post(f"{API}/trash/{first.id}/restore", headers=fam.h),
+                                   fam.c.delete(f"{API}/trash/{first.id}", headers=fam.ho))
+    assert sorted(result.status_code for result in results) in ([200, 404], [204, 404])
+
+
+async def test_a_cleanup_interrupted_before_a_restore_checks_again_under_the_lock(fam):
+    photo, order, (earlier, later) = await taken_off_both(fam, 0)
+    async with fam.api.sessions() as db:
+        (await db.get(DeletionCleanupJob, later.cleanup_job_id)).next_attempt_at = now() - timedelta(seconds=1)
+        await db.commit()
+    worker = recheck.privacy.cleanup.DurableDeletionCleanupWorker()
+    claimed = await worker.claim_next_job()
+    assert claimed == later.cleanup_job_id
+    # While the worker holds the photo's lock, a restore is told to retry, never half done.
+    async with fam.api.sessions() as db, db.begin():
+        await recheck.privacy.cleanup.acquire_recipe_media_lock(db, UUID(photo))
+        busy = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
+        assert busy.status_code == 409
+    restored = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    # The interrupted cleanup resumes after the restore, finds the photo in use, and leaves it.
+    await worker.execute_claimed_job(claimed)
+    assert await stored(fam, photo) and (await job_of(fam, later)).status == "completed"
+
+
+async def test_a_restore_whose_window_ends_while_it_waits_for_the_lock_is_refused(fam, monkeypatch):
+    photo, order, (earlier, later) = await taken_off_both(fam, 0)
+    clock = {"at": now()}
+    locked = trash.acquire_asset_lock
+
+    async def slow(db, identifier):
+        await locked(db, identifier)
+        clock["at"] = earlier.purge_after + timedelta(seconds=1)
+
+    monkeypatch.setattr(trash, "now", lambda: clock["at"])
+    monkeypatch.setattr(trash, "acquire_asset_lock", slow)
+    late = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
+    assert (late.status_code, late.json()["detail"]) == (410, {"code": "erased"})
+    assert photo not in await entry_photos(fam, order[0])
+    assert len(await held(fam)) == 2
+
+
+async def test_a_deleted_moment_holds_a_photo_another_moment_still_uses(fam):
+    photo, (bath, park) = await on_two_moments(fam)
+    await delete(fam, fam.h, bath)
+    (entry,) = await held(fam)
+    assert photo in entry.attachment_ids and entry.snapshot["shared"] == [photo]
+    assert sorted(prefix.split("/")[3] for prefix in (await job_of(fam, entry)).storage_prefixes) == [
+        value for value in bath["data"]["attachment_ids"] if value != photo]
+    await take_off(fam, park, photo)
+    restored = await fam.c.post(f"{API}/trash/{entry.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["record"]["data"]["attachment_ids"] == bath["data"]["attachment_ids"]
+    await run_cleanup(fam)
+    assert await stored(fam, photo)
+
+
+async def test_deleting_a_shared_photo_for_good_ends_its_removals(fam):
+    photo, (bath, park) = await on_two_moments(fam)
+    await take_off(fam, bath, photo)
+    assert len(await held(fam)) == 1
+    assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.h)).status_code == 204
+    assert await held(fam) == [] and photo not in await entry_photos(fam, park)
+    await run_cleanup(fam, due=False)
+    assert not await stored(fam, photo)
