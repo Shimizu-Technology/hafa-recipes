@@ -1,14 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 type Button = { text: string; onPress?: () => void };
-const alert = vi.hoisted(() => ({ calls: [] as { buttons: Button[]; options?: { onDismiss?: () => void } }[] }));
+const alert = vi.hoisted(() => ({ calls: [] as { title: string; body: string; buttons: Button[]; options?: { onDismiss?: () => void } }[] }));
 vi.mock("react-native", () => ({
-  Alert: { alert: (_title: string, _body: string, buttons: Button[], options?: { onDismiss?: () => void }) => {
-    alert.calls.push({ buttons, options });
+  Alert: { alert: (title: string, body: string, buttons: Button[], options?: { onDismiss?: () => void }) => {
+    alert.calls.push({ title, body, buttons, options });
   } },
 }));
 
-import { AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
+import { ASK_ACTIONS_BODY, ASK_ACTIONS_TITLE, confirmAskActions, AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value }))) {
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" } } };
@@ -21,6 +21,16 @@ function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: 
 const press = (label: string) => alert.calls.at(-1)!.buttons.find((button) => button.text === label)!.onPress!();
 
 beforeEach(() => { alert.calls = []; });
+
+it.each(["Allow changes", "Keep off", "dismiss"])("asks separately before allowing record changes: %s", async choice => {
+  const result = confirmAskActions();
+  expect(alert.calls).toHaveLength(1);
+  expect(alert.calls[0]).toMatchObject({ title: ASK_ACTIONS_TITLE, body: ASK_ACTIONS_BODY });
+  expect(alert.calls[0].body).toContain("Nothing is saved until");
+  if (choice === "dismiss") alert.calls[0].options!.onDismiss!();
+  else press(choice);
+  await expect(result).resolves.toBe(choice === "Allow changes");
+});
 
 it("proceeds without asking when permission already exists", async () => {
   const b = baby(true);

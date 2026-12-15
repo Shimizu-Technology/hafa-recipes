@@ -123,6 +123,9 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     await call("POST", "/api/v1/baby/enroll")
     await call("POST", "/api/v1/baby/visit-defaults/read")
     await call("PATCH", "/api/v1/baby/profile", json={"ai_consent": True})
+    await call("PUT", "/api/v1/baby/ask/actions/consent", expected=403,
+               json={"acknowledge_version": 1, "state": "unreviewed"})
+    assert await call("DELETE", "/api/v1/baby/ask/actions/consent") == {"granted": False}
     await call("PATCH", "/api/v1/baby/profile/contacts", json={"doctor": {"phone": "671-555-0100"}})
     await call("PATCH", "/api/v1/baby/care-contacts", json={"space_id": None, "expected_epoch": None, "expected_revision": 1, "doctor": {"after_hours_phone": "671-555-0199"}})
     child_id = str(uuid4())
