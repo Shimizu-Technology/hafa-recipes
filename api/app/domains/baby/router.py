@@ -174,7 +174,7 @@ from app.domains.baby.today import (
     shared,
     today_lists,
 )
-from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, file_snapshot, keep_entry, keep_files
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 
@@ -1956,6 +1956,8 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
             BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active"
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
+    # Where a removed photo was, taken before this save can give the entry another baby or audience (#1239).
+    before = file_snapshot(access, row) if removed_attachments and access.enabled else None
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
@@ -1967,7 +1969,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     # Files taken off an entry go to Recently Deleted, each on its own.
-    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments):
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:

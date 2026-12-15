@@ -7,7 +7,7 @@ import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
-import { daysLeft, trashCaption } from "../lib/recently-deleted";
+import { daysLeft, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
 import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
@@ -29,6 +29,8 @@ function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state
 export default function RecentlyDeleted() {
   const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
+    // Where a photo would go, asked before it goes back (#1239). `again` when a confirmed place changed meanwhile.
+    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean }>(),
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
@@ -44,7 +46,8 @@ export default function RecentlyDeleted() {
     const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
-  async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean) {
+  async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean,
+    confirming = false) {
     if (busy) return;
     const fenced = fence(item);
     if (!fenced) {
@@ -61,7 +64,10 @@ export default function RecentlyDeleted() {
       if (reread) setAttempt((n) => n + 1);
       void b.sync();
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : undefined;
+      const code = error instanceof ApiError ? error.code : undefined,
+        question = error instanceof ApiError ? restoreQuestion(code, error.detail) : null;
+      // Nothing changed: the photo stays here with its own days left until she chooses.
+      if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
       if (code === "erased" || code === "already_back") drop(item);
       if (code === "already_back") void b.sync();
       toast(messageFor(error));
@@ -69,9 +75,9 @@ export default function RecentlyDeleted() {
       setBusy(false);
     }
   }
-  const restore = (item: TrashItem) => void act(item, async fenced => {
+  const restore = (item: TrashItem, choice: Parameters<typeof b.api.restoreTrash>[2] = {}) => void act(item, async fenced => {
     const start = b.latest(), lease = b.api.lease(), calendar = startCalendarRead(b.api);
-    const { record } = await b.api.restoreTrash(item, fenced);
+    const { record } = await b.api.restoreTrash(item, fenced, choice);
     if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
     // The server already restored it. Sync still runs if local storage is unavailable.
     try {
@@ -106,11 +112,15 @@ export default function RecentlyDeleted() {
     } catch {
       // Leave the marker for ordered sync if confirmation failed.
     }
-  }, "Restored.", true);
+  }, choice.to === "restricted" ? "Recovered as a private photo." : "Restored.", true, !!choice.confirm);
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
     { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },
   ]);
+  // The sheet closes on a choice; a further question opens it again with the new place.
+  const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { setAsked(undefined); restore(item, choice); };
+  const sheet = asked && restoreSheet(asked.question, bootstrap?.children ?? [],
+    familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again);
   const who = parent ? " Both parents see what’s deleted from your family." : caregiver ? " You see only what you deleted." : "";
   return <Screen title="Recently Deleted" back>
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
@@ -127,6 +137,14 @@ export default function RecentlyDeleted() {
       actions={chosen ? [
         { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline", disabled: busy, onPress: () => restore(chosen) },
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
+      ] : []} />
+    <ActionSheet visible={!!asked} onClose={() => setAsked(undefined)} title={sheet?.title} message={sheet?.message}
+      cancelTitle="Keep in Recently Deleted"
+      actions={asked && sheet ? [
+        ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
+          disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
+        { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
+          onPress: () => answer(asked.item, { to: "restricted" }) },
       ] : []} />
   </Screen>;
 }

@@ -106,13 +106,31 @@ since lost.
   kept is already `ready`; anything else is dropped from the list. Every file that goes back is stamped again. The
   parents' photos a caregiver's delete took off come back with the entry, whoever restores it. The delayed cleanup jobs
   are cancelled under their row locks, so the worker can't claim one mid-restore.
-- **A file:** it goes back on its entry if the entry is live in the same space at the same generation and the restorer
-  may change it (a caregiver only on a milestone). If the entry is in Recently Deleted and the restorer sees it, the
-  entry comes back with it. If the entry is full (8 files on a saved post, 20 on anything else), or gone, a kind that
-  isn't kept, or in another space or generation, a parent gets the file back as a new moment in the file's space, dated
-  as the entry was, with the entry's baby if that baby is still there, and with "Also show to caregivers" off. In a
-  personal space that moment is `just_me`, so Create family never takes it along. A caregiver gets 409 `entry_gone` or
-  `entry_full` instead.
+- **A file (#1239):** each removal records where the photo was: its entry's baby (`child_id`), who saw the entry's photos
+  (`audience`: `owner` in a personal space, `parents`, or `caregivers` for a kind or entry shown to them) and whether it
+  was a birth-day entry (`labor`). A save that removes a photo and changes the baby in one go records the baby from
+  before the save. A restore puts the photo back on its entry only when the entry is live in the same space and
+  generation, the restorer may change it (a caregiver only on a milestone), it has room (8 files on a saved post, 20 on
+  anything else), and the baby is the same and no more people would see it. A narrower audience goes back without
+  asking. Otherwise nothing changes and the answer says why:
+  - The baby changed (assigned, moved to a sibling or taken off) or more people would see it: 409
+    `confirm_destination` with `removed` and `restore_to` (`child_id`, `audience`; a baby the reader can't read is
+    null) and a `confirm` token. The token is bound to the item, the entry's exact revision, space, generation, baby and
+    audience, so any later change, even back to the same values, needs a new choice. Sending it back as
+    `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
+  - The entry was deleted, moved to another space or generation, is full, or the hold predates `audience` and caregivers
+    would see it now: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is
+    never named.
+  - A photo never brings its deleted entry back. The entry has its own item and comes back only from it.
+  - `{"to": "restricted"}` recovers the photo apart, as a new journal entry in the hold's own space titled "Recovered
+    photo", with no baby, not a moment and not shown to caregivers; `just_me` in a personal space, so Create family never
+    takes it along. It never recreates the entry, a timer, a reminder or a visit. A birth-day photo is refused with 409
+    `stays_on_entry`: it only goes back on its own entry, so it stays out of Photos & papers.
+  - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
+    or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.
+  - Cancelling sends nothing: the item keeps its expiry and its cleanup job.
+  - Every check runs under the item's and the entry's row locks, at commit, so a request from an older build that sends
+    `{}` is checked the same way and only restores when nothing changed.
 - Everything is checked before anything is saved: a refusal never leaves half a restore behind.
 - **Storage:** what's in Recently Deleted doesn't count toward the 250 MB file allowance (it's already `deleted`). A
   restore that would take the space past the allowance answers 429 `no_room`, and the app says to delete something
@@ -125,6 +143,10 @@ since lost.
 | 409 | `already_back` | the entry is already live; its held files' cleanup is made due now and the item goes | "This is already back." Removes the tile and syncs |
 | 409 | `entry_gone` | a caregiver's photo whose milestone they can't restore | "Its milestone was deleted, so this photo can't go back." |
 | 409 | `entry_full` | a caregiver's photo for a milestone with 20 photos | "That milestone is full. Remove a photo from it first." |
+| 409 | `confirm_destination` | a photo whose entry has another baby or a wider audience now | Compares "When removed" with "Restore to"; Restore to that place, Recover as a private photo, or Keep in Recently Deleted |
+| 409 | `restricted_only` | a photo whose entry was deleted, moved, is full or can't be checked | Offers Recover as a private photo, or Keep in Recently Deleted |
+| 409 | `stays_on_entry` | a birth-day photo asked to come back apart | "This photo can only go back on its own entry." |
+| 403 | `needs_parent` | a caregiver's photo whose milestone has another baby or audience | "Its entry changed. A parent needs to restore this photo." |
 | 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
 | 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
 | 403 | `not_yours` | a caregiver's Delete now on an item holding someone else's file | "Only a parent can erase this." |

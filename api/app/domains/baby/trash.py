@@ -14,9 +14,11 @@ import hashlib
 import json
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Body, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Column,
     DateTime,
@@ -37,8 +39,10 @@ from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 from app.domains.baby import security
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
+    CAREGIVER_PHOTO_KINDS,
     access_for,
     family_enabled,
+    is_labor_record,
     labor_linked_attachment,
     labor_media_ids,
     refresh_labor_media_access,
@@ -124,9 +128,31 @@ def entry_snapshot(row):
             "data": row.data, "child_id": str(row.child_id) if row.child_id else None}
 
 
-def file_snapshot(row):
-    return {"kind": row.kind, "child_id": str(row.child_id) if row.child_id else None,
-            "occurred_at": row.occurred_at.isoformat()}
+def audience(space_kind, kind, data, labor):
+    """Who sees an entry's photos: its personal owner, a family's parents, or its parents and caregivers too."""
+    if space_kind != "family":
+        return "owner"
+    shown = data.get("caregivers") is True and (kind == "milestone" or kind == "journal" and data.get("moment") is True)
+    return "caregivers" if not labor and (kind in CAREGIVER_PHOTO_KINDS or shown) else "parents"
+
+
+# Narrowest first: a restore to a later one shows the photo to more people.
+AUDIENCES = ("owner", "parents", "caregivers")
+
+
+def space_kind(access, space_id):
+    return next((grant.space.kind for grant in access.spaces if grant.id == space_id), "personal")
+
+
+def file_snapshot(access, row, entry=None):
+    """Where a photo was when it came off: its entry's kind, baby and who saw it. `entry` is the entry's own snapshot
+    when a delete has already wiped the row."""
+    entry = entry or {"kind": row.kind, "child_id": str(row.child_id) if row.child_id else None,
+                      "occurred_at": row.occurred_at.isoformat(), "data": row.data}
+    data = entry.get("data") or {}
+    labor = is_labor_record(SimpleNamespace(kind=entry["kind"], data=data))
+    return {"kind": entry["kind"], "child_id": entry["child_id"], "occurred_at": entry["occurred_at"],
+            "audience": audience(space_kind(access, row.space_id), entry["kind"], data, labor), "labor": labor}
 
 
 async def hold(db, actor, files, at):
@@ -188,15 +214,18 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
     db.add(item)
     if others:
         db.add(trash_row(access, row, "file", others,
-                         shared({**file_snapshot(row), "parents": True, "of": str(item.id)}, others),
+                         shared({**file_snapshot(access, row, snapshot), "parents": True, "of": str(item.id)}, others),
                          await hold(db, access.actor, others, at), at))
     return True
 
 
-async def keep_files(db, access, generation, row, identifiers):
-    """Files a save took off an entry, each kept on its own so each can go back. False when they aren't kept."""
+async def keep_files(db, access, generation, row, identifiers, before=None):
+    """Files a save took off an entry, each kept on its own so each can go back. False when they aren't kept.
+    `before` is `file_snapshot` of the entry as it was before the save, so a save that also moves it to another baby
+    still records where the photo was."""
     if not getattr(access, "enabled", False) or not await available(db):
         return False
+    before = before or file_snapshot(access, row)
     held, at = [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
     # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
@@ -204,7 +233,7 @@ async def keep_files(db, access, generation, row, identifiers):
              if access.target.role == "parent" or file.app_user_id == access.actor]
     for file in held:
         job = await hold(db, access.actor, [file], at)
-        db.add(trash_row(access, row, "file", [file], shared(file_snapshot(row), [file]), job, at))
+        db.add(trash_row(access, row, "file", [file], shared(before, [file]), job, at))
     return True
 
 
@@ -643,16 +672,70 @@ async def restore_entry(db, access, item, record, at):
     return record, {kept.id for kept in absorbed}
 
 
-async def entry_item(db, access, grant, item, at):
-    """The entry a file came off, if it's in Recently Deleted too and this reader may take it back."""
-    entry = await db.scalar(select(BabyTrash).where(
-        BabyTrash.record_id == item.record_id, BabyTrash.kind == "entry", BabyTrash.space_id == item.space_id,
-        BabyTrash.generation == item.generation, BabyTrash.purge_after > at,
-    ).order_by(BabyTrash.deleted_at.desc()).limit(1).with_for_update())
-    return entry if entry is not None and may_see(access, grant, entry, {}) else None
+class RestoreChoice(BaseModel):
+    """`original` puts the photo back on its entry; `restricted` keeps it apart, as a private entry in its own space.
+    `confirm` is the token a `confirm_destination` answer gave for exactly where the entry is now."""
+
+    model_config = ConfigDict(extra="ignore")
+    to: str = Field(default="original", pattern="^(original|restricted)$")
+    confirm: str | None = Field(default=None, max_length=128)
 
 
-async def restore_file(db, access, grant, item, record, at):
+def destination(grant, record):
+    """Where the photo would go now, in the hold's own space: its entry's baby and who sees the entry's photos."""
+    return {"child_id": str(record.child_id) if record.child_id else None,
+            "audience": audience(grant.space.kind, record.kind, record.data or {}, is_labor_record(record))}
+
+
+def changed(item, place):
+    """None when the entry is where the photo left it, or seen by fewer people; else why a parent must look first."""
+    was = item.snapshot.get("audience")
+    if was is None:
+        # Held before this was recorded: proven only when nobody new could see it, or the kind alone decides it.
+        if place["audience"] != "caregivers" or item.snapshot.get("kind") in CAREGIVER_PHOTO_KINDS:
+            was = place["audience"]
+        else:
+            return "uncertain"
+    if item.snapshot.get("child_id") != place["child_id"]:
+        return "subject"
+    if AUDIENCES.index(place["audience"]) > AUDIENCES.index(was):
+        return "audience"
+    return None
+
+
+def confirm_token(item, record, place):
+    """Bound to this item, this entry's exact revision and where it is: any change after asks again."""
+    return hashlib.sha256(json.dumps([str(item.id), str(record.id), record.revision, str(record.space_id),
+                                      record.generation, place["child_id"], place["audience"]]).encode()).hexdigest()
+
+
+async def shown_child(db, access, value):
+    """A baby named to this reader only if they can still read it, so a confirmation never names a hidden one."""
+    return value if value and value in await readable_children(db, access, [value]) else None
+
+
+async def restricted(db, access, grant, item, rows, at):
+    """Back as a private entry of its own in the photo's own space: no baby, not a moment, never shown to caregivers,
+    and in a personal space kept there. It never brings back its entry, a timer, a reminder or a visit."""
+    if item.snapshot.get("labor"):
+        # A birth-day photo stays out of Photos & papers: only its own entry can take it back.
+        raise gone("stays_on_entry")
+    await cancel_cleanup(db, item, at)
+    files = await put_back(db, access, item, rows)
+    snapshot = item.snapshot
+    occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
+    data = {"attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
+    record = BabyRecord(
+        id=uuid4(), app_user_id=access.actor, space_id=item.space_id, generation=item.generation, kind="journal",
+        title="Recovered photo" if len(files) == 1 else "Recovered photos", body="", occurred_at=occurred, data=data,
+        child_id=None, creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
+    await touch(record, access.target)
+    await db.delete(item)
+    return record
+
+
+async def restore_file(db, access, grant, item, record, at, choice):
+    """Only the selected photo, and only where it's safe: a photo never brings its deleted entry back (#1239)."""
     rows = await returnable(db, item, item.attachment_ids, set(item.attachment_ids))
     parent = grant.role == "parent"
     if not parent and any(row.app_user_id != access.actor for row in rows):
@@ -662,48 +745,57 @@ async def restore_file(db, access, grant, item, record, at):
         await release(db, [item], at)
         await db.commit()
         raise gone("erased", 410)
+    if choice.to == "restricted":
+        if not parent:
+            raise gone("needs_parent", 403)
+        return await restricted(db, access, grant, item, rows, at)
     same = record is not None and record.space_id == item.space_id and record.generation == item.generation
-    if same and record.deleted_at is not None:
-        entry = await entry_item(db, access, grant, item, at)
-        if entry is not None:
-            record, absorbed = await restore_entry(db, access, entry, record, at)
-            if item.id in absorbed:
-                return record
     live = same and record.deleted_at is None and (parent or record.kind == "milestone")
-    if not live and not parent:
-        raise gone("entry_gone")
-    await cancel_cleanup(db, item, at)
-    files = await put_back(db, access, item, rows)
-    if live:
-        kept = [str(value) for value in record.data.get("attachment_ids") or []]
-        merged = kept + [value for value in files if value not in kept]
-        if len(merged) <= MAX_FILES.get(record.kind, 20):
-            previous_media = labor_media_ids(record)
-            record.data = {**record.data, "attachment_ids": merged}
-            await refresh_labor_media_access(db, record, previous_media)
-            record.revision, record.updated_at = record.revision + 1, at
-            await touch(record, access.target)
-            await db.delete(item)
-            return record
+    if not live:
+        if not parent:
+            raise gone("entry_gone")
+        # Never followed into another space or generation, and never named there.
+        raise HTTPException(409, {"code": "restricted_only", "reason": "deleted" if same else "moved"})
+    kept = [str(value) for value in record.data.get("attachment_ids") or []]
+    merged = kept + [str(row.id) for row in rows if str(row.id) not in kept]
+    if len(merged) > MAX_FILES.get(record.kind, 20):
         if not parent:
             raise gone("entry_full")
-    # Its entry is gone, full, or elsewhere: back as a moment of its own in the same space, shown to nobody new, and in
-    # a personal space kept there, so Create family never takes it along.
-    snapshot = item.snapshot
-    occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
-    data = {"moment": True, "attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
-    record = BabyRecord(
-        id=uuid4(), app_user_id=access.actor, space_id=item.space_id, generation=item.generation, kind="journal",
-        title="", body="", occurred_at=occurred, data=data,
-        child_id=await live_child(db, access, "journal", snapshot.get("child_id"), item.space_id),
-        creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
+        raise HTTPException(409, {"code": "restricted_only", "reason": "full"})
+    place = destination(grant, record)
+    why = changed(item, place)
+    if why == "uncertain":
+        if not parent:
+            raise gone("needs_parent", 403)
+        raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain"})
+    if why is not None:
+        if not parent:
+            raise gone("needs_parent", 403)
+        token = confirm_token(item, record, place)
+        if choice.confirm != token:
+            raise HTTPException(409, {
+                "code": "confirm_destination", "reason": why, "confirm": token,
+                "removed": {"child_id": await shown_child(db, access, item.snapshot.get("child_id")),
+                            "audience": item.snapshot.get("audience")},
+                "restore_to": {"child_id": await shown_child(db, access, place["child_id"]),
+                               "audience": place["audience"]},
+            })
+    await cancel_cleanup(db, item, at)
+    files = await put_back(db, access, item, rows)
+    merged = kept + [value for value in files if value not in kept]
+    previous_media = labor_media_ids(record)
+    record.data = {**record.data, "attachment_ids": merged}
+    record.revision, record.updated_at = record.revision + 1, at
+    # Stamped before the caregiver refresh, whose update flushes this row.
     await touch(record, access.target)
+    await refresh_labor_media_access(db, record, previous_media)
     await db.delete(item)
     return record
 
 
 @router.post("/trash/{identifier}/restore")
-async def restore(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None):
+async def restore(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None,
+                  choice: RestoreChoice | None = Body(default=None)):
     access.check_generation(generation)
     item, grant, _ = await held_item(db, access, identifier, write=True)
     at = now()
@@ -716,7 +808,7 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
             raise gone("erased", 410)
         record, _ = await restore_entry(db, access, item, record, at)
     else:
-        record = await restore_file(db, access, grant, item, record, at)
+        record = await restore_file(db, access, grant, item, record, at, choice or RestoreChoice())
     await db.commit()
     from app.domains.baby.router import record_reply
 

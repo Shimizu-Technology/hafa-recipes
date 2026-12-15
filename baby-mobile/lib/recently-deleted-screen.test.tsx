@@ -83,7 +83,7 @@ describe("Recently Deleted", () => {
     const api = setup();
     await mount();
     await choose(0, "Restore");
-    expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { generation: 4, space_id: "fam" });
+    expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { generation: 4, space_id: "fam" }, {});
     expect(mock.toast).toHaveBeenCalledWith("Restored.");
     expect(api.trash).toHaveBeenCalledTimes(2);
     expect(mock.baby.sync).toHaveBeenCalled();
@@ -224,6 +224,65 @@ describe("Recently Deleted", () => {
     expect(mock.toast).toHaveBeenCalledWith(`said ${code}`);
     expect(tiles()).toHaveLength(left);
     expect(mock.baby.sync).toHaveBeenCalledTimes(synced ? 1 : 0);
+  });
+  describe("a photo whose entry changed (#1239)", () => {
+    const photo = item("p", { kind: "file" });
+    const asks = (confirm: string, to: string) => new ApiError("said confirm", 409, false, undefined, "confirm_destination",
+      { code: "confirm_destination", reason: "subject", confirm, removed: { child_id: "k", audience: "parents" }, restore_to: { child_id: to, audience: "parents" } });
+    const question = () => all("ActionSheet")[1];
+    async function pick(title: string) {
+      await act(async () => { await question().props.actions.find((one: { title: string }) => one.title === title).onPress(); });
+      await act(async () => undefined);
+    }
+    function withChildren() {
+      const api = setup({ items: [photo] });
+      mock.baby.state.bootstrap.children = [{ id: "k", name: "Kai", revision: 1 }, { id: "l", name: "Lani", revision: 1 },
+        { id: "l2", name: "Lani", birth_date: "2026-03-01", revision: 1 }];
+      return api;
+    }
+    it("compares where it was with where it would go, and restores only to that confirmed place", async () => {
+      const api = withChildren();
+      api.restoreTrash.mockRejectedValueOnce(asks("t1", "l"));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(mock.toast).not.toHaveBeenCalled();
+      expect(tiles()).toHaveLength(1);
+      expect(question().props.visible).toBe(true);
+      expect(question().props.title).toBe("Check where this photo will go");
+      expect(question().props.message).toBe("When removed: Kai · Parents\nRestore to: Lani · Parents\nIts entry is now about a different child.");
+      expect(question().props.cancelTitle).toBe("Keep in Recently Deleted");
+      expect(question().props.actions.map((one: { title: string }) => one.title)).toEqual(["Restore to Lani · Parents", "Recover as a private photo"]);
+      await pick("Restore to Lani · Parents");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p" }), { generation: 4, space_id: "fam" }, { confirm: "t1" });
+      expect(mock.toast).toHaveBeenCalledWith("Restored.");
+      expect(question().props.visible).toBe(false);
+      expect(api.trash).toHaveBeenCalledTimes(2);
+    });
+    it("asks again with the new place when the entry changed during confirmation", async () => {
+      const api = withChildren();
+      api.restoreTrash.mockRejectedValueOnce(asks("t1", "l")).mockRejectedValueOnce(asks("t2", "l2"));
+      await mount();
+      await choose(0, "Restore photo");
+      await pick("Restore to Lani · Parents");
+      expect(question().props.title).toBe("Its entry changed again");
+      expect(question().props.message).toContain("Restore to: Lani, born March 1, 2026 · Parents");
+      expect(tiles()).toHaveLength(1);
+      await pick("Recover as a private photo");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p" }), { generation: 4, space_id: "fam" }, { to: "restricted" });
+      expect(mock.toast).toHaveBeenCalledWith("Recovered as a private photo.");
+    });
+    it("offers only private recovery when its entry was deleted, and Cancel sends nothing", async () => {
+      const api = setup({ items: [photo] });
+      api.restoreTrash.mockRejectedValueOnce(new ApiError("said", 409, false, undefined, "restricted_only", { code: "restricted_only", reason: "deleted" }));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(question().props.title).toBe("This photo can’t go back on its entry");
+      expect(question().props.actions).toEqual([expect.objectContaining({ title: "Recover as a private photo", detail: "Seen only by parents, with no child assigned." })]);
+      await act(async () => { question().props.onClose(); });
+      expect(question().props.visible).toBe(false);
+      expect(api.restoreTrash).toHaveBeenCalledTimes(1);
+      expect(tiles()).toHaveLength(1);
+    });
   });
   it("sends nothing for an item from a space this phone no longer holds, and reads the list again", async () => {
     const api = setup({ items: [item("a", { space_id: "gone" })] });

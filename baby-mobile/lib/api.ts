@@ -115,7 +115,9 @@ export class ApiError extends Error {
     readonly local = false,
     readonly reason?: "related_space" | "parents_visit",
     /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
-    readonly code?: string
+    readonly code?: string,
+    /** For a Recently Deleted question (`restoreQuestion`), the API's `detail`, which that screen reads field by field. */
+    readonly detail?: unknown
   ) {
     super(message);
   }
@@ -131,6 +133,10 @@ export const trashRefusals: Record<string, string> = {
   entry_gone: "Its milestone was deleted, so this photo can’t go back.",
   entry_full: "That milestone is full. Remove a photo from it first.",
   not_yours: "Only a parent can erase this.",
+  confirm_destination: "Its entry changed. Check where this photo will go.",
+  restricted_only: "This photo can’t go back on its entry.",
+  needs_parent: "Its entry changed. A parent needs to restore this photo.",
+  stays_on_entry: "This photo can only go back on its own entry.",
 };
 /** The row isn't in the space this write named. `moved` says where it went, so the write can follow it. */
 export class MovedError extends ApiError {
@@ -321,7 +327,7 @@ export function createBabyApi(
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false, parentsVisit = false,
-          known = "", refusal = "", code = "";
+          known = "", refusal = "", code = "", question: unknown;
         const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
         if (trash) {
           try {
@@ -330,6 +336,7 @@ export function createBabyApi(
             assertLease(captured);
             code = typeof error?.detail?.code === "string" && Object.hasOwn(trashRefusals, error.detail.code) ? error.detail.code : "";
             refusal = trashRefusals[code] ?? "";
+            if (code === "confirm_destination" || code === "restricted_only") question = error.detail;
           } catch (failure) {
             if (failure instanceof ApiError) throw failure;
           }
@@ -421,7 +428,7 @@ export function createBabyApi(
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
                               : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
         onSignInRequired(false);
@@ -802,8 +809,9 @@ export function createBabyApi(
     trash: () => request<{ items: TrashItem[]; days: number }>("/trash"),
     trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
     /** Back where it was, in its own space: the entry as it reads now. */
-    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
-      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", {}, g),
+    /** `to: "restricted"` keeps a photo apart; `confirm` is the token a `confirm_destination` answer gave (#1239). */
+    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence, choice: { to?: "original" | "restricted"; confirm?: string } = {}) =>
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", choice, g),
     /** Gone for good, now. */
     deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
       request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),
