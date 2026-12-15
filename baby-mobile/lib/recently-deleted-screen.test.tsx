@@ -307,6 +307,30 @@ describe("Recently Deleted", () => {
       expect(question().props.actions).toEqual([]);
       expect(mock.announce).toHaveBeenLastCalledWith(message);
     });
+    it("keeps recovery available after a retryable preview conflict and accepts later profile sync", async () => {
+      const api = withChildren();
+      mock.baby.refresh = vi.fn();
+      api.restoreTrash.mockRejectedValueOnce(changed(2)).mockRejectedValueOnce(new ApiError("Access changed", 409));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(question().props.actions.map((action: { title: string }) => action.title)).toEqual(["Recover as a private photo"]);
+      mock.baby.state.bootstrap.children[1] = { id: "l", name: "Ana", revision: 2 };
+      await act(async () => renderer!.update(<RecentlyDeleted />));
+      await pick("Restore to Ana · Parents");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(photo, expect.anything(), { confirm: "token2" });
+    });
+    it.each(["erased", "already_back"])("closes the comparison and removes the tile on preview %s", async code => {
+      const api = withChildren();
+      mock.baby.refresh = vi.fn();
+      api.restoreTrash.mockRejectedValueOnce(changed(2))
+        .mockRejectedValueOnce(new ApiError("said " + code, code === "erased" ? 410 : 409, false, undefined, code));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(question().props.visible).toBe(false);
+      expect(tiles()).toHaveLength(0);
+      expect(mock.toast).toHaveBeenCalledWith("said " + code);
+      expect(mock.baby.sync).toHaveBeenCalledTimes(code === "already_back" ? 1 : 0);
+    });
     it.each([false, true])("refreshes an outdated comparison without restoring (cancel: %s)", async cancel => {
       const api = withChildren();
       mock.baby.refresh = vi.fn(async () => {

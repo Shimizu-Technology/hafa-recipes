@@ -54,11 +54,17 @@ export default function RecentlyDeleted() {
     const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
+  function removeUnavailable(item: TrashItem, code?: string) {
+    if (code !== "erased" && code !== "already_back") return false;
+    drop(item);
+    if (code === "already_back") void b.sync();
+    return true;
+  }
   const previewing = useRef<typeof asked>(undefined);
+  useEffect(() => () => { previewing.current = undefined; }, [asked]);
   const stale = !!asked && !asked.refusal && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
   useEffect(() => {
-    if (!asked) { previewing.current = undefined; return; }
-    if (!stale || previewing.current === asked) return;
+    if (!asked || !stale || previewing.current === asked) return;
     let active = true;
     // A second correction may put the refreshed profiles ahead of the prompt.
     // Request at most one new comparison per opening. Never replay a restore.
@@ -73,11 +79,18 @@ export default function RecentlyDeleted() {
       try {
         await b.api.restoreTrash(current.item, fenced, { to: "preview" });
       } catch (error) {
-        if (!(error instanceof ApiError)) return;
+        if (!(error instanceof ApiError) || previewing.current !== current) return;
+        if (removeUnavailable(current.item, error.code)) {
+          setAsked(undefined);
+          toast(messageFor(error));
+          return;
+        }
+        // A bare 409 can mean membership changed during the read. Leave the
+        // comparison available for profile sync, without replaying the request.
         const question = restoreQuestion(error.code, error.detail);
         if (question && (question.code === "confirm_destination" || canRecoverApart(current.item, question))) {
           setAsked(open => open === current ? { ...current, question, again: true, rechecked: true } : open);
-        } else if (error.status >= 400 && error.status < 500) {
+        } else if (error.code || [401, 403, 404, 410].includes(error.status)) {
           const refusal = question?.code === "restricted_only"
             ? originalOnlyMessage(question.reason) : messageFor(error);
           setAsked(open => open === current ? { ...current, refusal } : open);
@@ -111,8 +124,7 @@ export default function RecentlyDeleted() {
       if (question?.code === "restricted_only" && !canRecoverApart(item, question))
         return toast(originalOnlyMessage(question.reason));
       if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
-      if (code === "erased" || code === "already_back") drop(item);
-      if (code === "already_back") void b.sync();
+      removeUnavailable(item, code);
       toast(messageFor(error));
     } finally {
       setBusy(false);
