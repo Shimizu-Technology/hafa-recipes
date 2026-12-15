@@ -1132,13 +1132,14 @@ export default function Edit() {
   const comparison = original && draft.event_edit
     ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
     : original;
+  const hasEdits = !!draft.existing && discardable(draft, comparison, inheritedFiles(b.state, draft.id), b.state.fileUploads);
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing ? discardable(draft, comparison, inheritedFiles(b.state, draft.id)) : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
+      {(draft.existing ? hasEdits : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
@@ -1203,7 +1204,7 @@ export default function Edit() {
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} photoMax={photoCap(draft)} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={!mode && sharingChips}
       status={mode ? undefined : [forBaby && babyLabel(forBaby, boot), !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
-      canDiscard={keepDraft(draft, changed.current)}
+      canDiscard={draft.existing ? hasEdits : keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
@@ -1599,7 +1600,7 @@ export default function Edit() {
         </>
       )}
       {/* Only when there's something to lose, a staged photo included. A saved entry's own Delete is apart, under it. */}
-      {(draft.existing ? discardable(draft, comparison, inheritedFiles(b.state, draft.id)) || !!logFormProblem.current : keeps(draft)) &&
+      {(draft.existing ? hasEdits || !!logFormProblem.current : keeps(draft)) &&
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>

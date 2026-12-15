@@ -2495,6 +2495,20 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     await act(async () => button("Delete feed").props.onPress());
     expect(remove.ask).toHaveBeenCalledOnce();
   });
+  it("does not offer Discard when a saved diaper photo finishes uploading while open", async () => {
+    const account = setup([diaper], {}, baby);
+    account.state.outbox = [{ id: "save", type: "save", record: diaper, files: [photo] }];
+    scope.params = { id: "d", kind: "diaper" };
+    await open();
+    expect(button("Discard changes")).toBeUndefined();
+    const landed = { ...diaper, data: { ...diaper.data, attachment_ids: ["server-p"] } };
+    account.records = [landed];
+    account.state = { ...account.state, records: [landed], outbox: [], fileUploads: { p: "server-p" } };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeUndefined();
+    await act(async () => notes().props.onChange("Changed"));
+    expect(button("Discard changes")).toBeDefined();
+  });
   it("counts a staged photo as the only change; Cancel keeps it, and Discard drops it without deleting the diaper", async () => {
     const account = setup([diaper], { "record:d": { ...diaper, existing: true, files: [photo] } }, baby);
     const remove = deleting("Delete diaper");

@@ -485,6 +485,8 @@ it.each(["one", "future"])("offers Discard only for actual changes to a recurrin
   expect(discards()).toHaveLength(0);
   await act(async () => { found("Field", (p) => p.label === "Location (optional)").props.onChange("Clinic"); });
   expect(discards()).toHaveLength(1);
+  await act(async () => { found("Field", (p) => p.label === "Location (optional)").props.onChange(""); });
+  expect(discards()).toHaveLength(0);
 });
 it("edits just one date as a change on the series, and offers only what one date can hold", async () => {
   const b = setup([event()]);

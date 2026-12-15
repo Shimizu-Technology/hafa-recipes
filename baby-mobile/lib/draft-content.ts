@@ -16,15 +16,29 @@ function sorted(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sorted(v)]));
 }
 
-/**
- * Whether Discard has anything to throw away. A new entry has what keepDraft keeps. A saved entry has a draft that isn't
- * what's saved: a value, a note, the baby, the time, a sharing choice, or a photo staged or taken off here that isn't
- * what the entry carries (`kept`, its files still on their way). One that can't be found to compare is offered Discard.
- */
-export function discardable(draft: EditorDraft, saved: BabyRecord | undefined, kept: readonly Pick<LocalFile, "id">[] = [], changed = false) {
-  if (!draft.existing) return keepDraft(draft, changed);
+type DraftFile = Pick<LocalFile, "id" | "uploaded_id">;
+
+/** Compare the same ordered album before and after an upload is acknowledged. */
+function comparable(data: BabyRecord["data"], files: readonly DraftFile[], uploads: Record<string, string>, partial: boolean) {
+  const ids = new Set(data.attachment_ids ?? []);
+  for (const file of files) ids.add(file.uploaded_id ?? uploads[file.id] ?? `local:${file.id}`);
+  const result = { ...data, attachment_ids: [...ids] };
+  // The source cache drops these two read-only fields. Never compare a truncated cache with a full draft.
+  if (partial) {
+    delete result.source_text;
+    delete result.evidence;
+  }
+  // Optional fields cleared by the editor come back omitted or null from the API.
+  return Object.fromEntries(Object.entries(result).filter(([, value]) => value != null && value !== ""));
+}
+
+/** A missing original still allows draft recovery. Only compare editable values, never sync metadata. */
+export function discardable(draft: EditorDraft, saved: BabyRecord | undefined, kept: readonly DraftFile[] = [],
+  uploads: Record<string, string> = {}) {
+  if (!draft.existing) return keepDraft(draft);
   if (!saved) return true;
+  const partial = saved.kind === "source" && !!saved.cache_partial;
   return draft.title !== saved.title || draft.body !== saved.body || draft.occurred_at !== saved.occurred_at ||
-    (draft.child_id ?? null) !== (saved.child_id ?? null) || draft.shared !== undefined || !same(draft.data, saved.data) ||
-    draft.files.length !== kept.length || draft.files.some((file) => !kept.some((one) => one.id === file.id));
+    (draft.child_id ?? null) !== (saved.child_id ?? null) || draft.shared !== undefined ||
+    !same(comparable(draft.data, draft.files, uploads, partial), comparable(saved.data, kept, uploads, partial));
 }

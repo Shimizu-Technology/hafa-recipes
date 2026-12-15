@@ -10,8 +10,6 @@ import { BannerShown } from "../lib/offline-account";
 import type { EditorDraft } from "@/lib/models";
 import { photoLimit, type EntryMode } from "../lib/entry-shape";
 import { tooLong } from "../lib/text-limits";
-import { discardable } from "../lib/draft-content";
-import { inheritedFiles } from "../lib/outbox";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
@@ -317,7 +315,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
             {/* Each asks first, so each waits for the sheet to go. */}
             {/* A saved entry reopened as it was has nothing to discard; a staged photo alone is something. */}
-            {canDiscard && (!draft.existing || discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id))) &&
+            {canDiscard &&
               <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
             {!!deleting && <Button variant="delete" icon="trash-outline" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>

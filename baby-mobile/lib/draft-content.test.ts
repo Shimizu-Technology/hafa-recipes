@@ -36,3 +36,17 @@ it("offers Discard on a saved entry only while its draft differs from what's sav
   expect(discardable({ ...empty, kind: "diaper" }, undefined)).toBe(false);
   expect(discardable({ ...empty, kind: "diaper", files: [photo] }, undefined)).toBe(true);
 });
+
+it("treats Not set as the original missing bottle contents without hiding a real change", () => {
+  const saved: BabyRecord = { ...empty, kind: "feeding", data: { method: "bottle" }, revision: 1, created_at: "", updated_at: "" };
+  const draft: EditorDraft = { ...saved, existing: true, files: [], data: { ...saved.data, contents: null } };
+  expect(discardable(draft, saved)).toBe(false);
+  expect(discardable(draft, { ...saved, data: { ...saved.data, contents: "formula" } })).toBe(true);
+});
+
+it("ignores trimmed source fields in a partial cache but still sees editable notes", () => {
+  const saved: BabyRecord = { ...empty, cache_partial: true, revision: 1, created_at: "", updated_at: "" };
+  const draft: EditorDraft = { ...saved, existing: true, files: [], data: { ...saved.data, source_text: "Full post", evidence: [] } };
+  expect(discardable(draft, saved)).toBe(false);
+  expect(discardable({ ...draft, body: "Note" }, saved)).toBe(true);
+});
