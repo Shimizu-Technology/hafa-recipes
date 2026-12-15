@@ -2496,8 +2496,9 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     expect(remove.ask).toHaveBeenCalledOnce();
   });
   it("does not offer Discard when a saved diaper photo finishes uploading while open", async () => {
-    const account = setup([diaper], {}, baby);
-    account.state.outbox = [{ id: "save", type: "save", record: diaper, files: [photo] }];
+    const logged = { ...diaper, data: { ...diaper.data, source: "widget" as const } };
+    const account = setup([logged], {}, baby);
+    account.state.outbox = [{ id: "save", type: "save", record: logged, files: [photo] }];
     scope.params = { id: "d", kind: "diaper" };
     await open();
     expect(button("Discard changes")).toBeUndefined();
@@ -2550,6 +2551,19 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     expect(footer().props.busy).toBe(true);
     expect(actions()).toEqual(before);
     expect([button("Discard changes").props.disabled, button("Delete diaper").props.disabled]).toEqual([true, true]);
+  });
+  it("keeps Discard available when a reverted journal draft loses its original during sync", async () => {
+    const account = setup([entry()], {}, baby);
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await type("Your entry", "Temporary edit");
+    await type("Your entry", entry().body);
+    await act(async () => control("Details").props.onPress());
+    expect(button("Discard changes")).toBeUndefined();
+    account.records = [];
+    account.state = { ...account.state, records: [] };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeDefined();
   });
   it("in a saved journal entry's details, offers Discard changes only once it differs, above its outlined Delete", async () => {
     setup([entry()], {}, baby);

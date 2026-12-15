@@ -19,10 +19,12 @@ function sorted(value: unknown): unknown {
 type DraftFile = Pick<LocalFile, "id" | "uploaded_id">;
 
 /** Compare the same ordered album before and after an upload is acknowledged. */
-function comparable(data: BabyRecord["data"], files: readonly DraftFile[], uploads: Record<string, string>, partial: boolean) {
+function comparable({ kind, data }: Pick<BabyRecord, "kind" | "data">, files: readonly DraftFile[], uploads: Record<string, string>, partial: boolean) {
   const ids = new Set(data.attachment_ids ?? []);
   for (const file of files) ids.add(file.uploaded_id ?? uploads[file.id] ?? `local:${file.id}`);
   const result = { ...data, attachment_ids: [...ids] };
+  // The server drops the widget origin on every app edit. It is never a user edit.
+  if (kind === "diaper") delete result.source;
   // The source cache drops these two read-only fields. Never compare a truncated cache with a full draft.
   if (partial) {
     delete result.source_text;
@@ -40,5 +42,5 @@ export function discardable(draft: EditorDraft, saved: BabyRecord | undefined, k
   const partial = saved.kind === "source" && !!saved.cache_partial;
   return draft.title !== saved.title || draft.body !== saved.body || draft.occurred_at !== saved.occurred_at ||
     (draft.child_id ?? null) !== (saved.child_id ?? null) || draft.shared !== undefined ||
-    !same(comparable(draft.data, draft.files, uploads, partial), comparable(saved.data, kept, uploads, partial));
+    !same(comparable(draft, draft.files, uploads, partial), comparable(saved, kept, uploads, partial));
 }

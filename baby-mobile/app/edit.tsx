@@ -28,6 +28,7 @@ import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib
 import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
+import { removedFrom } from "../lib/changes";
 import { discardable, keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
 import { ensureAiConsent } from "../lib/ai-consent";
@@ -114,6 +115,7 @@ export default function Edit() {
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
     openedAs = useRef<{ id: string; tracker?: Tracker } | null>(null),
     // A saved entry as it opened: read, or kept as a draft. What she changes on the page never changes whose it is (Dec 10).
+    uncachedOriginal = useRef<BabyRecord | undefined>(undefined),
     openedEntry = useRef<(EditorDraft & Partial<Pick<BabyRecord, "created_by" | "parents_visit">>) | BabyRecord | undefined>(undefined),
     retired = useRef(false),
     restored = useRef(false),
@@ -200,7 +202,10 @@ export default function Edit() {
         restored.current = !!d;
         if (!d && params.id) {
           let row = b.records.find((r) => r.id === params.id);
-          if (!row || row.cache_partial) row = await b.api.record(params.id);
+          if (!row) {
+            row = await b.api.record(params.id);
+            uncachedOriginal.current = row;
+          } else if (row.cache_partial) row = await b.api.record(params.id);
           openedEntry.current = row;
           d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
             ...(params.scope && params.at ? occurrenceDraft(row, params.at, params.scope) : {}) };
@@ -319,6 +324,10 @@ export default function Edit() {
     return () => app.remove();
   }, [openedSlot]);
   // Only the revision moves while a change this draft was built on lands or goes away behind it. What she's typing stays.
+  useEffect(() => {
+    const fetched = uncachedOriginal.current;
+    if (fetched && b.records.some((row) => row.id === fetched.id)) uncachedOriginal.current = undefined;
+  }, [b.records]);
   useEffect(() => {
     const open = latest.current;
     if (!open || retired.current) return;
@@ -1121,14 +1130,18 @@ export default function Edit() {
       </Screen>
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
-  const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  const live = draft.existing ? b.records.find((row) => row.id === draft.id) : undefined;
+  const stored = draft.existing ? live ?? openedEntry.current : undefined;
   if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
     return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
   // Compare a recurring edit with the selected date, including its exceptions, rather than the series start.
-  const original = stored && !("files" in stored) ? stored : undefined;
+  // Only use a direct read for records opened outside the cache. A removed row needs draft recovery.
+  const fetched = uncachedOriginal.current;
+  const original = live ?? (fetched?.id === draft.id &&
+    !removedFrom(b.state, fetched.space_id ?? b.state.bootstrap?.personal_space_id, draft.id) ? fetched : undefined);
   const comparison = original && draft.event_edit
     ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
     : original;
