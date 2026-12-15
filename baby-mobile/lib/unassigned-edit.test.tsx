@@ -257,6 +257,52 @@ it.each(["journal", "direct"])("lets a parent read and discard an older recovery
   expect(b.state.outbox).toEqual([]);
 });
 
+it.each(["journal", "direct"])("checks a missing original before opening an unmarked %s draft", async route => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = route === "journal" ? { draft: slot, kind: "journal" } : { id: photo.id, kind: photo.kind };
+  b.state.drafts[slot] = { ...photo, existing: true, files: [], body: "Older text" };
+  b.api.record.mockResolvedValue({ ...photo, data: { ...photo.data, private_recovery: true } });
+  await mount();
+  expect(b.api.record).toHaveBeenCalledWith(photo.id);
+  expect(all("JournalComposer")).toHaveLength(0);
+  expect(all("Copy").some(n => n.props.selectable && n.props.children === "Older text")).toBe(true);
+  expect(b.state.outbox).toEqual([]);
+});
+
+it("keeps text available offline until an uncached original can be checked", async () => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = { draft: slot, kind: "journal" };
+  b.online = false;
+  b.state.drafts[slot] = { ...photo, existing: true, files: [], body: "Offline notes" };
+  await mount();
+  expect(b.api.record).not.toHaveBeenCalled();
+  expect(all("JournalComposer")).toHaveLength(0);
+  expect(all("Copy").some(n => n.props.selectable && n.props.children === "Offline notes")).toBe(true);
+  expect(all("Notice")[0].props.children).toContain("Reopen");
+  await act(async () => renderer!.unmount());
+  expect(b.state.drafts[slot].body).toBe("Offline notes");
+  b.online = true;
+  b.api.record.mockResolvedValue(photo);
+  await mount();
+  expect(all("JournalComposer")).toHaveLength(1);
+});
+
+it("explains a superseded discard while preserving the replacement draft", async () => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = { draft: slot, kind: "journal" };
+  const draft = { ...photo, existing: true, files: [], data: { private_recovery: true } };
+  b.state.drafts[slot] = draft;
+  await mount();
+  vi.mocked(Alert.alert).mockImplementationOnce((_title, _body, buttons) => {
+    b.state.drafts[slot] = { ...draft, body: "Newer text" };
+    buttons![1].onPress!();
+  });
+  await act(async () => all("Button").find(n => n.props.title === "Discard this draft")!.props.onPress());
+  expect(b.state.drafts[slot].body).toBe("Newer text");
+  expect(all("Notice").find(n => n.props.error)?.props.children).toMatch(/draft changed.*open/i);
+  expect(b.state.outbox).toEqual([]);
+});
+
 it("keeps family choices off an uncached personal photo on reload", async () => {
   const b = setup();
   mock.params = { id: photo.id, kind: photo.kind, assign: "1" };

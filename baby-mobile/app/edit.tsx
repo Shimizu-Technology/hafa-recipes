@@ -99,7 +99,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
-    [privateRecovery, setPrivateRecovery] = useState(false),
+    [readOnlyDraft, setReadOnlyDraft] = useState<"private" | "unverified">(),
     staleAssignment = useRef<EditorDraft | undefined>(undefined),
     staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -199,7 +199,7 @@ export default function Edit() {
         // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
         if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
-        setPrivateRecovery(false);
+        setReadOnlyDraft(undefined);
         staleAssignment.current = undefined;
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
@@ -208,8 +208,19 @@ export default function Edit() {
         const cached = recordId ? b.records.find(r => r.id === recordId) : undefined;
         if (d?.data.private_recovery || cached?.data.private_recovery) {
           staleAssignment.current = b.state.drafts[openedSlot];
-          setPrivateRecovery(true);
+          setReadOnlyDraft("private");
           return;
+        }
+        // Older drafts can lack the recovery marker. The Journal link only
+        // supplies a draft key, so check its original before enabling edits.
+        if (d?.existing && d.kind === "journal" && !cached && !params.assign) {
+          const original = b.online === false ? undefined : await b.api.record(d.id).catch(() => undefined);
+          if (!active || !b.current()) return;
+          if (!original || original.id !== d.id || original.data.private_recovery) {
+            staleAssignment.current = b.state.drafts[openedSlot];
+            setReadOnlyDraft(original?.data.private_recovery ? "private" : "unverified");
+            return;
+          }
         }
         if ((!d || params.assign) && params.id) {
           let row = cached;
@@ -218,7 +229,7 @@ export default function Edit() {
             if (!active || !b.current()) return;
             if (fresh.data.private_recovery) {
               staleAssignment.current = b.state.drafts[openedSlot];
-              setPrivateRecovery(true);
+              setReadOnlyDraft("private");
               return;
             }
             if (params.assign) {
@@ -1179,14 +1190,17 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
-  if (privateRecovery) {
+  if (readOnlyDraft) {
+    const recovered = readOnlyDraft === "private";
     const savedDraft = staleAssignment.current;
     const unfinished = savedDraft && (!params.id || savedDraft.id === params.id) && b.state.drafts[openedSlot] === savedDraft;
     return (
-      <Screen title="Recovered photo" back>
-        <Notice>Private recoveries are read-only. Open this entry in Journal to view it.</Notice>
+      <Screen title={recovered ? "Recovered photo" : "Your draft"} back>
+        <Notice>{recovered ? "Private recoveries are read-only. Open this entry in Journal to view it."
+          : "The saved entry couldn’t be checked. Reopen this draft when connected to try again."}</Notice>
+        {!!error && <Notice error>{error}</Notice>}
         {unfinished && <>
-          <Copy>You can copy your draft text before discarding it. The recovered photo stays in Journal.</Copy>
+          <Copy>You can copy your text before discarding this draft. The saved entry stays unchanged.</Copy>
           {!!savedDraft.title && <Copy selectable>{savedDraft.title}</Copy>}
           {!!savedDraft.body && <Copy selectable>{savedDraft.body}</Copy>}
           <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
