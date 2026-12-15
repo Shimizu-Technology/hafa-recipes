@@ -1627,6 +1627,39 @@ async def test_recovery_checks_original_cleanup_before_copy(fam, monkeypatch, ex
     assert stage.await_count == (0 if expired else 1)
 
 
+@pytest.mark.parametrize("remove_entry", [True, False])
+async def test_birth_day_protection_created_during_private_copy(fam, monkeypatch, remove_entry):
+    from app.domains.baby import moves
+
+    photo, pair = await on_two_moments(fam)
+    await take_off(fam, pair[0], photo)
+    item, = await held(fam)
+    stage = moves.stage_copies
+    receipts = []
+
+    async def stage_then_protect(db, actor, snapshots, **kwargs):
+        await stage(db, actor, snapshots, **kwargs)
+        receipts.append(db.info["baby_move_files"][UUID(photo)][3])
+        step = await save(fam, fam.ho, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+        if remove_entry:
+            await delete(fam, fam.ho, step)
+        else:
+            await remove_photo(fam, fam.ho, step, [])
+
+    monkeypatch.setattr(moves, "stage_copies", stage_then_protect)
+    path = f"{API}/trash/{item.id}/restore-choice"
+    for _ in range(2):
+        result = await fam.c.post(path, headers=fam.h, json={"to": "restricted"})
+        assert result.status_code == 409, result.text
+        assert result.json()["detail"]["code"] == "stays_on_entry"
+    assert len(receipts) == 1
+    assert (await restore_photo(fam, item)).json()["detail"]["code"] == "stays_on_entry"
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyTrash, item.id)).purge_after == item.purge_after
+        assert (await db.get(DeletionCleanupJob, receipts[0])).status == "queued"
+        assert not await db.scalar(select(BabyRecord.id).where(BabyRecord.data.contains({"private_recovery": True})))
+
+
 async def test_labor_link_at_removal_outlives_birth_entry(fam):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")

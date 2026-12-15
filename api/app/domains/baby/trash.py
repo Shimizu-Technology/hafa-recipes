@@ -201,24 +201,35 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
+async def birth_protections(db, row, identifiers, at, *, lock=False):
+    """Protected IDs and the deleted Birth day entries that can reclaim their bytes."""
+    wanted = {str(value) for value in identifiers}
+    protected, entries = set(), {}
+    if not wanted:
+        return protected, entries
+    keys = cast(sorted(wanted), ARRAY(Text))
+    query = select(BabyTrash).where(
+        BabyTrash.space_id == row.space_id, BabyTrash.generation == row.generation,
+        BabyTrash.purge_after > at,
+        or_(BabyTrash.attachment_ids.op("?|")(keys),
+            BabyTrash.snapshot["data"]["attachment_ids"].op("?|")(keys)),
+    ).order_by(BabyTrash.purge_after.desc(), BabyTrash.id)
+    for item in await db.scalars(query.with_for_update() if lock else query):
+        snapshot = item.snapshot
+        protected.update(wanted.intersection(snapshot.get("protected_files", ())))
+        if item.kind == "file":
+            if snapshot.get("labor") or unverified_journal_file(item):
+                protected.update(wanted.intersection(item.attachment_ids))
+        elif is_labor_record(SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
+            for key in wanted.intersection(named(item)):
+                entries.setdefault(key, item)
+                protected.add(key)
+    return protected, entries
+
+
 async def retained_birth_photos(db, actor, row, identifiers, retired, at):
     """Keep Birth day protection when the last ordinary link disappears after the journal was deleted."""
-    wanted = {str(value) for value in identifiers}
-    if not wanted:
-        return set()
-    snapshots = await db.scalars(select(BabyTrash).where(
-        BabyTrash.space_id == row.space_id, BabyTrash.generation == row.generation,
-        BabyTrash.kind == "entry", BabyTrash.purge_after > at,
-        BabyTrash.snapshot["kind"].astext == "journal",
-        BabyTrash.snapshot["data"]["attachment_ids"].op("?|")(cast(sorted(wanted), ARRAY(Text))),
-    ).order_by(BabyTrash.purge_after.desc(), BabyTrash.id).with_for_update())
-    origins = {}
-    for item in snapshots:
-        data = item.snapshot["data"]
-        if is_labor_record(SimpleNamespace(kind="journal", data=data)):
-            for key in wanted.intersection(data["attachment_ids"]):
-                origins.setdefault(key, item)
-
+    protected, origins = await birth_protections(db, row, identifiers, at, lock=True)
     # Before independent holds, the snapshot alone named the still-live photo.
     # Give the retired bytes to that entry at its existing deadline, once.
     for file in list(retired):
@@ -239,7 +250,7 @@ async def retained_birth_photos(db, actor, row, identifiers, retired, at):
             job.storage_prefix_count = len(job.storage_prefixes)
         item.attachment_ids = [*item.attachment_ids, key]
         retired.remove(file)
-    return set(origins)
+    return protected
 
 
 async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
@@ -759,7 +770,10 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     if is_labor_record(SimpleNamespace(kind=record.kind, data=data)):
         protected.clear()
     else:
-        protected.update(await labor_linked_ids(db, access, item.generation, data.get("attachment_ids") or []))
+        identifiers = data.get("attachment_ids") or []
+        retained, _ = await birth_protections(db, item, identifiers, at)
+        protected.update(retained)
+        protected.update(await labor_linked_ids(db, access, item.generation, identifiers))
     # A caregiver's confirmation must never depend on the parents' separate holds.
     candidates = item.attachment_ids if detached or grant.role != "parent" else data.get("attachment_ids")
     if (set(candidates or []) - protected) and (detached or choice.confirm is not None):
@@ -874,7 +888,9 @@ def original_only(item, rows):
 async def check_restricted(db, item, rows):
     if unverified_journal_file(item):
         raise gone("unverified_origin")
-    if original_only(item, rows):
+    # A second parent can add and remove a Birth day link while staging releases the write lock.
+    retained, _ = await birth_protections(db, item, item.attachment_ids, now())
+    if retained or original_only(item, rows):
         raise gone("stays_on_entry")
     for row in rows:
         if await is_labor_linked_attachment(db, row):
@@ -964,7 +980,8 @@ async def restore_file(db, access, grant, item, record, at, choice):
     # A Birth day photo may return to its own live Birth day entry, even if another
     # Birth day entry also uses it. Check both removal-time and current links.
     if not (live and item.snapshot.get("labor") and is_labor_record(record)):
-        if (item.snapshot.get("labor") or item.snapshot.get("protected_files")
+        retained, _ = await birth_protections(db, item, item.attachment_ids, at)
+        if (retained or item.snapshot.get("labor") or item.snapshot.get("protected_files")
                 or await labor_linked_ids(db, access, item.generation, item.attachment_ids)):
             raise gone("stays_on_entry")
     must_return = original_only(item, rows)
