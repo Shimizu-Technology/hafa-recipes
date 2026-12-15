@@ -305,6 +305,27 @@ it.each(["journal", "direct"])("preserves a newer draft while checking the origi
   expect(b.state.drafts[slot].body).toBe("Newer");
 });
 
+it("waits for an earlier autosave still writing when the original returns", async () => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = { draft: slot, kind: "journal" };
+  const draft = { ...photo, existing: true, files: [], body: "Earlier" };
+  b.state.drafts[slot] = draft;
+  let persist!: () => void;
+  const writing = new Promise<void>(resolve => { persist = resolve; }).then(() => {
+    b.state = { ...b.state, drafts: { [slot]: { ...draft, body: "Newer" } } };
+  });
+  b.waitForWrites = () => writing;
+  b.api.record.mockResolvedValue(photo);
+  await mount();
+  expect(b.api.record).toHaveBeenCalledWith(photo.id);
+  expect(all("JournalComposer")).toHaveLength(0);
+  await act(async () => { persist(); await writing; });
+  expect(all("Notice").find(n => n.props.error)?.props.children).toMatch(/draft changed.*open/i);
+  await act(async () => renderer!.unmount());
+  expect(b.saveDraft).not.toHaveBeenCalled();
+  expect(b.state.drafts[slot].body).toBe("Newer");
+});
+
 it("keeps Discard above a vault error so retry stays in place", async () => {
   const b = setup(), slot = "record:" + photo.id;
   mock.params = { draft: slot, kind: "journal" };

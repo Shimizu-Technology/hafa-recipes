@@ -154,6 +154,8 @@ interface BabyContext {
   commit: (change: (s: DeviceState) => DeviceState) => Promise<void>;
   /** What this phone holds now. A screen's render can be a step behind, after a write it awaited or one that landed meanwhile. */
   latest: () => DeviceState;
+  /** Earlier saves become visible to latest() only after the vault write completes. */
+  waitForWrites: () => Promise<void>;
   queue: (m: Mutation) => Promise<void>;
   /** Takes later queued changes to the same record with it. `server` is the record as read just now: null if it's gone. `child` is the same for a birth change. */
   discardQueued: (id: string, server?: BabyRecord | null, child?: Child) => Promise<void>;
@@ -1521,6 +1523,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         sync,
         commit,
         latest: () => ref.current,
+        waitForWrites: async () => { await serialized.current.catch(() => undefined); },
         careStopped: (recordId) => care.current.stopped(recordId),
         bootstrapFresh: () => freshIn.current.api === api && freshIn.current.at === reconnects.current,
         current,

@@ -345,6 +345,10 @@ export default function Edit() {
           const row = b.records.find((r) => r.id === d!.id);
           hideTitle.current = (!!d.existing && d.title.trim() === noTitle) || repeatsBody(d.title, d.body) || (!!row && d.title === row.title && repeatsBody(row.title, row.body));
         }
+        if (active && d.existing && d.kind === "journal") {
+          await b.waitForWrites?.();
+          if (!active || !b.current() || draftChanged()) return;
+        }
         if (active) {
           d = settledChoice(d);
           latest.current = d;
