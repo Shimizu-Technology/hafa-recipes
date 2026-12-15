@@ -2552,6 +2552,18 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     expect(actions()).toEqual(before);
     expect([button("Discard changes").props.disabled, button("Delete diaper").props.disabled]).toEqual([true, true]);
   });
+  it("compares a restored journal with its direct read until a new removal arrives", async () => {
+    const account = setup([], {}, baby);
+    account.api.record.mockResolvedValue(entry({ space_id: "personal" }));
+    account.state = { ...account.state, removed: ["personal:old"] };
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await act(async () => control("Details").props.onPress());
+    expect(button("Discard changes")).toBeUndefined();
+    account.state = { ...account.state, removed: ["personal:old", "personal:old"] };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeDefined();
+  });
   it("keeps Discard available when a reverted journal draft loses its original during sync", async () => {
     const account = setup([entry()], {}, baby);
     scope.params = { id: "old", kind: "journal" };
