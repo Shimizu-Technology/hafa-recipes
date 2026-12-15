@@ -1044,3 +1044,35 @@ async def test_disabling_new_shared_holds_preserves_existing_recovery(fam):
     restored = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
     assert restored.status_code == 200, restored.text
     assert photo in await entry_photos(fam, order[0])
+
+
+async def test_explicit_erase_after_both_removals_ends_every_hold(fam):
+    photo, _, items = await taken_off_both(fam, 0)
+    for _ in range(2):
+        assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.h)).status_code == 204
+    assert await held(fam) == []
+    for item in items:
+        assert (await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.h)).status_code == 404
+    await run_cleanup(fam, due=False)
+    assert not await stored(fam, photo)
+
+
+async def test_expiry_racing_an_uncommitted_delete_now_still_cleans_up(fam):
+    photo, pair = await on_two_moments(fam)
+    child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
+    diaper = await save(fam, fam.h, "diaper", child_id=child["id"], data={"type": "wet", "attachment_ids": [photo]})
+    for record in pair:
+        await take_off(fam, record, photo)
+    await delete(fam, fam.h, diaper)
+    await run_cleanup(fam, due=False)
+    assert await stored(fam, photo)
+    earlier, later = await held(fam)
+    # The two releases overlap. Each transaction can still see the other one's hold.
+    async with fam.api.sessions() as removing, fam.api.sessions() as sweeping:
+        await trash.release(removing, [await removing.get(BabyTrash, later.id)], now())
+        assert await purge_due(sweeping, at=earlier.purge_after) == 1
+        await run_cleanup(fam, due=False)
+        assert await stored(fam, photo)
+        await removing.commit()
+    await run_cleanup(fam, due=False)
+    assert await held(fam) == [] and not await stored(fam, photo)

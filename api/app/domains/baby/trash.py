@@ -218,19 +218,17 @@ async def release(db, items, at):
     for item in items:
         await db.delete(item)
     await db.flush()
-    await settle(db, items, at)
+    await settle(db, items)
     await purge_labor(db, items)
 
 
-async def settle(db, items, at):
-    """These held files without a cleanup of their own, because another entry still used them. Once nothing holds one
-    any more and it's `deleted`, it goes now; the cleanup checks again under the file's lock before erasing."""
+async def settle(db, items):
+    """Schedule a check on every released shared hold for retired bytes. Concurrent releases can each
+    see the other's uncommitted hold. Only the worker, under the asset lock, decides whether to erase."""
     prefixes = {}
     for identifier in sorted({UUID(value) for item in items for value in (item.snapshot or {}).get("shared") or []}):
         file = await db.get(BabyAttachment, identifier, populate_existing=True)
-        if file is None or file.state != "deleted" or await db.scalar(select(BabyTrash.id).where(
-                BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation,
-                BabyTrash.purge_after > at, BabyTrash.attachment_ids.contains([str(identifier)])).limit(1)):
+        if file is None or file.state != "deleted":
             continue
         try:
             prefixes.setdefault(file.app_user_id, []).append(stored_prefix(file))
@@ -276,14 +274,17 @@ async def retained(db, prefix):
     return bool(await db.scalar(select(or_(*checks))))
 
 
-async def drop_file(db, file):
+async def drop_file(db, file) -> bool:
     """An explicit Delete of a file ends every removal of it still held: it goes with the file, now."""
     if not await table_exists(db):
-        return
+        return False
+    dropped = False
     value = str(file.id)
     for item in list(await db.scalars(select(BabyTrash).where(
-            BabyTrash.space_id == file.space_id, BabyTrash.attachment_ids.contains([value]),
+            BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation,
+            BabyTrash.attachment_ids.contains([value]),
     ).order_by(BabyTrash.id).with_for_update())):
+        dropped = True
         rest = [other for other in item.attachment_ids if other != value]
         if item.kind == "file" and not rest:
             await db.delete(item)
@@ -291,6 +292,7 @@ async def drop_file(db, file):
         item.attachment_ids = rest
         if value in (item.snapshot.get("shared") or []):
             item.snapshot = {**item.snapshot, "shared": [other for other in item.snapshot["shared"] if other != value]}
+    return dropped
 
 
 async def purge_labor(db, items):
@@ -365,7 +367,7 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     expired = [row.id for row in candidates if row.record_id not in busy]
     purged = (await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)).returning(
         BabyTrash.kind, BabyTrash.space_id, BabyTrash.generation, BabyTrash.record_id, BabyTrash.snapshot))).all()
-    await settle(db, purged, at)
+    await settle(db, purged)
     await purge_labor(db, purged)
     await db.commit()
     return len(purged)
