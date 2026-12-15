@@ -158,13 +158,13 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
-// Restoring an ordinary entry leaves its previous removal in the history.
-export function removalStamp(state: Pick<DeviceState, "removed" | "removalHistoryVersion">, space: string | undefined, id: string) {
-  const key = space && removalKey(space, id);
-  const count = state.removed?.reduce((n, item) => item === key ? n + 1 : n, 0) ?? 0;
-  return `${state.removalHistoryVersion ?? 0}:${count}`;
-}
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
+// For draft comparison only. A restored entry may have earlier removals,
+// and a reset in another space says nothing about this entry.
+export function removalCount(state: Pick<DeviceState, "removed">, space: string | undefined, id: string) {
+  const key = space && removalKey(space, id);
+  return state.removed?.reduce((n, item) => item === key ? n + 1 : n, 0) ?? 0;
+}
 
 function withoutStaleVisit(row: BabyRecord, children: ReadonlyMap<string, number>) {
   const link = row.labor_association;

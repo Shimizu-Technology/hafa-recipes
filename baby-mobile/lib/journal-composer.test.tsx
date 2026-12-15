@@ -2560,6 +2560,10 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     await open();
     await act(async () => control("Details").props.onPress());
     expect(button("Discard changes")).toBeUndefined();
+    // A family-space reset changes the global read clock without deleting this personal entry.
+    account.state = { ...account.state, removalHistoryVersion: 1, removed: ["personal:old", "family:old"] };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeUndefined();
     account.state = { ...account.state, removed: ["personal:old", "personal:old"] };
     await act(async () => renderer!.update(<Edit />));
     expect(button("Discard changes")).toBeDefined();

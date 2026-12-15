@@ -28,7 +28,7 @@ import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib
 import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
-import { removalStamp } from "../lib/changes";
+import { removalCount } from "../lib/changes";
 import { discardable, keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
 import { ensureAiConsent } from "../lib/ai-consent";
@@ -115,7 +115,7 @@ export default function Edit() {
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
     openedAs = useRef<{ id: string; tracker?: Tracker } | null>(null),
     // A saved entry as it opened: read, or kept as a draft. What she changes on the page never changes whose it is (Dec 10).
-    uncachedOriginal = useRef<{ row: BabyRecord; stamp: string } | undefined>(undefined),
+    uncachedOriginal = useRef<{ row: BabyRecord; removals: number } | undefined>(undefined),
     openedEntry = useRef<(EditorDraft & Partial<Pick<BabyRecord, "created_by" | "parents_visit">>) | BabyRecord | undefined>(undefined),
     retired = useRef(false),
     restored = useRef(false),
@@ -205,7 +205,7 @@ export default function Edit() {
           if (!row) {
             const before = b.state;
             row = await b.api.record(params.id);
-            uncachedOriginal.current = { row, stamp: removalStamp(before, row.space_id ?? before.bootstrap?.personal_space_id, row.id) };
+            uncachedOriginal.current = { row, removals: removalCount(before, row.space_id ?? before.bootstrap?.personal_space_id, row.id) };
           } else if (row.cache_partial) row = await b.api.record(params.id);
           openedEntry.current = row;
           d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
@@ -1142,7 +1142,7 @@ export default function Edit() {
   // Only use a direct read for records opened outside the cache. A removed row needs draft recovery.
   const fetched = uncachedOriginal.current;
   const original = live ?? (fetched?.row.id === draft.id &&
-    fetched.stamp === removalStamp(b.state, fetched.row.space_id ?? b.state.bootstrap?.personal_space_id, draft.id) ? fetched.row : undefined);
+    fetched.removals >= removalCount(b.state, fetched.row.space_id ?? b.state.bootstrap?.personal_space_id, draft.id) ? fetched.row : undefined);
   const comparison = original && draft.event_edit
     ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
     : original;
