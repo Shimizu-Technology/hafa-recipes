@@ -578,6 +578,11 @@ describe("the feed Live Activity (M4)", () => {
   it("names the baby only with the setting on, first name only", () => {
     expect(feedActivities(state(), [...rows, mineRunning("leon")], { ...options, showChildName: true }).feeds[0].child_label).toBe("Mia");
   });
+  it("releases native controls after the app start lands even when the card looks the same", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    for (const revision of [0, 1]) await widget.activities(state(), [{ ...mineRunning("leon"), revision }], "leon");
+    expect(native.reconcileFeedActivities.mock.calls.map(([sent]) => sent.local)).toEqual([["f3"], []]);
+  });
   it("sends the list after a change, not again while it's the same, and nothing after sign-out", async () => {
     const { native, calls } = fakeNative({ session: liveSession(binding) });
     const { widget } = fixture(native);

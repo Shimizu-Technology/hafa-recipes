@@ -99,6 +99,8 @@ export interface FeedActivity {
 export interface FeedActivities {
   feeds: FeedActivity[];
   known: string[];
+  local?: string[];
+  owner?: string;
 }
 /**
  * Starts, updates or ends this phone's feed Live Activities to match. False when a card it asked for couldn't start

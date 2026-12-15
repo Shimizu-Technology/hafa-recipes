@@ -356,7 +356,13 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       if (!live()) return;
       const showChildName = (await env.secret.getItemAsync(nameKey)) === "on";
       if (!live()) return;
-      const desired = feedActivities(state, rows, { owner, now: clock(), showChildName }), sent = JSON.stringify(desired);
+      // The native queue flushes before the app outbox. Even if nothing on the
+      // card changes, publish the transition from provisional to accepted Start.
+      const binding = careBinding(state);
+      const local = rows.filter((row) => binding && row.kind === "feeding" && row.revision === 0 &&
+        row.child_id === binding.child_id && row.data.actions?.some((tap) => tap.action === "start")).map((row) => row.id).sort();
+      const desired = { ...feedActivities(state, rows, { owner, now: clock(), showChildName }), local, owner };
+      const sent = JSON.stringify(desired);
       // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
       // waits for): its Switch and Stop would be refused, so it waits. A revoked session goes through, so its cards end.
       const card = desired.feeds[0], session = native.careSessionState();
