@@ -14,7 +14,7 @@ import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
-import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
+import { Button, Copy, Icon, Loading, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
@@ -34,10 +34,14 @@ export const rowRoom = (fontScale: number) => Math.ceil(8 + 2 * 24 * Math.min(Ma
 /** The Photo editor's strip: this tall from the first draw, so photos arriving never push the rows under it. */
 export const stripHeight = 116;
 
-/** The page before the draft has loaded. A header here would only be there for a moment and then go. */
+/** Keep Back in the same place while opening a journal entry over a slow connection. */
 export function ComposerOpening() {
-  const c = useColors();
-  return <View style={{ flex: 1, backgroundColor: c.background }}><Stack.Screen options={{ headerShown: false }} /></View>;
+  const c = useColors(), underBanner = useContext(BannerShown);
+  return <SafeAreaView edges={underBanner ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
+    <Stack.Screen options={{ headerShown: false }} />
+    <TopBar back close={false} />
+    <Loading label="Opening your journal entry…" />
+  </SafeAreaView>;
 }
 function Tile({ label, onRemove, children }: { label: string; onRemove: () => void; children: React.ReactNode }) {
   const c = useColors();

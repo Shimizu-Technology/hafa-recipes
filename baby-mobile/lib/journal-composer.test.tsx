@@ -113,6 +113,21 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
 
+it("keeps Back available while a direct journal read is pending and after it fails", async () => {
+  const account = setup();
+  scope.params = { id: "old", kind: "journal" };
+  let fail!: (reason: Error) => void;
+  account.api.record.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  await open();
+  const props = (type: unknown) => renderer!.root.find(node => node.type === type).props;
+  expect(props(ui.TopBar).back).toBe(true);
+  expect(props(ui.Loading).label).toBe("Opening your journal entry…");
+  await act(async () => fail(new Error("Offline")));
+  expect(props(ui.Screen).back).toBe(true);
+  expect(props(ui.Notice).error).toBe(true);
+  expect(account.saveDraft).not.toHaveBeenCalled();
+});
+
 it("opens a new entry as a page: title first, then the body with the keyboard already there", async () => {
   setup();
   await open();
