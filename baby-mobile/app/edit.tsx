@@ -346,7 +346,16 @@ export default function Edit() {
           hideTitle.current = (!!d.existing && d.title.trim() === noTitle) || repeatsBody(d.title, d.body) || (!!row && d.title === row.title && repeatsBody(row.title, row.body));
         }
         if (active && d.existing && d.kind === "journal") {
-          await b.waitForWrites?.();
+          // A previous editor can enqueue its final save while an unrelated write
+          // is still running. Check the slot only once the queue has caught up.
+          let tail = b.pendingWrites?.();
+          while (tail) {
+            await tail.catch(() => undefined);
+            if (!active || !b.current()) return;
+            const next = b.pendingWrites();
+            if (next === tail) break;
+            tail = next;
+          }
           if (!active || !b.current() || draftChanged()) return;
         }
         if (active) {

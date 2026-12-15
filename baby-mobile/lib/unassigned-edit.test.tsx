@@ -305,7 +305,7 @@ it.each(["journal", "direct"])("preserves a newer draft while checking the origi
   expect(b.state.drafts[slot].body).toBe("Newer");
 });
 
-it("waits for an earlier autosave still writing when the original returns", async () => {
+it.each([false, true])("waits for draft persistence when another write is ahead of it (%s)", async queued => {
   const b = setup(), slot = "record:" + photo.id;
   mock.params = { draft: slot, kind: "journal" };
   const draft = { ...photo, existing: true, files: [], body: "Earlier" };
@@ -314,12 +314,19 @@ it("waits for an earlier autosave still writing when the original returns", asyn
   const writing = new Promise<void>(resolve => { persist = resolve; }).then(() => {
     b.state = { ...b.state, drafts: { [slot]: { ...draft, body: "Newer" } } };
   });
-  b.waitForWrites = () => writing;
+  let finishFirst!: () => void;
+  let tail = queued ? new Promise<void>(resolve => { finishFirst = resolve; }) : writing;
+  b.pendingWrites = () => tail;
   b.api.record.mockResolvedValue(photo);
   await mount();
   expect(b.api.record).toHaveBeenCalledWith(photo.id);
   expect(all("JournalComposer")).toHaveLength(0);
-  await act(async () => { persist(); await writing; });
+  if (queued) {
+    tail = tail.then(() => writing);
+    await act(async () => finishFirst());
+    expect(all("JournalComposer")).toHaveLength(0);
+  }
+  await act(async () => { persist(); await tail; });
   expect(all("Notice").find(n => n.props.error)?.props.children).toMatch(/draft changed.*open/i);
   await act(async () => renderer!.unmount());
   expect(b.saveDraft).not.toHaveBeenCalled();
