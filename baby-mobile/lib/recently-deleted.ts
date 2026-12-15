@@ -24,7 +24,7 @@ export function trashCaption(item: TrashItem, timeZone?: string | null) {
 }
 
 /** Where a photo was when it came off, or where it would go now: its baby and who sees the entry's photos. */
-export interface RestorePlace { child_unavailable?: boolean; child_id: string | null; audience: "owner" | "parents" | "caregivers" | null }
+export interface RestorePlace { child_revision?: number; child_unavailable?: boolean; child_id: string | null; audience: "owner" | "parents" | "caregivers" | null }
 /**
  * Why a photo can't simply go back (#1239): its entry now has another baby or more people would see it, so a parent
  * confirms that exact place; or its entry was deleted, moved, is full or can't be checked, so it can only come back
@@ -38,7 +38,8 @@ const audiences = ["owner", "parents", "caregivers"] as const;
 const place = (value: unknown): RestorePlace | null => {
   const one = value as Partial<RestorePlace> | null;
   if (!one || typeof one !== "object") return null;
-  return { ...(one.child_unavailable === true ? { child_unavailable: true } : {}), child_id: typeof one.child_id === "string" ? one.child_id : null,
+  return { ...(typeof one.child_revision === "number" ? { child_revision: one.child_revision } : {}),
+    ...(one.child_unavailable === true ? { child_unavailable: true } : {}), child_id: typeof one.child_id === "string" ? one.child_id : null,
     audience: audiences.includes(one.audience as RestorePlace["audience"] & string) ? one.audience as RestorePlace["audience"] : null };
 };
 
@@ -72,11 +73,23 @@ export const canRecoverApart = (item: TrashItem, question: RestoreQuestion) =>
   item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") &&
   !(question.code === "confirm_destination" && question.original_only);
 
+type RestoreProfile = Pick<Child, "id" | "name" | "birth_date"> & Partial<Pick<Child, "revision">>;
+
+export function needsProfileRefresh(question: RestoreQuestion, children: readonly RestoreProfile[]) {
+  return question.code === "confirm_destination" && [question.removed, question.restore_to].some(place =>
+    place.child_revision !== undefined && children.find(child => child.id === place.child_id)?.revision !== place.child_revision);
+}
+
 /** The sheet's words and its one action, the old place read first. `family` decides who a private photo is for. */
-export function restoreSheet(question: RestoreQuestion, children: readonly Pick<Child, "id" | "name" | "birth_date">[],
+export function restoreSheet(question: RestoreQuestion, children: readonly RestoreProfile[],
   family: boolean, again = false, entry = false) {
   const apart = family ? "Seen only by parents, with no child assigned." : "Seen only by you, with no child assigned.";
   if (question.code === "confirm_destination") {
+    if (needsProfileRefresh(question, children)) return {
+      title: "A child profile changed",
+      message: "Check the updated profiles before restoring. If they don’t appear, keep this item here and try again when connected.",
+      confirm: null, apart,
+    };
     const to = placeLine(question.restore_to, children);
     const target = question.restore_to.child_id;
     if (target) {

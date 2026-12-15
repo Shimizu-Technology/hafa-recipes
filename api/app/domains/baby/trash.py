@@ -947,28 +947,36 @@ def changed(item, place):
     return None
 
 
-def confirm_token(item, record, place):
+def confirm_token(item, record, removed, restore_to):
     """Bound to this item, this entry's exact revision and where it is: any change after asks again."""
     return hashlib.sha256(json.dumps([str(item.id), str(record.id), record.revision, str(record.space_id),
-                                      record.generation, place["child_id"], place["audience"]]).encode()).hexdigest()
+                                      record.generation, removed, restore_to], sort_keys=True).encode()).hexdigest()
 
 
 async def shown_place(db, access, value, audience):
     """A baby named to this reader only if they can still read it, so a confirmation never names a hidden one."""
-    if value and value not in await readable_children(db, access, [value]):
+    if not value:
+        return {"child_id": None, "audience": audience}
+    # A profile correction does not bump the entry revision. Lock both displayed
+    # profiles through commit without putting names or dates into error responses.
+    revision = await db.scalar(select(BabyChild.revision).where(
+        BabyChild.id == UUID(str(value)), access.condition(BabyChild),
+        BabyChild.deleted_at.is_(None)).with_for_update(read=True))
+    if revision is None:
         return {"child_id": None, "child_unavailable": True, "audience": audience}
-    return {"child_id": value, "audience": audience}
+    return {"child_id": value, "child_revision": revision, "audience": audience}
 
 
 async def confirm_place(db, access, grant, item, record, choice, place, why, original_audience, *, original_only=True):
     if grant.role != "parent":
         raise gone("needs_parent", 403)
-    token = confirm_token(item, record, place)
+    removed = await shown_place(db, access, item.snapshot.get("child_id"), original_audience)
+    restore_to = await shown_place(db, access, place["child_id"], place["audience"])
+    token = confirm_token(item, record, removed, restore_to)
     if choice.confirm != token:
         raise HTTPException(409, {
             "code": "confirm_destination", "reason": why, "confirm": token,
-            "removed": await shown_place(db, access, item.snapshot.get("child_id"), original_audience),
-            "restore_to": await shown_place(db, access, place["child_id"], place["audience"]),
+            "removed": removed, "restore_to": restore_to,
             **({"original_only": True} if original_only else {}),
         })
 

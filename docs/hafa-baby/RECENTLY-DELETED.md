@@ -118,8 +118,10 @@ since lost.
   - Clients send confirmations and private recovery to `POST /trash/{id}/restore-choice` so a server rollback refuses the choice safely. Empty requests still use `/restore`.
   - The baby changed (assigned, moved to a sibling or taken off) or more people would see it: 409
     `confirm_destination` with `removed` and `restore_to` (`child_id`, `audience`; a baby the reader can't read is
-    null) and a `confirm` token. The token is bound to the item, the entry's exact revision, space, generation, baby and
-    audience, so any later change, even back to the same values, needs a new choice. Sending it back as
+    null) and a `confirm` token. Each visible child includes `child_revision`. The app refreshes mismatched
+    profiles and withholds confirmation until both match. The token binds the item, entry revision, space,
+    generation, audience and both displayed profile revisions. Correcting a profile or changing the entry,
+    even back to the same values, requires a fresh comparison. Sending the token back as
     `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
   - The entry was deleted, moved to another space or generation, is full, or the hold lacks reliable removal
     information: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is

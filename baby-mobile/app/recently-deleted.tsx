@@ -7,7 +7,7 @@ import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
-import { canRecoverApart, daysLeft, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
+import { canRecoverApart, daysLeft, needsProfileRefresh, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
 import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
@@ -73,6 +73,7 @@ export default function RecentlyDeleted() {
       // Nothing changed: the photo stays here with its own days left until she chooses.
       if (question?.code === "restricted_only" && !canRecoverApart(item, question))
         return toast(question.reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.");
+      if (question && needsProfileRefresh(question, b.latest().bootstrap?.children ?? [])) void b.refresh();
       if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
       if (code === "erased" || code === "already_back") drop(item);
       if (code === "already_back") void b.sync();

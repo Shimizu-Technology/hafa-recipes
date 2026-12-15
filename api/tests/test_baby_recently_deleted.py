@@ -1340,7 +1340,8 @@ async def test_a_photo_off_an_entry_given_another_baby_asks_before_it_goes_back(
     detail = asked.json()["detail"]
     assert {key: detail[key] for key in ("code", "reason", "removed", "restore_to")} == {
         "code": "confirm_destination", "reason": "subject",
-        "removed": {"child_id": first, "audience": "parents"}, "restore_to": {"child_id": second, "audience": "parents"}}
+        "removed": {"child_id": first, "child_revision": 1, "audience": "parents"},
+        "restore_to": {"child_id": second, "child_revision": 1, "audience": "parents"}}
     # Cancelling is doing nothing: the photo stays in Recently Deleted with its own expiry, its entry untouched.
     assert [(row.id, row.purge_after) for row in await held(fam)] == [(item.id, item.purge_after)]
     assert (await job_of(fam, item)).status == "queued"
@@ -1351,6 +1352,23 @@ async def test_a_photo_off_an_entry_given_another_baby_asks_before_it_goes_back(
     assert confirmed.status_code == 200, confirmed.text
     assert (confirmed.json()["record"]["id"], confirmed.json()["record"]["child_id"]) == (record["id"], second)
     assert await entry_photos(fam, record) == files and await held(fam) == []
+
+
+async def test_profile_correction_requires_a_new_photo_confirmation(fam):
+    first, second = await child_named(fam, "K"), await child_named(fam, "L")
+    record, files = await moment_for(fam, first)
+    item, = await held(fam)
+    record = await edit(fam, record, child_id=second)
+    token = (await restore_photo(fam, item)).json()["detail"]["confirm"]
+    corrected = await fam.c.patch(f"{API}/children/{second}", headers=fam.ho,
+                                  json={"revision": 1, "name": "M", "birth_date": "2025-04-03"})
+    assert corrected.status_code == 200, corrected.text
+    stale = await restore_photo(fam, item, confirm=token)
+    assert stale.status_code == 409, stale.text
+    fresh = stale.json()["detail"]
+    assert fresh["confirm"] != token and fresh["restore_to"]["child_revision"] == 2
+    assert await entry_photos(fam, record) == files[:1]
+    assert (await restore_photo(fam, item, confirm=fresh["confirm"])).status_code == 200
 
 
 async def test_a_change_during_confirmation_asks_again(fam):
@@ -1364,7 +1382,7 @@ async def test_a_change_during_confirmation_asks_again(fam):
     stale = await restore_photo(fam, item, confirm=token)
     assert stale.status_code == 409, stale.text
     fresh = stale.json()["detail"]
-    assert fresh["restore_to"] == {"child_id": third, "audience": "parents"} and fresh["confirm"] != token
+    assert fresh["restore_to"] == {"child_id": third, "child_revision": 1, "audience": "parents"} and fresh["confirm"] != token
     # Even a round trip back to the same baby invalidates what she confirmed.
     record = await edit(fam, record, child_id=second)
     assert (await restore_photo(fam, item, confirm=token)).status_code == 409

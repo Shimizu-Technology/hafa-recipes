@@ -272,6 +272,23 @@ describe("Recently Deleted", () => {
         { id: "l2", name: "Lani", birth_date: "2026-03-01", revision: 1 }];
       return api;
     }
+    it("withholds confirmation until a corrected profile replaces the cached name", async () => {
+      const api = withChildren();
+      mock.baby.refresh = vi.fn();
+      api.restoreTrash.mockRejectedValueOnce(new ApiError("changed", 409, false, undefined, "confirm_destination",
+        { reason: "subject", confirm: "fresh", removed: { child_id: "k", audience: "parents", child_revision: 1 },
+          restore_to: { child_id: "l", audience: "parents", child_revision: 2 } }));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(mock.baby.refresh).toHaveBeenCalledOnce();
+      expect(question().props.message).not.toContain("Lani");
+      expect(question().props.actions.map((action: { title: string }) => action.title)).toEqual(["Recover as a private photo"]);
+      mock.baby.state.bootstrap.children[1] = { id: "l", name: "Ana", revision: 2 };
+      await act(async () => renderer!.update(<RecentlyDeleted />));
+      expect(question().props.message).toContain("Restore to: Ana · Parents");
+      await pick("Restore to Ana · Parents");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(photo, expect.anything(), { confirm: "fresh" });
+    });
     it("distinguishes an unavailable child and offers only the allowed entry destination", async () => {
       const api = setup({ items: [item("a", { kind: "entry" })] });
       api.restoreTrash.mockRejectedValueOnce(new ApiError("changed", 409, false, undefined, "confirm_destination",
