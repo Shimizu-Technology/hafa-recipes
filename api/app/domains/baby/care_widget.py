@@ -318,6 +318,10 @@ async def undo_log(identifier: UUID, context: Log, db: Database):
     if (row.kind != "diaper" or row.app_user_id != credential.app_user_id
             or (row.data or {}).get("source") != WIDGET_SOURCE):
         raise HTTPException(404, "Item unavailable")
-    if row.revision != 1 or now() - row.created_at >= UNDO_WINDOW:
+    from app.domains.baby.viewer_revisions import load, viewer_revision
+
+    await load(db, access, [row])
+    revision = viewer_revision(row, access)
+    if revision != 1 or now() - row.created_at >= UNDO_WINDOW:
         raise HTTPException(409, {"code": "undo_expired", "message": "This entry changed. Open Håfa Baby to change it."})
-    return await delete_record(identifier, None, db, credential.generation, row.revision, "3", access)
+    return await delete_record(identifier, None, db, credential.generation, revision, "3", access)

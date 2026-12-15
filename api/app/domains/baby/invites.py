@@ -336,6 +336,10 @@ async def accept_invite(body: InviteAccept, request: Request, user: User, db: Da
         link = BabySpaceMember(space_id=family_id, app_user_id=user.id, role=row.role, status="active", access_version=1)
         db.add(link)
     else:
+        if link.role != row.role:
+            from app.domains.baby.viewer_revisions import forget_role
+
+            await forget_role(db, family_id, user.id)
         link.role, link.status, link.access_version = row.role, "active", link.access_version + 1
     row.used_at = now()
     await record_disclosure(db, access, row, body.disclosure_version, action="accept")
