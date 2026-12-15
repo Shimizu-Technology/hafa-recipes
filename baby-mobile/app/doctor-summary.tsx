@@ -133,9 +133,9 @@ interface FrozenPreview {
 // A failed retry cannot authorize a cached export after access was denied.
 // Keep the refusal across navigation for this account until a fresh read succeeds.
 const refusedSummaries = new WeakMap<object, Set<string>>();
-function refuseCached(api: object, scope: string) {
+function refuseCached(api: object, ...scopes: (string | undefined)[]) {
   const denied = new Set(refusedSummaries.get(api));
-  denied.add(scope);
+  for (const scope of scopes) if (scope) denied.add(scope);
   refusedSummaries.set(api, denied);
 }
 
@@ -256,8 +256,7 @@ export default function DoctorSummary() {
     if (!deniedRead(error)) return;
     // A sibling read can establish account access but cannot authorize
     // this child's cached records, including on a different visit.
-    refuseCached(b.api, "account");
-    refuseCached(b.api, subjectScope);
+    refuseCached(b.api, "account", subjectScope, readScope, visitScope);
   }
   function recordFailure(error: unknown) {
     if (!(error instanceof ApiError) || !error.status) return;
@@ -277,11 +276,13 @@ export default function DoctorSummary() {
         if (!active) return;
         // Only a read started after the refusal can restore access. A
         // successful list alone cannot establish access to a specific visit.
-        if (beforeRead === refusedSummaries.get(b.api)) {
-          beforeRead?.delete("account");
-          beforeRead?.delete(subjectScope);
-          beforeRead?.delete(readScope);
+        if (beforeRead !== refusedSummaries.get(b.api)) {
+          setEntries({ key, rows: phone, server: false, failed: true, offline: false });
+          return;
         }
+        beforeRead?.delete("account");
+        beforeRead?.delete(subjectScope);
+        beforeRead?.delete(readScope);
         setEntries({ key, rows: filterDates(loaded), server: true, failed: false });
       },
       (e) => {
@@ -467,7 +468,6 @@ export default function DoctorSummary() {
       try {
         visit = await b.api.record(params.visit);
       } catch (error) {
-        if (visitScope && deniedRead(error)) refuseCached(b.api, visitScope);
         if (!cached || !(error instanceof ApiError && error.status === 0)) throw error;
       }
     }

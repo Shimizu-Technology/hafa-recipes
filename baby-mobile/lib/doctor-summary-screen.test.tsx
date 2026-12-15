@@ -808,6 +808,37 @@ describe("questions and notes with no network", () => {
     expect(mock.shared[0]).toContain("Is this rash fine?");
     expect(mock.baby.api.record).toHaveBeenCalledTimes(1);
   });
+  it("a successful list retry cannot clear a visit refusal from the initial load", async () => {
+    cachedVisit(true);
+    mock.baby.api.records.mockRejectedValueOnce(new ApiError("Access changed", 403));
+    await mount();
+    mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    offline();
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await send();
+    expect(mock.shared).toEqual([]);
+  });
+  it("keeps Try again when an older successful read finishes after a refusal", async () => {
+    mock.baby.state.records = [question];
+    offline();
+    await mount();
+    const earlier = later<{ items: BabyRecord[]; has_more: boolean }>();
+    mock.baby.api.records.mockReturnValueOnce(earlier.promise);
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await act(async () => { await outgoing().props.onPress(); });
+    mock.baby.api.records.mockRejectedValueOnce(new ApiError("Denied", 403));
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    mock.error = undefined;
+    mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+    await act(async () => earlier.resolve({ items: [question], has_more: false }));
+    await settle();
+    expect(button("Try again")).toBeDefined();
+    expect(mock.shared).toEqual([]);
+  });
   it.each([true, false])("requires a fresh visit after a 404 at confirmation or preview (confirmation %s)", async confirming => {
     const visit = cachedVisit(true);
     const linked = mock.baby.state.records[1];
