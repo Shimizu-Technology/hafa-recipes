@@ -6,7 +6,8 @@ import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
 import { ASK_CONSENT_BODY, confirmAskActions } from "@/lib/ai-consent";
-import { messageFor } from "@/lib/models";
+import { ASK_ACTIONS_WORDING, messageFor, type AskActions } from "@/lib/models";
+import { ApiError } from "@/lib/api";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile } from "@/lib/files";
 import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
@@ -18,6 +19,9 @@ export default function PrivacyData() {
     toast = useToast(),
     profile = b.state.bootstrap!.profile,
     actions = b.state.bootstrap!.ask_actions,
+    // Offered to this build, in exactly the wording it shows, while AI is on. A saved grant shows either way, to take back.
+    grantable = !!actions && actions.offered !== false && actions.consent_version === ASK_ACTIONS_WORDING && !!actions.state &&
+      profile.ai_consent,
     [busy, setBusy] = useState(false),
     working = useRef(false);
   async function run(action: () => Promise<void>) {
@@ -45,12 +49,25 @@ export default function PrivacyData() {
       toast(value ? "AI processing enabled." : "AI permission removed.");
     });
   }
-  async function changes(value: boolean) {
+  /** `opened` is the state read when the disclosure opened: a grant goes against that, or not at all. */
+  async function changes(opened?: string) {
     await run(async () => {
-      const offered = b.state.bootstrap!.ask_actions!, g = b.state.bootstrap!.generation;
-      const result = value ? await b.api.grantAskActions(offered.consent_version, g) : await b.api.revokeAskActions(g);
+      const g = b.state.bootstrap!.generation;
+      let result: Partial<AskActions>;
+      try {
+        result = opened ? await b.api.grantAskActions(opened, g) : await b.api.revokeAskActions(g);
+      } catch (e) {
+        // A later change on this phone answers for itself.
+        if (e instanceof ApiError && e.code === "ask_actions_superseded") return;
+        // Changed since she read it: she sees the current state and decides again. Never sent again for her.
+        if (e instanceof ApiError && e.code === "ask_actions_changed") void b.sync().catch(() => undefined);
+        throw e;
+      }
+      // With nothing left to offer or take back (revoked while paused), an API sends only `granted: false`: the row goes.
       await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!,
-        ask_actions: s.bootstrap!.ask_actions && { ...s.bootstrap!.ask_actions, granted: result.granted === true } } }));
+        ask_actions: result.state && typeof result.consent_version === "number"
+          ? { consent_version: result.consent_version, granted: result.granted === true, offered: result.offered, state: result.state }
+          : undefined } }));
       toast(result.granted ? "Ask can prepare changes for you to review." : "Ask won't prepare changes. Answers stay on.");
     });
   }
@@ -104,12 +121,18 @@ export default function PrivacyData() {
               [{ text: "Keep off", style: "cancel" }, { text: "Allow processing", onPress: save }]);
           }} />
         {actions && <Choice label="Let Ask prepare changes for me to review" selected={actions.granted && profile.ai_consent}
-          disabled={busy || !profile.ai_consent}
-          detail={profile.ai_consent ? "Nothing is saved until you confirm it. Answers work either way, and you can always log by hand."
-            : "Allow AI processing above to enable this. Manual logging always works."}
+          disabled={busy || !(actions.granted || grantable)}
+          detail={!profile.ai_consent ? "Allow AI processing above to enable this. Manual logging always works."
+            : grantable ? "Nothing is saved until you confirm it. Answers work either way, and you can always log by hand."
+              : actions.granted ? "Ask isn't preparing changes right now. You can still turn this off. Answers and manual logging keep working."
+                : "Not available on this version of Baby. Answers and manual logging keep working."}
           onPress={() => {
-            if (actions.granted) void changes(false);
-            else void confirmAskActions().then((allowed) => { if (allowed) return changes(true); });
+            if (actions.granted) void changes();
+            else if (grantable) {
+              // Captured as the disclosure opens, so anything that changes while she reads it sends her back to look again.
+              const opened = actions.state;
+              void confirmAskActions().then((allowed) => { if (allowed) return changes(opened); });
+            }
           }} />}
       </Card>
       <SettingsGroup title="On this phone" note="Private drafts and offline entries are stored with device-protected storage. Signing out clears this account’s local files and reminders. Unsynced work should be synced or exported first.">

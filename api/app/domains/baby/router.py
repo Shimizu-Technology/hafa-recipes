@@ -37,13 +37,12 @@ from app.domains.baby.access import (
     touch,
 )
 from app.domains.baby.ask_gate import (
-    ASK_ACTIONS_CONSENT_VERSION,
     ASK_ACTIONS_KEY,
     ASK_CONSENT_VERSION,
-    ask_actions_capable,
-    ask_actions_on,
+    ask_actions_grant_refusal,
+    ask_actions_revoked,
     ask_actions_state,
-    ask_v2_consented,
+    ask_actions_with_grant,
     ask_v2_on,
 )
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
@@ -933,10 +932,12 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                     source.revision, source.updated_at = source.revision + 1, now()
                     await touch(source, job_access.grant(source) if access.enabled else None)
     # Anything a later release stored stays, so rolling back to this one and saving loses none of it.
+    withdrawn = not profile.ai_consent and (bool(member.profile.get("ai_consent")) or ASK_ACTIONS_KEY in member.profile)
     member.profile, member.updated_at = {**member.profile, **profile.model_dump()}, now()
-    if not profile.ai_consent:
-        # Turning AI off stops Ask's changes too, from any build. Turning it back on never restores them.
-        member.profile = {k: v for k, v in member.profile.items() if k != ASK_ACTIONS_KEY}
+    if withdrawn:
+        # Turning AI off stops Ask's changes too, from any build, and a disclosure opened before it can't grant after it.
+        # Turning it back on never restores them.
+        member.profile = ask_actions_revoked(member.profile)
     if not profile.auto_process_shares:
         from app.domains.baby.share_models import BabyShareCapture
         from app.domains.baby.share_router import share_schema_available
@@ -1006,15 +1007,16 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
 @router.put("/ask/actions/consent")
 async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, generation: Generation,
                             request: Request, access: Access = None):
-    """Reviewed record changes from Ask (#1214): their own permission, accepted only on a build that shows it."""
+    """Reviewed record changes from Ask (#1214): their own permission, accepted only on a build that shows it.
+
+    Bound to the exact state the disclosure was opened against, read under the account's lock: a request delayed past a
+    revoke, AI turned off or on, or another grant is refused, and the phone asks again rather than retrying.
+    """
     access.check_generation(generation)
-    member = access.member
-    if not ask_actions_capable(request) or not ask_actions_on(user.id):
-        raise HTTPException(403, {"code": "ask_actions_unavailable"})
-    if body.acknowledge_version != ASK_ACTIONS_CONSENT_VERSION or not ask_v2_consented(member.profile):
-        raise HTTPException(422, "Review the current permission for changes before accepting it")
-    grant = {"version": ASK_ACTIONS_CONSENT_VERSION, "consent_epoch": member.consent_epoch, "generation": member.generation}
-    member.profile, member.updated_at = {**member.profile, ASK_ACTIONS_KEY: grant}, now()
+    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    if refusal := ask_actions_grant_refusal(member, user.id, request, body.acknowledge_version, body.state):
+        raise HTTPException(*refusal)
+    member.profile, member.updated_at = ask_actions_with_grant(member), now()
     await ask_actions_touch(access, member)
     await db.commit()
     return ask_actions_state(member, user.id, request)
@@ -1023,13 +1025,15 @@ async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, g
 @router.delete("/ask/actions/consent")
 async def revoke_ask_actions(user: User, db: Database, generation: Generation, request: Request,
                              access: Access = None):
-    """Taking it back always works, from any build and with the flag off. Answers and manual logging stay as they are."""
+    """Taking it back always works, from any build and with the flag off. Answers and manual logging stay as they are.
+
+    It always raises the revision, granted or not, so a grant still on its way from an earlier disclosure can't land after it.
+    """
     access.check_generation(generation)
-    member = access.member
-    if ASK_ACTIONS_KEY in member.profile:
-        member.profile, member.updated_at = {k: v for k, v in member.profile.items() if k != ASK_ACTIONS_KEY}, now()
-        await ask_actions_touch(access, member)
-        await db.commit()
+    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    member.profile, member.updated_at = ask_actions_revoked(member.profile), now()
+    await ask_actions_touch(access, member)
+    await db.commit()
     return ask_actions_state(member, user.id, request) or {"granted": False}
 
 

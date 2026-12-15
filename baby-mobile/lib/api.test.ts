@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { sourceRefusalMessages } from "./import-status";
 import { ApiError, ContactsChanged, createBabyApi } from "./api";
-import { optimisticRecord } from "./models";
+import { ASK_ACTIONS_WORDING, optimisticRecord } from "./models";
 const row = optimisticRecord({
   id: "record",
   kind: "journal",
@@ -678,6 +678,65 @@ describe("the client level", () => {
       const after = api.bootstrap();
       await reply(2, answer([]));
       expect(api.bootstrapOrder(await after)).toBe(3);
+    });
+    describe("Ask's reviewed changes (#1214)", () => {
+      const granted = { consent_version: 1, granted: true, offered: true, state: "1.1.1" };
+      it.each([
+        ["a grant", (api: ReturnType<typeof createBabyApi>) => api.grantAskActions("1.1.0", 1), granted],
+        ["a revoke", (api: ReturnType<typeof createBabyApi>) => api.revokeAskActions(1), { granted: false }],
+        ["AI turned off", (api: ReturnType<typeof createBabyApi>) => api.profile({ ai_consent: false, auto_process_shares: false }, 1), { ai_consent: false }],
+      ])("drops a bootstrap sent before %s that answers after it, so a delayed sync can't undo it on this phone", async (_, write, reply) => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, answer([]));
+        await initial;
+        const sentBefore = api.bootstrap(), saving = write(api);
+        await send(2, reply);
+        await saving;
+        await send(1, { ...answer([]), ask_actions: { ...granted, granted: reply !== granted, state: "1.1.0" } });
+        await expect(sentBefore).rejects.toMatchObject({ status: 410, local: true });
+        expect(api.bootstrapFence()).toBe(2);
+        const after = api.bootstrap();
+        await send(3, answer([]));
+        expect(api.bootstrapOrder(await after)).toBe(3);
+      });
+      it("leaves bootstraps alone for any other profile save", async () => {
+        const { api, answer: send } = queued();
+        const sentBefore = api.bootstrap(), saving = api.profile({ ai_consent: true }, 1);
+        await send(1, { ai_consent: true });
+        await saving;
+        await send(0, answer([]));
+        await expect(sentBefore).resolves.toMatchObject({ generation: 1 });
+      });
+      it("sets aside a grant's answer that lands after a later revoke's, rather than turning it back on here", async () => {
+        const { api, answer: send } = queued();
+        const grant = api.grantAskActions("1.1.0", 1), revoke = api.revokeAskActions(1);
+        await send(1, { granted: false });
+        await expect(revoke).resolves.toEqual({ granted: false });
+        await send(0, granted);
+        await expect(grant).rejects.toMatchObject({ local: true, code: "ask_actions_superseded" });
+      });
+      it("accepts only its own bundled wording, against the state the disclosure opened on, and names it as its capability", async () => {
+        const sent: { url: string; method?: string; headers: Record<string, string>; body?: string }[] = [];
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async (url, init) => {
+          sent.push({ url, method: init?.method, headers: init!.headers as Record<string, string>, body: init?.body as string });
+          return Response.json(granted);
+        }, () => live as never);
+        await api.grantAskActions("7.3.2", 1);
+        expect(sent[0].method).toBe("PUT");
+        expect(sent[0].headers["X-Baby-Ask-Actions"]).toBe(String(ASK_ACTIONS_WORDING));
+        expect(JSON.parse(sent[0].body!)).toEqual({ acknowledge_version: ASK_ACTIONS_WORDING, state: "7.3.2" });
+        await api.bootstrap();
+        expect(sent[1].headers["X-Baby-Ask-Actions"]).toBe(String(ASK_ACTIONS_WORDING));
+        await api.records({});
+        expect(sent[2].headers["X-Baby-Ask-Actions"]).toBeUndefined();
+      });
+      it("says when the permission changed since the disclosure opened", async () => {
+        const api = createBabyApi("https://api.test", async () => "token", () => true, async () =>
+          Response.json({ detail: { code: "ask_actions_changed", message: "server words" } }, { status: 409 }), () => live as never);
+        await expect(api.grantAskActions("1.1.0", 1)).rejects.toMatchObject({ status: 409, local: false, code: "ask_actions_changed",
+          message: "This permission changed. Review it again before allowing changes." });
+      });
     });
     it("refuses an answer naming a space at an older access_version than one already seen at that generation", async () => {
       const { api, answers } = wire(() => live);

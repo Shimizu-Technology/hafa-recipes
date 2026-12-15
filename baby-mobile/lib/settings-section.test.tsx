@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn(), confirmActions: vi.fn(async () => true), grant: vi.fn(async () => ({ consent_version: 1, granted: true })), revoke: vi.fn(async () => ({ granted: false })), commits: [] as ((s: object) => object)[] }));
+const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: () => ({}), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(async () => undefined), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn(), confirmActions: vi.fn(async () => true), grant: vi.fn(async (): Promise<object> => ({ consent_version: 1, granted: true, offered: true, state: "1.1.2" })), revoke: vi.fn(async (): Promise<object> => ({ granted: false })), commits: [] as ((s: object) => object)[] }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
@@ -19,16 +19,18 @@ vi.mock("@/components/notifications-row", () => ({ NotificationsRow: () => React
 vi.mock("@/components/tab-stack", () => ({ initials: (name: string) => name.slice(0, 1) }));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/models", () => import("./models"));
+vi.mock("@/lib/api", () => import("./api"));
 vi.mock("@/lib/child-setup", () => ({ babyDetailLine: (_: unknown, parent?: boolean) => (parent === false ? "caregiver line" : undefined) }));
 const care = vi.hoisted(() => ({ taps: 0 as number | null, owners: [] as string[] }));
 vi.mock("@/lib/care-widget", () => ({ careTapCount: (owner: string) => { care.owners.push(owner); return care.taps; } }));
 import Settings from "../app/settings";
 import PrivacyData from "../app/privacy-data";
+import { ApiError } from "./api";
 let view: ReactTestRenderer;
 const rows = () => view.root.findAll((node) => String(node.type) === "Row");
 const titles = () => rows().map((node) => node.props.title);
 const buttons = () => view.root.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(f, { waiting: 0, section: undefined, bootstrap: {}, ask: null, name: "Parent", outbox: [], held: [], reminders: undefined, consent: false, auto: false, needsSignIn: false, signInUnreachable: false }); f.signInAgain.mockClear(); f.push.mockClear(); f.save.mockClear(); f.alert.mockClear(); f.confirmDelete.mockClear(); f.confirmActions.mockClear(); f.grant.mockClear(); f.revoke.mockClear(); f.commits = []; });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(f, { waiting: 0, section: undefined, bootstrap: {}, ask: null, name: "Parent", outbox: [], held: [], reminders: undefined, consent: false, auto: false, needsSignIn: false, signInUnreachable: false }); f.signInAgain.mockClear(); f.push.mockClear(); f.save.mockClear(); f.alert.mockClear(); f.confirmDelete.mockClear(); f.confirmActions.mockClear(); f.grant.mockClear(); f.revoke.mockClear(); f.sync.mockClear(); f.commits = []; });
 afterEach(() => { act(() => view.unmount()); vi.unstubAllGlobals(); });
 const open = async (screen: React.ReactElement = <Settings />) => { await act(async () => { view = create(screen); }); };
 it.each([[undefined, false], ["ai", true]])("sends AI deep links to Privacy & data (%s)", async (section, sent) => {
@@ -215,45 +217,103 @@ describe("a permission change sends only itself", () => {
 });
 
 describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
+  const offer = (changes: object = {}) => ({ ask_actions: { consent_version: 1, granted: false, offered: true, state: "1.1.1", ...changes } });
   const changes = () => view.root.findAll((n) => String(n.type) === "Choice").find((n) => /^Let Ask prepare changes/.test(n.props.label));
   const tap = async () => act(async () => { changes()!.props.onPress(); });
-  const after = () => f.commits.reduce((state, change) => change(state), { bootstrap: { ask_actions: { consent_version: 1, granted: true } } } as object) as { bootstrap: { ask_actions: { granted: boolean } } };
+  type Shown = { bootstrap: { ask_actions?: { granted: boolean; state?: string } } };
+  const after = () => f.commits.reduce((state, change) => change(state), { bootstrap: offer({ granted: true }) } as object) as Shown;
   it("is not offered unless the API offers it to this build", async () => {
     f.consent = true; f.ask = 1;
     await open(<PrivacyData />);
     expect(changes()).toBeUndefined();
   });
   it("waits for AI processing, and says manual logging still works", async () => {
-    f.bootstrap = { ask_actions: { consent_version: 1, granted: true } };
+    f.bootstrap = offer();
     await open(<PrivacyData />);
     expect(changes()!.props).toMatchObject({ disabled: true, selected: false });
     expect(changes()!.props.detail).toMatch(/Manual logging always works/);
   });
   it.each([[false, 0], [true, 1]])("grants only after its own disclosure is accepted (%s)", async (accepted, calls) => {
-    f.consent = true; f.ask = 1; f.bootstrap = { ask_actions: { consent_version: 3, granted: false } };
+    f.consent = true; f.ask = 1; f.bootstrap = offer();
     f.confirmActions.mockResolvedValueOnce(accepted);
     await open(<PrivacyData />);
     await tap();
     expect(f.grant).toHaveBeenCalledTimes(calls);
-    if (accepted) expect(f.grant).toHaveBeenCalledWith(3, 1);
+    // Its own wording and the state it opened on: never a version echoed from the API.
+    if (accepted) expect(f.grant).toHaveBeenCalledWith("1.1.1", 1);
     // Never through the answers' acknowledgment.
     expect(f.save).not.toHaveBeenCalled();
+    if (accepted) expect(after().bootstrap.ask_actions).toEqual({ consent_version: 1, granted: true, offered: true, state: "1.1.2" });
+  });
+  it.each([
+    ["newer wording than this build shows", { consent_version: 2 }],
+    ["paused, with nothing saved", { offered: false }],
+    ["no state to grant against", { state: undefined }],
+  ])("can't grant %s", async (_, changes_) => {
+    f.consent = true; f.bootstrap = offer(changes_);
+    await open(<PrivacyData />);
+    expect(changes()!.props.disabled).toBe(true);
+    await tap();
+    expect(f.confirmActions).not.toHaveBeenCalled();
+    expect(f.grant).not.toHaveBeenCalled();
+  });
+  it("grants against the state read as the disclosure opened, not one that arrived while she read it", async () => {
+    f.consent = true; f.bootstrap = offer();
+    f.confirmActions.mockImplementationOnce(async () => {
+      f.bootstrap = offer({ state: "1.1.9" });
+      act(() => view.update(<PrivacyData />));
+      return true;
+    });
+    await open(<PrivacyData />);
+    await tap();
+    expect(f.grant).toHaveBeenCalledWith("1.1.1", 1);
+  });
+  it("refused as changed since she read it: no retry and no second disclosure, and it rereads what's true", async () => {
+    f.consent = true; f.bootstrap = offer();
+    f.grant.mockRejectedValueOnce(new ApiError("This permission changed. Review it again before allowing changes.", 409, false, undefined, "ask_actions_changed"));
+    await open(<PrivacyData />);
+    await tap();
+    expect(f.grant).toHaveBeenCalledTimes(1);
+    expect(f.confirmActions).toHaveBeenCalledTimes(1);
+    expect(f.sync).toHaveBeenCalled();
+    expect(f.commits).toHaveLength(0);
+  });
+  it("a grant answer set aside for a later change on this phone changes nothing here", async () => {
+    f.consent = true; f.bootstrap = offer();
+    f.grant.mockRejectedValueOnce(new ApiError("A newer change to this permission was made.", 409, true, undefined, "ask_actions_superseded"));
+    await open(<PrivacyData />);
+    await tap();
+    expect(f.commits).toHaveLength(0);
   });
   it("takes it back without asking, leaving AI and answers on", async () => {
-    f.consent = true; f.bootstrap = { ask_actions: { consent_version: 1, granted: true } };
+    f.consent = true; f.bootstrap = offer({ granted: true });
+    f.revoke.mockResolvedValueOnce({ consent_version: 1, granted: false, offered: true, state: "1.1.3" });
     await open(<PrivacyData />);
     expect(changes()!.props.selected).toBe(true);
     await tap();
     expect(f.confirmActions).not.toHaveBeenCalled();
     expect(f.revoke).toHaveBeenCalledWith(1);
     expect(f.save).not.toHaveBeenCalled();
-    expect(after().bootstrap.ask_actions.granted).toBe(false);
+    expect(after().bootstrap.ask_actions).toMatchObject({ granted: false, state: "1.1.3" });
+  });
+  it.each([
+    ["paused or not on the list", { offered: false }],
+    ["in wording this build doesn't show", { consent_version: 2, offered: false }],
+  ])("takes back a saved grant while %s, and then has nothing to show", async (_, changes_) => {
+    f.consent = true; f.bootstrap = offer({ granted: true, ...changes_ });
+    await open(<PrivacyData />);
+    expect(changes()!.props).toMatchObject({ disabled: false, selected: true });
+    expect(changes()!.props.detail).toMatch(/You can still turn this off/);
+    await tap();
+    expect(f.revoke).toHaveBeenCalledWith(1);
+    expect(f.grant).not.toHaveBeenCalled();
+    expect(after().bootstrap.ask_actions).toBeUndefined();
   });
   it("turning AI off turns it off on this phone too", async () => {
-    f.consent = true; f.bootstrap = { ask_actions: { consent_version: 1, granted: true } };
+    f.consent = true; f.bootstrap = offer({ granted: true });
     await open(<PrivacyData />);
     await act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => /^Allow my selected/.test(n.props.label))!.props.onPress(); });
-    expect(after().bootstrap.ask_actions.granted).toBe(false);
+    expect(after().bootstrap.ask_actions!.granted).toBe(false);
   });
 });
 

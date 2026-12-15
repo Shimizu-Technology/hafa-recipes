@@ -1,3 +1,4 @@
+import { ASK_ACTIONS_WORDING } from "./models";
 import type {
   AskActions,
   Attachment,
@@ -50,11 +51,12 @@ export const familyClient = 3 as const;
 export const laborHeader = "X-Baby-Labor" as const;
 export const laborCapability = "1" as const;
 /**
- * This build shows the separate permission for Ask's reviewed changes (#1214). Sent only where it matters, bootstrap and that
- * permission, so the API offers it to no other build. It grants nothing: the person still accepts it on its own.
+ * This build shows the separate permission for Ask's reviewed changes (#1214), in the wording it bundles. Sent only where it
+ * matters, bootstrap and that permission, so the API offers it to no other build. It grants nothing: the person still
+ * accepts it on its own.
  */
 export const askActionsHeader = "X-Baby-Ask-Actions" as const;
-export const askActionsCapability = "1" as const;
+export const askActionsCapability = String(ASK_ACTIONS_WORDING);
 export const sendsCareDetails = true;
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
@@ -223,7 +225,7 @@ export function createBabyApi(
    * caregiver, same space and generation). Each is numbered as it's sent; one answering after a later-sent one has, or
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
-  let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
+  let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0, askActionsWrites = 0;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -404,6 +406,8 @@ export function createBabyApi(
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
+          if (detail.code === "ask_actions_changed")
+            throw new ApiError("This permission changed. Review it again before allowing changes.", 409, false, undefined, "ask_actions_changed");
         }
         const safe = refusal || (
           response.status === 409
@@ -539,6 +543,18 @@ export function createBabyApi(
     return { records, goneIds };
   }
 
+  /**
+   * A grant, a revoke or AI turned off (#1214). Once it's answered, no bootstrap sent before can land over it, and an answer
+   * to one sent before a later one of these is set aside (`ask_actions_superseded`) rather than undoing it on this phone.
+   */
+  async function askActionsWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
+    const mine = ++askActionsWrites, result = await send();
+    fencedThrough = bootstrapsSent;
+    if (ordered && mine !== askActionsWrites)
+      throw new ApiError("A newer change to this permission was made.", 409, true, undefined, "ask_actions_superseded");
+    return result;
+  }
+
   return {
     request: <T>(
       path: string,
@@ -569,11 +585,17 @@ export function createBabyApi(
       laborWrites = undefined;
       return request<Bootstrap>("/enroll", "POST", {}, g);
     },
-    profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
-    /** Only after this person read the action disclosure this version names. Turning AI off takes it back too. */
-    grantAskActions: (version: number, g: Fence) =>
-      request<AskActions>("/ask/actions/consent", "PUT", { acknowledge_version: version }, g),
-    revokeAskActions: (g: Fence) => request<Partial<AskActions>>("/ask/actions/consent", "DELETE", undefined, g),
+    profile: (change: ProfileChange, g: Fence) => change.ai_consent === false
+      ? askActionsWrite(() => request<Profile>("/profile", "PATCH", change, g), false)
+      : request<Profile>("/profile", "PATCH", change, g),
+    /**
+     * Only after this person read this build's own action disclosure, against the `state` read when it opened. Never the
+     * API's version: wording this build doesn't bundle can't be accepted here. Turning AI off takes it back too.
+     */
+    grantAskActions: (state: string, g: Fence) => askActionsWrite(() =>
+      request<AskActions>("/ask/actions/consent", "PUT", { acknowledge_version: ASK_ACTIONS_WORDING, state }, g)),
+    revokeAskActions: (g: Fence) => askActionsWrite(() =>
+      request<Partial<AskActions>>("/ask/actions/consent", "DELETE", undefined, g)),
     /**
      * The older save, for a draft typed against an API without /care-contacts. It names the record the draft was typed
      * for, `personal` or a family's id, so an API that has rolled forward since saves it only there, or turns it down

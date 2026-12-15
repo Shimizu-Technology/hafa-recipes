@@ -166,10 +166,19 @@ export interface BabySpace {
   /** A family's active parents, from an API that sends them: who changes a parent's own visit (Dec 10). */
   parents?: string[];
 }
+/**
+ * The action disclosure this build bundles (ai-consent's ASK_ACTIONS_BODY): the only version it sends, as its capability and
+ * when accepting. Change it with that wording, never from what the API says.
+ */
+export const ASK_ACTIONS_WORDING = 1 as const;
 /** Ask may prepare changes for review (#1214). Separate from answers: taking this back leaves Ask's answers on. */
 export interface AskActions {
   consent_version: number;
   granted: boolean;
+  /** Whether this phone may grant it now. False while a saved grant shows only so it can be taken back. */
+  offered?: boolean;
+  /** What the disclosure was opened against. A grant sends it back, and the API refuses one made against anything since. */
+  state?: string;
 }
 
 export interface Bootstrap {

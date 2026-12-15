@@ -18,7 +18,10 @@ export const ASK_CONSENT_BODY =
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 export const ASK_UPDATE_TITLE = "Ask can now do more";
 
-/** Reviewed changes (#1214): their own permission, read and accepted by each parent. Raising the API's version shows this again. */
+/**
+ * Reviewed changes (#1214): their own permission, read and accepted by each parent. This is wording ASK_ACTIONS_WORDING; a
+ * change here raises it, and the API's version with it.
+ */
 export const ASK_ACTIONS_TITLE = "Let Ask prepare changes?";
 export const ASK_ACTIONS_BODY =
   "Ask can prepare a change for you to review, such as logging a feed, correcting an amount, adding to a list or moving an appointment. " +

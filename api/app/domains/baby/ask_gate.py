@@ -9,12 +9,16 @@ ASK_CONSENT_VERSION = 1
 # Its own number, never ASK_CONSENT_VERSION, so a phone that only knows the answers disclosure can't accept this one.
 ASK_ACTIONS_CONSENT_VERSION = 1
 ASK_ACTIONS_REVIEW_VERSION = "baby-ask-actions-2026-12-16-a1"
-# Sent only by a build that shows the action disclosure. X-Baby-Client 3 alone (builds 32 and 88) never qualifies.
+# Sent only by a build that shows the action disclosure, naming the wording it bundles. X-Baby-Client 3 alone (builds 32
+# and 88) never qualifies, and a build bundling other wording may take a grant back but never give one.
 ASK_ACTIONS_HEADER = "X-Baby-Ask-Actions"
-ASK_ACTIONS_CAPABILITY = "1"
+ASK_ACTIONS_CAPABILITY = str(ASK_ACTIONS_CONSENT_VERSION)
 # Where the grant lives in the stored profile. Profile ignores it, so no profile reply, export or sync carries it, and
 # nothing an app sends back can set it.
 ASK_ACTIONS_KEY = "ask_actions_consent"
+# Raised by every grant, every revoke (granted or not) and AI turned off, so a disclosure opened before any of them can't
+# grant after it. Stored beside the grant, so an older build's profile save keeps it too.
+ASK_ACTIONS_REVISION_KEY = "ask_actions_revision"
 # Explicit operator acknowledgement of this exact agent-reviewed family wording; not clinician approval.
 HEALTH_REVIEW_VERSION = "baby-health-2026-11-07-m1-m8"
 
@@ -64,7 +68,14 @@ def ask_actions_on(actor=None):
             and actor is not None and actor in people and ask_v2_on(actor))
 
 
+def ask_actions_shown_version(request):
+    """The action wording this build bundles, from its header. None from every build that doesn't show it."""
+    sent = request.headers.getlist(ASK_ACTIONS_HEADER)
+    return int(sent[0]) if len(sent) == 1 and sent[0].isascii() and sent[0].isdigit() and sent[0] != "0" else None
+
+
 def ask_actions_capable(request):
+    """This build shows exactly the wording the API would record, so it may grant."""
     return request.headers.getlist(ASK_ACTIONS_HEADER) == [ASK_ACTIONS_CAPABILITY]
 
 
@@ -81,11 +92,53 @@ def ask_actions_granted(member):
             and grant.get("generation") == member.generation)
 
 
+def ask_actions_revision(profile):
+    revision = (profile or {}).get(ASK_ACTIONS_REVISION_KEY)
+    return revision if isinstance(revision, int) and not isinstance(revision, bool) and revision >= 0 else 0
+
+
+def ask_actions_review_state(member):
+    """What a disclosure was opened against: this generation, this AI permission and every grant or revoke so far."""
+    return f"{member.generation}.{member.consent_epoch}.{ask_actions_revision(member.profile)}"
+
+
+def ask_actions_revoked(profile):
+    """The profile with the grant gone and the revision raised, whether or not there was a grant."""
+    rest = {k: v for k, v in (profile or {}).items() if k != ASK_ACTIONS_KEY}
+    return {**rest, ASK_ACTIONS_REVISION_KEY: ask_actions_revision(profile) + 1}
+
+
 def ask_actions_state(member, actor, request):
-    """What a capable phone reads in bootstrap. None, so the key is left out, for every other phone or while off."""
-    if not (ask_actions_capable(request) and ask_actions_on(actor)):
+    """What a phone that shows the action disclosure reads in bootstrap. None, so the key is left out, for every other phone.
+
+    Offered only to the wording this API records, while Leon's decision is on. A saved grant is still shown with the
+    decision off, the person dropped, or other wording bundled, so it can be taken back; it can't be given there.
+    """
+    if ask_actions_shown_version(request) is None:
         return None
-    return {"consent_version": ASK_ACTIONS_CONSENT_VERSION, "granted": ask_actions_granted(member)}
+    offered, granted = ask_actions_capable(request) and ask_actions_on(actor), ask_actions_granted(member)
+    if not (offered or granted):
+        return None
+    return {"consent_version": ASK_ACTIONS_CONSENT_VERSION, "granted": granted, "offered": offered,
+            "state": ask_actions_review_state(member)}
+
+
+def ask_actions_grant_refusal(member, actor, request, acknowledge_version, state):
+    """Why this grant can't be recorded, or None. Read under the account's write lock, against the stored row."""
+    if not ask_actions_capable(request) or not ask_actions_on(actor):
+        return 403, {"code": "ask_actions_unavailable"}
+    if acknowledge_version != ASK_ACTIONS_CONSENT_VERSION or not ask_v2_consented(member.profile or {}):
+        return 422, "Review the current permission for changes before accepting it"
+    if state != ask_actions_review_state(member):
+        # Revoked, AI turned off or on, or granted elsewhere since this disclosure opened. Never retried for her.
+        return 409, {"code": "ask_actions_changed", "message": "This permission changed. Review it again before allowing changes."}
+    return None
+
+
+def ask_actions_with_grant(member):
+    """The stored profile with this person's grant, bound to the state it was reviewed against."""
+    grant = {"version": ASK_ACTIONS_CONSENT_VERSION, "consent_epoch": member.consent_epoch, "generation": member.generation}
+    return {**member.profile, ASK_ACTIONS_KEY: grant, ASK_ACTIONS_REVISION_KEY: ask_actions_revision(member.profile) + 1}
 
 
 def ask_actions_allowed(member, actor, request):
