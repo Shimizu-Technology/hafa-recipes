@@ -17,7 +17,8 @@ vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/files", () => ({ removeLocal: mock.removeLocal, sendablePhoto: mock.sendable, dropTemporary: mock.drop, preserveFile: mock.preserve }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("../components/private-attachment", () => ({ PrivateAttachment: "PrivateAttachment" }));
-vi.mock("../components/ui", () => ({ Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
+vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
+vi.mock("../components/ui", () => ({ PressTarget: "PressTarget", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", tap: vi.fn(), useToast: () => mock.toast }));
 import { useVisitPapers, VisitPapers } from "../components/visit-papers";
 import { newBirthRecord } from "./birth";
 

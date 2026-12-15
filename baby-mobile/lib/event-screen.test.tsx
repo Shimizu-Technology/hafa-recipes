@@ -12,6 +12,7 @@ vi.mock("@/components/tab-stack", () => import("../components/tab-stack"));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ getState: () => mock.nav, addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), Stack: { Screen: ({ options }: any) => options?.unstable_headerRightItems?.()[0]?.element ?? null }, useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: mock.push, back: mock.back, dismiss: mock.dismiss, canDismiss: () => true, dismissTo: mock.dismissTo } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/events", () => import("./events"));

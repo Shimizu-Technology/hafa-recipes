@@ -1,3 +1,4 @@
+import { PhotoPreview } from "../components/photo-preview";
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1558,7 +1559,9 @@ export default function Edit() {
           {draft.files.map((f) => (
             <Card key={f.id} tone="soft">
               {f.mime_type.startsWith("image/") && (
-                <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
+                <PhotoPreview photo={{ key: f.id, file: f, caption: f.name }}>
+                  <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
+                </PhotoPreview>
               )}
               <Copy>{f.name}</Copy>
               <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />

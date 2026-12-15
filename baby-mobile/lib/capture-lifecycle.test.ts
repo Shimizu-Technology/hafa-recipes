@@ -24,6 +24,7 @@ vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string,
   router: { push: scope.push, dismissTo: scope.dismiss, back: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
+vi.mock("../components/photo-preview", () => ({ PhotoPreview: "PhotoPreview" }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-share-intent", () => ({ useShareIntentContext: () => ({ ...scope.stock, resetShareIntent: scope.reset }) }));
 vi.mock("@/lib/models", () => import("./models"));

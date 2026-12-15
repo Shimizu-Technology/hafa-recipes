@@ -4,9 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ baby: null as any }));
 vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
-vi.mock("../components/ui", () => ({ Icon: "Icon", useColors: () => ({ muted: "#999" }) }));
+vi.mock("../components/ui", () => ({ Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({ muted: "#999" }) }));
 import { SavedThumb } from "../components/saved-thumb";
 import { clearPhotoCaches } from "./photo-cache";
 
@@ -63,4 +64,13 @@ it("starts again after sign-out or a switch: nothing drawn from before, and its 
   expect(images()).toEqual([]);
   await act(async () => undefined);
   expect(b.api.attachment).toHaveBeenCalledTimes(2);
+});
+
+it("opens the saved editor photo but leaves a document tile alone", async () => {
+  account();
+  await act(async () => { renderer = create(<><SavedThumb id="a" previewLabel="Photo 1" /><SavedThumb id="pdf" previewLabel="Photo 2" /></>); });
+  const taps = renderer!.root.findAll(node => String(node.type) === "PressTarget");
+  expect(taps.map(node => node.props.accessibilityLabel)).toEqual(["View photo full screen, Photo 1"]);
+  await act(async () => taps[0].props.onPress());
+  expect(renderer!.root.find(node => String(node.type) === "PhotoViewer").props.start).toBe("a");
 });

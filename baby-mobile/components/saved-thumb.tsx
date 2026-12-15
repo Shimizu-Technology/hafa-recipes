@@ -4,6 +4,7 @@ import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { knownNotPhoto, knownPhoto } from "../lib/concerns";
 import { attachmentInfo, fileToken, peekFileToken, savedPhotoSource, type PhotoSize } from "../lib/photo-cache";
+import { PhotoPreview } from "./photo-preview";
 import { Icon, useColors } from "./ui";
 
 type Source = ReturnType<typeof savedPhotoSource> | "file" | null;
@@ -20,7 +21,7 @@ function ready(b: ReturnType<typeof useBaby>, id: string, size: PhotoSize): Sour
  * default; `sharp` lays the whole photo over it once it comes. Kept in memory only (lib/photo-cache.ts), so one this phone
  * has already drawn shows on the first frame, and its type is asked for once.
  */
-export function SavedThumb({ id, sharp = false, onKnown, onError }: { id: string; /** The whole photo over the small one, for a large look. */ sharp?: boolean;
+export function SavedThumb({ id, previewLabel, sharp = false, onKnown, onError }: { id: string; previewLabel?: string; /** The whole photo over the small one, for a large look. */ sharp?: boolean;
   /** Its type is known now, so a row can say "photo" or "file". */ onKnown?: () => void;
   /** It couldn't be read or drawn. */ onError?: () => void }) {
   const b = useBaby(), c = useColors(), [source, setSource] = useState<Source>(() => ready(b, id, "thumb")), drawn = useRef(id),
@@ -47,8 +48,9 @@ export function SavedThumb({ id, sharp = false, onKnown, onError }: { id: string
   }, [id]);
   if (!source || source === "file")
     return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>{source === "file" && <Icon name="document-outline" color={c.muted} />}</View>;
-  return <View style={{ flex: 1 }}>
+  const picture = <View style={{ flex: 1 }}>
     <Image source={source} cachePolicy="memory" contentFit="cover" style={{ flex: 1 }} onError={() => { setSource("file"); onError?.(); }} />
     {full && full !== "file" && <Image source={full} cachePolicy="memory" contentFit="cover" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />}
   </View>;
+  return previewLabel ? <PhotoPreview tile photo={{ key: id, caption: previewLabel }}>{picture}</PhotoPreview> : picture;
 }

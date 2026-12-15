@@ -366,7 +366,31 @@ describe("mobile surfaces: Photos & papers, Photos for Today, and saved photo li
     await act(async () => { renderer = create(<PrivateAttachment id="photo" viewOnly={viewOnly} />); });
     expect(all("Image")).toHaveLength(1);
     expect(all("Image")[0].props.source.uri).toBe(viewOnly || restricted ? "test://photo?size=journal" : "test://photo");
+    const tap = all("PressTarget").find(node => node.props.accessibilityLabel === "View photo full screen, photo");
+    await act(async () => tap!.props.onPress());
+    const viewer = all("PhotoViewer")[0];
+    expect(viewer.props.start).toBe("photo");
+    expect(viewer.props.photos[0].journalOnly).toBe(viewOnly || restricted);
+    expect(viewer.props.actions).toBeUndefined();
+    await act(async () => viewer.props.onClose());
+    expect(all("PhotoViewer")).toHaveLength(0);
     expect(all("Button").map(button => button.props.title)).toEqual(viewOnly || restricted ? [] : ["Open or share photo"]);
+  });
+
+  it("closes an open photo when the reader loses access", async () => {
+    const { PrivateAttachment } = await vi.importActual<typeof import("../components/private-attachment")>("../components/private-attachment");
+    m.baby.keeps = () => false;
+    m.baby.api.attachment = async () => ({ mime_type: "image/jpeg", name: "photo" });
+    m.baby.api.attachmentUrl = () => "test://photo";
+    m.baby.api.fileHeaders = () => ({});
+    await act(async () => { renderer = create(<PrivateAttachment id="photo" />); });
+    await act(async () => all("PressTarget")[0].props.onPress());
+    expect(all("PhotoViewer")).toHaveLength(1);
+    m.baby.api.attachment = async () => { throw Error("Unavailable"); };
+    m.baby.state.bootstrap = { ...m.baby.state.bootstrap, spaces: [{ id: "family", role: "caregiver" }] };
+    await act(async () => renderer!.update(<PrivateAttachment id="photo" />));
+    expect(all("PhotoViewer")).toHaveLength(0);
+    expect(all("Image")).toHaveLength(0);
   });
 
   it("keeps Open available for a recovered visit PDF without an image preview", async () => {

@@ -1,3 +1,4 @@
+import { PhotoPreview } from "../../components/photo-preview";
 import { toggleChecklistItem } from "../../lib/checklist-toggle";
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
@@ -355,13 +356,15 @@ export default function RecordDetail() {
           {localFiles.map((file) => (
             <Card key={file.id}>
               {file.mime_type.startsWith("image/") && (
-                <Image
-                  source={{ uri: file.uri }}
-                  accessibilityLabel={file.name}
-                  cachePolicy="none"
-                  contentFit="contain"
-                  style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }}
-                />
+                <PhotoPreview photo={{ key: file.id, file, caption: file.name }}>
+                  <Image
+                    source={{ uri: file.uri }}
+                    accessibilityLabel={file.name}
+                    cachePolicy="none"
+                    contentFit="contain"
+                    style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }}
+                  />
+                </PhotoPreview>
               )}
               <Copy kind="small">{file.name}</Copy>
               {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}

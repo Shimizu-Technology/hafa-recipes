@@ -1,3 +1,4 @@
+import { PhotoPreview } from "./photo-preview";
 import { useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { Image } from "expo-image";
@@ -154,7 +155,9 @@ export function VisitPapers({ event, adding = true, on = "visit" }: { event: Bab
       <Button variant="ghost" title={`Remove from ${words.the}`} onPress={() => remove(id)} />
     </View>)}
     {waiting.map((file) => <Card key={file.id} style={{ gap: 8 }}>
-      {file.mime_type.startsWith("image/") && <Image source={{ uri: file.uri }} accessibilityLabel={file.name} cachePolicy="none" contentFit="contain" style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }} />}
+      {file.mime_type.startsWith("image/") && <PhotoPreview photo={{ key: file.id, file, caption: file.name }}>
+          <Image source={{ uri: file.uri }} accessibilityLabel={file.name} cachePolicy="none" contentFit="contain" style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }} />
+        </PhotoPreview>}
       <Copy kind="small">{file.name}</Copy>
       {problems[file.id] ? <Notice error>{`Couldn’t save this paper. ${problems[file.id]}`}</Notice>
         : <Copy kind="small" tone="muted">Saved on this phone. Waiting to sync.</Copy>}

@@ -11,6 +11,8 @@ import { Icon, PressTarget, fonts, typeScale } from "./ui";
 export interface ViewerPhoto {
   key: string;
   file?: LocalFile;
+  /** Use Journal's view-only request. No gallery thumbnail or cache for restricted recoveries. */
+  journalOnly?: boolean;
   /** The moment's title, or its date. */
   caption: string;
   /** A second, quieter line: where it's from and when. */
@@ -77,7 +79,7 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
         initialScrollIndex={index} getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })} keyExtractor={(one) => one.key}
         windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2}
         onMomentumScrollEnd={(e) => turnTo(Math.round(e.nativeEvent.contentOffset.x / width))}
-        renderItem={({ item }) => <Page id={item.key} uri={item.file?.uri} caption={item.caption} token={token} width={width} height={height} pull={pull} close={close} />} />
+        renderItem={({ item }) => <Page id={item.key} uri={item.file?.uri} journalOnly={item.journalOnly} caption={item.caption} token={token} width={width} height={height} pull={pull} close={close} />} />
       <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 8, left: 12, right: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <PressTarget accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={6}
           style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.16)" }}>
@@ -107,18 +109,25 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
  * One photo, zoomable, and pulled down to put away. The small picture the album already drew shows at once, and the whole
  * photo sharpens over it when it comes. Drawn again only when its own photo or the token changes, not as the page around it does.
  */
-const Page = memo(function Page({ id, uri, caption, token, width, height, pull, close }: { id: string; uri?: string; caption: string; token: string | null;
+const Page = memo(function Page({ id, uri, journalOnly, caption, token, width, height, pull, close }: { id: string; uri?: string; journalOnly?: boolean; caption: string; token: string | null;
   width: number; height: number; pull: Animated.Value; close: { current: () => void } }) {
+  const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const b = useBaby(), photo = { key: id, file: uri ? { uri } as LocalFile : undefined },
-    small = photo.file ? null : photoSource(b, photo, token, "thumb"), whole = photoSource(b, photo, token),
+    small = photo.file || journalOnly ? null : photoSource(b, photo, token, "thumb"),
+    whole = journalOnly ? (token ? { uri: b.api.attachmentUrl(id) + "?size=journal",
+      headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } } : null) : photoSource(b, photo, token),
     fill = { position: "absolute", top: 0, left: 0, width, height } as const;
   return <ScrollView style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={4} minimumZoomScale={1} centerContent bouncesZoom
     alwaysBounceVertical showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
     onScroll={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01) pull.setValue(e.nativeEvent.contentOffset.y); }}
     onScrollEndDrag={(e) => { if ((e.nativeEvent.zoomScale ?? 1) <= 1.01 && e.nativeEvent.contentOffset.y < -dismissPull) close.current(); }}>
     {small && <Image accessibilityIgnoresInvertColors cachePolicy="memory" contentFit="contain" source={small} priority="high" style={fill} />}
-    {whole && <Image accessibilityLabel={caption} accessibilityIgnoresInvertColors cachePolicy={photo.file ? "none" : "memory"} contentFit="contain" source={whole}
+    {whole && <Image key={attempt} onError={() => setFailed(true)} onLoad={() => setFailed(false)} accessibilityLabel={caption} accessibilityIgnoresInvertColors cachePolicy={photo.file || journalOnly ? "none" : "memory"} contentFit="contain" source={whole}
       style={fill} />}
+    {failed && <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12 }}>
+      <Text accessibilityLiveRegion="polite" style={{ color: "#fff" }}>Couldn’t load the full photo.</Text>
+      <ViewerButton title="Try again" icon="refresh" onPress={() => { setFailed(false); setAttempt(value => value + 1); }} />
+    </View>}
   </ScrollView>;
 });
 

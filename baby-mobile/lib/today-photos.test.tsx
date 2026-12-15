@@ -2680,3 +2680,29 @@ describe("More than twelve on Today (Dec 14)", () => {
     expect([...mia().today_photos, ...mia().today_more]).toHaveLength(33);
   });
 });
+
+it.each(["saved", "local", "private"])("opens the %s attachment full screen, zooms and closes without sharing", async (kind) => {
+  const { PhotoPreview } = await import("../components/photo-preview");
+  setup("parent", []);
+  const file = kind === "local" ? { id: "pic", name: "Photo", mime_type: "image/jpeg", uri: "file:///pic.jpg" } : undefined;
+  await mount(<PhotoPreview photo={{ key: "pic", caption: "Photo", file, journalOnly: kind === "private" }}><React.Fragment /></PhotoPreview>);
+  const button = (label: string) => all("PressTarget").find(node => node.props.accessibilityLabel === label)!;
+  await act(async () => button("View photo full screen, Photo").props.onPress());
+  expect(all("Modal")).toHaveLength(1);
+  const zoom = all("ScrollView").find(node => node.props.maximumZoomScale === 4)!;
+  const full = all("Image").at(-1)!;
+  expect(full.props.source.uri).toBe(file?.uri ?? ("https://api/pic" + (kind === "private" ? "?size=journal" : "")));
+  if (kind === "private") {
+    expect(all("Image")).toHaveLength(1);
+    expect(full.props.cachePolicy).toBe("none");
+  }
+  const originalUri = full.props.source.uri;
+  await act(async () => full.props.onError());
+  await act(async () => button("Try again").props.onPress());
+  expect(all("Image").at(-1)!.props.source.uri).toBe(originalUri);
+  await act(async () => zoom.props.onScrollEndDrag({ nativeEvent: { zoomScale: 2, contentOffset: { y: -100 } } }));
+  expect(all("Modal")).toHaveLength(1);
+  await act(async () => button("Close").props.onPress());
+  expect(all("Modal")).toHaveLength(0);
+  expect(mock.share).not.toHaveBeenCalled();
+});

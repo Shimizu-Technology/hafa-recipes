@@ -1,3 +1,4 @@
+import { PhotoPreview } from "./photo-preview";
 import { useContext, useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, FlatList, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -217,7 +218,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
   const localTile = (file: typeof localFiles[number]) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
-      {file.mime_type.startsWith("image/") ? <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+      {file.mime_type.startsWith("image/") ? <PhotoPreview tile photo={{ key: file.id, file, caption: file.name }}>
+          <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+        </PhotoPreview>
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
           <Icon name="document-outline" color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
@@ -229,7 +232,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
           </PressTarget> : null;
   const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} previewLabel={`Photo ${index + 1}`} /></Tile>)}
     {localFiles.map(localTile)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
