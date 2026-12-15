@@ -224,6 +224,18 @@ export function createBabyApi(
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
   let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
+
+  // A response still decoding when sign-in fails cannot clear that failure.
+  let refusals = 0;
+  function signInReporter() {
+    const atStart = refusals;
+    return (required: boolean) => {
+      if (required) refusals++;
+      else if (atStart !== refusals) return;
+      onSignInRequired(required);
+    };
+  }
+
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -250,6 +262,7 @@ export function createBabyApi(
     check();
     // A bootstrap under way may take back what the last one granted, so writes wait for its answer.
     if (path === "/bootstrap") laborWrites = undefined;
+    const reportSignIn = signInReporter();
     const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
@@ -275,7 +288,7 @@ export function createBabyApi(
         assertLease(captured);
         // Clerk refusing the session outright isn't being offline: she needs to sign in again, and Settings and Sync only offer that then.
         if (clerkRefused(error)) {
-          onSignInRequired(true);
+          reportSignIn(true);
           throw new ApiError("Sign in again to continue.", 401);
         }
         throw offline();
@@ -283,7 +296,7 @@ export function createBabyApi(
       check();
       assertLease(captured);
       if (token === null) {
-        onSignInRequired(true);
+        reportSignIn(true);
         throw new ApiError("Sign in again to continue.", 401);
       }
       // A bootstrap can change the grant while either token request is pending.
@@ -324,7 +337,7 @@ export function createBabyApi(
         response = await send({ skipCache: true });
       }
       if (!response.ok) {
-        if (response.status === 401) onSignInRequired(true);
+        if (response.status === 401) reportSignIn(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false, parentsVisit = false,
@@ -432,13 +445,13 @@ export function createBabyApi(
         throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
-        onSignInRequired(false);
+        reportSignIn(false);
         return undefined as T;
       }
       const value = (await response.json()) as T;
       check();
       assertLease(captured);
-      onSignInRequired(false);
+      reportSignIn(false);
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
@@ -745,7 +758,7 @@ export function createBabyApi(
     laborCheck: (queued: QueuedLaborCheck, state: Parameters<typeof sendLaborCheck>[2], author: string) =>
       sendLaborCheck({
         url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
-        getToken, current, transport, lease, clerkRefused, onSignInRequired,
+        getToken, current, transport, lease, clerkRefused, onSignInRequired: signInReporter(),
         writable: canWriteLaborCheck,
         rejectedGrants: rejectedCheckGrants,
         refusals: checkRefusals,

@@ -113,6 +113,26 @@ describe("Baby wire boundaries", () => {
     expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/children");
     expect(transport.mock.calls[0][1]?.method).toBe("POST");
   });
+  it("only clears a sign-in refusal for a request begun after it", async () => {
+    let finish!: (value: typeof row) => void;
+    const body = new Promise<typeof row>(resolve => { finish = resolve; });
+    const older = Response.json(row);
+    const decoding = vi.spyOn(older, "json").mockReturnValue(body);
+    const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(older)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json(row));
+    const required = vi.fn();
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport, undefined, required);
+    const pending = api.record("record");
+    await vi.waitFor(() => expect(decoding).toHaveBeenCalledOnce());
+    await expect(api.record("record")).rejects.toMatchObject({ status: 401 });
+    finish(row);
+    await pending;
+    expect(required.mock.calls).toEqual([[true]]);
+    await api.record("record");
+    expect(required.mock.calls).toEqual([[true], [false]]);
+  });
   it("fences account changes while obtaining a token", async () => {
     let current = true;
     const transport = vi.fn<typeof fetch>();

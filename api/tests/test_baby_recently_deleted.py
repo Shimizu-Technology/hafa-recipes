@@ -1663,7 +1663,8 @@ async def test_birth_day_protection_created_during_private_copy(fam, monkeypatch
 
 
 @pytest.mark.parametrize("remove_entry", [True, False])
-async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, remove_entry):
+@pytest.mark.parametrize("erase_birth_hold", [False, True])
+async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, remove_entry, erase_birth_hold):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")
     photo = await recheck.upload(fam.api, fam.family, "caregiver")
@@ -1681,13 +1682,19 @@ async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, 
         await delete(fam, fam.h, step)
     else:
         await remove_photo(fam, fam.h, step, [])
-    await delete(fam, fam.hc, pair[1])
+    if not erase_birth_hold:
+        await delete(fam, fam.hc, pair[1])
     # Simulate a hold written before older removals were marked at unlink.
     async with fam.api.sessions() as db:
         older = await db.get(BabyTrash, original.id)
         assert photo in older.snapshot["protected_files"]
         older.snapshot = {k: v for k, v in older.snapshot.items() if k != "protected_files"}
         await db.commit()
+    if erase_birth_hold:
+        birth, = [item for item in await held(fam) if str(item.record_id) == step["id"]]
+        assert (await fam.c.delete(f"{API}/trash/{birth.id}", headers=fam.h)).status_code == 204
+        remaining, = await held(fam)
+        assert (remaining.id, remaining.purge_after) == (original.id, original.purge_after)
     assert str(original.id) not in {item["id"] for item in await listed(fam, caregiver)}
     assert (await fam.c.get(picture, headers=caregiver)).status_code == 404
     assert (await fam.c.post(path + "/restore", headers=fam.hc)).status_code == 404

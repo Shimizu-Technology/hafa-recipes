@@ -1117,6 +1117,16 @@ async def delete_now(identifier: UUID, user: User, db: Database, generation: Gen
         visible = {str(row.id) for row in files_for(access, grant, item, files)}
         if not visible.issuperset(item.attachment_ids):
             raise gone("not_yours", 403)
-    await release(db, [item], now())
+    at = now()
+    # Older holds may be the only evidence of Birth day protection. Keep
+    # that restriction on surviving links before Delete now removes it.
+    snapshot = item.snapshot
+    protected = snapshot.get("protected_files")
+    if snapshot.get("labor") or unverified_journal_file(item) or is_labor_record(
+            SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
+        protected = named(item)
+    if protected:
+        await protect_existing_removals(db, item, protected, at)
+    await release(db, [item], at)
     await db.commit()
     return Response(status_code=204)
