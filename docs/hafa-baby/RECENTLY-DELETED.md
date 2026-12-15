@@ -140,7 +140,9 @@ since lost.
     removal stays protected even if the Birth day entry is later deleted. When a caregiver deletes a
     milestone, a shared Birth day photo goes into a separate parent-only item even if the caregiver
     uploaded it. Deleting the milestone permanently leaves that item intact. A caregiver cannot erase
-    the held photo through its attachment ID.
+    the held photo through its attachment ID. This includes photos named only in a deleted Birth day
+    entry while another entry still uses them. For older Journal file removals without a Birth day
+    marker, only a parent can permanently erase the file in a family space.
     Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
     original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
     or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.

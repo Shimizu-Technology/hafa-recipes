@@ -319,7 +319,7 @@ async def test_deleting_the_account_erases_her_personal_recently_deleted_at_once
     assert job is None or job.next_attempt_at <= now() or job.status != "queued"
 
 
-async def caregivers_milestone(fam, *, link_labor=False, delete_labor=False):
+async def caregivers_milestone(fam, *, link_labor=False, delete_labor=False, keep_live=False):
     """A milestone with the parents' photo, a caregiver's own photo added, then deleted by the caregiver."""
     child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
     parents = await recheck.upload(fam.api, fam.family, "owner")
@@ -329,6 +329,8 @@ async def caregivers_milestone(fam, *, link_labor=False, delete_labor=False):
     added = await fam.c.patch(f"{API}/records/{milestone['id']}", headers=fam.hc,
                               json={"revision": 1, "data": {"milestone_id": "2m-social-1", "attachment_ids": [own]}})
     assert added.status_code == 200, added.text
+    if keep_live:
+        await save(fam, fam.h, title="A third entry", data={"attachment_ids": [own]})
     if link_labor or delete_labor:
         step = await save(fam, fam.h, child_id=child["id"],
                           data={"birth_step": "check", "check": {}, "attachment_ids": [own]})
@@ -847,6 +849,39 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam, delet
         for suffix in ("", "?size=thumb"):
             assert (await fam.c.get(f"{API}/trash/{identifier}/files/{photo}{suffix}", headers=caregiver)).status_code == 404
     assert items[0]["files"] == []
+
+
+async def test_caregiver_cannot_erase_birth_day_snapshot_while_another_entry_uses_upload(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    _, _, photo = await caregivers_milestone(fam, delete_labor=True, keep_live=True)
+    birth, = [item for item in await held(fam) if item.snapshot.get("data", {}).get("birth_step")]
+    assert photo not in birth.attachment_ids
+    assert photo in birth.snapshot["data"]["attachment_ids"]
+    path = f"{API}/trash/{birth.id}/files/{photo}"
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+    assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.hc)).status_code == 404
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+
+
+async def test_caregiver_cannot_erase_legacy_birth_day_file_hold(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=child,
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    await delete(fam, fam.hc, milestone)
+    await remove_photo(fam, fam.h, step, [])
+    item, = [row for row in await held(fam) if row.kind == "file"]
+    assert item.kind == "file" and item.snapshot["labor"]
+    async with fam.api.sessions() as db:
+        row = await db.get(BabyTrash, item.id)
+        row.snapshot = {k: v for k, v in row.snapshot.items() if k in ("kind", "child_id", "occurred_at")}
+        await db.commit()
+    assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.hc)).status_code == 404
+    assert (await fam.c.get(f"{API}/trash/{item.id}/files/{photo}", headers=reads(fam)["owner"])).status_code == 200
+    assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.h)).status_code == 204
+    assert item.id not in {row.id for row in await held(fam)}
 
 
 async def test_caregiver_cannot_erase_deleted_birth_day_upload_without_shared_holds(fam):

@@ -323,24 +323,38 @@ async def retained(db, prefix):
     return bool(await db.scalar(select(or_(*checks))))
 
 
+def unverified_journal_file(item):
+    """Older file snapshots lack the marker that distinguishes Birth day from ordinary journals."""
+    return item.kind == "file" and item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot
+
+
+def protected_removal(item, value):
+    snapshot = item.snapshot
+    entry = SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))
+    return (unverified_journal_file(item) or snapshot.get("labor") or is_labor_record(entry)
+            or value in snapshot.get("protected_files", ()))
+
+
 async def drop_file(db, file, *, caregiver=False) -> bool:
-    """An explicit Delete of a file ends every removal of it still held: it goes with the file, now."""
+    """An authorized file deletion ends every hold, after checking all protected references."""
     if not await table_exists(db):
         return False
     dropped = False
     value = str(file.id)
-    items = list(await db.scalars(select(BabyTrash).where(
-            BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation,
-            BabyTrash.attachment_ids.contains([value]),
-    ).order_by(BabyTrash.id).with_for_update()))
-    # Uploader ownership cannot override a Birth day hold after the live link is gone.
+    references = BabyTrash.attachment_ids.contains([value])
     if caregiver:
-        for item in items:
-            snapshot = item.snapshot
-            entry = SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))
-            if snapshot.get("labor") or value in snapshot.get("protected_files", ()) or is_labor_record(entry):
-                raise HTTPException(404, "Attachment unavailable")
+        # Without shared holds, another live link keeps the bytes ready and a
+        # deleted entry can still recover them from its snapshot alone.
+        references = or_(references, and_(BabyTrash.kind == "entry",
+                                          BabyTrash.snapshot.contains({"data": {"attachment_ids": [value]}})))
+    items = list(await db.scalars(select(BabyTrash).where(
+        BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation, references,
+    ).order_by(BabyTrash.id).with_for_update()))
+    if caregiver and any(protected_removal(item, value) for item in items):
+        raise HTTPException(404, "Attachment unavailable")
     for item in items:
+        if value not in item.attachment_ids:
+            continue
         dropped = True
         rest = [other for other in item.attachment_ids if other != value]
         if item.kind == "file" and not rest:
@@ -805,7 +819,7 @@ def original_only(item, rows):
 
 
 async def check_restricted(db, item, rows):
-    if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
+    if unverified_journal_file(item):
         raise gone("unverified_origin")
     if original_only(item, rows):
         raise gone("stays_on_entry")
@@ -886,7 +900,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
         await release(db, [item], at)
         await db.commit()
         raise gone("erased", 410)
-    if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
+    if unverified_journal_file(item):
         raise gone("unverified_origin")
     if choice.to == "restricted":
         if not parent:
