@@ -459,3 +459,16 @@ it("waits for the last page when replaying a move out and back during reset", ()
   expect(seen).toEqual([personal]);
   stop();
 });
+
+it("invalidates a direct read on a committed record deletion before the next page", () => {
+  const api = {}, seen: string[] = [];
+  const stop = observeRemovals(api, "event", space => seen.push(space));
+  const deleted = answer(page(personal, [{ id: "event", seq: 7, entity: "record", removed: true }], { has_more: true }));
+  reportRemovals(api, deleted);
+  expect(seen).toEqual([personal]);
+  const kept = new Set<string>();
+  keepBirthRemovals(start(), start({ laborArrivalVersion: 1 }), deleted, kept);
+  reportRemovals(api, deleted, kept);
+  expect(seen).toEqual([personal, personal]);
+  stop();
+});

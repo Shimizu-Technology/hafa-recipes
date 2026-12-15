@@ -7,7 +7,7 @@ import { mergeChildToday, sharedToday, withToday } from "./child-today";
 
 /** A row as `/changes` sends it, or just its id once it's gone. */
 export type ChangeItem = { id: string; seq: number } & (
-  | { removed: true; entity?: undefined }
+  | { removed: true; entity?: string }
   | ({ entity: "record"; removed?: undefined } & BabyRecord)
   | ({ entity: "child"; removed?: undefined } & Child)
   | { entity: "attachment" | "import" | "conversation" | "message" | "capture" | "credential"; removed?: undefined; [key: string]: unknown }
@@ -97,7 +97,7 @@ function mergeFeedChild(state: DeviceState, children: Child[], item: Extract<Cha
  * not advance its cursor, but honor removals for unchanged records.
  * Whole Birth events cannot be restored, even when their papers can. */
 export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer, kept?: Set<string>) {
-  const removed = new Map<string, ChangesPage>();
+  const removed = new Map<string, ChangesPage>(), deletedRecords = new Set<string>();
   let children = state.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
     if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
@@ -107,10 +107,12 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
       // sides of a move, even when holding back the record cursor.
       if (item.removed) {
         removed.set(key, page);
+        if (item.entity === "record") deletedRecords.add(key);
         if (children.some(child => child.id === item.id && spaceOf(child, state.bootstrap?.personal_space_id) === page.id))
           children = children.filter(child => child.id !== item.id);
       } else {
         removed.delete(key);
+        deletedRecords.delete(key);
         if (item.entity === "child") children = mergeFeedChild(state, children, item);
       }
     }
@@ -144,7 +146,7 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
   // ambiguous move. The next ordered pull still owns the cursor.
   let ambiguous = false;
   for (const [key, page] of removed) {
-    if (page.has_more && !terminal.has(key)) {
+    if (page.has_more && !terminal.has(key) && !deletedRecords.has(key)) {
       removed.delete(key);
       ambiguous = true;
     }
@@ -178,8 +180,12 @@ export function observeRemovals(api: object, id: string, invalidate: (space: str
     }
     for (const item of page.items) {
       if (item.id !== id) continue;
-      if (item.removed) pending.add(page.id);
-      else if (item.entity === "record") pending.delete(page.id);
+      if (item.removed && item.entity === "record") {
+        // A deleted record is definitive even when the next page never arrives.
+        pending.delete(page.id);
+        invalidate(page.id);
+      } else if (item.removed && !item.entity) pending.add(page.id);
+      else if (!item.removed && item.entity === "record") pending.delete(page.id);
     }
     if (!page.has_more && pending.delete(page.id)) invalidate(page.id);
   };
