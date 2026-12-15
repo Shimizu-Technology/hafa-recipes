@@ -423,9 +423,10 @@ def resaved(row, event):
 
 
 async def save_series(db, row, event, revision, access):
-    from app.domains.baby.router import record_response, revision_matches
+    from app.domains.baby.router import record_response
+    from app.domains.baby.viewer_revisions import check
 
-    revision_matches(row, revision)
+    await check(db, row, revision, access)
     resaved(row, event)
     await touch(row, access.target)
     await db.commit()
@@ -504,6 +505,7 @@ async def end_series(
 async def split_replay(db, prior, fingerprint, access, generation, identifier, user):
     """The answer to a split that already happened: her retry, whatever has changed since."""
     from app.domains.baby.router import record_response
+    from app.domains.baby.viewer_revisions import load
 
     if access.enabled:
         access.grant(prior)
@@ -514,7 +516,9 @@ async def split_replay(db, prior, fingerprint, access, generation, identifier, u
     if prior.deleted_at:
         raise HTTPException(410, "This entry was removed; create a new entry")
     try:
-        series = record_response(await owned(db, BabyRecord, access, generation, identifier), access)
+        current = await owned(db, BabyRecord, access, generation, identifier)
+        await load(db, access, [current])
+        series = record_response(current, access)
     except HTTPException:
         series = None  # Deleted or moved since; the new series is still what was asked for.
     return {"series": series, "event": record_response(prior, access)}
@@ -534,8 +538,8 @@ async def split_series(
         can_create,
         check_for_member,
         record_response,
-        revision_matches,
     )
+    from app.domains.baby.viewer_revisions import check
 
     only_current_clients(client)
     access.check_generation(generation)
@@ -591,7 +595,7 @@ async def split_series(
         # A series edit is not a sharing decision, even when its author removes the source words.
         new.data["just_me"] = True
     stamp_provider_default(new.data, row.data)
-    revision_matches(row, body.revision)
+    await check(db, row, body.revision, access)
     if not is_start(row.occurred_at, zone, event.rule, body.from_start):
         raise HTTPException(422, "That is not one of this event's dates")
     last = body.from_start.astimezone(zone).date() - timedelta(days=1)

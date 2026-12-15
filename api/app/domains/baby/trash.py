@@ -556,11 +556,14 @@ async def restore_file(db, access, grant, item, record, at):
         kept = [str(value) for value in record.data.get("attachment_ids") or []]
         merged = kept + [value for value in files if value not in kept]
         if len(merged) <= MAX_FILES.get(record.kind, 20):
-            previous_media = labor_media_ids(record)
+            from app.domains.baby.viewer_revisions import before, record_change
+
+            previous_media, previous = labor_media_ids(record), before(record)
             record.data = {**record.data, "attachment_ids": merged}
             await refresh_labor_media_access(db, record, previous_media)
             record.revision, record.updated_at = record.revision + 1, at
             await touch(record, access.target)
+            await record_change(db, access, record, previous)
             await db.delete(item)
             return record
         if not parent:

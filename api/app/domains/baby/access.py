@@ -1,6 +1,6 @@
 """Space access and commit-ordered stamps. Call before locking records or assets."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -345,6 +345,8 @@ class BabyAccess:
     own_assets: frozenset[str] = frozenset()
     # Rolling back a savepoint releases locks acquired inside it even if the outer transaction survives.
     lock_savepoint: object = None
+    # A caregiver's revisions of records whose parents changed only photos hidden from them (viewer_revisions.py).
+    viewer_revisions: dict = field(default_factory=dict, compare=False)
 
     @property
     def personal_space_id(self):

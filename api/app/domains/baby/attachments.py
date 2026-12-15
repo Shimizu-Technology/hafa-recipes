@@ -708,6 +708,8 @@ async def release_attachment(identifier: UUID, user: User, db: Database, generat
 @router.delete("/attachments/{identifier}", status_code=204)
 async def delete_attachment(identifier: UUID, user: User, db: Database, generation: Generation,
                             access: Access = None):
+    from app.domains.baby.viewer_revisions import before, record_change
+
     access.check_generation(generation)
     row = await attachment_for(db, access, identifier, write=True, deleting=True)
     await acquire_asset_lock(db, identifier)
@@ -721,6 +723,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
             )
         ):
             if str(identifier) in record.data.get("attachment_ids", []):
+                previous = before(record)
                 record.data = {
                     **record.data,
                     "attachment_ids": [
@@ -729,6 +732,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
                 }
                 record.revision, record.updated_at = record.revision + 1, now()
                 await touch(record, access.grant(record, kinds=False) if access.enabled else None)
+                await record_change(db, access, record, previous)
         for job in await db.scalars(
             select(BabyImport).where(
                 asset_scope(access, generation, BabyImport),

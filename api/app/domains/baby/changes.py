@@ -31,6 +31,8 @@ from app.domains.baby.models import (
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 from app.domains.baby.today import today_lists
+from app.domains.baby.viewer_revisions import load as load_viewer_revisions
+from app.domains.baby.viewer_revisions import skip_in_changes
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 ENTITIES = (("child", BabyChild), ("record", BabyRecord), ("attachment", BabyAttachment),
@@ -126,6 +128,7 @@ async def changes(db: Database, access: ChangesAccess,
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
         hidden_attachments = await caregiver_labor_attachments(db, records, access)
+        await load_viewer_revisions(db, access, records)
         child_ids = {row.child_id for _, entity, row in selected if entity == "conversation" and row.child_id}
         readable_children = set(await db.scalars(select(BabyChild.id).where(BabyChild.id.in_(child_ids),
             access.condition(BabyChild), BabyChild.deleted_at.is_(None)))) if child_ids else set()
@@ -133,6 +136,9 @@ async def changes(db: Database, access: ChangesAccess,
         today = await today_lists(db, access, babies) if babies else {}
         items = []
         for seq, entity, row in selected:
+            if entity == "record" and skip_in_changes(row, access, start):
+                # Its only news since this phone's cursor is a parent's photo change it doesn't show (#1240).
+                continue
             removed = entity == "removed" or getattr(row, "deleted_at", None) is not None or (
                 entity == "attachment" and row.state == "deleted")
             if removed:

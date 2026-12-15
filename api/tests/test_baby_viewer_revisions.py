@@ -1,0 +1,260 @@
+"""#1240: a caregiver's queued edit isn't held up by a parent's change to photos the caregiver can't see."""
+import importlib
+import json
+
+import pytest
+from sqlalchemy import text
+
+from app.domains.baby.models import BabyAttachment, BabySpaceMember
+from app.domains.baby.viewer_revisions import BabyRecordViewerRevision, forget_role
+from tests import test_baby_access as foundation
+from tests import test_baby_family_recheck as recheck
+from tests import test_baby_family_records as records
+from tests import test_baby_integration as shared
+from tests.test_baby_care_kinds import allow_new_kinds
+from tests.test_baby_diaper_photos import make_caregiver
+from tests.test_baby_family_attachments import upload  # noqa: F401 - a fixture
+
+baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
+API = "/api/v1/baby"
+
+
+@pytest.fixture(autouse=True)
+async def switched_on(baby_api, monkeypatch):
+    await allow_new_kinds(baby_api)
+    # As after migration 077, whose own run is checked at the end of this file.
+    async with baby_api.sessions() as db:
+        for ddl in importlib.import_module("migrations.077_add_baby_viewer_revisions").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
+    baby_api.settings.baby_viewer_revision_epoch = 1
+    monkeypatch.setattr("app.domains.baby.viewer_revisions.get_settings", lambda: baby_api.settings)
+
+
+def mine_and_theirs(family):
+    return records.headers(family), records.headers(family, "other")
+
+
+async def save(c, headers, kind, data, title="Diaper"):
+    body = shared.payload(kind, title=title, body="", data=data)
+    saved = await c.post(f"{API}/records", headers=headers, json=body)
+    assert saved.status_code == 200, saved.text
+    return saved.json()
+
+
+async def read(c, headers, record):
+    answer = await c.get(f"{API}/records/{record['id']}", headers=headers)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def parent_sets_photos(c, family, record, photos):
+    current = await read(c, records.headers(family), record)
+    edited = await c.patch(f"{API}/records/{record['id']}", headers=records.headers(family),
+                           json={"revision": current["revision"], "data": {**current["data"], "attachment_ids": photos}})
+    assert edited.status_code == 200, edited.text
+    return edited.json()
+
+
+async def photographed_diaper(baby_api, family, upload):  # noqa: F811
+    first = await upload()
+    diaper = await save(baby_api.client, records.headers(family), "diaper", {"type": "dirty", "attachment_ids": [first]})
+    await make_caregiver(baby_api, family)
+    return diaper, first
+
+
+@pytest.mark.parametrize("hidden_change", [False, True])
+async def test_a_queued_caregiver_edit_lands_the_same_with_or_without_a_hidden_photo_change(baby_api, family, upload, hidden_change):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    photos = [first]
+    if hidden_change:
+        # Offline, the caregiver queues an edit. Meanwhile a parent adds a photo, then takes the first one off.
+        second = await upload()
+        await parent_sets_photos(c, family, diaper, [first, second])
+        await parent_sets_photos(c, family, diaper, [second])
+        photos = [second]
+        assert await read(c, theirs, diaper) == seen
+    # An older build's edit leaves the list out; a newer one sends the empty list it sees. Neither is asked to reload.
+    edited = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs,
+                           json={"revision": seen["revision"], "title": "Messy", "data": {"type": "both"}})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["revision"] == seen["revision"] + 1 and "attachment_ids" not in edited.json()["data"]
+    chained = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs,
+                            json={"revision": edited.json()["revision"], "data": {"type": "wet", "attachment_ids": []}})
+    assert chained.status_code == 200, chained.text
+    parent = await read(c, mine, diaper)
+    assert parent["title"] == "Messy" and parent["data"] == {"type": "wet", "attachment_ids": photos}
+    assert parent["revision"] == chained.json()["revision"] + (2 if hidden_change else 0)
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyAttachment, photos[0])).state == "ready"
+
+
+async def test_a_visible_edit_counts_even_when_put_back(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    for kind in ("wet", "dirty"):
+        current = await read(c, mine, diaper)
+        assert (await c.patch(f"{API}/records/{diaper['id']}", headers=mine,
+                              json={"revision": current["revision"], "data": {**current["data"], "type": kind}})).status_code == 200
+    # And a photo change made together with a visible one counts too.
+    current = await read(c, mine, diaper)
+    second = await upload()
+    assert (await c.patch(f"{API}/records/{diaper['id']}", headers=mine, json={
+        "revision": current["revision"], "title": "Changed", "data": {**current["data"], "attachment_ids": [first, second]}})).status_code == 200
+    stale = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs, json={"revision": seen["revision"], "data": {"type": "both"}})
+    assert stale.status_code == 409
+    assert (await read(c, theirs, diaper))["revision"] == seen["revision"] + 3
+
+
+@pytest.mark.parametrize("hidden_change", [False, True])
+async def test_a_queued_caregiver_delete_lands_the_same_and_keeps_the_parents_photos(baby_api, family, upload, hidden_change):  # noqa: F811
+    c, (_, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    if hidden_change:
+        await parent_sets_photos(c, family, diaper, [first, await upload()])
+    deleted = await c.delete(f"{API}/records/{diaper['id']}?revision={seen['revision']}", headers=theirs)
+    assert deleted.status_code == 204, deleted.text
+    async with baby_api.sessions() as db:
+        assert (await db.get(BabyAttachment, first)).state == "ready"
+
+
+async def test_a_parent_taking_off_a_caregivers_own_milestone_photo_is_a_change_for_them(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    await make_caregiver(baby_api, family)
+    own = await recheck.upload(baby_api, family, "other", mine["X-Baby-Generation"])
+    milestone = await save(c, theirs, "milestone", {"attachment_ids": [own]}, title="First tooth")
+    seen = await read(c, theirs, milestone)
+    # A parent's own photo on it isn't shown to the caregiver: no change for them.
+    parents = await upload()
+    await parent_sets_photos(c, family, milestone, [own, parents])
+    assert (await read(c, theirs, milestone))["revision"] == seen["revision"]
+    # Taking the caregiver's own photo off is one they see.
+    await parent_sets_photos(c, family, milestone, [parents])
+    assert (await read(c, theirs, milestone))["revision"] == seen["revision"] + 1
+    stale = await c.patch(f"{API}/records/{milestone['id']}", headers=theirs, json={"revision": seen["revision"], "title": "Tooth"})
+    assert stale.status_code == 409
+
+
+async def test_each_caregiver_has_their_own_view(baby_api, family, upload):  # noqa: F811
+    c, mine = baby_api.client, records.headers(family)
+    await recheck.add_user(baby_api, "helper")
+    async with baby_api.sessions() as db:
+        db.add(BabySpaceMember(space_id=family, app_user_id="helper", role="caregiver"))
+        await db.commit()
+    await make_caregiver(baby_api, family)
+    helper = records.headers(family, "helper")
+    own = await recheck.upload(baby_api, family, "other", mine["X-Baby-Generation"])
+    milestone = await save(c, records.headers(family, "other"), "milestone", {"attachment_ids": [own]}, title="First tooth")
+    before = await read(c, helper, milestone)
+    # The other caregiver takes their own photo off: the helper never saw it.
+    edited = await c.patch(f"{API}/records/{milestone['id']}", headers=records.headers(family, "other"),
+                           json={"revision": 1, "data": {"attachment_ids": []}})
+    assert edited.status_code == 200 and edited.json()["revision"] == 2, edited.text
+    assert (await read(c, helper, milestone))["revision"] == before["revision"]
+
+
+async def test_changes_leave_out_a_row_whose_only_news_is_hidden(baby_api, family, upload):  # noqa: F811
+    c, (_, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    page = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    cursor = {item["id"]: item["cursor"] for item in page}
+    await parent_sets_photos(c, family, diaper, [first, await upload()])
+    later = (await c.get(f"{API}/changes", headers=theirs, params={"cursor": json.dumps(cursor)})).json()
+    family_page = next(item for item in later["spaces"] if item["id"] == str(family))
+    assert not [item for item in family_page["items"] if item.get("id") == diaper["id"]]
+    assert (await read(c, theirs, diaper))["updated_at"] == diaper["updated_at"]
+
+
+async def test_losing_access_or_changing_role_refuses_the_old_base(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    await parent_sets_photos(c, family, diaper, [first, await upload()])
+    # Made a parent, their revisions are the record's own from now on: the caregiver-era base no longer matches.
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).role = "parent"
+        await forget_role(db, family, "other")
+        await db.commit()
+        assert not (await db.execute(text("SELECT 1 FROM baby_record_viewer_revisions"))).all()
+    assert (await read(c, theirs, diaper))["revision"] == (await read(c, mine, diaper))["revision"]
+    stale = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs, json={"revision": seen["revision"], "data": {"type": "both"}})
+    assert stale.status_code == 409
+    # Removed from the family, they can't save at all.
+    async with baby_api.sessions() as db:
+        (await db.get(BabySpaceMember, (family, "other"))).status = "removed"
+        await db.commit()
+    gone = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs, json={"revision": seen["revision"], "data": {"type": "both"}})
+    assert gone.status_code in (403, 404, 409)
+
+
+@pytest.mark.parametrize("state", ["off", "before_migration", "new_epoch"])
+async def test_off_before_its_migration_or_after_a_new_epoch_a_caregiver_reloads_as_before(baby_api, family, upload, state):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    if state == "off":
+        baby_api.settings.baby_viewer_revision_epoch = 0
+    elif state == "before_migration":
+        async with baby_api.sessions() as db:
+            await db.execute(text("DROP TABLE baby_record_viewer_revisions"))
+            await db.commit()
+    await parent_sets_photos(c, family, diaper, [first, await upload()])
+    if state == "new_epoch":
+        baby_api.settings.baby_viewer_revision_epoch = 2
+    assert (await read(c, theirs, diaper))["revision"] == (await read(c, mine, diaper))["revision"]
+    stale = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs, json={"revision": seen["revision"], "data": {"type": "both"}})
+    assert stale.status_code == 409
+
+
+async def test_a_parent_permanently_deleting_a_hidden_photo_is_no_change_for_a_caregiver(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    assert (await c.delete(f"{API}/attachments/{first}", headers=mine)).status_code == 204
+    assert (await read(c, theirs, diaper))["revision"] == seen["revision"]
+    async with baby_api.sessions() as db:
+        row = await db.get(BabyRecordViewerRevision, (diaper["id"], "other"))
+        assert row is not None and row.hidden_revisions == [(await read(c, mine, diaper))["revision"]]
+
+
+async def test_a_parent_removing_and_restoring_a_hidden_photo_is_no_change_for_a_caregiver(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    async with baby_api.sessions() as db:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    second = await upload()
+    await parent_sets_photos(c, family, diaper, [first, second])
+    seen = await read(c, theirs, diaper)
+    await parent_sets_photos(c, family, diaper, [first])
+    items = (await c.get(f"{API}/trash", headers=mine)).json()["items"]
+    assert len(items) == 1
+    restored = await c.post(f"{API}/trash/{items[0]['id']}/restore", headers=mine)
+    assert restored.status_code == 200, restored.text
+    assert (await read(c, mine, diaper))["data"]["attachment_ids"] == [first, second]
+    assert (await read(c, theirs, diaper))["revision"] == seen["revision"]
+    edited = await c.patch(f"{API}/records/{diaper['id']}", headers=theirs, json={"revision": seen["revision"], "data": {"type": "wet"}})
+    assert edited.status_code == 200, edited.text
+
+
+async def test_migration_077_needs_076_is_idempotent_and_reverts(baby_api):
+    migration = importlib.import_module("migrations.077_add_baby_viewer_revisions")
+    engine, settings = baby_api.sessions.kw["bind"], baby_api.settings
+    with pytest.raises(RuntimeError, match="Baby076 must precede Baby077"):
+        await migration.run_migration(configured=settings, migration_engine=engine)
+    async with baby_api.sessions() as db:
+        await db.execute(text("INSERT INTO schema_migrations VALUES (76, 'test predecessor')"))
+        await db.commit()
+    for _ in range(2):
+        await migration.run_migration(configured=settings, migration_engine=engine)
+    async with baby_api.sessions() as db:
+        assert await db.scalar(text("SELECT name FROM schema_migrations WHERE version=77"))
+    await migration.revert_migration(migration_engine=engine)
+    async with baby_api.sessions() as db:
+        assert not await db.scalar(text("SELECT to_regclass('public.baby_record_viewer_revisions') IS NOT NULL"))
+        assert not await db.scalar(text("SELECT 1 FROM schema_migrations WHERE version=77"))

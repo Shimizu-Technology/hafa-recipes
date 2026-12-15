@@ -315,6 +315,9 @@ class Settings(BaseSettings):
     # Dedicated 32-byte urlsafe base64 HMAC key for labor replay receipt fingerprints.
     # Validated fail-closed at use time so startup and unrelated features stay unaffected.
     baby_labor_receipt_hmac_key: SecretStr | None = None
+    # Caregivers' record revisions skip parents' hidden-photo-only changes (#1240). 0 is off. Set after migration 077,
+    # on every instance; to turn it back on after turning it off, use a new, higher number.
+    baby_viewer_revision_epoch: int = 0
 
     @field_validator("baby_health_release_audience", mode="before")
     @classmethod
