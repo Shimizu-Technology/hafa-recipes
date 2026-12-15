@@ -99,6 +99,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    [privateRecovery, setPrivateRecovery] = useState(false),
     staleAssignment = useRef<EditorDraft | undefined>(undefined),
     staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -198,15 +199,25 @@ export default function Edit() {
         // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
         if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
+        setPrivateRecovery(false);
         staleAssignment.current = undefined;
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
         restored.current = !!d;
+        const cached = params.id ? b.records.find(r => r.id === params.id) : undefined;
+        if (d?.data.private_recovery || cached?.data.private_recovery) {
+          setPrivateRecovery(true);
+          return;
+        }
         if ((!d || params.assign) && params.id) {
-          let row = b.records.find((r) => r.id === params.id);
+          let row = cached;
           if (!row || row.cache_partial) {
             const start = b.state, fresh = await b.api.record(params.id);
             if (!active || !b.current()) return;
+            if (fresh.data.private_recovery) {
+              setPrivateRecovery(true);
+              return;
+            }
             if (params.assign) {
               // A direct link may predate the cache. Keep the original for the same
               // revision check as a paged entry, even when restoring a draft.
@@ -1165,6 +1176,8 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
+  if (privateRecovery)
+    return <Screen title="Recovered photo" back><Notice>Private recoveries are read-only. Open this entry in Journal to view it.</Notice></Screen>;
   if (!draft && !error && (entryMode ? "journal" : params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
   if (!draft)
     return (

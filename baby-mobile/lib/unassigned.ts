@@ -51,7 +51,7 @@ export function assignStillFits(before: DeviceState, now: DeviceState, row: Pick
   const boot = now.bootstrap, current = pendingRecords(now).find((one) => one.id === row.id);
   const prior = before.bootstrap?.children.find(one => one.id === child);
   return !!boot && !!prior && boot.personal_space_id === before.bootstrap?.personal_space_id
-    && readAccessKey(boot) === readAccessKey(before.bootstrap) && boot.generation === before.bootstrap?.generation && !!current && !current.child_id && current.revision === row.revision
+    && readAccessKey(boot) === readAccessKey(before.bootstrap) && boot.generation === before.bootstrap?.generation && !!current && !current.data.private_recovery && !current.child_id && current.revision === row.revision
     && (current.space_id ?? null) === (row.space_id ?? null) && assignChoices(boot, row).some((one) => one.id === child && one.revision === prior.revision);
 }
 
@@ -64,7 +64,7 @@ const maternal = (row: BabyRecord) =>
   || (row.kind === "event" && !!row.data.attachment_ids?.length) || (row.kind === "custom" && trackerFor(row)?.about === "her");
 
 /** Whether this entry belongs here at all: a photo on any entry, or a care log, on no baby. */
-const shown = (row: BabyRecord) => !row.child_id && (careKinds.has(row.kind) || maternal(row)
+const shown = (row: BabyRecord) => !row.data.private_recovery && !row.child_id && (careKinds.has(row.kind) || maternal(row)
   || (row.kind === "journal" && !!row.data.attachment_ids?.length));
 
 export function unassignedEntries(bootstrap: Bootstrap | null | undefined, records: readonly BabyRecord[]): UnassignedEntries {

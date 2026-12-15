@@ -223,6 +223,19 @@ it("reopens an older entry outside the cache and assigns its server revision", a
   expect(b.state.outbox[0]).toMatchObject({ assignment: true, record: { id: older.id, revision: 4, child_id: "older" } });
 });
 
+it.each([true, false])("keeps private recoveries read-only through assignment links (cached %s)", async cached => {
+  const b = setup();
+  const recovered = { ...photo, space_id: "fam", generation: 7, data: { private_recovery: true, attachment_ids: ["f"] } };
+  mock.params = { id: recovered.id, kind: recovered.kind, assign: "1" };
+  if (cached) b.state.records = [recovered];
+  else b.api.record.mockResolvedValue(recovered);
+  await mount();
+  expect(all("JournalComposer")).toHaveLength(0);
+  expect(all("Notice")[0].props.children).toContain("read-only");
+  expect(b.saveDraft).not.toHaveBeenCalled();
+  expect(b.state.outbox).toEqual([]);
+});
+
 it("keeps family choices off an uncached personal photo on reload", async () => {
   const b = setup();
   mock.params = { id: photo.id, kind: photo.kind, assign: "1" };

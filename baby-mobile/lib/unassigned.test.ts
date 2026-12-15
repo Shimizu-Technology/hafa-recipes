@@ -18,6 +18,7 @@ const rows = [
   row("diaper-photo", "diaper", { type: "dirty", attachment_ids: ["f2"] }),
   row("growth", "growth", { weight_kg: 4 }),
   row("note", "journal", {}),
+  row("recovered", "journal", { private_recovery: true, attachment_ids: ["private"] }),
   row("assigned", "feeding", {}, { child_id: "older" }),
   row("kicks", "kick_session"),
   row("contraction", "contraction"),
