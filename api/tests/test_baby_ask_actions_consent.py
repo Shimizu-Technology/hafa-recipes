@@ -130,6 +130,7 @@ def test_a_malformed_revision_reads_as_none_and_still_rises(revision):
     # Wording this API doesn't record, newer or older: it may take a grant back, never give one.
     ({"X-Baby-Ask-Actions": [str(ASK_ACTIONS_CONSENT_VERSION + 1)]}, ASK_ACTIONS_CONSENT_VERSION + 1, False),
     ({"X-Baby-Ask-Actions": ["0"]}, None, False),
+    ({"X-Baby-Ask-Actions": ["1" * 4301]}, None, False),
     ({"X-Baby-Ask-Actions": ["01x"]}, None, False),
     ({"X-Baby-Ask-Actions": ["\u0661"]}, None, False),
     ({"X-Baby-Ask-Actions": ["1", "1"]}, None, False),

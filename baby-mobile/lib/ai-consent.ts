@@ -1,5 +1,5 @@
 import { ApiError } from "./api";
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 import type { useBaby } from "./context";
 import { askActionsNewer, type Bootstrap, type Profile } from "./models";
 
@@ -32,19 +32,18 @@ export const ASK_ACTIONS_BODY =
   "Undo reverses only that change, and not after someone else has edited the record. " +
   "You can turn this off at any time in Settings. Ask's answers stay on, and you can always log by hand. Turning off AI processing turns this off too.";
 
-/** Resolves true only on "Allow changes". */
-export function confirmAskActions(): Promise<boolean> {
+function confirmPermission(title: string, body: string, allow: string): Promise<boolean> {
+  if (Platform.OS === "web") return Promise.resolve(globalThis.confirm?.(`${title}\n\n${body}`) ?? false);
   return new Promise((resolve) =>
-    Alert.alert(
-      ASK_ACTIONS_TITLE,
-      ASK_ACTIONS_BODY,
-      [
-        { text: "Keep off", style: "cancel", onPress: () => resolve(false) },
-        { text: "Allow changes", onPress: () => resolve(true) },
-      ],
-      { onDismiss: () => resolve(false) }
-    )
+    Alert.alert(title, body, [
+      { text: "Keep off", style: "cancel", onPress: () => resolve(false) },
+      { text: allow, onPress: () => resolve(true) },
+    ], { onDismiss: () => resolve(false) })
   );
+}
+
+export function confirmAskActions(): Promise<boolean> {
+  return confirmPermission(ASK_ACTIONS_TITLE, ASK_ACTIONS_BODY, "Allow changes");
 }
 
 export function consentCopy(bootstrap: Bootstrap | null | undefined) {
@@ -59,17 +58,7 @@ export function needsAskAcknowledgment(bootstrap: Bootstrap | null | undefined) 
 
 /** Ask in place instead of sending people to Settings. Resolves true only on "Allow processing". */
 export function confirmAiConsent(body = AI_CONSENT_BODY, title = AI_CONSENT_TITLE): Promise<boolean> {
-  return new Promise((resolve) =>
-    Alert.alert(
-      title,
-      body,
-      [
-        { text: "Keep off", style: "cancel", onPress: () => resolve(false) },
-        { text: "Allow processing", onPress: () => resolve(true) },
-      ],
-      { onDismiss: () => resolve(false) }
-    )
-  );
+  return confirmPermission(title, body, "Allow processing");
 }
 
 /**

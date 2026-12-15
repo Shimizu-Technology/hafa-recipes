@@ -96,6 +96,7 @@ vi.mock("@/lib/history", () => import("./history"));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("expo-router", async () => ({ useFocusEffect: (fn: () => () => void) => React.useEffect(fn, [fn]) }));
+import { commitConsent, withConsentProfile } from "./ai-consent";
 import { BabyProvider, useBaby } from "./context";
 import { ApiError } from "./api";
 
@@ -144,6 +145,31 @@ describe("consent's order across sync (#1214)", () => {
     if (renderer) await act(async () => { renderer!.unmount(); });
     renderer = undefined;
     vi.restoreAllMocks();
+  });
+
+  it.each(["grant", "AI off"])("persists the later cross-phone update after a local %s lands first", async action => {
+    const granting = action === "grant";
+    const bootstrap = vi.fn(async () => boot("1.1.1", !granting));
+    mock.api = api({ bootstrap, bootstrapsAnswered: () => bootstrap.mock.calls.length });
+    await mount();
+    await act(async () => {
+      if (granting) {
+        await commitConsent(baby, 1, async () => boot("1.1.2", true).ask_actions,
+          (now, actions) => ({ ...now, ask_actions: actions }), actions => actions?.state);
+      } else {
+        await commitConsent(baby, 1, async () => ({ ...boot("1.1.1", true).profile, ai_consent: false }), withConsentProfile);
+      }
+    });
+    expect(mock.state?.bootstrap?.ask_actions?.granted).toBe(granting);
+    expect(baby.latest().bootstrap?.profile.ai_consent).toBe(granting);
+    const fresh = boot("1.3.4", true);
+    if (granting) delete fresh.ask_actions;
+    bootstrap.mockResolvedValue(fresh);
+    await pass();
+    for (const saved of [baby.latest(), mock.state]) {
+      expect(saved?.bootstrap?.profile.ai_consent).toBe(true);
+      expect(saved?.bootstrap?.ask_actions).toEqual(fresh.ask_actions);
+    }
   });
 
   it("reads again, silently, when a bootstrap's order against a consent change is unknown", async () => {

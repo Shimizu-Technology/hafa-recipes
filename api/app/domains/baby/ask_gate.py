@@ -71,7 +71,12 @@ def ask_actions_on(actor=None):
 def ask_actions_shown_version(request):
     """The action wording this build bundles, from its header. None from every build that doesn't show it."""
     sent = request.headers.getlist(ASK_ACTIONS_HEADER)
-    return int(sent[0]) if len(sent) == 1 and sent[0].isascii() and sent[0].isdigit() and sent[0] != "0" else None
+    if len(sent) != 1 or not 1 <= len(sent[0]) <= 10:
+        return None
+    value = sent[0]
+    if not value.isascii() or not value.isdigit() or value.startswith("0"):
+        return None
+    return int(value)
 
 
 def ask_actions_capable(request):
