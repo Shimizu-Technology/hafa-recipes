@@ -601,6 +601,34 @@ struct BabyCareGlanceTests {
     }
 
     do {
+      let care = try store("retry-diaper-undo")
+      let start = at("2026-12-06T03:20:00Z"), failed = start.addingTimeInterval(3)
+      guard let log = try care.enqueueDiaper(type: "wet", now: start), let record = log.clientId else { return try check(false, "logged") }
+      try care.complete(log.id, now: start)
+      try check(try care.undoDiaper(recordId: record, now: start.addingTimeInterval(2)) == .queued, "undo needs a send")
+      let queued = try care.timelineInput()
+      let firstRedraw = BabyCareTimeline.reloadDate(from: .wall(start.addingTimeInterval(2)), state: queued.state, pending: queued.pending)
+      try check(firstRedraw == start.addingTimeInterval(32), "reserve a retry before a slow send finishes")
+      let partial = BabyCareSyncClient(store: care, transport: { request in
+        let get = request.httpMethod == "GET"
+        return (get ? glanceSnapshot() : Data(), HTTPURLResponse(url: request.url!, statusCode: get ? 200 : 503, httpVersion: nil, headerFields: nil)!)
+      }, now: { .wall(failed) })
+      let refreshed = await partial.refresh()
+      let input = try care.timelineInput(), redraw = failed.addingTimeInterval(4)
+      try check(refreshed && input.pending.first?.kind == .undo, "the failed Undo stays queued after a successful GET")
+      let retry = BabyCareTimeline.reloadDate(from: .wall(redraw), state: input.state, pending: input.pending)
+      try check(retry == failed.addingTimeInterval(30), "request a timeline at cooldown expiry before the server stops accepting Undo")
+      try check(!BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(redraw)), "no immediate retry")
+      try check(BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(retry)), "retry when scheduled")
+      let recovered = BabyCareSyncClient(store: care, transport: { request in
+        guard request.url!.path.hasSuffix("/undo") else { throw URLError(.badURL) }
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!)
+      }, now: { .wall(retry) })
+      let result = await recovered.flushPending()
+      try check(result.sent == 1 && result.remaining == 0, "the queued undo goes through on retry")
+    }
+
+    do {
       let retry = try store("failed-send-good-fetch")
       let tapped = Date()
       try retry.enqueueDiaper(type: "wet", now: tapped)
