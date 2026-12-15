@@ -78,6 +78,16 @@ export function previewGrant(b: Account, id: string, audience: string) {
       grant.revoked.add(listener);
       return () => { grant.revoked.delete(listener); };
     },
+    signInRequired: () => {
+      if (!current(b, scope)) return;
+      const grants = [...scope.previews.values()];
+      scope.previews.clear();
+      scope.token = undefined;
+      for (const preview of grants) {
+        preview.revoked.forEach(listener => listener(false));
+        preview.revoked.clear();
+      }
+    },
     revoke: () => {
       // An earlier denial may already have replaced this grant. A second
       // denial still applies to the same account, photo and audience.

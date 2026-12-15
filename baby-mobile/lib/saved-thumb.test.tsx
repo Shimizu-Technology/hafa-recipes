@@ -333,12 +333,32 @@ it.each([401, 403, 404, 410])("bounds staggered %i denials while the shared chec
   await draw(<><SavedThumb id="a" verify /><SavedThumb id="a" verify /></>);
   expect(denied).toHaveLength(2);
   await act(async () => denied[0]());
-  expect(denied).toHaveLength(3);
+  // A terminal sign-in failure invalidates the whole account without a retry.
+  const requests = status === 401 ? 2 : 3;
+  expect(denied).toHaveLength(requests);
   await act(async () => denied[1]());
-  await act(async () => denied[2]());
-  expect(denied).toHaveLength(3);
+  if (requests === 3) await act(async () => denied[2]());
+  expect(denied).toHaveLength(requests);
   expect(images()).toHaveLength(0);
   b.api.attachment.mockResolvedValue({ mime_type: "image/webp" });
   await draw(<SavedThumb id="a" verify />);
   expect(images()).toHaveLength(1);
+});
+
+it("withdraws every verified thumbnail after a terminal account rejection", async () => {
+  const b = account();
+  const tiles = () => <><SavedThumb id="a" verify /><SavedThumb id="b" verify previewLabel="Journal" /></>;
+  b.online = true;
+  await draw(tiles());
+  expect(images()).toHaveLength(2);
+  act(() => renderer!.root.findByType("PressTarget" as any).props.onPress());
+  b.online = false;
+  await act(async () => renderer!.update(tiles()));
+  b.online = true;
+  b.api.attachment.mockRejectedValueOnce({ status: 401 }).mockRejectedValue({ status: 0 });
+  await act(async () => renderer!.update(tiles()));
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(0);
+  await draw(tiles());
+  expect(images()).toHaveLength(0);
 });

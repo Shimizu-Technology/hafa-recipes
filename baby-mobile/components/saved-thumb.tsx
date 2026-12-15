@@ -62,7 +62,8 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
       if (!known) setSource(token ? savedPhotoSource(b, id, journalOnly ? "journal-thumb" : "thumb", token) : "file");
       if (sharp && token && !journalOnly) setFull(savedPhotoSource(b, id, "full", token));
     }).catch((error) => {
-      if ([401, 403, 404, 410].includes(error?.status)) grant?.revoke();
+      if (error?.status === 401) grant?.signInRequired();
+      else if ([403, 404, 410].includes(error?.status)) grant?.revoke();
       if (!active || known) return;
       // A denied read must withdraw the preview. Only use a verified memory
       // thumbnail for the same audience during a network interruption.
