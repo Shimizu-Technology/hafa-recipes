@@ -193,9 +193,9 @@ it.each([[null, false], [1, true]])("with the new Ask at version %s, Privacy & d
   expect(words.includes("NEW ASK WORDS")).toBe(shown);
   expect(words.includes("relevant authorized Baby records")).toBe(!shown);
 });
+const choose = async (label: RegExp) => act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => label.test(n.props.label))!.props.onPress(); });
+const allow = async () => act(async () => { f.alert.mock.calls.at(-1)![2].at(-1).onPress(); });
 describe("a permission change sends only itself", () => {
-  const choose = async (label: RegExp) => act(async () => { view.root.findAll((n) => String(n.type) === "Choice").find((n) => label.test(n.props.label))!.props.onPress(); });
-  const allow = async () => act(async () => { f.alert.mock.calls.at(-1)![2].at(-1).onPress(); });
   it("withdrawing", async () => {
     f.consent = true; f.auto = true;
     await open(<PrivacyData />);
@@ -259,6 +259,11 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     await tap();
     expect(f.confirmActions).not.toHaveBeenCalled();
     expect(f.grant).not.toHaveBeenCalled();
+  });
+  it.each([{ offered: false }, { state: undefined }, { consent_version: 2 }])("skips answers review for unavailable changes %o", async overrides => {
+    f.consent = true; f.bootstrap = offer(overrides); f.needsAck = true;
+    await open(<PrivacyData />);
+    expect(view.root.findAll(n => n.props.title === "Review Ask's answers")).toHaveLength(0);
   });
   it.each([
     ["the state moved on", () => { f.bootstrap = offer({ state: "1.1.9" }); }],
@@ -449,6 +454,27 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     expect(after().bootstrap).toMatchObject({ profile: { ai_consent: false }, ask_actions: { granted: false } });
     expect(f.toast).not.toHaveBeenCalled();
     expect(f.sync).toHaveBeenCalledTimes(1);
+  });
+  it("uses the refreshed state on the first grant after enabling AI", async () => {
+    f.bootstrap = offer({ state: "1.0.0" });
+    f.ask = 1;
+    await open(<PrivacyData />);
+    await choose(/^Allow my selected/);
+    await allow();
+    expect(after().bootstrap.ask_actions?.state).toBeUndefined();
+    expect(f.sync).toHaveBeenCalledOnce();
+    await tap();
+    expect(f.confirmActions).not.toHaveBeenCalled();
+    f.stored = { ...device(), bootstrap: { ...device().bootstrap, ...offer({ state: "1.1.0" }) } };
+    await act(async () => { view.update(<PrivacyData />); });
+    await tap();
+    expect(f.grant).toHaveBeenCalledWith("1.1.0", 1);
+  });
+  it("drops the withdrawal-only row when AI is turned off", async () => {
+    f.consent = true; f.bootstrap = offer({ offered: false, granted: true });
+    await open(<PrivacyData />);
+    await choose(/^Allow my selected/);
+    expect(after().bootstrap.ask_actions).toBeUndefined();
   });
   it("turning AI off turns it off on this phone too", async () => {
     f.consent = true; f.bootstrap = offer({ granted: true });

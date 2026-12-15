@@ -131,3 +131,13 @@ it("turning AI on while the new Ask is on counts as seeing its words, and not be
   await plain;
   expect(off.api.profile).toHaveBeenCalledWith(expect.not.objectContaining({ acknowledge_ai_consent_version: expect.anything() }), 3);
 });
+
+it("retires the old action state and requests a fresh one when Ask enables AI", async () => {
+  const b = baby(false);
+  Object.assign(b.state.bootstrap, { ask_actions: { consent_version: 1, state: "3.0.0", granted: false } });
+  const on = ensureAiConsent(b);
+  press("Allow processing");
+  await expect(on).resolves.toBe(true);
+  expect(b.state.bootstrap.ask_actions?.state).toBeUndefined();
+  expect(b.sync).toHaveBeenCalledOnce();
+});

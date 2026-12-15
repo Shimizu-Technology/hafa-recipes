@@ -13,11 +13,14 @@ import { exportFile } from "@/lib/files";
 import { Button, Card, Choice, Copy, Row, Screen, Section, useToast } from "@/components/ui";
 import { SettingsGroup } from "@/components/settings-group";
 
-/** Offered to this build, in exactly the wording it shows, while AI is on and its answers' permission is current. */
-function grantable(bootstrap: Bootstrap | null | undefined) {
+/** Offered to this build, in exactly the wording it shows, while AI is on. */
+function currentOffer(bootstrap: Bootstrap | null | undefined) {
   const actions = bootstrap?.ask_actions;
   return !!actions && actions.offered !== false && actions.consent_version === ASK_ACTIONS_WORDING && !!actions.state &&
-    !!bootstrap!.profile.ai_consent && !needsAskAcknowledgment(bootstrap);
+    !!bootstrap!.profile.ai_consent;
+}
+function grantable(bootstrap: Bootstrap | null | undefined) {
+  return currentOffer(bootstrap) && !needsAskAcknowledgment(bootstrap);
 }
 const ASK_ACTIONS_REREAD = new Set(["ask_actions_changed", "ask_actions_review", "ask_actions_unavailable"]);
 
@@ -30,7 +33,7 @@ export default function PrivacyData() {
     // A saved grant shows either way, to take back.
     offered = grantable(b.state.bootstrap),
     // Ask's answers come first: their newer permission is reviewed in its own disclosure before changes can be.
-    reviewFirst = !!actions && !actions.granted && profile.ai_consent && needsAskAcknowledgment(b.state.bootstrap),
+    reviewFirst = currentOffer(b.state.bootstrap) && !actions?.granted && needsAskAcknowledgment(b.state.bootstrap),
     [busy, setBusy] = useState(false),
     working = useRef(false);
   async function run(action: () => Promise<void>) {
@@ -161,6 +164,8 @@ export default function PrivacyData() {
           detail={!profile.ai_consent ? "Allow AI processing above to enable this. Manual logging always works."
             : offered ? "Nothing is saved until you confirm it. Answers work either way, and you can always log by hand."
               : actions.granted ? "Ask isn't preparing changes right now. You can still turn this off. Answers and manual logging keep working."
+                : !actions.state && actions.offered !== false && actions.consent_version === ASK_ACTIONS_WORDING
+                  ? "Sync to check this permission. Manual logging always works."
                 : reviewFirst ? "Review what Ask's answers use first, then you can allow changes. Manual logging always works."
                   : "Not available on this version of Baby. Answers and manual logging keep working."}
           onPress={() => { if (actions.granted) revoke(); else if (offered) grant(); }} />}

@@ -81,7 +81,7 @@ export async function commitConsent<T>(b: ReturnType<typeof useBaby>, generation
   apply: (bootstrap: Bootstrap, result: T) => Bootstrap | undefined, stateOf?: (result: T) => string | undefined) {
   const lease = b.api.lease(), seen = b.api.bootstrapsAnswered();
   const result = await write();
-  let applied = false;
+  let applied = false, refreshActions = false;
   await b.commit((s) => {
     const now = s.bootstrap;
     if (!now || !b.current() || b.api.lease() !== lease || now.generation !== generation) return s;
@@ -91,17 +91,21 @@ export async function commitConsent<T>(b: ReturnType<typeof useBaby>, generation
     }
     const next = apply(now, result);
     if (!next) return s;
+    refreshActions = !!next.ask_actions && next.profile.ai_consent && !now.profile.ai_consent;
     applied = true;
     return { ...s, bootstrap: next };
   });
-  if (!applied) void b.sync().catch(() => undefined);
+  if (!applied || refreshActions) void b.sync().catch(() => undefined);
   return applied;
 }
 
 /** The profile AI answered with. Ask's changes go with AI, and turning AI on again never brings them back. */
 export function withConsentProfile(bootstrap: Bootstrap, profile: Profile): Bootstrap {
-  return { ...bootstrap, profile,
-    ...(!profile.ai_consent && bootstrap.ask_actions ? { ask_actions: { ...bootstrap.ask_actions, granted: false } } : {}) };
+  const actions = bootstrap.ask_actions;
+  if (!actions || (profile.ai_consent && bootstrap.profile.ai_consent)) return { ...bootstrap, profile };
+  // Toggling AI changes the server epoch. Only a fresh bootstrap can supply the next disclosure state.
+  return { ...bootstrap, profile, ask_actions: actions.offered === false ? undefined
+    : { ...actions, granted: false, state: undefined } };
 }
 
 /** Same server change as the Settings switch: turn AI processing on for this account. True once this phone shows it. */
