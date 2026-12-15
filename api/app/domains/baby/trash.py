@@ -1010,7 +1010,7 @@ async def prepare_recovery(db, access, item, grant, files):
 
 
 async def detach_split_files(db, item):
-    """A private recovery withdraws the link even if another live record keeps the original ready."""
+    """Private recovery and Delete now withdraw the link even if another entry still uses the file."""
     if not item.snapshot.get("of"):
         return
     entry = await db.scalar(select(BabyTrash).where(
@@ -1183,6 +1183,7 @@ async def delete_now(identifier: UUID, user: User, db: Database, generation: Gen
     protected = protected_ids(item)
     if protected:
         await protect_existing_removals(db, item, protected, at)
+    await detach_split_files(db, item)
     await release(db, [item], at)
     await db.commit()
     return Response(status_code=204)

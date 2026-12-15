@@ -1899,11 +1899,12 @@ async def test_due_birth_cleanup_does_not_reject_milestone_removal(fam, whole):
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam, legacy):
+@pytest.mark.parametrize("detached", [False, True])
+async def test_milestone_cannot_reclaim_a_released_split_photo(fam, legacy, detached):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")
     photo = await recheck.upload(fam.api, fam.family, "owner")
-    await save(fam, fam.h, title="Other", data={"attachment_ids": [photo]})
+    other = await save(fam, fam.h, title="Other", data={"attachment_ids": [photo]})
     milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
                            data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
     await delete(fam, fam.hc, milestone)
@@ -1914,12 +1915,20 @@ async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam, leg
         if legacy:
             old = await db.get(BabyTrash, entry.id)
             old.snapshot = {key: value for key, value in old.snapshot.items() if key != "split_files"}
-        (await db.get(BabyChild, UUID(child))).deleted_at = now()
+        if detached:
+            (await db.get(BabyChild, UUID(child))).deleted_at = now()
+        if legacy and detached:
+            # Simulate a dismissal that already happened before upgrade.
+            await db.delete(await db.get(BabyTrash, apart.id))
         await db.commit()
-    assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
+    if not (legacy and detached):
+        assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
     restored = await restore_photo(fam, entry)
     assert restored.status_code == 200, restored.text
     assert not restored.json()["record"]["data"]["attachment_ids"]
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyRecord, UUID(other["id"]))).data["attachment_ids"] == [photo]
+        assert (await db.get(BabyAttachment, UUID(photo))).state == "ready"
 
 
 async def test_private_copy_deadline_passes_during_claim(fam, monkeypatch):
