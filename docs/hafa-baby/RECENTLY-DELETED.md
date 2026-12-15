@@ -219,5 +219,9 @@ and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and
 Deploy the API and cleanup worker with `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` (the default).
 This preserves the previous behavior for new removals while another entry still uses the photo.
 Enable creation only after all old cleanup workers have drained and restore permissions are verified.
+When a record moves between spaces, a recoverable photo stays in its original space through expiry.
+The moving record gets a copy. Records moving together during family creation share one copy.
+Restoring or permanently deleting the original leaves the copy alone.
+
 To stop creating new shared holds, set the flag back to false. Keep the compatible cleanup and recovery
 code running. Reverting to a worker that ignores existing holds could permanently erase a recoverable image.

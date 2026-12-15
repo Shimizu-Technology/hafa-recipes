@@ -1076,3 +1076,59 @@ async def test_expiry_racing_an_uncommitted_delete_now_still_cleans_up(fam):
         await removing.commit()
     await run_cleanup(fam, due=False)
     assert await held(fam) == [] and not await stored(fam, photo)
+
+
+@pytest.mark.parametrize("restore", [True, False])
+async def test_moving_last_live_link_preserves_original_photo_recovery(fam, restore):
+    photo, (original, moving) = await on_two_moments(fam)
+    await take_off(fam, original, photo)
+    item, = await held(fam)
+    moved = await fam.c.post(f"{API}/records/{moving['id']}/move", headers=fam.h,
+                             json={"space_id": str(fam.personal), "revision": moving["revision"]})
+    assert moved.status_code == 200, moved.text
+    copied = moved.json()["data"]["attachment_ids"][-1]
+    assert copied != photo
+    async with fam.api.sessions() as db:
+        source = await db.get(BabyAttachment, UUID(photo))
+        assert (source.space_id, source.state) == (fam.family, "deleted")
+        assert (await db.get(BabyAttachment, UUID(copied))).space_id == fam.personal
+    await run_cleanup(fam)
+    assert (await fam.c.get(f"{API}/trash/{item.id}/files/{photo}", headers=reads(fam)["other"])).status_code == 200
+    if restore:
+        response = await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.h)
+        assert response.status_code == 200, response.text
+        assert photo in await entry_photos(fam, original)
+    else:
+        async with fam.api.sessions() as db:
+            assert await purge_due(db, at=item.purge_after) == 1
+    await run_cleanup(fam)
+    assert await stored(fam, photo) == restore
+    assert await stored(fam, copied)
+
+
+async def test_family_creation_copies_a_held_personal_photo_once_for_the_batch(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    await recheck.add_user(fam.api, "new-parent")
+    personal = await recheck.invites.personal(fam.api, "new-parent")
+    headers = recheck.records.headers(personal, "new-parent", 1)
+    photo, keep = [await recheck.upload(fam.api, personal, "new-parent") for _ in range(2)]
+    original = await save(fam, headers, data={"moment": True, "just_me": True, "attachment_ids": [keep, photo]})
+    moving = [await save(fam, headers, title=title, data={"moment": True, "attachment_ids": [photo]})
+              for title in ("Park", "Bath")]
+    await remove_photo(fam, headers, original, [keep])
+    item, = await held(fam)
+    created = await fam.c.post(API + "/family/invites", headers=headers,
+                               json={"role": "parent", "publish_shared": True, "disclosure_version": 1})
+    assert created.status_code == 201, created.text
+    async with fam.api.sessions() as db:
+        rows = [await db.get(BabyRecord, UUID(row["id"])) for row in moving]
+        copied = rows[0].data["attachment_ids"][0]
+        assert copied != photo and rows[1].data["attachment_ids"] == [copied]
+        assert rows[0].space_id == rows[1].space_id != personal
+        assert (await db.get(BabyAttachment, UUID(photo))).state == "deleted"
+    await run_cleanup(fam)
+    restored = await fam.c.post(f"{API}/trash/{item.id}/restore", headers=headers)
+    assert restored.status_code == 200, restored.text
+    async with fam.api.sessions() as db:
+        assert photo in (await db.get(BabyRecord, UUID(original["id"]))).data["attachment_ids"]
+    assert await stored(fam, copied)
