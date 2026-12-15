@@ -1116,7 +1116,7 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
-        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="discard" icon="arrow-undo-outline" title="Discard this draft" disabled={busy} onPress={discard} />}
         {deleteButton}
       </Screen>
     );
@@ -1127,13 +1127,18 @@ export default function Edit() {
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
+  // Compare a recurring edit with the selected date, including its exceptions, rather than the series start.
+  const original = stored && !("files" in stored) ? stored : undefined;
+  const comparison = original && draft.event_edit
+    ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
+    : original;
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing ? discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id)) : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
+      {(draft.existing ? discardable(draft, comparison, inheritedFiles(b.state, draft.id)) : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
@@ -1594,7 +1599,7 @@ export default function Edit() {
         </>
       )}
       {/* Only when there's something to lose, a staged photo included. A saved entry's own Delete is apart, under it. */}
-      {(draft.existing ? discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id)) || !!logFormProblem.current : keeps(draft)) &&
+      {(draft.existing ? discardable(draft, comparison, inheritedFiles(b.state, draft.id)) || !!logFormProblem.current : keeps(draft)) &&
         <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>

@@ -477,6 +477,15 @@ it("still says which baby one date of a series is for, where the choice would be
   expect(renderer!.root.findAll((n) => String(n.type) === "FilterChips").map((n) => n.props.label)).not.toContain("Who is it for?");
   expect(renderer!.root.findAll((n) => String(n.type) === "Copy").flatMap((n) => n.children)).toContain("For Noa");
 });
+it.each(["one", "future"])("offers Discard only for actual changes to a recurring date (%s)", async (scope) => {
+  setup([event()]);
+  mock.params = { kind: "event", id: "class", scope, at: "2026-11-09T00:00:00.000Z" };
+  await mount(Edit);
+  const discards = () => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Discard changes");
+  expect(discards()).toHaveLength(0);
+  await act(async () => { found("Field", (p) => p.label === "Location (optional)").props.onChange("Clinic"); });
+  expect(discards()).toHaveLength(1);
+});
 it("edits just one date as a change on the series, and offers only what one date can hold", async () => {
   const b = setup([event()]);
   mock.params = { kind: "event", id: "class", scope: "one", at: "2026-11-09T00:00:00.000Z" };
@@ -2017,6 +2026,7 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     await mount(Edit);
     expect(field("Results (optional)")).toBeUndefined();
     expect(b.state.drafts["new:test:baby"]).toEqual(kept);
+    expect(found("Button", p => p.title === "Discard this draft").props.variant).toBe("discard");
     await press("Button", "Discard this draft");
     await act(async () => { mock.alerts.at(-1)[2][1].onPress(); });
     expect(b.state.drafts["new:test:baby"]).toBeUndefined();
