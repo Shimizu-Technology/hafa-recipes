@@ -1666,7 +1666,7 @@ async def test_personal_photo_confirmation_loses_its_family_child(fam):
     for choice in [{"confirm": token}, {}]:
         refused = await restore_photo(fam, item, personal, **choice)
         assert refused.status_code == 409, refused.text
-        assert refused.json()["detail"] == {"code": "restricted_only", "reason": "unavailable"}
+        assert refused.json()["detail"] == {"code": "restricted_only", "reason": "uncertain", "child_unavailable": True}
     remaining, = await held(fam)
     assert remaining.purge_after == item.purge_after
     recovered = await restore_photo(fam, item, personal, to="restricted")

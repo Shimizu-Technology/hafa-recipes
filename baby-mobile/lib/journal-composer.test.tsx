@@ -370,7 +370,7 @@ it("offers the photo, camera and file through one small control", async () => {
   await act(async () => control("Add a photo or file").props.onPress());
   expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo", "Choose a file"]);
 });
-it.each(["link", "entry"])("withdraws a saved preview when sync removes the %s even if another entry still uses the photo", async (removed) => {
+it.each(["link", "entry", "link behind queued edit", "entry behind queued edit"])("withdraws a saved preview when sync removes the %s even if another entry still uses the photo", async (removed) => {
   const account = setup([entry({ data: { attachment_ids: ["pic"] } })]);
   account.api.attachment = vi.fn(async () => ({ mime_type: "image/jpeg" }));
   account.api.attachmentUrl = () => "https://api/pic";
@@ -380,7 +380,8 @@ it.each(["link", "entry"])("withdraws a saved preview when sync removes the %s e
   await open();
   expect(control("View photo full screen, Photo 1")).toBeDefined();
   const other = entry({ id: "other", data: { attachment_ids: ["pic"] } });
-  account.records = account.state.records = removed === "entry" ? [other] : [other, entry({ revision: 3 })];
+  account.state.records = removed.startsWith("entry") ? [other] : [other, entry({ revision: 3 })];
+  if (!removed.includes("queued")) account.records = account.state.records;
   await act(async () => renderer!.update(<Edit />));
   expect(account.api.attachment).toHaveBeenCalledTimes(1);
   expect(control("View photo full screen, Photo 1")).toBeUndefined();

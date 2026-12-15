@@ -122,7 +122,10 @@ since lost.
     `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
   - The entry was deleted, moved to another space or generation, is full, or the hold lacks reliable removal
     information: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is
-    never named.
+    never named. An unavailable child profile uses `uncertain` with `child_unavailable: true` so older
+    readers can still offer separate recovery. Audio and video can return only to the original entry.
+    Their confirmation includes `original_only: true`. If the entry cannot accept them, the API returns
+    `stays_on_entry` and keeps the existing expiry.
   - A photo never brings its deleted entry back. The entry has its own item and comes back only from it.
   - `{"to": "restricted"}` recovers the photo apart, as a new journal entry in the hold's own space titled "Recovered
     photo", with no baby, not a moment and not shown to caregivers; `just_me` in a personal space, so Create family never

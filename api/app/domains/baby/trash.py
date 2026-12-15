@@ -909,7 +909,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
             raise gone("needs_parent", 403)
         if must_return:
             raise gone("stays_on_entry")
-        raise HTTPException(409, {"code": "restricted_only", "reason": "unavailable"})
+        raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain", "child_unavailable": True})
     place = destination(grant, record)
     why = changed(item, place)
     if why == "uncertain":

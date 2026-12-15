@@ -45,8 +45,8 @@ const place = (value: unknown): RestorePlace | null => {
 /** Only the fields this screen reads, from the API's own codes; anything else is no question at all. */
 export function restoreQuestion(code: string | undefined, detail: unknown): RestoreQuestion | null {
   const value = (detail ?? {}) as Record<string, unknown>;
-  if (code === "restricted_only" && ["deleted", "moved", "full", "uncertain", "unavailable"].includes(value.reason as string))
-    return { code, reason: value.reason as "deleted" };
+  if (code === "restricted_only" && ["deleted", "moved", "full", "uncertain"].includes(value.reason as string))
+    return { code, reason: value.reason === "uncertain" && value.child_unavailable === true ? "unavailable" : value.reason as "deleted" };
   if (code === "confirm_destination" && ["subject", "audience", "changed"].includes(value.reason as string) && typeof value.confirm === "string") {
     const removed = place(value.removed), restoreTo = place(value.restore_to);
     if (removed && restoreTo) return { code, ...(value.original_only === true ? { original_only: true } : {}), reason: value.reason as "subject", confirm: value.confirm, removed, restore_to: restoreTo };
