@@ -117,3 +117,40 @@ it("keeps a verified thumbnail offline and checks the grant again on reconnect",
   await act(async () => renderer!.update(<SavedThumb id="a" verify />));
   expect(images()).toHaveLength(0);
 });
+
+it("does not let a delayed success undo a later denial on another thumbnail", async () => {
+  const b = account();
+  b.online = true;
+  await draw(<SavedThumb id="a" verify />);
+  let release!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve({ mime_type: "image/webp" });
+  })).mockRejectedValueOnce({ status: 404 });
+  await draw(<><SavedThumb id="a" verify /><SavedThumb id="a" verify /></>);
+  await act(async () => release());
+  expect(images()).toHaveLength(0);
+  b.online = false;
+  b.api.attachment.mockRejectedValueOnce(new Error("offline"));
+  await draw(<SavedThumb id="a" verify />);
+  expect(images()).toHaveLength(0);
+});
+
+it("keeps the drawn image when going offline after expiry, then withdraws it on denial", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const b = account();
+    b.online = true;
+    b.getToken.mockResolvedValue("opaque");
+    await draw(<SavedThumb id="a" verify />);
+    expect(images()).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 60_000);
+    b.online = false;
+    await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+    expect(images()).toHaveLength(1);
+    expect(b.api.attachment).toHaveBeenCalledTimes(1);
+    b.online = true;
+    b.api.attachment.mockRejectedValueOnce({ status: 403 });
+    await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+    expect(images()).toHaveLength(0);
+  } finally { vi.useRealTimers(); }
+});

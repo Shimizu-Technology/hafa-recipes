@@ -29,8 +29,8 @@ export interface ViewerPhoto {
 export function useFileToken(active = true) {
   const b = useBaby(), [token, setToken] = useState<string | null>(() => peekFileToken(b)), [tokenFailed, setTokenFailed] = useState(false), live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  const refresh = useCallback(async () => {
-    const value = await fileToken(b).catch(() => null);
+  const refresh = useCallback(async (force = false) => {
+    const value = await fileToken(b, force).catch(() => null);
     if (live.current) {
       if (value) setToken(value);
       setTokenFailed(!value);
@@ -116,7 +116,7 @@ export function PhotoViewer({ photos, start, onClose, actions, notice }: { photo
  * One photo, zoomable, and pulled down to put away. The small picture the album already drew shows at once, and the whole
  * photo sharpens over it when it comes. Drawn again only when its own photo or the token changes, not as the page around it does.
  */
-const Page = memo(function Page({ id, uri, journalOnly, caption, token, refresh, tokenFailed, width, height, pull, close }: { refresh: () => Promise<string | null>; tokenFailed: boolean; id: string; uri?: string; journalOnly?: boolean; caption: string; token: string | null;
+const Page = memo(function Page({ id, uri, journalOnly, caption, token, refresh, tokenFailed, width, height, pull, close }: { refresh: (force?: boolean) => Promise<string | null>; tokenFailed: boolean; id: string; uri?: string; journalOnly?: boolean; caption: string; token: string | null;
   width: number; height: number; pull: Animated.Value; close: { current: () => void } }) {
   const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   const b = useBaby(), photo = { key: id, file: uri ? { uri } as LocalFile : undefined },
@@ -134,7 +134,7 @@ const Page = memo(function Page({ id, uri, journalOnly, caption, token, refresh,
     {(failed || (!uri && !token && tokenFailed)) && <View style={{ ...fill, alignItems: "center", justifyContent: "center", gap: 12 }}>
       <Text accessibilityLiveRegion="polite" style={{ color: "#fff" }}>Couldn’t load the full photo.</Text>
       <ViewerButton title="Try again" icon="refresh" onPress={async () => {
-        if (!uri && !await refresh()) return;
+        if (!uri && !await refresh(true)) return;
         setFailed(false);
         setAttempt(value => value + 1);
       }} />

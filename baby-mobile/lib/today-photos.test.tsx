@@ -2699,11 +2699,14 @@ it.each(["saved", "local", "private"])("opens the %s attachment full screen, zoo
   }
   const originalUri = full.props.source.uri;
   account.getToken.mockResolvedValue("fresh");
-  vi.setSystemTime(Date.now() + 60_000);
+  if (kind === "private") vi.setSystemTime(Date.now() + 60_000);
   await act(async () => full.props.onError());
   await act(async () => button("Try again").props.onPress());
   expect(all("Image").at(-1)).not.toBe(full);
-  if (!file) expect(all("Image").at(-1)!.props.source.headers.Authorization).toBe("Bearer fresh");
+  if (!file) {
+    expect(account.getToken).toHaveBeenLastCalledWith({ skipCache: true });
+    expect(all("Image").at(-1)!.props.source.headers.Authorization).toBe("Bearer fresh");
+  }
   expect(all("Image").at(-1)!.props.source.uri).toBe(originalUri);
   await act(async () => zoom.props.onScrollEndDrag({ nativeEvent: { zoomScale: 2, contentOffset: { y: -100 } } }));
   expect(all("Modal")).toHaveLength(1);

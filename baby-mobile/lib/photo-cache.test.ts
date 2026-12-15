@@ -145,3 +145,16 @@ it("keeps the library's name for a picked or uploaded photo on the same terms as
   rememberUploadDigest({ ...b, keeps: () => false }, state, "y", undefined, "LIB/4");
   expect([uploadAsset(b, state, "local-2"), uploadAsset(b, state, "y")]).toEqual([undefined, undefined]);
 });
+
+it("shares a forced refresh and ignores a stale token read that finishes later", async () => {
+  const b = account();
+  let release!: (value: string) => void;
+  b.getToken.mockImplementationOnce(() => new Promise<string>(resolve => { release = resolve; }));
+  const stale = fileToken(b);
+  const fresh = await Promise.all([fileToken(b, true), fileToken(b, true)]);
+  expect(b.getToken).toHaveBeenCalledTimes(2);
+  expect(b.getToken).toHaveBeenLastCalledWith({ skipCache: true });
+  release("old");
+  expect(await stale).toBeNull();
+  expect(peekFileToken(b)).toBe(fresh[0]);
+});

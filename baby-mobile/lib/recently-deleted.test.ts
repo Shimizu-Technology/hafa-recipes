@@ -49,6 +49,11 @@ describe("Recently Deleted", () => {
     expect(placeLine({ child_id: "b", audience: "caregivers" }, children)).toBe(`Mia, born ${friendlyDate("2026-02-01")} · Parents and caregivers`);
     expect(placeLine({ child_id: "z", audience: "owner" }, children)).toBe("Another child · Only you");
   });
+  it("reads both dates when names differ only by case", () => {
+    const children = [{ id: "a", name: "Mia", birth_date: "2026-01-01" }, { id: "b", name: "mia", birth_date: "2026-02-01" }];
+    for (const child of children)
+      expect(placeLine({ child_id: child.id, audience: "parents" }, children)).toContain(friendlyDate(child.birth_date));
+  });
   it("withholds an ambiguous destination when children share both name and birth date", () => {
     const children = ["a", "b"].map(id => ({ id, name: "Mia", birth_date: "2026-02-01" }));
     const question = { code: "confirm_destination", reason: "subject", confirm: "t",

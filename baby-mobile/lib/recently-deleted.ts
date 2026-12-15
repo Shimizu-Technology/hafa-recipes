@@ -56,10 +56,12 @@ export function restoreQuestion(code: string | undefined, detail: unknown): Rest
 
 const audienceWords = { owner: "Only you", parents: "Parents", caregivers: "Parents and caregivers" } as const;
 
+const profileName = (name: string) => name.trim().toLowerCase();
+
 /** "Mia · Parents and caregivers"; a name two babies share gets its birth date; no baby is "No child assigned". */
 export function placeLine(where: RestorePlace, children: readonly Pick<Child, "id" | "name" | "birth_date">[]) {
   const child = where.child_id ? children.find((one) => one.id === where.child_id) : undefined,
-    twin = child && children.some((one) => one.id !== child.id && one.name.trim() === child.name.trim()),
+    twin = child && children.some((one) => one.id !== child.id && profileName(one.name) === profileName(child.name)),
     name = where.child_unavailable ? "Previous profile unavailable" : !where.child_id ? "No child assigned" : !child ? "Another child"
       : twin && child.birth_date ? `${child.name}, born ${friendlyDate(child.birth_date)}` : child.name;
   return `${name} · ${where.audience ? audienceWords[where.audience] : "Not recorded"}`;
@@ -80,7 +82,7 @@ export function restoreSheet(question: RestoreQuestion, children: readonly Pick<
     if (target) {
       const child = children.find(one => one.id === target);
       const ambiguous = !child || children.some(one => one.id !== target &&
-        one.name.trim().toLowerCase() === child.name.trim().toLowerCase() && (one.birth_date || null) === (child.birth_date || null));
+        profileName(one.name) === profileName(child.name) && (one.birth_date || null) === (child.birth_date || null));
       if (ambiguous) return {
         title: "Check the child profile",
         message: "We can’t tell which profile this entry belongs to. Check the profiles and give them distinct names before restoring to this entry.",

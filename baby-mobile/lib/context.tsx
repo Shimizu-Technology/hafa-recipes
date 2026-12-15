@@ -159,7 +159,7 @@ interface BabyContext {
   discardQueued: (id: string, server?: BabyRecord | null, child?: Child) => Promise<void>;
   discardHeld: (id: string) => Promise<void>;
   saveDraft: (key: string, draft: EditorDraft | null, valid?: () => boolean) => Promise<void>;
-  getToken: () => Promise<string | null>;
+  getToken: (options?: { skipCache: boolean }) => Promise<string | null>;
   current: () => boolean;
   /** Still this account's, and not signing out or erasing: whether what it reads may be kept in memory (lib/photo-cache.ts). */
   keeps: () => boolean;
@@ -1526,9 +1526,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         current,
         keeps,
         // None while she signs out or erases, so nothing read then can be kept for a picture.
-        getToken: async () => {
+        getToken: async (options) => {
           if (!keeps() || reauthenticating.current) return null;
-          const result = await token.current({});
+          const result = await token.current(options ?? {});
           return keeps() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {

@@ -11,15 +11,15 @@ import { forgetUploadDigests } from "./upload-digests";
  * Signing out or switching account clears it all (`clearPhotoCaches`).
  */
 interface Api { attachment: (id: string) => Promise<Attachment>; attachmentUrl: (id: string) => string; fileHeaders: () => Record<string, string> }
-interface Account { api: Api; getToken: () => Promise<string | null>; /** False while she signs out or erases (context.tsx). */ keeps?: () => boolean }
-interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: Promise<string | null> }
+interface Account { api: Api; getToken: (options?: { skipCache: boolean }) => Promise<string | null>; /** False while she signs out or erases (context.tsx). */ keeps?: () => boolean }
+interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: Promise<string | null>; refreshing?: boolean; previews: Map<string, PreviewGrant> }
 
 /** Pictures this account has drawn, at most this much decoded in memory, so a long album can't take the phone's memory. */
 const memoryBudget = 160 * 1024 * 1024;
 let scopes = new WeakMap<object, Scope>(), made = 0, configured = false;
 function scopeOf(api: Api) {
   let scope = scopes.get(api);
-  if (!scope) scopes.set(api, scope = { key: `p${++made}`, info: new Map() });
+  if (!scope) scopes.set(api, scope = { key: `p${++made}`, info: new Map(), previews: new Map() });
   if (!configured) { configured = true; Image.configureCache?.({ maxMemoryCost: memoryBudget }); }
   return scope;
 }
@@ -42,6 +42,32 @@ export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
   return found;
 }
 
+interface PreviewGrant { audience?: string; revoked: Set<() => void> }
+
+/** Readers of the same image share revocation. A denial retires the grant
+ * even for reads started earlier that have not yet received their answer. */
+export function previewGrant(b: Account, id: string) {
+  const scope = scopeOf(b.api);
+  const grant: PreviewGrant = scope.previews.get(id) ?? { revoked: new Set() };
+  scope.previews.set(id, grant);
+  const valid = () => current(b, scope) && scope.previews.get(id) === grant;
+  return {
+    valid,
+    remember: (audience: string) => { if (valid()) grant.audience = audience; },
+    allows: (audience: string) => valid() && grant.audience === audience,
+    subscribe: (listener: () => void) => {
+      grant.revoked.add(listener);
+      return () => { grant.revoked.delete(listener); };
+    },
+    revoke: () => {
+      if (!valid()) return;
+      scope.previews.delete(id);
+      grant.revoked.forEach(listener => listener());
+      grant.revoked.clear();
+    },
+  };
+}
+
 /** When a token stops being good, from its own `exp`; one that can't be read counts for a short while. */
 function tokenUntil(token: string, now: number) {
   try {
@@ -59,15 +85,19 @@ export function peekFileToken(b: Pick<Account, "api">) {
   return token && token.until - tokenMargin > Date.now() ? token.value : null;
 }
 /** A good token for files, asked for at most once at a time per account; none if the caches were cleared meanwhile. */
-export function fileToken(b: Account): Promise<string | null> {
+export function fileToken(b: Account, force = false): Promise<string | null> {
   const scope = scopeOf(b.api), ready = peekFileToken(b);
-  if (ready) return Promise.resolve(ready);
-  scope.asking ??= b.getToken().then((value) => {
-    if (!current(b, scope)) return null;
+  if (!force && ready) return Promise.resolve(ready);
+  if (scope.asking && (!force || scope.refreshing)) return scope.asking;
+  if (force) scope.token = undefined;
+  scope.refreshing = force;
+  const request = (force ? b.getToken({ skipCache: true }) : b.getToken()).then((value) => {
+    if (!current(b, scope) || scope.asking !== request) return null;
     if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
     return value;
-  }).finally(() => { scope.asking = undefined; });
-  return scope.asking;
+  }).finally(() => { if (scope.asking === request) scope.asking = undefined; });
+  scope.asking = request;
+  return request;
 }
 
 /** A small picture for tiles and cards, or the whole photo for the viewer. */
