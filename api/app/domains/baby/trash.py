@@ -20,12 +20,15 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
+    ARRAY,
     Column,
     DateTime,
     ForeignKey,
     Integer,
     String,
+    Text,
     and_,
+    cast,
     delete,
     func,
     or_,
@@ -198,6 +201,46 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
+async def retained_birth_photos(db, row, identifiers, retired, at):
+    """Keep Birth day protection when the last ordinary link disappears after the journal was deleted."""
+    wanted = {str(value) for value in identifiers}
+    if not wanted:
+        return set()
+    snapshots = await db.scalars(select(BabyTrash).where(
+        BabyTrash.space_id == row.space_id, BabyTrash.generation == row.generation,
+        BabyTrash.kind == "entry", BabyTrash.purge_after > at,
+        BabyTrash.snapshot["kind"].astext == "journal",
+        BabyTrash.snapshot["data"]["attachment_ids"].op("?|")(cast(sorted(wanted), ARRAY(Text))),
+    ).order_by(BabyTrash.purge_after.desc(), BabyTrash.id).with_for_update())
+    origins = {}
+    for item in snapshots:
+        data = item.snapshot["data"]
+        if is_labor_record(SimpleNamespace(kind="journal", data=data)):
+            for key in wanted.intersection(data["attachment_ids"]):
+                origins.setdefault(key, item)
+
+    # Before independent holds, the snapshot alone named the still-live photo.
+    # Give the retired bytes to that entry at its existing deadline, once.
+    for file in list(retired):
+        key = str(file.id)
+        item = origins.get(key)
+        if item is None or key in item.attachment_ids:
+            continue
+        job = await waiting_cleanup(db, item, now())
+        prefix = stored_prefix(file)
+        if job is None:
+            job = cleanup_job(item.deleted_by, [prefix], after=item.purge_after)
+            db.add(job)
+            await db.flush()
+            item.cleanup_job_id = job.id
+        else:
+            job.storage_prefixes = [*job.storage_prefixes, prefix]
+            job.storage_prefix_count = len(job.storage_prefixes)
+        item.attachment_ids = [*item.attachment_ids, key]
+        retired.remove(file)
+    return set(origins)
+
+
 async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
     """After `delete_record` wipes a journal entry, milestone or question: keep what it held, files and all.
 
@@ -212,7 +255,11 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
     shared_files = await still_used(db, access, generation, identifiers)
     linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
-    for file in shared_files:
+    retired = held + others
+    if not is_labor_record(SimpleNamespace(kind=row.kind, data=snapshot.get("data"))):
+        linked.update(await retained_birth_photos(db, row, identifiers, retired, at))
+    held, others = [], []
+    for file in retired + shared_files:
         # The caregiver can delete their milestone normally without releasing or
         # learning about a Birth day hold, even for a file they uploaded.
         parents_only = file.app_user_id != access.actor or str(file.id) in linked
@@ -245,13 +292,14 @@ async def keep_files(db, access, generation, row, identifiers, before=None, *, u
     before = before or file_snapshot(access, row)
     held, at = [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, unchanged=unchanged)
+    protected = set() if before.get("labor") else await retained_birth_photos(db, row, identifiers, held, at)
     # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
     held += [file for file in await still_used(db, access, generation, identifiers)
              if access.target.role == "parent" or file.app_user_id == access.actor]
     for file in held:
         job = await hold(db, access.actor, [file], at)
         origin = before
-        if await is_labor_linked_attachment(db, file):
+        if str(file.id) in protected or await is_labor_linked_attachment(db, file):
             origin = {**before, "protected_files": [str(file.id)]}
         db.add(trash_row(access, row, "file", [file], shared(origin, [file]), job, at))
     return True
@@ -328,19 +376,14 @@ def unverified_journal_file(item):
     return item.kind == "file" and item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot
 
 
-def protected_removal(item, value):
-    snapshot = item.snapshot
-    entry = SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))
-    return (unverified_journal_file(item) or snapshot.get("labor") or is_labor_record(entry)
-            or value in snapshot.get("protected_files", ()))
-
-
-async def drop_file(db, file, *, caregiver=False) -> bool:
+async def drop_file(db, file, access) -> bool:
     """An authorized file deletion ends every hold, after checking all protected references."""
     if not await table_exists(db):
         return False
     dropped = False
     value = str(file.id)
+    grant = access.grant(file) if access.enabled else None
+    caregiver = grant is not None and grant.role == "caregiver"
     references = BabyTrash.attachment_ids.contains([value])
     if caregiver:
         # Without shared holds, another live link keeps the bytes ready and a
@@ -350,8 +393,13 @@ async def drop_file(db, file, *, caregiver=False) -> bool:
     items = list(await db.scalars(select(BabyTrash).where(
         BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation, references,
     ).order_by(BabyTrash.id).with_for_update()))
-    if caregiver and any(protected_removal(item, value) for item in items):
-        raise HTTPException(404, "Attachment unavailable")
+    if caregiver and items:
+        # A file ID cannot grant more authority than the current role has in
+        # Recently Deleted. Check every affected item before releasing any.
+        files = await attachments_of(db, access, items)
+        for item in items:
+            if not may_see(access, grant, item, files) or file not in files_for(access, grant, item, files):
+                raise HTTPException(404, "Attachment unavailable")
     for item in items:
         if value not in item.attachment_ids:
             continue

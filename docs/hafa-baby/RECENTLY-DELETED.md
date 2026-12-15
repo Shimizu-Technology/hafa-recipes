@@ -143,6 +143,9 @@ since lost.
     the held photo through its attachment ID. This includes photos named only in a deleted Birth day
     entry while another entry still uses them. For older Journal file removals without a Birth day
     marker, only a parent can permanently erase the file in a family space.
+    Direct deletion checks every affected recovery item against the uploader’s current role.
+    When Birth day is deleted first and the last milestone link disappears later, the Birth day
+    entry keeps its original recovery deadline. Its photos cannot be recovered into a plain Journal entry.
     Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
     original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
     or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.

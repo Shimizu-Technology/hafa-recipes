@@ -740,7 +740,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
     from app.domains.baby.trash import drop_file
 
     # Removing the last live link marks a recoverable photo deleted too.
-    dropped = await drop_file(db, row, caregiver=access.enabled and access.grant(row).role == "caregiver")
+    dropped = await drop_file(db, row, access)
     if dropped or row.state != "deleted":
         db.add(cleanup_job(user.id, [stored_prefix(row)]))
     if row.state != "deleted":

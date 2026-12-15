@@ -437,12 +437,15 @@ async def demote(fam, who="other"):
 
 
 async def test_a_parent_made_caregiver_no_longer_sees_family_deletes(fam):
-    record, _ = await moment(fam, fam.ho, uploader="other")
+    record, files = await moment(fam, fam.ho, uploader="other")
     await delete(fam, fam.ho, record)
     theirs, _ = await moment(fam, title="Owner's")
     await delete(fam, fam.h, theirs)
     await demote(fam)
     assert await listed(fam, reads(fam)["other"]) == []
+    assert (await fam.c.delete(f"{API}/attachments/{files[0]}", headers=fam.ho)).status_code == 404
+    original = next(item for item in await held(fam) if str(item.record_id) == record["id"])
+    assert set(original.attachment_ids) == set(files)
     for item in await held(fam):
         assert (await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.ho)).status_code == 404
         assert (await fam.c.delete(f"{API}/trash/{item.id}", headers=fam.ho)).status_code == 404
@@ -464,6 +467,10 @@ async def test_a_parent_made_caregiver_never_sees_a_diaper_photo_or_an_event_pap
     for item in await held(fam):
         picture = await fam.c.get(f"{API}/trash/{item.id}/files/{kept[item.snapshot['kind']]}", headers=reads(fam)["other"])
         assert picture.status_code == 404
+        photo = kept[item.snapshot["kind"]]
+        assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.ho)).status_code == 404
+        assert (await fam.c.get(f"{API}/trash/{item.id}/files/{photo}", headers=reads(fam)["owner"])).status_code == 200
+        assert (await job_of(fam, item)).next_attempt_at == item.purge_after
 
 
 async def test_a_parent_made_caregiver_never_gets_the_other_parents_photo_back(fam):
@@ -493,6 +500,8 @@ async def test_a_parent_made_caregiver_never_gets_the_other_parents_photo_back(f
     assert {item["id"] for item in await listed(fam, reads(fam)["owner"])} == {str(row.id) for row in photos.values()}
     restored = await fam.c.post(f"{API}/trash/{item}/restore", headers=fam.h)
     assert restored.status_code == 200 and restored.json()["record"]["data"]["attachment_ids"] == [theirs]
+    assert (await fam.c.delete(f"{API}/attachments/{own}", headers=fam.ho)).status_code == 204
+    assert not await held(fam)
 
 
 async def test_restore_file_never_returns_another_persons_upload_for_a_caregiver(fam, monkeypatch):
@@ -849,6 +858,47 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam, delet
         for suffix in ("", "?size=thumb"):
             assert (await fam.c.get(f"{API}/trash/{identifier}/files/{photo}{suffix}", headers=caregiver)).status_code == 404
     assert items[0]["files"] == []
+
+
+@pytest.mark.parametrize("shared_holds", [False, True])
+@pytest.mark.parametrize("whole", [False, True])
+async def test_birth_day_deleted_before_last_milestone_link(fam, shared_holds, whole):
+    fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=child,
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    photos = [photo]
+    if whole:
+        photos.append(await recheck.upload(fam.api, fam.family, "owner"))
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": photos})
+    await delete(fam, fam.h, step)
+    birth, = await held(fam)
+    if whole:
+        await delete(fam, fam.hc, milestone)
+    else:
+        await remove_photo(fam, fam.hc, milestone, [])
+    visible = await listed(fam, reads(fam)["caregiver"])
+    if whole:
+        entry, = visible
+        assert entry["files"] == []
+        assert (await fam.c.delete(f"{API}/trash/{entry['id']}", headers=fam.hc)).status_code == 204
+    else:
+        assert visible == []
+    for item in await held(fam):
+        if item.kind == "file":
+            assert (await fam.c.delete(f"{API}/trash/{item.id}", headers=fam.hc)).status_code == 404
+            refused = await fam.c.post(f"{API}/trash/{item.id}/restore-choice", headers=fam.h, json={"to": "restricted"})
+            assert refused.json()["detail"]["code"] == "stays_on_entry"
+    kept = next(item for item in await held(fam) if item.id == birth.id)
+    assert kept.purge_after == birth.purge_after and set(kept.attachment_ids) == set(photos)
+    if not shared_holds:
+        job = await job_of(fam, kept)
+        assert job.next_attempt_at == birth.purge_after
+        assert job.storage_prefix_count == len(set(job.storage_prefixes)) == len(photos)
+    restored = await fam.c.post(f"{API}/trash/{birth.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["record"]["data"]["attachment_ids"] == photos
 
 
 async def test_caregiver_cannot_erase_birth_day_snapshot_while_another_entry_uses_upload(fam):
