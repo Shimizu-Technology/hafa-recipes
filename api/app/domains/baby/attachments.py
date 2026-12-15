@@ -725,6 +725,8 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
     if row.state != "deleted":
         row.state = "deleted"
         await touch(row, access.grant(row) if access.enabled else None)
+        # Capture visibility before the first unlink. A labor entry may be processed before a shared Moment.
+        hidden = {str(identifier)} if access.enabled and await is_labor_linked_attachment(db, row) else set()
         shared = False
         for record in await db.scalars(
             select(BabyRecord).where(
@@ -732,7 +734,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
             )
         ):
             if str(identifier) in record.data.get("attachment_ids", []):
-                if record.deleted_at is None and (record.kind in CAREGIVER_PHOTO_KINDS or shown_to_caregivers(record)):
+                if not hidden and record.deleted_at is None and (record.kind in CAREGIVER_PHOTO_KINDS or shown_to_caregivers(record)):
                     shared = True
                 previous = before(record)
                 record.data = {
@@ -743,7 +745,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
                 }
                 record.revision, record.updated_at = record.revision + 1, now()
                 await touch(record, access.grant(record, kinds=False) if access.enabled else None)
-                await record_change(db, access, record, previous)
+                await record_change(db, access, record, previous, previously_hidden=hidden)
         # Other people's deleted uploads no longer appear by ID on caregiver pages.
         # A previously shared link still has to disappear from their cached view.
         if shared and access.enabled and await available(db):

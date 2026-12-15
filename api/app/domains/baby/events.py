@@ -515,6 +515,7 @@ async def split_replay(db, prior, fingerprint, access, generation, identifier, u
         raise HTTPException(409, "This save identity was already used with different content")
     if prior.deleted_at:
         raise HTTPException(410, "This entry was removed; create a new entry")
+    await load(db, access, [prior])
     try:
         current = await owned(db, BabyRecord, access, generation, identifier)
         await load(db, access, [current])

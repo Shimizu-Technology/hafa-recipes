@@ -338,3 +338,45 @@ async def test_hidden_update_does_not_reorder_the_first_page_or_consume_a_slot(b
     second_page = await page(first_page["cursor"])
     assert [item["id"] for item in second_page["items"]] == [second["id"]]
     assert not second_page["has_more"]
+
+
+async def test_split_retry_uses_caregiver_revision_after_hidden_edit(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    data = {"timezone": "Pacific/Guam", "category": "other", "recurrence": {"frequency": "daily"}}
+    original = await save(c, mine, "event", data, "Playtime")
+    await make_caregiver(baby_api, family)
+    new = shared.payload("event", title="Games", body="", occurred_at="2026-10-21T12:00:00+10:00", data=data)
+    split = {"revision": 1, "from_start": new["occurred_at"], "event": new}
+    path = f"{API}/events/{original['id']}/split"
+    first = await c.post(path, headers=theirs, json=split)
+    assert first.status_code == 200, first.text
+    parent = await parent_sets_photos(c, family, new, [await upload()])
+    retry = await c.post(path, headers=theirs, json=split)
+    revision = retry.json()["event"]["revision"]
+    assert revision == first.json()["event"]["revision"] == 1
+    path = f"{API}/records/{new['id']}"
+    assert (await c.patch(path, headers=mine, json={"revision": parent["revision"], "title": "Park"})).status_code == 200
+    assert (await c.patch(path, headers=theirs, json={"revision": revision, "title": "Home"})).status_code == 409
+
+
+@pytest.mark.parametrize("labor_first", [False, True])
+async def test_erasing_labor_photo_linked_to_shared_moment_is_invisible(baby_api, family, upload, labor_first):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    photo, keep = await upload(), await upload()
+    rows = [{"birth_step": "check", "check": {"dilation_cm": 4}, "attachment_ids": [photo]},
+            {"moment": True, "caregivers": True, "attachment_ids": [photo, keep]}]
+    for data in rows if labor_first else reversed(rows):
+        saved = await save(c, mine, "journal", data, "Note")
+        if data.get("moment"):
+            moment = saved
+    await make_caregiver(baby_api, family)
+    before = await read(c, theirs, moment)
+    assert before["data"]["attachment_ids"] == [keep]
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    page = next(p for p in pages if p["id"] == str(family))
+    assert (await c.delete(f"{API}/attachments/{photo}", headers=mine)).status_code == 204
+    assert (await read(c, theirs, moment))["revision"] == before["revision"]
+    params = {field: json.dumps({page["id"]: page[field]}) for field in ("cursor", "access_version")}
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    after = next(p for p in changes["spaces"] if p["id"] == str(family))
+    assert not after["reset"] and not after["items"]

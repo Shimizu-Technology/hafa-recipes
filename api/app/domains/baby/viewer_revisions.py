@@ -162,7 +162,7 @@ def photo_ids(data):
     return [str(value) for value in (data.get("attachment_ids") or []) if value] if isinstance(data, dict) else []
 
 
-async def record_change(db, access, row, previous):
+async def record_change(db, access, row, previous, *, previously_hidden=frozenset()):
     """After a change to `row`, under its lock: note it for each caregiver it changed nothing visible for.
 
     Only proven cases count: everything but the photo list the same, the row readable to caregivers before and after, and
@@ -187,7 +187,7 @@ async def record_change(db, access, row, previous):
     if not caregivers:
         return
     touched = sorted(set(before_ids) | set(after_ids))
-    labor = await labor_linked_ids(db, access, row.generation, touched)
+    labor = previously_hidden | await labor_linked_ids(db, access, row.generation, touched)
     hidden_row = row.kind in HIDDEN_PHOTO_KINDS and not shown_to_caregivers(row)
     # Explicit erasure has already retired the file. Its former uploader still saw it before this write.
     owners = dict((await db.execute(select(BabyAttachment.id, BabyAttachment.app_user_id).where(
