@@ -74,7 +74,8 @@ async def test_baby_discovery_matches_installed_route_capability(monkeypatch, en
     assert product.available is enabled
 
 
-async def test_baby_cleanup_locks_exact_attachment_before_deleting(monkeypatch):
+@pytest.mark.parametrize("still_needed", [False, True])
+async def test_baby_cleanup_locks_exact_attachment_before_deleting(monkeypatch, still_needed):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
@@ -89,27 +90,39 @@ async def test_baby_cleanup_locks_exact_attachment_before_deleting(monkeypatch):
         async def begin(self):
             yield self
 
+    transaction = Session()
+
     @asynccontextmanager
     async def session():
-        yield Session()
+        yield transaction
 
     async def lock(db, attachment_id):
+        assert db is transaction
         assert attachment_id == identifier
         events.append('lock')
 
-    async def erase(value):
+    async def retained(db, value):
+        assert db is transaction
         assert value == prefix
         assert events == ['lock']
+        events.append('check')
+        return still_needed
+
+    async def erase(value):
+        assert value == prefix
+        assert events == ['lock', 'check']
         events.append('delete')
 
     monkeypatch.setattr(cleanup, 'AsyncSessionLocal', session)
     monkeypatch.setattr(cleanup, 'acquire_recipe_media_lock', lock)
-    from app.domains.baby import storage
+    from app.domains.baby import storage, trash
+
+    monkeypatch.setattr(trash, 'retained', retained)
 
     monkeypatch.setattr(storage, 'delete_private_prefix', erase)
     monkeypatch.setattr(cleanup, 'storage_service', SimpleNamespace(is_enabled=True))
     await cleanup.DurableDeletionCleanupWorker()._delete_storage_prefixes([prefix])
-    assert events == ['lock', 'delete']
+    assert events == (['lock', 'check'] if still_needed else ['lock', 'check', 'delete'])
 
 
 async def test_disabled_baby_routes_do_not_authenticate_or_query_shared_database():
