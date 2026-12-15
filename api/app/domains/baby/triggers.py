@@ -25,6 +25,7 @@ from app.domains.baby.events import (
     occurrences_of,
     window_for,
 )
+from app.domains.baby.feeds import PAUSE_ACTIONS, instant, reduce_feed
 from app.domains.baby.lifecycle import FEED_START_TOLERANCE, now
 from app.domains.baby.models import BabyChild, BabyImport, BabyNotification, BabyRecord
 from app.domains.baby.push import REMINDER_KINDS, load_prefs, quiet_until
@@ -347,6 +348,24 @@ def running_hours(pref, kind):
     return (pref.feed_hours or RUNNING_FEED_HOURS) if kind == "feeding" else (pref.sleep_hours or RUNNING_SLEEP_HOURS)
 
 
+def running_clock(row, hours, moment):
+    """When the timer has run for ``hours`` and how long it has run, or None while a feed is paused.
+
+    A feed that was paused counts only its time timing: its due moves later by each pause. Under one key, so a
+    reminder that already went comes back to Today on resume instead of going again.
+    """
+    actions = (row.data.get("actions") or []) if row.kind == "feeding" else []
+    if not any(item.get("action") in PAUSE_ACTIONS for item in actions):
+        return row.occurred_at + timedelta(hours=hours), moment - row.occurred_at
+    reduced = reduce_feed(actions)
+    if reduced["paused"] or not reduced["segments"]:
+        return None
+    *closed, current = reduced["segments"]
+    timed = sum((instant(item["ended_at"]) - instant(item["started_at"]) for item in closed), timedelta())
+    opened = instant(current["started_at"])
+    return opened + timedelta(hours=hours) - timed, timed + moment - opened
+
+
 async def plan_running(db, plan, access, prefs, moment):
     plan.owned.add("running_timer")
     pref = prefs.kind("running_timer")
@@ -360,8 +379,11 @@ async def plan_running(db, plan, access, prefs, moment):
         if not still_running(row) or not may_hear(access, "running_timer", row.space_id):
             continue
         hours = running_hours(pref, row.kind)
+        clock = running_clock(row, hours, moment)
+        if clock is None:
+            continue
         plan.add("running_timer", f"{row.id}:{int(row.occurred_at.timestamp())}:{hours:g}", row.space_id,
-                 row.occurred_at + timedelta(hours=hours), {"record_id": str(row.id)})
+                 clock[0], {"record_id": str(row.id)})
 
 
 async def running_words(db, row, access, prefs):
@@ -369,13 +391,16 @@ async def running_words(db, row, access, prefs):
     if record is None or record.kind not in {"feeding", "sleep"} or not still_running(record):
         return None
     hours = running_hours(prefs.kind("running_timer"), record.kind)
+    clock = running_clock(record, hours, now())
+    if clock is None:
+        return None
     name = await child_name(db, access, record.child_id)
     what = "feed" if record.kind == "feeding" else "sleep"
     subject = f"{name}'s {what} timer" if name else f"The {what} timer"
     return Words(
-        f"{subject} has been running for {duration_words(now() - record.occurred_at)}.",
+        f"{subject} has been running for {duration_words(clock[1])}.",
         {"record_id": str(record.id), "child_id": str(record.child_id) if record.child_id else None},
-        record.occurred_at + timedelta(hours=hours),
+        clock[0],
     )
 
 

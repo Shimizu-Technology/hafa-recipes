@@ -62,7 +62,7 @@ from app.domains.baby.dependencies import (
 )
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
-from app.domains.baby.feeds import instant, retimed, same_action
+from app.domains.baby.feeds import instant, paused_ever, retimed, same_action, without_pauses
 from app.domains.baby.imports import router as imports_router
 from app.domains.baby.labor_build85_dispatch import build85_create, build85_delete, build85_edit
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
@@ -150,7 +150,7 @@ from app.domains.baby.schemas import (
     contact_fields,
     today_photos_with,
 )
-from app.domains.baby.security import BabyRoute, new_kinds_enabled, push_enabled
+from app.domains.baby.security import BabyRoute, legacy_feed_reader, new_kinds_enabled, push_enabled
 from app.domains.baby.sessions import SESSION_KINDS, known_end
 from app.domains.baby.stats import (
     MAX_CUSTOM_DAYS,
@@ -353,7 +353,8 @@ PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at",
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
-def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset()):
+def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset(),
+                    full=False):
     result = {
         key: getattr(row, key)
         for key in (
@@ -380,6 +381,8 @@ def record_response(row, access=None, child_ids=None, visit_links=frozenset(), h
     if isinstance(result["data"], dict) and "own_event_id" in result["data"] and row.id not in visit_links:
         # Her own link to a family visit, read only where `readable_visit_events` keeps it.
         result["data"] = {key: value for key, value in result["data"].items() if key != "own_event_id"}
+    if row.kind == "feeding" and not full and legacy_feed_reader():
+        result["data"] = without_pauses(result["data"])
     from app.domains.baby.access import visit_response
 
     return visit_response(row, result, access, hidden_attachments)
@@ -1678,6 +1681,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     """
     can_create(body.kind, client)
     no_event_link_from_legacy(client, body.data)
+    pause_needs_reader(body.kind, body.data.get("actions"))
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
     caregiving = access.enabled and access.target.role == "caregiver"
@@ -1986,7 +1990,14 @@ async def feed_action(
     return await add_feed_action(db, access, generation, await tapped_row(db, access, generation, identifier), body)
 
 
+def pause_needs_reader(kind, actions):
+    """A pause or resume only from a build that reads them: its own reply would leave them out."""
+    if kind == "feeding" and legacy_feed_reader() and paused_ever({"actions": actions}):
+        raise HTTPException(422, "Update Håfa Baby to pause a feed")
+
+
 async def add_feed_action(db, access, generation, row, body):
+    pause_needs_reader(row.kind, [{"action": body.action}])
     stored = row.data.get("actions", [])
     if (
         row.kind != "feeding"
@@ -2268,7 +2279,8 @@ async def export(user: User, db: Database, client: Client = None):
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": await child_responses(db, access, children, today),
-        "records": [record_response(row, access, readable, links, hidden) for row in records],
+        # Everything she saved, pauses included, whichever build asks.
+        "records": [record_response(row, access, readable, links, hidden, full=True) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],

@@ -26,7 +26,7 @@ from app.domains.baby.care_glance import (
     today_range,
 )
 from app.domains.baby.dependencies import Database
-from app.domains.baby.feeds import instant
+from app.domains.baby.feeds import instant, paused_ever
 from app.domains.baby.lifecycle import FEED_START_TOLERANCE, now
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.router import (
@@ -43,7 +43,7 @@ from app.domains.baby.schemas import (
     RecordCreate,
     SessionActionRequest,
 )
-from app.domains.baby.security import BabyRoute
+from app.domains.baby.security import BabyRoute, legacy_feed_reader
 from app.domains.baby.stats import care_query, kind_query
 
 router = APIRouter(prefix="/api/v1/baby/care", tags=["baby"], route_class=BabyRoute)
@@ -207,7 +207,8 @@ def running_entries(glance, feed, actor):
     """Up to three timers, newest first: the running feed, paused or not, and every open sleep."""
     entries = [{"record_id": sleep["id"], "kind": "sleep", "started_at": sleep["occurred_at"],
                 "mine": sleep["app_user_id"] == actor} for sleep in glance["open_sleeps"]]
-    if feed:
+    # A widget from before pauses would count paused time from the start: a feed with any shows as not running there.
+    if feed and not (legacy_feed_reader() and paused_ever(feed["record"]["data"])):
         record = feed["record"]
         entries.append({"record_id": record["id"], "kind": "feeding", "started_at": instant(feed["started_at"]),
                         "segments": feed["segments"][-MAX_SEGMENTS:], "current_side": feed["segments"][-1]["side"],

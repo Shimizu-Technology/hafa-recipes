@@ -11,6 +11,7 @@ time is in no segment and never counts toward the duration.
 from datetime import UTC, datetime, timedelta
 
 MAX_DURATION_MINUTES = 1440  # FeedingData's bound; longer cannot be one feed.
+PAUSE_ACTIONS = frozenset({"pause", "resume"})
 
 
 def instant(value):
@@ -91,6 +92,24 @@ def with_derived(data):
     if result["end_at"]:
         derived["end_at"] = result["end_at"]
     return derived
+
+
+def paused_ever(data):
+    """Whether a feed's taps include a pause or resume, which a build before them can't reduce."""
+    actions = data.get("actions") if isinstance(data, dict) else None
+    return isinstance(actions, list) and any(
+        isinstance(item, dict) and item.get("action") in PAUSE_ACTIONS for item in actions)
+
+
+def without_pauses(data):
+    """A feed as a build that can't read pauses sees it: no taps, so its reducer finds nothing to time.
+
+    The stored side, state, end and active minutes stand as they are. With the taps it would count paused
+    time, and keep a paused feed ticking.
+    """
+    if not paused_ever(data):
+        return data
+    return {key: value for key, value in data.items() if key != "actions"}
 
 
 def retimed(actions, at):

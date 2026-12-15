@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from app.domains.baby.feeds import ordered, reduce_feed, retimed, with_derived
+from app.domains.baby.feeds import ordered, reduce_feed, retimed, with_derived, without_pauses
 from app.domains.baby.schemas import RecordCreate
 from app.domains.baby.stats import custom_days, next_side, summarize
 from tests import test_baby_integration as shared
@@ -18,6 +18,8 @@ from tests import test_baby_integration as shared
 baby_api = shared.baby_api
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 GEN = shared.GEN
+# What a build that reads pauses sends with every Baby request.
+READER = {**GEN, "X-Baby-Feed-Pause": "1"}
 API = "/api/v1/baby"
 GUAM = ZoneInfo("Pacific/Guam")
 
@@ -253,6 +255,18 @@ def test_pause_and_resume_name_no_side(item):
                                      "data": {"method": "breast", "actions": [action("start", 0, "left"), item]}})
 
 
+def test_a_build_before_pauses_reads_a_paused_feed_without_its_taps():
+    data = with_derived({"method": "breast", "actions": PAUSED})
+    old = without_pauses(data)
+    assert "actions" not in old and old == {key: value for key, value in data.items() if key != "actions"}
+    assert (old["state"], old["duration_minutes"], old["side"], old["end_at"]) == ("finished", 9, "both", at(16))
+    running = with_derived({"method": "breast", "state": "running", "actions": PAUSED[:2]})
+    assert without_pauses(running) == {"method": "breast", "state": "running", "side": "left", "duration_minutes": None}
+    # A feed never paused reads exactly as it always has.
+    plain = with_derived({"method": "breast", "actions": FEED})
+    assert without_pauses(plain) is plain
+
+
 @pytest.mark.parametrize(
     ("data", "side"),
     [
@@ -304,13 +318,13 @@ async def create(baby_api, side="left", minute=0, *, child_id=None, hour=8, **da
     return response.json()
 
 
-async def tap(baby_api, record_id, item):
+async def tap(baby_api, record_id, item, headers=GEN):
     payload = {"action_id": item["id"], **{key: value for key, value in item.items() if key != "id"}}
-    return await baby_api.client.post(f"{API}/records/{record_id}/feed-action", headers=GEN, json=payload)
+    return await baby_api.client.post(f"{API}/records/{record_id}/feed-action", headers=headers, json=payload)
 
 
-async def stored(baby_api, record_id):
-    return (await baby_api.client.get(f"{API}/records/{record_id}")).json()
+async def stored(baby_api, record_id, headers=None):
+    return (await baby_api.client.get(f"{API}/records/{record_id}", headers=headers)).json()
 
 
 @needs_database
@@ -706,22 +720,73 @@ async def test_pause_and_resume_through_the_endpoint_leave_paused_time_out(baby_
     taps = PAUSED[1:]
     # Offline taps reach the API out of order, and a lost response makes the phone retry.
     for item in (taps[2], taps[0], taps[3], taps[1], taps[0], taps[3]):
-        response = await tap(baby_api, row["id"], item)
+        response = await tap(baby_api, row["id"], item, READER)
         assert response.status_code == 200, response.text
-    saved = await stored(baby_api, row["id"])
-    assert saved["revision"] == 5
+    saved = await stored(baby_api, row["id"], READER)
+    assert saved["revision"] == 5 and len(saved["data"]["actions"]) == 5
     assert (saved["data"]["state"], saved["data"]["duration_minutes"], saved["data"]["side"]) == ("finished", 9, "both")
     assert saved["data"]["end_at"] == at(16)
     # The same id for a different tap is refused, as for a switch.
-    assert (await tap(baby_api, row["id"], {**taps[0], "action": "resume"})).status_code == 409
-    assert (await tap(baby_api, row["id"], {**taps[0], "side": "left"})).status_code == 422
+    assert (await tap(baby_api, row["id"], {**taps[0], "action": "resume"}, READER)).status_code == 409
+    assert (await tap(baby_api, row["id"], {**taps[0], "side": "left"}, READER)).status_code == 422
+    # A build before pauses reads the same feed with its true minutes and no taps to recount.
+    old = await stored(baby_api, row["id"])
+    assert "actions" not in old["data"] and old["revision"] == 5
+    assert (old["data"]["state"], old["data"]["duration_minutes"], old["data"]["end_at"]) == ("finished", 9, at(16))
 
 
 @needs_database
 async def test_a_paused_feed_stays_the_running_feed_until_stopped(baby_api):
     row = await create(baby_api)
-    paused = (await tap(baby_api, row["id"], PAUSED[1])).json()
+    paused = (await tap(baby_api, row["id"], PAUSED[1], READER)).json()
     assert paused["data"]["state"] == "running" and paused["data"]["duration_minutes"] is None
+    # An older phone sees it as running with no taps, so it has nothing to tick.
+    old = await stored(baby_api, row["id"])
+    assert old["data"]["state"] == "running" and "actions" not in old["data"]
+    # Its Stop still lands, and its answer keeps the paused time out.
     stop = action("finish", 30)
     done = (await tap(baby_api, row["id"], stop)).json()
     assert (done["data"]["state"], done["data"]["end_at"], done["data"]["duration_minutes"]) == ("finished", at(30), 3)
+    assert "actions" not in done["data"]
+    assert len((await stored(baby_api, row["id"], READER))["data"]["actions"]) == 3
+
+
+@needs_database
+async def test_only_a_build_that_reads_pauses_can_pause(baby_api):
+    row = await create(baby_api)
+    for item in (action("pause", 2), action("resume", 3)):
+        refused = await tap(baby_api, row["id"], item)
+        assert refused.status_code == 422 and "Update" in refused.text
+    body = shared.payload("feeding", occurred_at=at(0), data={"method": "breast", "actions": PAUSED[:2]})
+    assert (await baby_api.client.post(f"{API}/records", headers=GEN, json=body)).status_code == 422
+    made = await baby_api.client.post(f"{API}/records", headers=READER, json=body)
+    assert made.status_code == 200 and len(made.json()["data"]["actions"]) == 2
+    # The refused taps added nothing.
+    assert len((await stored(baby_api, row["id"], READER))["data"]["actions"]) == 1
+
+
+@needs_database
+async def test_an_older_phones_edit_keeps_the_pauses_it_cannot_see(baby_api):
+    row = await create(baby_api)
+    for item in PAUSED[1:]:
+        assert (await tap(baby_api, row["id"], item, READER)).status_code == 200
+    old = await stored(baby_api, row["id"])
+    # It sends back what it read, with a note: the taps and true minutes stay.
+    edited = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=GEN, json={
+        "revision": old["revision"], "body": "Sleepy", "data": old["data"]})
+    assert edited.status_code == 200, edited.text
+    assert "actions" not in edited.json()["data"] and edited.json()["data"]["duration_minutes"] == 9
+    full = await stored(baby_api, row["id"], READER)
+    assert len(full["data"]["actions"]) == 5 and full["data"]["duration_minutes"] == 9 and full["body"] == "Sleepy"
+    # One from a copy read before the last change is refused, as any stale edit is.
+    stale = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=GEN, json={
+        "revision": old["revision"], "data": {**old["data"], "duration_minutes": None}})
+    assert stale.status_code == 409
+    assert len((await stored(baby_api, row["id"], READER))["data"]["actions"]) == 5
+    # The list and the export agree: the list as this build reads it, the export whole.
+    listed = (await baby_api.client.get(f"{API}/records", params={"kind": "feeding"})).json()["items"]
+    assert "actions" not in next(item for item in listed if item["id"] == row["id"])["data"]
+    listed = (await baby_api.client.get(f"{API}/records", headers=READER, params={"kind": "feeding"})).json()["items"]
+    assert len(next(item for item in listed if item["id"] == row["id"])["data"]["actions"]) == 5
+    exported = (await baby_api.client.get(f"{API}/export")).json()["records"]
+    assert len(next(item for item in exported if item["id"] == row["id"])["data"]["actions"]) == 5
