@@ -1,3 +1,4 @@
+import { friendlyDate } from "./care-format";
 import { describe, expect, it } from "vitest";
 import { daysLeft, goesToRecentlyDeleted, placeLine, restoreQuestion, restoreSheet, trashCaption } from "./recently-deleted";
 import type { TrashItem } from "./models";
@@ -40,13 +41,19 @@ describe("Recently Deleted", () => {
   it("asks again without claiming the audience grew when the entry moved back", () => {
     const original = { child_id: "a", audience: "parents" };
     const question = restoreQuestion("confirm_destination", { reason: "changed", confirm: "fresh", removed: original, restore_to: original });
-    expect(restoreSheet(question!, [], true, true).message).toContain("Check the destination again");
+    expect(restoreSheet(question!, [{id: "a", name: "Mia"}], true, true).message).toContain("Check the destination again");
   });
   it("names each place without guessing a baby", () => {
     const children = [{ id: "a", name: "Mia" }, { id: "b", name: "Mia", birth_date: "2026-02-01" }];
     expect(placeLine({ child_id: null, audience: "parents" }, children)).toBe("No child assigned · Parents");
-    expect(placeLine({ child_id: "b", audience: "caregivers" }, children)).toBe("Mia, born February 1, 2026 · Parents and caregivers");
+    expect(placeLine({ child_id: "b", audience: "caregivers" }, children)).toBe(`Mia, born ${friendlyDate("2026-02-01")} · Parents and caregivers`);
     expect(placeLine({ child_id: "z", audience: "owner" }, children)).toBe("Another child · Only you");
+  });
+  it("withholds an ambiguous destination when children share both name and birth date", () => {
+    const children = ["a", "b"].map(id => ({ id, name: "Mia", birth_date: "2026-02-01" }));
+    const question = { code: "confirm_destination", reason: "subject", confirm: "t",
+      removed: { child_id: "a", audience: "parents" }, restore_to: { child_id: "b", audience: "parents" } } as const;
+    expect(restoreSheet(question, children, true).confirm).toBeNull();
   });
   it("says who a private photo is for, by its space", () => {
     const question = { code: "restricted_only", reason: "full" } as const;

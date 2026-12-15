@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({ View: "View", Text: "Text", Alert: { alert: moc
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
-vi.mock("@/lib/care-format", () => ({ friendlyDate: (value: string) => value }));
+import { friendlyDate } from "./care-format";
 vi.mock("../components/album-tile", () => ({ tileCell: {} }));
 vi.mock("../components/detail-chrome", () => ({ ActionSheet: "ActionSheet" }));
 vi.mock("@/components/ui", () => ({ Button: "Button", Copy: "Copy", Icon: "Icon", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget",
@@ -275,11 +275,19 @@ describe("Recently Deleted", () => {
       await choose(0, "Restore photo");
       await pick("Restore to Lani · Parents");
       expect(question().props.title).toBe("Its entry changed again");
-      expect(question().props.message).toContain("Restore to: Lani, born March 1, 2026 · Parents");
+      expect(question().props.message).toContain(`Restore to: Lani, born ${friendlyDate("2026-03-01")} · Parents`);
       expect(tiles()).toHaveLength(1);
       await pick("Recover as a private photo");
       expect(api.restoreTrash).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p" }), { generation: 4, space_id: "fam" }, { to: "restricted" });
       expect(mock.toast).toHaveBeenCalledWith("Recovered as a private photo.");
+    });
+    it("explains a full entry without promising private video recovery", async () => {
+      const api = setup({ items: [{ ...photo, files: [{ id: "video", mime_type: "video/mp4", name: "video.mp4" }] }] });
+      api.restoreTrash.mockRejectedValueOnce(new ApiError("said", 409, false, undefined, "restricted_only", { reason: "full" }));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(mock.toast).toHaveBeenCalledWith("That entry is full. Remove a file from it first.");
+      expect(question().props.visible).toBe(false);
     });
     it("offers only private recovery when its entry was deleted, and Cancel sends nothing", async () => {
       const api = setup({ items: [photo] });

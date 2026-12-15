@@ -115,6 +115,7 @@ since lost.
   generation, the restorer may change it (a caregiver only on a milestone), it has room (8 files on a saved post, 20 on
   anything else), and the baby is the same and no more people would see it. A narrower audience goes back without
   asking. Otherwise nothing changes and the answer says why:
+  - Clients send confirmations and private recovery to `POST /trash/{id}/restore-choice` so a server rollback refuses the choice safely. Empty requests still use `/restore`.
   - The baby changed (assigned, moved to a sibling or taken off) or more people would see it: 409
     `confirm_destination` with `removed` and `restore_to` (`child_id`, `audience`; a baby the reader can't read is
     null) and a `confirm` token. The token is bound to the item, the entry's exact revision, space, generation, baby and

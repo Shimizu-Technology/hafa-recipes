@@ -97,7 +97,7 @@ vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 import { TodayPhotoStrip, useTodayPhotoStrip, cardHeight, doorWords, pageWidth, photoHeight, sheetsOverToday, turnMs } from "../components/today-photos";
 import ChooseTodayPhotos from "../app/today-photos";
-import { canChangeToday, listWith, legacyTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
+import { canShow, pendingShares, canChangeToday, listWith, legacyTodayPhotos, momentLine, onlyParent, pendingStatus, roomOnToday, todayFull, uploadingCaption, waitingFor, withChosen, withLanded } from "./today-photos";
 import { bootstrapChildren, mergeChildToday, withSavedChild } from "./child-today";
 import { ApiError } from "./api";
 import { SavedNotKept, changeTodayPhotos, changedBabies, useShowOnToday, useTodayPhotos } from "./use-today-photos";
@@ -2683,7 +2683,8 @@ describe("More than twelve on Today (Dec 14)", () => {
 
 it.each(["saved", "local", "private"])("opens the %s attachment full screen, zooms and closes without sharing", async (kind) => {
   const { PhotoPreview } = await import("../components/photo-preview");
-  setup("parent", []);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const account = setup("parent", []);
   const file = kind === "local" ? { id: "pic", name: "Photo", mime_type: "image/jpeg", uri: "file:///pic.jpg" } : undefined;
   await mount(<PhotoPreview photo={{ key: "pic", caption: "Photo", file, journalOnly: kind === "private" }}><React.Fragment /></PhotoPreview>);
   const button = (label: string) => all("PressTarget").find(node => node.props.accessibilityLabel === label)!;
@@ -2697,12 +2698,36 @@ it.each(["saved", "local", "private"])("opens the %s attachment full screen, zoo
     expect(full.props.cachePolicy).toBe("none");
   }
   const originalUri = full.props.source.uri;
+  account.getToken.mockResolvedValue("fresh");
+  vi.setSystemTime(Date.now() + 60_000);
   await act(async () => full.props.onError());
   await act(async () => button("Try again").props.onPress());
+  expect(all("Image").at(-1)).not.toBe(full);
+  if (!file) expect(all("Image").at(-1)!.props.source.headers.Authorization).toBe("Bearer fresh");
   expect(all("Image").at(-1)!.props.source.uri).toBe(originalUri);
   await act(async () => zoom.props.onScrollEndDrag({ nativeEvent: { zoomScale: 2, contentOffset: { y: -100 } } }));
   expect(all("Modal")).toHaveLength(1);
   await act(async () => button("Close").props.onPress());
   expect(all("Modal")).toHaveLength(0);
   expect(mock.share).not.toHaveBeenCalled();
+});
+
+
+it("keeps private recoveries out of Today and pending shares", () => {
+  const account = setup("parent", []), record = row("private", "journal", { private_recovery: true });
+  const state = { ...account.state, records: [record] }, pending = { record: record.id, child: "mia" };
+  expect(canShow({ record, id: "private-file", source: "journal" })).toBe(false);
+  expect(pendingStatus(state, pending)).toBe("drop");
+  expect(pendingShares(state, pending)).toBe(false);
+});
+
+it("offers a retry when a saved photo cannot get its first token", async () => {
+  const { PhotoPreview } = await import("../components/photo-preview");
+  const account = setup("parent", []);
+  account.getToken.mockRejectedValueOnce(new Error("offline"));
+  await mount(<PhotoPreview photo={{ key: "pic", caption: "Photo" }}><React.Fragment /></PhotoPreview>);
+  const press = (label: string) => act(async () => { await all("PressTarget").find(node => node.props.accessibilityLabel === label)!.props.onPress(); });
+  await press("View photo full screen, Photo");
+  await press("Try again");
+  expect(all("Image").at(-1)!.props.source.uri).toBe("https://api/pic");
 });

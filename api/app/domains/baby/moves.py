@@ -209,7 +209,11 @@ async def stage_copies(db, actor, snapshots, *, private=False):
             receipt_id = receipt.id
         payload = await read_bytes(asset)
         key = prefix + (PRIVATE_COPY if private else "asset")
-        await put_payload(key, payload, asset.mime_type)
+        # Hold only this new receipt during the write. A cleanup that ran during
+        # read_bytes must never be followed by an untracked upload.
+        async with async_sessionmaker(db.bind)() as staging:
+            await pending_receipt(staging, receipt_id)
+            await put_payload(key, payload, asset.mime_type)
         prepared[asset.id] = ((asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation),
                               identifier, key, receipt_id)
     db.info["baby_move_files"] = prepared
@@ -225,6 +229,16 @@ async def move_file(db, access, asset, source, destination, record_id, batch_ids
     return await claim_copy(db, access, asset, destination)
 
 
+async def pending_receipt(db, receipt_id):
+    from app.models.deletion import DeletionCleanupJob
+
+    intent = await db.scalar(select(DeletionCleanupJob).where(
+        DeletionCleanupJob.id == receipt_id).with_for_update())
+    if intent is None or intent.status != "queued" or intent.attempt_count or not intent.next_attempt_at or intent.next_attempt_at <= now():
+        raise HTTPException(409, "Staged attachment copy expired; retry the move")
+    return intent
+
+
 async def claim_copy(db, access, asset, destination):
     """Claim staged bytes only after rechecking access and locking the original."""
     prepared = db.info.get("baby_move_files", {}).get(asset.id)
@@ -232,12 +246,7 @@ async def claim_copy(db, access, asset, destination):
     if prepared is None or prepared[0] != signature:
         raise HTTPException(409, "Attached files changed; retry the move")
     _, identifier, key, receipt_id = prepared
-    from app.models.deletion import DeletionCleanupJob
-
-    intent = await db.scalar(select(DeletionCleanupJob).where(
-        DeletionCleanupJob.id == receipt_id).with_for_update())
-    if intent is None or intent.status != "queued" or intent.attempt_count:
-        raise HTTPException(409, "Staged attachment copy expired; retry the move")
+    intent = await pending_receipt(db, receipt_id)
     copy = BabyAttachment(id=identifier, app_user_id=access.actor, space_id=destination.id,
         generation=destination.generation, name=asset.name, mime_type=asset.mime_type,
         size=asset.size, object_key=key, byte_hash=asset.byte_hash, state="ready",

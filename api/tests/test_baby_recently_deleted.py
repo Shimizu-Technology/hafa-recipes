@@ -1456,13 +1456,23 @@ async def test_birth_photo_does_not_follow_edited_or_deleted_entry(fam):
     assert (await restore_photo(fam, item)).json()["detail"]["code"] == "stays_on_entry"
 
 
-async def test_recovery_checks_original_cleanup_before_copy(fam):
+@pytest.mark.parametrize("expired", [True, False])
+async def test_recovery_checks_original_cleanup_before_copy(fam, monkeypatch, expired):
+    from unittest.mock import AsyncMock
+
+    from app.domains.baby import moves
+
+    stage = AsyncMock(wraps=moves.stage_copies)
+    monkeypatch.setattr(moves, "stage_copies", stage)
     _, _ = await moment_for(fam, await child_named(fam, "K"))
     item, = await held(fam)
-    async with fam.api.sessions() as db:
-        (await db.get(DeletionCleanupJob, item.cleanup_job_id)).next_attempt_at = now()
-        await db.commit()
-    assert (await restore_photo(fam, item, to="restricted")).status_code == 410
+    if expired:
+        async with fam.api.sessions() as db:
+            (await db.get(DeletionCleanupJob, item.cleanup_job_id)).next_attempt_at = now()
+            await db.commit()
+    result = await fam.c.post(f"{API}/trash/{item.id}/restore-choice", headers=fam.h, json={"to": "restricted"})
+    assert result.status_code == (410 if expired else 200), result.text
+    assert stage.await_count == (0 if expired else 1)
 
 
 async def test_labor_link_at_removal_outlives_birth_entry(fam):
@@ -1511,9 +1521,8 @@ async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam):
     async with fam.api.sessions() as db:
         (await db.get(BabyChild, UUID(child))).deleted_at = now()
         await db.commit()
-    token = (await restore_photo(fam, entry)).json()["detail"]["confirm"]
     assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
-    restored = await restore_photo(fam, entry, confirm=token)
+    restored = await restore_photo(fam, entry)
     assert restored.status_code == 200, restored.text
     assert not restored.json()["record"]["data"]["attachment_ids"]
 
@@ -1567,7 +1576,8 @@ async def test_private_copy_restorer_loses_uploader_access_on_demotion(fam):
 
 
 @pytest.mark.parametrize("hidden", [False, True])
-async def test_caregiver_detached_entry_does_not_disclose_parent_hold(fam, hidden):
+@pytest.mark.parametrize("role", ["parent", "caregiver"])
+async def test_caregiver_detached_entry_does_not_disclose_parent_hold(fam, hidden, role):
     child = await child_named(fam, "K")
     files = [await recheck.upload(fam.api, fam.family, "owner")] if hidden else []
     milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
@@ -1577,7 +1587,7 @@ async def test_caregiver_detached_entry_does_not_disclose_parent_hold(fam, hidde
     async with fam.api.sessions() as db:
         (await db.get(BabyChild, UUID(child))).deleted_at = now()
         await db.commit()
-    result = await restore_photo(fam, entry, fam.hc)
+    result = await restore_photo(fam, entry, fam.hc if role == "caregiver" else fam.h)
     assert result.status_code == 200, result.text
     assert not result.json()["record"]["data"].get("attachment_ids")
     assert [value for item in await held(fam) for value in item.attachment_ids] == files
@@ -1687,3 +1697,24 @@ async def test_original_only_media_has_no_private_recovery_offer(fam, mime):
     for choice in ({}, {"confirm": prompt["confirm"]}):
         result = await restore_photo(fam, item, **choice)
         assert result.status_code == 409 and result.json()["detail"] == {"code": "stays_on_entry"}
+
+
+async def test_staged_copy_stops_if_receipt_expires_before_write(fam, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.domains.baby import moves
+
+    await moment_for(fam, await child_named(fam, "K"))
+    item, = await held(fam)
+    read = moves.read_bytes
+    write = AsyncMock()
+
+    async def delayed_read(asset):
+        payload = await read(asset)
+        monkeypatch.setattr(moves, "now", lambda: now() + timedelta(hours=2))
+        return payload
+
+    monkeypatch.setattr(moves, "read_bytes", delayed_read)
+    monkeypatch.setattr(moves, "put_payload", write)
+    assert (await restore_photo(fam, item, to="restricted")).status_code == 409
+    write.assert_not_awaited()

@@ -131,7 +131,7 @@ export const trashRefusals: Record<string, string> = {
   erased: "This was already erased.",
   already_back: "This is already back.",
   entry_gone: "Its milestone was deleted, so this photo can’t go back.",
-  entry_full: "That milestone is full. Remove a photo from it first.",
+  entry_full: "That entry is full. Remove a file from it first.",
   not_yours: "Only a parent can erase this.",
   confirm_destination: "Its entry changed. Check where this photo will go.",
   restricted_only: "This photo can’t go back on its entry.",
@@ -812,7 +812,7 @@ export function createBabyApi(
     /** Back where it was, in its own space: the entry as it reads now. */
     /** `to: "restricted"` keeps a photo apart; `confirm` is the token a `confirm_destination` answer gave (#1239). */
     restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence, choice: { to?: "original" | "restricted"; confirm?: string } = {}) =>
-      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", choice, g),
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore${choice.confirm || choice.to === "restricted" ? "-choice" : ""}`, "POST", choice, g),
     /** Gone for good, now. */
     deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
       request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),

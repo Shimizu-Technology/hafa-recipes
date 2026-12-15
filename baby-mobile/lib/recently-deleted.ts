@@ -65,14 +65,30 @@ export function placeLine(where: RestorePlace, children: readonly Pick<Child, "i
   return `${name} · ${where.audience ? audienceWords[where.audience] : "Not recorded"}`;
 }
 
+export const canRecoverApart = (item: TrashItem, question: RestoreQuestion) =>
+  item.kind === "file" && item.files.length > 0 &&
+  item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") &&
+  !(question.code === "confirm_destination" && question.original_only);
+
 /** The sheet's words and its one action, the old place read first. `family` decides who a private photo is for. */
 export function restoreSheet(question: RestoreQuestion, children: readonly Pick<Child, "id" | "name" | "birth_date">[],
   family: boolean, again = false, entry = false) {
   const apart = family ? "Seen only by parents, with no child assigned." : "Seen only by you, with no child assigned.";
   if (question.code === "confirm_destination") {
     const to = placeLine(question.restore_to, children);
+    const target = question.restore_to.child_id;
+    if (target) {
+      const child = children.find(one => one.id === target);
+      const ambiguous = !child || children.some(one => one.id !== target &&
+        one.name.trim().toLowerCase() === child.name.trim().toLowerCase() && (one.birth_date || null) === (child.birth_date || null));
+      if (ambiguous) return {
+        title: "Check the child profile",
+        message: "We can’t tell which profile this entry belongs to. Check the profiles and give them distinct names before restoring to this entry.",
+        confirm: null, apart,
+      };
+    }
     return {
-      title: again ? "Its entry changed again" : entry ? "Check where this entry will go" : "Check where this photo will go",
+      title: again ? "Its entry changed again" : entry ? "Check where this entry will go" : question.original_only ? "Check where this file will go" : "Check where this photo will go",
       message: [`When removed: ${placeLine(question.removed, children)}`, `Restore to: ${to}`,
         question.reason === "changed" ? "The entry changed while you were deciding. Check the destination again."
           : question.reason === "subject" && !question.restore_to.child_id ? "It will no longer be assigned to a child."

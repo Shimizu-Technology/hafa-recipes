@@ -103,3 +103,17 @@ it("passes over a private PDF before the first Journal image on a cold cache", a
   expect(images()[0].source.uri).toBe("https://api/a?size=journal-thumb");
   expect(renderer!.root.find(node => String(node.type) === "PressTarget").props.accessibilityLabel).toContain("full screen");
 });
+
+it("keeps a verified thumbnail offline and checks the grant again on reconnect", async () => {
+  const b = account();
+  b.online = true;
+  await draw(<SavedThumb id="a" verify />);
+  b.online = false;
+  b.api.attachment.mockRejectedValueOnce(new Error("offline"));
+  await draw(<SavedThumb id="a" verify />);
+  expect(images()).toHaveLength(1);
+  b.online = true;
+  b.api.attachment.mockRejectedValueOnce({ status: 404 });
+  await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+  expect(images()).toHaveLength(0);
+});

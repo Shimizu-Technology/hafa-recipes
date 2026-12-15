@@ -7,6 +7,7 @@ import { attachmentInfo, fileToken, peekFileToken, savedPhotoSource, type PhotoS
 import { PhotoPreview, photoAudience } from "./photo-preview";
 import { Icon, useColors } from "./ui";
 
+const verified = new WeakMap<object, Map<string, string>>();
 type Source = ReturnType<typeof savedPhotoSource> | "file" | null;
 /** What can show at once, from memory: a known photo with a good token, a known file's mark, or nothing yet. */
 function ready(b: ReturnType<typeof useBaby>, id: string, size: PhotoSize): Source {
@@ -36,9 +37,9 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     let active = true;
     const now = source;
     setFull(null);
-    if (now === "file") return;
+    if (now === "file" && !verify && !journalOnly) return;
     // Already showing from memory: only the whole photo, for a large look, is still to come.
-    const known = !!now, coming = known ? fileToken(b) : (verify || journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
+    const known = !!now && !verify && !journalOnly, coming = known ? fileToken(b) : (verify || journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
       if (!active) return null;
       if ((verify || journalOnly) && b.keeps?.() !== false) rememberAttachmentType(id, item.mime_type);
       onKnown?.();
@@ -46,11 +47,25 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     });
     void coming.then((token) => {
       if (!active) return;
+      if (verify && token && !journalOnly) {
+        const ids = verified.get(b.api) ?? new Map<string, string>();
+        ids.set(id, photoAudience(b));
+        verified.set(b.api, ids);
+      }
       if (!known) setSource(token ? savedPhotoSource(b, id, journalOnly ? "journal-thumb" : "thumb", token) : "file");
       if (sharp && token && !journalOnly) setFull(savedPhotoSource(b, id, "full", token));
-    }).catch(() => { if (active && !known) { setSource("file"); onError?.(); } });
+    }).catch((error) => {
+      if (!active || known) return;
+      // A denied read must withdraw the preview. Only use a verified memory
+      // thumbnail for the same audience during a network interruption.
+      const cached = verify && !journalOnly && !error?.status && b.online === false &&
+        verified.get(b.api)?.get(id) === photoAudience(b) ? ready(b, id, "thumb") : null;
+      if (!cached) verified.get(b.api)?.delete(id);
+      setSource(cached ?? "file");
+      if (!cached) onError?.();
+    });
     return () => { active = false; };
-  }, [id]);
+  }, [id, verify || journalOnly ? b.online : undefined]);
   if (!source || source === "file")
     return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>{source === "file" && <Icon name="document-outline" color={c.muted} />}</View>;
   const picture = <View style={{ flex: 1 }}>

@@ -835,12 +835,19 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
     return createBabyApi("https://service.example", async () => "token", () => true, transport);
   };
   const fence = { generation: 1, space_id: "fam" }, item = { id: "t1", space_id: "fam" };
+  it("never falls back to an ordinary restore when an older server rejects an explicit choice", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}, { status: 404 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    for (const choice of [{ confirm: "fresh" }, { to: "restricted" as const }, {}])
+      await expect(api.restoreTrash(item, fence, choice)).rejects.toMatchObject({ status: 404 });
+    expect(transport.mock.calls.map(([url]) => String(url).split("/").pop())).toEqual(["restore-choice", "restore-choice", "restore"]);
+  });
   it.each([
     [429, "no_room", "Not enough room to restore this. Delete something first."],
     [410, "erased", "This was already erased."],
     [409, "already_back", "This is already back."],
     [409, "entry_gone", "Its milestone was deleted, so this photo can’t go back."],
-    [409, "entry_full", "That milestone is full. Remove a photo from it first."],
+    [409, "entry_full", "That entry is full. Remove a file from it first."],
   ])("a restore's %i %s says so plainly, with its code", async (status, code, words) => {
     const failure = await answer(status, { code }).restoreTrash(item, fence).catch((error) => error);
     expect(failure).toBeInstanceOf(ApiError);

@@ -680,7 +680,7 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     else:
         protected.update(await labor_linked_ids(db, access, item.generation, data.get("attachment_ids") or []))
     # A caregiver's confirmation must never depend on the parents' separate holds.
-    candidates = data.get("attachment_ids") if grant.role == "parent" else item.attachment_ids
+    candidates = item.attachment_ids if detached or grant.role != "parent" else data.get("attachment_ids")
     if (set(candidates or []) - protected) and (detached or choice.confirm is not None):
         where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
         await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
@@ -897,9 +897,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
     kept = [str(value) for value in record.data.get("attachment_ids") or []]
     merged = kept + [str(row.id) for row in rows if str(row.id) not in kept]
     if len(merged) > MAX_FILES.get(record.kind, 20):
-        if must_return:
-            raise gone("stays_on_entry")
-        if not parent:
+        if must_return or not parent:
             raise gone("entry_full")
         raise HTTPException(409, {"code": "restricted_only", "reason": "full"})
     # A personal Journal can still name a deleted family child without a record revision change.
@@ -935,6 +933,16 @@ async def restore_file(db, access, grant, item, record, at, choice):
     await record_change(db, access, record, previous)
     await db.delete(item)
     return record
+
+
+@router.post("/trash/{identifier}/restore-choice")
+async def restore_choice(identifier: UUID, user: User, db: Database, generation: Generation, choice: RestoreChoice,
+                         access: Access = None):
+    # A server predating confirmation ignores POST bodies on /restore. Explicit
+    # choices use a distinct path so rollback cannot turn them into default restores.
+    if choice.to != "restricted" and not choice.confirm:
+        raise HTTPException(422, "Choose a recovery destination")
+    return await restore(identifier, user, db, generation, access, choice)
 
 
 @router.post("/trash/{identifier}/restore")

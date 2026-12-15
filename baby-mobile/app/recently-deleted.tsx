@@ -7,7 +7,7 @@ import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
-import { daysLeft, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
+import { canRecoverApart, daysLeft, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
 import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
@@ -67,6 +67,8 @@ export default function RecentlyDeleted() {
       const code = error instanceof ApiError ? error.code : undefined,
         question = error instanceof ApiError ? restoreQuestion(code, error.detail) : null;
       // Nothing changed: the photo stays here with its own days left until she chooses.
+      if (question?.code === "restricted_only" && !canRecoverApart(item, question))
+        return toast(question.reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.");
       if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
       if (code === "erased" || code === "already_back") drop(item);
       if (code === "already_back") void b.sync();
@@ -143,7 +145,7 @@ export default function RecentlyDeleted() {
       actions={asked && sheet ? [
         ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
           disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
-        ...(asked.item.kind === "file" && asked.item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") && !(asked.question.code === "confirm_destination" && asked.question.original_only) ? [
+        ...(canRecoverApart(asked.item, asked.question) ? [
           { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
           onPress: () => answer(asked.item, { to: "restricted" }) }] : []),
       ] : []} />
