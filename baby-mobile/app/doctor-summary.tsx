@@ -134,9 +134,13 @@ interface FrozenPreview {
 // Keep the refusal across navigation for this account until a fresh read succeeds.
 const refusedSummaries = new WeakMap<object, Set<string>>();
 function refuseCached(api: object, scope: string) {
-  const denied = refusedSummaries.get(api) ?? new Set<string>();
+  const denied = new Set(refusedSummaries.get(api));
   denied.add(scope);
   refusedSummaries.set(api, denied);
+}
+
+function deniedRead(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status);
 }
 
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
@@ -242,22 +246,39 @@ export default function DoctorSummary() {
     return { logs, visitGone: data.visitGone, questions: [], concerns: [], journal: [], logNotes: [], hospitalSteps: [], her: [], birth: [] };
   }
 
+  const visitScope = params.visit ? "visit:" + params.visit : undefined;
+  function blocked(server: boolean) {
+    const denied = refusedSummaries.get(b.api);
+    return denied?.has("account") || denied?.has(readScope) || (!server && visitScope && denied?.has(visitScope));
+  }
+  function recordFailure(error: unknown) {
+    if (!(error instanceof ApiError) || !error.status) return;
+    if (deniedRead(error)) refuseCached(b.api, "account");
+    setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
+  }
+
   useEffect(() => { setOutcome(""); setError(""); }, [key]);
   useEffect(() => {
     let active = true;
     if (unavailable || rangeProblem) return;
+    const beforeRead = refusedSummaries.get(b.api);
     const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
     void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId).then(
       (loaded) => {
         if (!active) return;
-        refusedSummaries.get(b.api)?.delete(readScope);
+        // Only a read started after the refusal can restore access. A
+        // successful list alone cannot establish access to a specific visit.
+        if (beforeRead === refusedSummaries.get(b.api)) {
+          beforeRead?.delete("account");
+          beforeRead?.delete(readScope);
+        }
         setEntries({ key, rows: filterDates(loaded), server: true, failed: false });
       },
       (e) => {
         if (!active) return;
-        if (e instanceof ApiError && [401, 403].includes(e.status)) refuseCached(b.api, readScope);
-        const offline = e instanceof ApiError && e.status === 0 && !refusedSummaries.get(b.api)?.has(readScope);
+        if (deniedRead(e)) refuseCached(b.api, "account");
+        const offline = e instanceof ApiError && e.status === 0 && !blocked(false);
         setEntries({ key, rows: phone, server: false, failed: true, offline, tooLong: e instanceof SummaryTooLong ? e.message : undefined });
       });
     return () => { active = false; };
@@ -382,6 +403,7 @@ export default function DoctorSummary() {
   }
   function assertFresh(check: () => void, snap: PreviewSnapshot, mode: "full" | "picked", statsValue: CareStats | null, options?: { ignoreHospitalPicks?: boolean }) {
     check();
+    if (blocked(snap.heldServer)) throw new SummaryStaleError("Refresh your notes before sharing.");
     const live = liveState();
     const cur = current.current;
     const selectionsChanged = options?.ignoreHospitalPicks
@@ -431,10 +453,12 @@ export default function DoctorSummary() {
     }
     const confirming = snap.visitRevision !== undefined;
     let visit: BabyRecord | undefined;
+    const beforeVisit = refusedSummaries.get(b.api);
     if (!cached || confirming) {
       try {
         visit = await b.api.record(params.visit);
       } catch (error) {
+        if (visitScope && deniedRead(error)) refuseCached(b.api, visitScope);
         if (!cached || !(error instanceof ApiError && error.status === 0)) throw error;
       }
     }
@@ -449,10 +473,12 @@ export default function DoctorSummary() {
     if (visit.kind !== "event" || visit.id !== params.visit || !matches || (checkupZone && !visit.data.completed_test) ||
         (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||
         liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
-      refuseCached(b.api, readScope);
+      refuseCached(b.api, visitScope ?? readScope);
       throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");
     }
     if (reconnected) await verifyRecords(snap, assertCurrent);
+    if (visitScope && (!cached || reconnected) && beforeVisit === refusedSummaries.get(b.api))
+      beforeVisit?.delete(visitScope);
     snap.visitRevision = visit.revision;
   }
   async function share() {
@@ -504,6 +530,7 @@ export default function DoctorSummary() {
         snapshot: snap,
       });
     } catch (e) {
+      recordFailure(e);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));
     } finally { setBusy(null); }
@@ -514,7 +541,7 @@ export default function DoctorSummary() {
     const check = accessFence(liveState, b.state);
     const snap = makeSnapshot("");
     try {
-      if (refusedSummaries.get(b.api)?.has(readScope) || (held?.failed && !held.offline)) throw new SummaryStaleError("Refresh your notes before sharing.");
+      if (blocked(snap.heldServer) || (held?.failed && !held.offline)) throw new SummaryStaleError("Refresh your notes before sharing.");
       const prepared = new Date();
       const page = buildPage(null, prepared, selectedHospitalLines);
       const doctor = doctorOnPage ? pageDoctor : null;
@@ -538,6 +565,7 @@ export default function DoctorSummary() {
         snapshot: snap,
       });
     } catch (e) {
+      recordFailure(e);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));
     } finally { setBusy(null); }
@@ -583,7 +611,6 @@ export default function DoctorSummary() {
     try {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
-      if (refusedSummaries.get(b.api)?.has(readScope)) throw new SummaryStaleError("Refresh your notes before sharing.");
       if (preview.mode === "full" || preview.snapshot.heldServer) await verifyRecords(preview.snapshot, assertConfirmFresh);
       else if (!params.visit) {
         // Standalone summaries can reconnect before the next sync. A failed
@@ -605,11 +632,7 @@ export default function DoctorSummary() {
       setHospitalPicks({});
       if (preview.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
     } catch (e) {
-      // Losing connectivity after a refusal must not restore cached sharing.
-      if (e instanceof ApiError && e.status !== 0) {
-        if ([401, 403].includes(e.status)) refuseCached(b.api, readScope);
-        setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
-      }
+      recordFailure(e);
       setPreview(null);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));

@@ -278,14 +278,14 @@ describe("her own logs", () => {
     expect(mock.shared).toEqual([]);
     expect(confirmButton()).toBeUndefined();
   });
-  it("keeps cached Me sharing closed after a denied confirmation and another disconnect", async () => {
+  it.each([401, 403, 404, 409, 410])("keeps cached Me sharing closed after refusal %s and another disconnect", async status => {
     mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
     mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Offline", 0));
     await mount();
     await act(async () => whose()!.props.onChange("me"));
     await settle();
     await act(async () => { await button("Share questions and notes")!.props.onPress(); });
-    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", 403));
+    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", status));
     await act(async () => { await confirmButton()!.props.onPress(); });
     mock.baby.api.records.mockRejectedValue(new ApiError("Offline", 0));
     await act(async () => { await button("Share questions and notes")!.props.onPress(); });
@@ -299,6 +299,21 @@ describe("her own logs", () => {
     await settle();
     await act(async () => { await button("Share questions and notes")!.props.onPress(); });
     expect(confirmButton()).toBeDefined();
+    expect(mock.shared).toEqual([]);
+  });
+  it("keeps an account denial across an offline switch from Me to a child", async () => {
+    mock.baby.state.records = [question, { ...question, id: "mine", child_id: null, created_by: "owner" }];
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Offline", 0));
+    await mount();
+    await act(async () => whose()!.props.onChange("me"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    mock.baby.api.records.mockRejectedValueOnce(new ApiError("Denied", 403));
+    await act(async () => { await confirmButton()!.props.onPress(); });
+    await act(async () => whose()!.props.onChange("baby"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
     expect(mock.shared).toEqual([]);
   });
   it("keeps changed Me records out of a second preview when the refresh goes offline", async () => {
@@ -777,6 +792,47 @@ describe("questions and notes with no network", () => {
     await send();
     expect(mock.shared[0]).toContain("Is this rash fine?");
     expect(mock.baby.api.record).toHaveBeenCalledTimes(1);
+  });
+  it.each([true, false])("requires a fresh visit after a 404 at confirmation or preview (confirmation %s)", async confirming => {
+    const visit = cachedVisit(true);
+    const linked = mock.baby.state.records[1];
+    const online = () => mock.baby.api.records.mockImplementation(async ({ kinds }: { kinds: string[] }) =>
+      ({ items: kinds.includes("question") ? [linked] : [], has_more: false }));
+    if (!confirming) online();
+    await mount();
+    mock.baby.api.record.mockRejectedValueOnce(new ApiError("Unavailable", 404));
+    await act(async () => { await outgoing().props.onPress(); });
+    if (confirming) await act(async () => { await confirmButton()!.props.onPress(); });
+    expect(mock.baby.api.record).toHaveBeenCalled();
+    expect(confirmButton()).toBeUndefined();
+    online();
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    offline();
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await act(async () => { await outgoing().props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+    online();
+    mock.baby.api.record.mockResolvedValue(visit);
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await send();
+    expect(mock.shared[0]).toContain("Is this rash fine?");
+  });
+  it("keeps a full PDF read refusal in force for offline notes", async () => {
+    mock.baby.state.records = [question];
+    await mount();
+    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", 403));
+    await share();
+    expect(mock.shared).toEqual([]);
+    offline();
+    await act(async () => { await button("Try again")!.props.onPress(); });
+    await settle();
+    await send();
+    expect(mock.shared).toEqual([]);
+    expect(confirmButton()).toBeUndefined();
   });
   it("blocks a cached parent preview after reconnect before local sync", async () => {
     const visit = cachedVisit(true);
