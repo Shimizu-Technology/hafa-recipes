@@ -204,9 +204,15 @@ async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed
     assert widget_answer.json() == app_answer.json()
 
 
+def feed_tap(record, action, minutes, **fields):
+    # Exact active durations must be independent of request latency.
+    when = instant(record["occurred_at"]) + timedelta(minutes=minutes)
+    return {"action_id": str(uuid4()), "action": action, "at": when.isoformat(), **fields}
+
+
 async def test_the_widget_pauses_and_resumes_a_feed_and_the_snapshot_says_when_its_paused(care):
     record = (await care.log(feed("left", minutes_ago=20))).json()
-    pause = {"action_id": str(uuid4()), "action": "pause", "at": at(17)}
+    pause = feed_tap(record, "pause", 3)
     first, again = (await care.tap(record["id"], "feed-action", pause, reader=True),
                     await care.tap(record["id"], "feed-action", pause, reader=True))
     assert first.status_code == again.status_code == 200, first.text
@@ -215,13 +221,13 @@ async def test_the_widget_pauses_and_resumes_a_feed_and_the_snapshot_says_when_i
     assert running["paused"] is True and running["current_side"] == "left"
     assert instant(running["segments"][-1]["ended_at"]) == instant(pause["at"])
     # A switch while paused does nothing; resume picks the same side back up.
-    switch = {"action_id": str(uuid4()), "action": "switch", "at": at(15), "side": "right"}
+    switch = feed_tap(record, "switch", 5, side="right")
     assert (await care.tap(record["id"], "feed-action", switch, reader=True)).status_code == 200
-    resume = {"action_id": str(uuid4()), "action": "resume", "at": at(10)}
+    resume = feed_tap(record, "resume", 10)
     assert (await care.app_tap(record["id"], "feed-action", resume, reader=True)).status_code == 200
     running = (await care.snapshot(reader=True)).json()["running"][0]
     assert "paused" not in running and running["current_side"] == "left" and len(running["segments"]) == 2
-    finish = {"action_id": str(uuid4()), "action": "finish", "at": at(5)}
+    finish = feed_tap(record, "finish", 15)
     done = (await care.tap(record["id"], "feed-action", finish, reader=True)).json()
     # 3 minutes before the pause and 5 after the resume.
     assert done["data"]["state"] == "finished" and done["data"]["duration_minutes"] == 8
@@ -233,7 +239,7 @@ async def test_the_widget_pauses_and_resumes_a_feed_and_the_snapshot_says_when_i
 async def test_an_older_widget_and_app_never_see_a_paused_feed_tick(care):
     record = (await care.log(feed("left", minutes_ago=20))).json()
     # Only a build that reads pauses can send one, from the widget or the app.
-    pause = {"action_id": str(uuid4()), "action": "pause", "at": at(17)}
+    pause = feed_tap(record, "pause", 3)
     assert (await care.tap(record["id"], "feed-action", pause)).status_code == 422
     assert (await care.app_tap(record["id"], "feed-action", pause)).status_code == 422
     assert (await care.tap(record["id"], "feed-action", pause, reader=True)).status_code == 200
@@ -250,7 +256,7 @@ async def test_an_older_widget_and_app_never_see_a_paused_feed_tick(care):
     changed = {item["id"]: item for space in found.json()["spaces"] for item in space["items"]}
     assert "actions" not in changed[record["id"]]["data"]
     # An older widget's Stop lands; its answer has the true minutes and no taps.
-    finish = {"action_id": str(uuid4()), "action": "finish", "at": at(5)}
+    finish = feed_tap(record, "finish", 15)
     done = await care.tap(record["id"], "feed-action", finish)
     assert done.status_code == 200, done.text
     assert done.json()["data"]["duration_minutes"] == 3 and "actions" not in done.json()["data"]
