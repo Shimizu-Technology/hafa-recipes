@@ -1847,6 +1847,51 @@ async def test_mixed_birth_milestone_restores_text_and_ordinary_photo(fam):
     assert (await restore_photo(fam, retained, to="restricted")).status_code == 409
 
 
+async def test_detached_milestone_keeps_ready_snapshot_photo_after_confirmation(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    await save(fam, fam.h, title="Other", data={"attachment_ids": [photo]})
+    milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    await delete(fam, fam.h, milestone)
+    entry, = await held(fam)
+    assert not entry.attachment_ids
+    async with fam.api.sessions() as db:
+        (await db.get(BabyChild, UUID(child))).deleted_at = now()
+        await db.commit()
+    prompt = await restore_photo(fam, entry)
+    assert prompt.status_code == 409
+    result = await restore_photo(fam, entry, confirm=prompt.json()["detail"]["confirm"])
+    assert result.status_code == 200
+    assert result.json()["record"]["data"]["attachment_ids"] == [photo]
+
+
+@pytest.mark.parametrize("whole", [True, False])
+async def test_due_birth_cleanup_does_not_reject_milestone_removal(fam, whole):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    second = await recheck.upload(fam.api, fam.family, "owner")
+    milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=await child_named(fam, "K"),
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo, second]})
+    await delete(fam, fam.h, step)
+    birth, = await held(fam)
+    async with fam.api.sessions() as db:
+        job = await db.get(DeletionCleanupJob, birth.cleanup_job_id)
+        prefixes = list(job.storage_prefixes)
+        job.next_attempt_at = now()
+        await db.commit()
+    if whole:
+        await delete(fam, fam.hc, milestone)
+    else:
+        await remove_photo(fam, fam.hc, milestone, [])
+    assert (await job_of(fam, birth)).storage_prefixes == prefixes
+    assert all(not item["files"] for item in await listed(fam, reads(fam)["caregiver"]))
+    later, = [item for item in await held(fam) if photo in item.attachment_ids]
+    assert photo in later.snapshot["protected_files"]
+
+
 async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")

@@ -262,7 +262,7 @@ export function createBabyApi(
     check();
     // A bootstrap under way may take back what the last one granted, so writes wait for its answer.
     if (path === "/bootstrap") laborWrites = undefined;
-    const reportSignIn = signInReporter();
+    let reportSignIn = signInReporter();
     const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
@@ -334,6 +334,7 @@ export function createBabyApi(
       // A stale token or a temporary signing-key outage can both return 401.
       if (response.status === 401) {
         clearTimeout(timer);
+        reportSignIn = signInReporter();
         response = await send({ skipCache: true });
       }
       if (!response.ok) {
@@ -758,7 +759,7 @@ export function createBabyApi(
     laborCheck: (queued: QueuedLaborCheck, state: Parameters<typeof sendLaborCheck>[2], author: string) =>
       sendLaborCheck({
         url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
-        getToken, current, transport, lease, clerkRefused, onSignInRequired: signInReporter(),
+        getToken, current, transport, lease, clerkRefused, signInReporter,
         writable: canWriteLaborCheck,
         rejectedGrants: rejectedCheckGrants,
         refusals: checkRefusals,

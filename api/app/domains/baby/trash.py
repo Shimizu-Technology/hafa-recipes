@@ -270,7 +270,12 @@ async def retained_birth_photos(db, actor, row, identifiers, retired, at):
         item = origins.get(key)
         if item is None or key in item.attachment_ids:
             continue
-        job = await waiting_cleanup(db, item, now())
+        # This is a new removal, not a restore. An earlier job which is
+        # already due cannot take more files. Keep this removal independent.
+        job = await locked_cleanup(db, item)
+        checked = now()
+        if item.purge_after <= checked or (item.cleanup_job_id and not waiting(job, checked)):
+            continue
         prefix = stored_prefix(file)
         if job is None:
             # The current write retires the bytes. The original deleter may no longer have an account.
@@ -737,12 +742,17 @@ async def recently_deleted_file(identifier: UUID, file_id: UUID, user: User, db:
         "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
-async def waiting_cleanup(db, item, at):
-    """Under the job's row lock: once the worker has it, or its time is up, it's too late."""
+async def locked_cleanup(db, item):
     if item.cleanup_job_id is None:
         return
-    job = await db.scalar(select(DeletionCleanupJob).where(DeletionCleanupJob.id == item.cleanup_job_id)
-                          .with_for_update().execution_options(populate_existing=True))
+    return await db.scalar(select(DeletionCleanupJob).where(DeletionCleanupJob.id == item.cleanup_job_id)
+                           .with_for_update().execution_options(populate_existing=True))
+
+
+async def waiting_cleanup(db, item, at):
+    if item.cleanup_job_id is None:
+        return
+    job = await locked_cleanup(db, item)
     if not waiting(job, at):
         raise gone("erased", 410)
     return job
@@ -846,14 +856,22 @@ async def restore_entry(db, access, grant, item, record, at, choice):
         protected.update(retained)
         protected.update(await labor_linked_ids(db, access, item.generation, identifiers))
     # A caregiver's confirmation must never depend on the parents' separate holds.
-    candidates = item.attachment_ids if detached or grant.role != "parent" else data.get("attachment_ids")
+    extras = await parents_photos(db, item, at)
+    excluded = set(snapshot.get("split_files", ()))
+    for extra in extras:
+        excluded.update(extra.attachment_ids)
+    candidates = item.attachment_ids if grant.role != "parent" else data.get("attachment_ids")
+    returning_files = None
+    if detached:
+        allowed = [value for value in candidates or [] if value not in protected and value not in excluded]
+        returning_files = await returnable(db, item, allowed, set(item.attachment_ids))
+        candidates = [str(file.id) for file in returning_files]
     if (set(candidates or []) - protected) and (detached or choice.confirm is not None):
         where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
         await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
                             "audience": where}, "subject" if detached else "changed", where)
     await cancel_cleanup(db, item, at)
     held, absorbed = set(item.attachment_ids), [item]
-    excluded = set(snapshot.get("split_files", ()))
     # A protected link was live elsewhere at removal. Keep its independent hold
     # until the original deadline while returning the rest of the entry.
     def keep_protected(source, keys):
@@ -865,8 +883,7 @@ async def restore_entry(db, access, grant, item, record, at, choice):
                                        "protected_files": [key], "shared": [key]}))
 
     keep_protected(item, protected.intersection(held))
-    for extra in await parents_photos(db, item, at):
-        excluded.update(extra.attachment_ids)
+    for extra in extras:
         # Older holds can mix ordinary and protected uploads in a single cleanup job.
         blocked = protected.intersection(extra.attachment_ids)
         if detached or not set(extra.attachment_ids) - blocked:
@@ -880,9 +897,10 @@ async def restore_entry(db, access, grant, item, record, at, choice):
         excluded.difference_update(extra.attachment_ids)
         absorbed.append(extra)
     if "attachment_ids" in data:
-        allowed = [value for value in data["attachment_ids"] if value not in protected and value not in excluded
-                   and (not detached or value in held)]
-        data["attachment_ids"] = await put_back(db, access, item, await returnable(db, item, allowed, held))
+        if returning_files is None:
+            allowed = [value for value in data["attachment_ids"] if value not in protected and value not in excluded]
+            returning_files = await returnable(db, item, allowed, held)
+        data["attachment_ids"] = await put_back(db, access, item, returning_files)
     for key in ("event_id", "from_visit"):
         if data.get(key) and not await live_event(db, item.space_id, item.generation, data[key],
                                                   child_id if key == "event_id" else None):
