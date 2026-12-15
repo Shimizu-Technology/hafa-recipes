@@ -368,6 +368,16 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     await open(<PrivacyData />);
     await tap();
     expect(f.commits).toHaveLength(0);
+    expect(f.sync).toHaveBeenCalledOnce();
+  });
+  it("rereads after a superseded AI change without saving or claiming success", async () => {
+    f.consent = true; f.bootstrap = offer();
+    f.save.mockRejectedValueOnce(new ApiError("A newer change was made.", 409, true, undefined, "ask_actions_superseded"));
+    await open(<PrivacyData />);
+    await choose(/^Allow my selected/);
+    expect(f.sync).toHaveBeenCalledOnce();
+    expect(f.commits).toHaveLength(0);
+    expect(f.toast).not.toHaveBeenCalled();
   });
   it("takes it back without asking, leaving AI and answers on", async () => {
     f.consent = true; f.bootstrap = offer({ granted: true });

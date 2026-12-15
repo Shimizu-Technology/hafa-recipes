@@ -101,8 +101,6 @@ export default function PrivacyData() {
           : undefined };
       }, (result) => result.state);
     } catch (e) {
-      // A later change on this phone answers for itself.
-      if (e instanceof ApiError && e.code === "ask_actions_superseded") return;
       // Changed, paused or waiting on answers' review: she sees the current state and decides again. Never sent again for her.
       if (e instanceof ApiError && e.code && ASK_ACTIONS_REREAD.has(e.code)) void b.sync().catch(() => undefined);
       throw e;

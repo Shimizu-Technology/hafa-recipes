@@ -819,6 +819,26 @@ describe("the client level", () => {
         await send(0, answer([]));
         await expect(sentBefore).rejects.toMatchObject({ code: "consent_reread" });
       });
+      it.each([200, 503])("a late AI-off response (%s) retires a concurrent grant's bootstrap proof", async status => {
+        const { api, answer: send } = queued();
+        const delayed = api.bootstrap();
+        const off = api.profile({ ai_consent: false, auto_process_shares: false }, 1);
+        const grant = api.grantAskActions("1.1.0", 1);
+        await send(2, granted);
+        await grant;
+        await send(1, { ai_consent: false }, status);
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+        await send(0, { ...answer([]), ask_actions: granted });
+        await expect(delayed).rejects.toMatchObject({ code: "consent_reread" });
+      });
+      it("rejects an AI-off reply arriving after a later AI-on reply", async () => {
+        const { api, answer: send } = queued();
+        const off = api.profile({ ai_consent: false }, 1), on = api.profile({ ai_consent: true }, 1);
+        await send(1, { ai_consent: true });
+        await expect(on).resolves.toMatchObject({ ai_consent: true });
+        await send(0, { ai_consent: false });
+        await expect(off).rejects.toMatchObject({ code: "ask_actions_superseded" });
+      });
       it("sets aside a grant's answer that lands after a later revoke's, rather than turning it back on here", async () => {
         const { api, answer: send } = queued();
         const grant = api.grantAskActions("1.1.0", 1), revoke = api.revokeAskActions(1);

@@ -231,7 +231,7 @@ export function createBabyApi(
    * have been read on either side of it. One lands only when its Ask permission state proves it was read after; the
    * rest are read again (`consent_reread`). `askActionsState` is what the latest change answered with, or nothing.
    */
-  let consentWrites = 0, consentFencedThrough = 0, askActionsState: string | undefined;
+  let consentWrites = 0, consentOrder = 0, consentFencedThrough = 0, askActionsState: string | undefined;
   // A response may wait behind vault writes. Remember consent as soon as we hear it.
   let observedConsent: string | undefined, highestConsent: string | undefined;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
@@ -589,9 +589,16 @@ export function createBabyApi(
    */
   async function consentWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
     const mine = ++consentWrites;
+    consentOrder++;
     const settle = (result?: T) => {
       consentFencedThrough = bootstrapsSent;
-      if (mine !== consentWrites) return false;
+      if (mine !== consentWrites) {
+        // The server may have applied these in either order. Neither a queued save nor a
+        // bootstrap already in flight can establish the final permission.
+        consentOrder++;
+        askActionsState = undefined;
+        return false;
+      }
       const state = (result as { state?: unknown } | undefined)?.state;
       askActionsState = ordered && typeof state === "string" ? state : undefined;
       return true;
@@ -600,10 +607,10 @@ export function createBabyApi(
     try {
       result = await send();
     } catch (e) {
-      settle();
-      throw e;
+      if (settle()) throw e;
+      throw new ApiError("Checking the latest permission.", 409, true, undefined, "ask_actions_superseded");
     }
-    if (!settle(result) && ordered)
+    if (!settle(result))
       throw new ApiError("A newer change to this permission was made.", 409, true, undefined, "ask_actions_superseded");
     return result;
   }
@@ -643,6 +650,7 @@ export function createBabyApi(
     /** Bootstraps this client has taken, so far: one more while a consent change was out leaves its order unknown. */
     bootstrapsAnswered: () => bootstrapsAnswered,
     observedConsent: () => observedConsent,
+    consentOrder: () => consentOrder,
     /** A merge under way checks this again: a consent change may have answered since its bootstrap was taken. */
     consentOrdered: (answer: Bootstrap) => consentOrdered(answer, bootstrapOrder.get(answer) ?? 0),
     enroll: (g: number) => {

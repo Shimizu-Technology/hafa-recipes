@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { Alert } from "react-native";
 import type { useBaby } from "./context";
 import { askActionsNewer, type Bootstrap, type Profile } from "./models";
@@ -80,11 +81,20 @@ export function confirmAiConsent(body = AI_CONSENT_BODY, title = AI_CONSENT_TITL
 export async function commitConsent<T>(b: ReturnType<typeof useBaby>, generation: number, write: () => Promise<T>,
   apply: (bootstrap: Bootstrap, result: T) => Bootstrap | undefined, stateOf?: (result: T) => string | undefined) {
   const lease = b.api.lease(), seen = b.api.bootstrapsAnswered();
-  const result = await write();
+  const pending = write(), order = b.api.consentOrder?.();
+  let result: T;
+  try {
+    result = await pending;
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === "ask_actions_superseded")) throw error;
+    if (b.current() && b.api.lease() === lease) void b.sync().catch(() => undefined);
+    return false;
+  }
   let applied = false, refreshActions = false;
   await b.commit((s) => {
     const now = s.bootstrap;
     if (!now || !b.current() || b.api.lease() !== lease || now.generation !== generation) return s;
+    if (b.api.consentOrder?.() !== order) return s;
     if (b.api.bootstrapsAnswered() !== seen) {
       const ours = stateOf?.(result), theirs = now.ask_actions?.state;
       const received = b.api.observedConsent();
