@@ -159,11 +159,9 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
-// For draft comparison only. A restored entry may have earlier removals,
-// and a reset in another space says nothing about this entry.
-export function removalCount(state: Pick<DeviceState, "removed">, space: string | undefined, id: string) {
-  const key = space && removalKey(space, id);
-  return state.removed?.reduce((n, item) => item === key ? n + 1 : n, 0) ?? 0;
+export function removalSequence(state: DeviceState, row: BabyRecord) {
+  const space = row.space_id ?? state.bootstrap?.personal_space_id;
+  return space ? state.removalSequences?.[removalKey(space, row.id)] : undefined;
 }
 
 function withoutStaleVisit(row: BabyRecord, children: ReadonlyMap<string, number>) {
@@ -251,6 +249,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     resync.delete(space);
     moreSpaces.delete(space);
   }
+  const removalSequences = { ...next.removalSequences };
   const restored = new Set<string>();
   const arrivalChildren = new Map<string, number>();
   let arrivalChanged = false, calendarChanged = false;
@@ -284,6 +283,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         const key = removalKey(page.id, item.id);
         restored.delete(key);
         removed.push(key);
+        removalSequences[key] = item.seq;
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
           changed = true;
@@ -343,6 +343,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   // Once a key is evicted, a later restore can shrink the history again.
   // Advance the read clock at eviction, while the loss is observable.
   const retained = everRemoved.filter(key => !restored.has(key));
+  const recent = retained.slice(-removedKept);
   const refreshed: DeviceState = {
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
@@ -351,7 +352,9 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changes: { cursor, access, ...(Object.keys(memberships).length ? { memberships } : {}), ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       // A move out and back can share one page. The last event in that space wins.
       ...(removed.length || (restored.size && next.removed?.length) ? {
-        removed: retained.slice(-removedKept),
+        removed: recent,
+        removalSequences: Object.fromEntries(recent.filter(key => removalSequences[key] !== undefined)
+          .map(key => [key, removalSequences[key]])),
       } : {}),
       ...(answer.spaces.some(page => page.reset) || retained.length > removedKept
         ? { removalHistoryVersion: (next.removalHistoryVersion ?? 0) + 1 } : {}),

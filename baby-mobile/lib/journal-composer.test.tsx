@@ -67,6 +67,7 @@ import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
+import { applyChanges } from "./changes";
 import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
 import { BannerShown, OfflineAccount } from "./offline-account";
 
@@ -2552,19 +2553,26 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     expect(actions()).toEqual(before);
     expect([button("Discard changes").props.disabled, button("Delete diaper").props.disabled]).toEqual([true, true]);
   });
-  it("compares a restored journal with its direct read until a new removal arrives", async () => {
+  it.each([0, 299])("detects a new removal after restoring a journal with %i intervening markers", async (count) => {
     const account = setup([], {}, baby);
     account.api.record.mockResolvedValue(entry({ space_id: "personal" }));
-    account.state = { ...account.state, removed: ["personal:old"] };
+    const pull = (id: string, seq: number, reset = false) => {
+      account.state = applyChanges(account.state, {
+        spaces: [{ id, generation: 1, access_version: 1, cursor: seq, reset, has_more: false,
+          items: reset ? [] : [{ id: "old", seq, removed: true }] }],
+        cursor: { [id]: seq }, has_more: false, removed_space_ids: [],
+      }, () => "unused").state;
+    };
+    pull("personal", 1);
+    account.state = { ...account.state, removed: [...account.state.removed, ...Array.from({ length: count }, (_, i) => `personal:${i}`)] };
     scope.params = { id: "old", kind: "journal" };
     await open();
     await act(async () => control("Details").props.onPress());
     expect(button("Discard changes")).toBeUndefined();
-    // A family-space reset changes the global read clock without deleting this personal entry.
-    account.state = { ...account.state, removalHistoryVersion: 1, removed: ["personal:old", "family:old"] };
+    pull("family", 2, true);
     await act(async () => renderer!.update(<Edit />));
     expect(button("Discard changes")).toBeUndefined();
-    account.state = { ...account.state, removed: ["personal:old", "personal:old"] };
+    pull("personal", 301);
     await act(async () => renderer!.update(<Edit />));
     expect(button("Discard changes")).toBeDefined();
   });

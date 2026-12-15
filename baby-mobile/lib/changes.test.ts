@@ -243,6 +243,10 @@ describe("applying what the other phone did", () => {
     const after = applyChanges(full, answer(page(personal, [{ ...row("1", 3, personal), generation: 1, kind: "journal",
       data: { birth_step: "checked_in" }, entity: "record", seq: 302 }], { cursor: 302 }))).state;
     expect(after.removed).toHaveLength(299);
+    expect(Object.keys(after.removalSequences!)).toHaveLength(299);
+    expect(after.removalSequences?.[`${personal}:0`]).toBeUndefined();
+    expect(after.removalSequences?.[`${personal}:1`]).toBeUndefined();
+    expect(after.removalSequences?.[`${personal}:300`]).toBe(301);
     expect(calendarReadOutdated(before, after)).toBe(true);
     expect(calendarReadOutdated(full, after)).toBe(false);
   });
