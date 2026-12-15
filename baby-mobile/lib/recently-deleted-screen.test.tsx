@@ -346,6 +346,27 @@ describe("Recently Deleted", () => {
       expect(tiles()).toHaveLength(129);
       expect(older()).toBeUndefined();
     });
+    it("waits for the new cursor when another parent deletes two items during a restore", async () => {
+      const { api, total } = paged();
+      await mount();
+      let finish!: () => void;
+      const real = api.trash.getMockImplementation()!;
+      api.trash.mockImplementationOnce(page => new Promise(done => { finish = () => done(real(page)); }));
+      api.restoreTrash.mockImplementationOnce(async () => {
+        total.splice(0, 1);
+        total.unshift(...many(130, 2));
+        return { record: {} };
+      });
+      await choose(0, "Restore");
+      await press();
+      expect(api.trash).toHaveBeenCalledTimes(2);
+      expect(older()!.props.busy).toBe(true);
+      await act(async () => finish());
+      await press();
+      expect(api.trash).toHaveBeenLastCalledWith({ limit: 60, before: "i58" });
+      await press();
+      expect(tiles().map(n => n.props.accessibilityLabel.split(",")[0])).toEqual(total.map(one => one.entry.title));
+    });
     it("lets a restore's fresh read win over an older page still loading", async () => {
       const { api, total } = paged();
       await mount();

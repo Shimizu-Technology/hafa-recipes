@@ -48,10 +48,14 @@ function DeletedList() {
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
+  function refresh() {
+    // Retire the old cursor immediately, including any append already in flight.
+    read.current += 1;
+    setOlder("busy");
+    setAttempt(read.current);
+  }
   useEffect(() => {
     let active = true;
-    // A Show older still in flight belongs to the list this replaces.
-    read.current += 1;
     const want = shown.current;
     setFailed(false);
     // Read again as far as she'd scrolled, so a restore never takes the older items she'd opened away.
@@ -69,17 +73,17 @@ function DeletedList() {
       } while (before && found.length < want);
       return { found, before };
     })().then(result => {
-      if (!active || !result) return;
+      if (!active || !result || attempt !== read.current) return;
       const { found, before } = result;
       shown.current = found.length;
       setItems(found);
       setNext(before);
       setOlder("idle");
     }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; read.current += 1; };
+    return () => { active = false; };
   }, [attempt]);
   async function showOlder() {
-    if (!next || older === "busy") return;
+    if (!next || older === "busy" || attempt !== read.current) return;
     const reading = read.current;
     setOlder("busy");
     try {
@@ -110,7 +114,7 @@ function DeletedList() {
     const fenced = fence(item);
     if (!fenced) {
       toast("You’re no longer in the space this was deleted from.");
-      setAttempt((n) => n + 1);
+      refresh();
       return;
     }
     setBusy(true);
@@ -119,7 +123,7 @@ function DeletedList() {
       drop(item);
       toast(done);
       // A restore can take others with it (a photo goes back with its moment), so the list is read again.
-      if (reread) setAttempt((n) => n + 1);
+      if (reread) refresh();
       void b.sync();
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
@@ -177,7 +181,7 @@ function DeletedList() {
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
     {failed ? <View style={{ gap: 8 }}>
       <Notice>Recently Deleted needs a connection to load.</Notice>
-      <Button secondary title="Try again" onPress={() => setAttempt((n) => n + 1)} />
+      <Button secondary title="Try again" onPress={refresh} />
     </View>
       : !items ? <Loading label="Looking for what was deleted…" />
       : !items.length && !next ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
