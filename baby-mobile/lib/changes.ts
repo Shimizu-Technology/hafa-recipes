@@ -157,12 +157,29 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
+// A direct editor read can outlive the bounded removal history. Notify open
+// editors only after a page commits, scoped to this account session.
+type RemovalListener = (space: string, id: string) => void;
+const listeners = new WeakMap<object, Set<RemovalListener>>();
+export function observeRemovals(api: object, listener: RemovalListener) {
+  const active = listeners.get(api) ?? new Set<RemovalListener>();
+  listeners.set(api, active);
+  active.add(listener);
+  return () => { active.delete(listener); };
+}
+export function reportRemovals(api: object, answer: ChangesAnswer) {
+  const active = listeners.get(api);
+  if (!active?.size) return;
+  for (const page of answer.spaces) {
+    if (page.reset) continue;
+    for (const item of page.items) if (item.removed) {
+      for (const listener of active) listener(page.id, item.id);
+    }
+  }
+}
+
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
-export function removalSequence(state: DeviceState, row: BabyRecord) {
-  const space = row.space_id ?? state.bootstrap?.personal_space_id;
-  return space ? state.removalSequences?.[removalKey(space, row.id)] : undefined;
-}
 
 function withoutStaleVisit(row: BabyRecord, children: ReadonlyMap<string, number>) {
   const link = row.labor_association;
@@ -249,7 +266,6 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
     resync.delete(space);
     moreSpaces.delete(space);
   }
-  const removalSequences = { ...next.removalSequences };
   const restored = new Set<string>();
   const arrivalChildren = new Map<string, number>();
   let arrivalChanged = false, calendarChanged = false;
@@ -283,7 +299,6 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
         const key = removalKey(page.id, item.id);
         restored.delete(key);
         removed.push(key);
-        removalSequences[key] = item.seq;
         if (next.outbox.some((m) => askingAgain(m) && m.type === "delete" && m.record.id === item.id && (m.space_id ?? spaceOf(m.record, personal)) === page.id)) {
           next = { ...next, outbox: next.outbox.map((m) => (askingAgain(m) && m.type === "delete" && m.record.id === item.id ? { ...m, recheck: true } : m)) };
           changed = true;
@@ -343,7 +358,6 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
   // Once a key is evicted, a later restore can shrink the history again.
   // Advance the read clock at eviction, while the loss is observable.
   const retained = everRemoved.filter(key => !restored.has(key));
-  const recent = retained.slice(-removedKept);
   const refreshed: DeviceState = {
       ...next,
       ...(alerts && Object.keys(alerts).length !== Object.keys(next.laborAlerts!).length ? { laborAlerts: alerts } : {}),
@@ -352,9 +366,7 @@ export function applyChanges(state: DeviceState, answer: ChangesAnswer, uuid: ()
       changes: { cursor, access, ...(Object.keys(memberships).length ? { memberships } : {}), ...(more && spacesLive(next.bootstrap) ? { more: true, moreSpaces: [...moreSpaces] } : {}), ...(resync.size ? { resync: [...resync] } : {}) },
       // A move out and back can share one page. The last event in that space wins.
       ...(removed.length || (restored.size && next.removed?.length) ? {
-        removed: recent,
-        removalSequences: Object.fromEntries(recent.filter(key => removalSequences[key] !== undefined)
-          .map(key => [key, removalSequences[key]])),
+        removed: retained.slice(-removedKept),
       } : {}),
       ...(answer.spaces.some(page => page.reset) || retained.length > removedKept
         ? { removalHistoryVersion: (next.removalHistoryVersion ?? 0) + 1 } : {}),

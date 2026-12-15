@@ -110,7 +110,7 @@ import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileR
 import { medicineRemindersFor } from "./medicine-checks";
 import { isLaborArrivalStep } from "./labor-association";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, reportRemovals, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -538,7 +538,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         heldAnswers.current = { pass: -1, count: 0 };
-        let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
+        let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false, appliedPage = false;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
           if (s.laborArrivalVersion !== arrivalVersion) {
@@ -555,10 +555,12 @@ export function BabyProvider({ children }: PropsWithChildren) {
             return result.state;
           }
           result = applyChanges(s, answer, Crypto.randomUUID);
+          appliedPage = !result.unknown;
           // A bootstrap sent before this removal can't bring the family back.
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
+        if (appliedPage && current()) reportRemovals(api, answer);
         if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.

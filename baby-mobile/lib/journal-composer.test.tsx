@@ -67,7 +67,7 @@ import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
-import { applyChanges } from "./changes";
+import { applyChanges, reportRemovals } from "./changes";
 import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
 import { BannerShown, OfflineAccount } from "./offline-account";
 
@@ -2557,11 +2557,13 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     const account = setup([], {}, baby);
     account.api.record.mockResolvedValue(entry({ space_id: "personal" }));
     const pull = (id: string, seq: number, reset = false) => {
-      account.state = applyChanges(account.state, {
+      const answer: Parameters<typeof applyChanges>[1] = {
         spaces: [{ id, generation: 1, access_version: 1, cursor: seq, reset, has_more: false,
           items: reset ? [] : [{ id: "old", seq, removed: true }] }],
         cursor: { [id]: seq }, has_more: false, removed_space_ids: [],
-      }, () => "unused").state;
+      };
+      account.state = applyChanges(account.state, answer, () => "unused").state;
+      reportRemovals(account.api, answer);
     };
     pull("personal", 1);
     account.state = { ...account.state, removed: [...account.state.removed, ...Array.from({ length: count }, (_, i) => `personal:${i}`)] };
@@ -2572,8 +2574,30 @@ describe("Save, Discard and Delete on a saved record (#1236)", () => {
     pull("family", 2, true);
     await act(async () => renderer!.update(<Edit />));
     expect(button("Discard changes")).toBeUndefined();
-    pull("personal", 301);
+    await act(async () => pull("personal", 301));
     await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeDefined();
+  });
+  it("remembers removal during a slow direct read even after 300 other deletions", async () => {
+    const account = setup([], {}, baby);
+    let deliver!: (row: BabyRecord) => void;
+    account.api.record.mockImplementation(() => new Promise(resolve => { deliver = resolve; }));
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await act(async () => {
+      const answer: Parameters<typeof applyChanges>[1] = {
+        spaces: [{ id: "personal", generation: 1, access_version: 1, cursor: 301, reset: false, has_more: false,
+          items: Array.from({ length: 301 }, (_, i) => ({ id: i ? String(i) : "old", seq: i + 1, removed: true as const })) }],
+        cursor: { personal: 301 }, has_more: false, removed_space_ids: [],
+      };
+      account.state = applyChanges(account.state, answer, () => "unused").state;
+      expect(account.state.removed).not.toContain("personal:old");
+      reportRemovals(account.api, answer);
+      deliver(entry({ space_id: "personal" }));
+    });
+    await type("Your entry", "Temporary edit");
+    await type("Your entry", entry().body);
+    await act(async () => control("Details").props.onPress());
     expect(button("Discard changes")).toBeDefined();
   });
   it("keeps Discard available when a reverted journal draft loses its original during sync", async () => {

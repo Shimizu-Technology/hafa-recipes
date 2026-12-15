@@ -1004,8 +1004,6 @@ export interface DeviceState {
   personalBabiesKept?: string[];
   /** What the API said was removed, newest last. It's the only proof a row is gone: not being here proves nothing. */
   removed?: string[];
-  /** Last ordered deletion per retained space and record, including repeat deletions after restore. */
-  removalSequences?: Record<string, number>;
   /** Reject in-flight visit reads across confirmed deletes and sync restores. */
   laborArrivalVersion?: number;
   /** Events, resets or removal history evictions that can make a complete calendar snapshot obsolete. */

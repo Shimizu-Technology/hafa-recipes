@@ -25,6 +25,8 @@ function comparable({ kind, data }: Pick<BabyRecord, "kind" | "data">, files: re
   const result = { ...data, attachment_ids: [...ids] };
   // The server drops the widget origin on every app edit. It is never a user edit.
   if (kind === "diaper") delete result.source;
+  if ((kind === "journal" || kind === "milestone") && result.caregivers === false) delete result.caregivers;
+  if (kind === "journal" && result.concern === false) delete result.concern;
   // The source cache drops these two read-only fields. Never compare a truncated cache with a full draft.
   if (partial) {
     delete result.source_text;
@@ -40,7 +42,8 @@ export function discardable(draft: EditorDraft, saved: BabyRecord | undefined, k
   if (!draft.existing) return keepDraft(draft);
   if (!saved) return true;
   const partial = saved.kind === "source" && !!saved.cache_partial;
-  return draft.title !== saved.title || draft.body !== saved.body || draft.occurred_at !== saved.occurred_at ||
+  return draft.title !== saved.title || draft.body !== saved.body || (draft.occurred_at !== saved.occurred_at &&
+    Date.parse(draft.occurred_at) !== Date.parse(saved.occurred_at)) ||
     (draft.child_id ?? null) !== (saved.child_id ?? null) || draft.shared !== undefined ||
     !same(comparable(draft, draft.files, uploads, partial), comparable(saved, kept, uploads, partial));
 }

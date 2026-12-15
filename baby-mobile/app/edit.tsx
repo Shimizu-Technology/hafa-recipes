@@ -28,7 +28,7 @@ import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib
 import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
-import { removalSequence } from "../lib/changes";
+import { observeRemovals } from "../lib/changes";
 import { discardable, keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
 import { ensureAiConsent } from "../lib/ai-consent";
@@ -115,7 +115,7 @@ export default function Edit() {
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
     openedAs = useRef<{ id: string; tracker?: Tracker } | null>(null),
     // A saved entry as it opened: read, or kept as a draft. What she changes on the page never changes whose it is (Dec 10).
-    uncachedOriginal = useRef<{ row: BabyRecord; sequence?: number } | undefined>(undefined),
+    [fetched, setFetched] = useState<BabyRecord>(),
     openedEntry = useRef<(EditorDraft & Partial<Pick<BabyRecord, "created_by" | "parents_visit">>) | BabyRecord | undefined>(undefined),
     retired = useRef(false),
     restored = useRef(false),
@@ -188,7 +188,8 @@ export default function Edit() {
   const keeps = (d: EditorDraft) => (keepDraft(d, changed.current) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
   useEffect(() => {
-    let active = true;
+    let active = true, stopObserving: (() => void) | undefined;
+    setFetched(undefined);
     void (async () => {
       try {
         // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
@@ -203,9 +204,15 @@ export default function Edit() {
         if (!d && params.id) {
           let row = b.records.find((r) => r.id === params.id);
           if (!row) {
-            const before = b.state;
+            const removed = new Set<string>(), personal = b.state.bootstrap?.personal_space_id;
+            stopObserving = observeRemovals(b.api, (space, id) => {
+              if (id !== params.id) return;
+              removed.add(space);
+              setFetched(known => known && (known.space_id ?? personal) === space ? undefined : known);
+            });
             row = await b.api.record(params.id);
-            uncachedOriginal.current = { row, sequence: removalSequence(before, row) };
+            if (!active) return;
+            if (!removed.has(row.space_id ?? personal ?? "")) setFetched(row);
           } else if (row.cache_partial) row = await b.api.record(params.id);
           openedEntry.current = row;
           d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
@@ -298,6 +305,7 @@ export default function Edit() {
     })();
     return () => {
       active = false;
+      stopObserving?.();
       if (!retired.current && latest.current) void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
     };
   }, [openedSlot]);
@@ -325,13 +333,9 @@ export default function Edit() {
     return () => app.remove();
   }, [openedSlot]);
   // A direct read stops being the baseline once sync supplies or removes this particular entry.
-  const fetched = uncachedOriginal.current;
-  const sequence = fetched && removalSequence(b.state, fetched.row);
-  const removedSinceRead = sequence !== undefined && sequence !== fetched?.sequence;
   useEffect(() => {
-    if (fetched && (removedSinceRead || b.records.some((row) => row.id === fetched.row.id)))
-      uncachedOriginal.current = undefined;
-  }, [b.records, fetched, removedSinceRead]);
+    if (fetched && b.records.some(row => row.id === fetched.id)) setFetched(undefined);
+  }, [b.records, fetched]);
   // Only the revision moves while a change this draft was built on lands or goes away behind it. What she's typing stays.
   useEffect(() => {
     const open = latest.current;
@@ -1143,7 +1147,7 @@ export default function Edit() {
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
   // Compare a recurring edit with the selected date, including its exceptions, rather than the series start.
-  const original = live ?? (fetched?.row.id === draft.id && !removedSinceRead ? fetched.row : undefined);
+  const original = live ?? (fetched?.id === draft.id ? fetched : undefined);
   const comparison = original && draft.event_edit
     ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
     : original;

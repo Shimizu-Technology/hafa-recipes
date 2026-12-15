@@ -50,3 +50,12 @@ it("ignores trimmed source fields in a partial cache but still sees editable not
   expect(discardable(draft, saved)).toBe(false);
   expect(discardable({ ...draft, body: "Note" }, saved)).toBe(true);
 });
+it("ignores equivalent timestamps and reverted visibility flags", () => {
+  const saved: BabyRecord = { ...empty, kind: "journal", data: {}, revision: 1, created_at: "", updated_at: "" };
+  const draft = { ...saved, existing: true, files: [], occurred_at: "2026-10-21T00:00:00.000+00:00",
+    data: { caregivers: false, concern: false } };
+  expect(discardable(draft, saved)).toBe(false);
+  expect(discardable(draft, { ...saved, data: { caregivers: true } })).toBe(true);
+  expect(discardable(draft, { ...saved, data: { concern: true } })).toBe(true);
+  expect(discardable({ ...draft, kind: "milestone", data: { caregivers: false } }, { ...saved, kind: "milestone" })).toBe(false);
+});
