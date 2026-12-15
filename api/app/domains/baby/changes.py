@@ -31,6 +31,9 @@ from app.domains.baby.models import (
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.share_models import BabyShareCapture, BabyShareCredential
 from app.domains.baby.today import today_lists
+from app.domains.baby.viewer_revisions import available as viewer_revisions_available
+from app.domains.baby.viewer_revisions import load as load_viewer_revisions
+from app.domains.baby.viewer_revisions import visible_sequence
 
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 ENTITIES = (("child", BabyChild), ("record", BabyRecord), ("attachment", BabyAttachment),
@@ -92,15 +95,28 @@ async def changes(db: Database, access: ChangesAccess,
                 "access_version": grant.access_version, **key, "cursor": 0, "items": [], "has_more": False, "reset": True})
             continue
         candidates = []
+        viewer = grant.role == "caregiver" and await viewer_revisions_available(db)
         for entity, model in ENTITIES:
             scope = conversation_scope(model, access) if model in (BabyConversation, BabyMessage) else access.condition(model)
             if model in (BabyShareCapture, BabyShareCredential):
                 scope &= model.app_user_id == access.actor
             if model is BabyAttachment:
-                scope &= (model.state == "deleted") | attachment_visibility(access)
+                if viewer:
+                    # Shared removals invalidate the audience separately. Never disclose a hidden upload's ID.
+                    scope &= ((model.app_user_id == access.actor) | (model.state != "deleted")) & attachment_visibility(access)
+                else:
+                    scope &= (model.state == "deleted") | attachment_visibility(access)
             query = select(model).where(scope, model.space_id == grant.id,
-                model.change_seq > start, model.change_seq <= ceiling).order_by(model.change_seq).limit(limit + 1)
-            candidates.extend((row.change_seq, entity, row) for row in await db.scalars(query))
+                model.change_seq > start, model.change_seq <= ceiling)
+            if viewer and model is BabyRecord:
+                # Keep the indexed lower bound even when this caregiver sees an earlier edit.
+                sequence = visible_sequence(access.actor)
+                visible = query.add_columns(sequence.label("visible_seq")).where(sequence > start)
+                candidates.extend((seq, entity, row) for row, seq in await db.execute(
+                    visible.order_by(sequence).limit(limit + 1)))
+            else:
+                rows = await db.scalars(query.order_by(model.change_seq).limit(limit + 1))
+                candidates.extend((row.change_seq, entity, row) for row in rows)
         tombstones = await db.scalars(select(BabyMovedOut).where(BabyMovedOut.space_id == grant.id,
             BabyMovedOut.seq > start, BabyMovedOut.seq <= ceiling).order_by(BabyMovedOut.seq).limit(limit + 1))
         candidates.extend((row.seq, "removed", row) for row in tombstones)
@@ -126,6 +142,7 @@ async def changes(db: Database, access: ChangesAccess,
         journal_children = await readable_journal_children(db, records, access)
         visit_links = await readable_visit_events(db, records, access)
         hidden_attachments = await caregiver_labor_attachments(db, records, access)
+        await load_viewer_revisions(db, access, records)
         child_ids = {row.child_id for _, entity, row in selected if entity == "conversation" and row.child_id}
         readable_children = set(await db.scalars(select(BabyChild.id).where(BabyChild.id.in_(child_ids),
             access.condition(BabyChild), BabyChild.deleted_at.is_(None)))) if child_ids else set()

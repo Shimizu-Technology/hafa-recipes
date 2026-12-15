@@ -196,7 +196,7 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
-async def keep_entry(db, access, generation, row, snapshot, identifiers):
+async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
     """After `delete_record` wipes a journal entry, milestone or question: keep what it held, files and all.
 
     A caregiver's delete takes the parents' photos off too, into an item of their own that only the parents see, so the
@@ -206,7 +206,7 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
     if row.kind not in KEPT_KINDS or not getattr(access, "enabled", False) or not await available(db):
         return False
     held, others, at = [], [], now()
-    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others)
+    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others, unchanged=unchanged)
     # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
     for file in await still_used(db, access, generation, identifiers):
         (others if access.target.role != "parent" and file.app_user_id != access.actor else held).append(file)
@@ -219,7 +219,7 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
     return True
 
 
-async def keep_files(db, access, generation, row, identifiers, before=None):
+async def keep_files(db, access, generation, row, identifiers, before=None, *, unchanged=None):
     """Files a save took off an entry, each kept on its own so each can go back. False when they aren't kept.
     `before` is `file_snapshot` of the entry as it was before the save, so a save that also moves it to another baby
     still records where the photo was."""
@@ -227,7 +227,7 @@ async def keep_files(db, access, generation, row, identifiers, before=None):
         return False
     before = before or file_snapshot(access, row)
     held, at = [], now()
-    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
+    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, unchanged=unchanged)
     # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
     held += [file for file in await still_used(db, access, generation, identifiers)
              if access.target.role == "parent" or file.app_user_id == access.actor]
@@ -783,12 +783,15 @@ async def restore_file(db, access, grant, item, record, at, choice):
     await cancel_cleanup(db, item, at)
     files = await put_back(db, access, item, rows)
     merged = kept + [value for value in files if value not in kept]
-    previous_media = labor_media_ids(record)
+    from app.domains.baby.viewer_revisions import before, record_change
+
+    previous_media, previous = labor_media_ids(record), before(record)
     record.data = {**record.data, "attachment_ids": merged}
     record.revision, record.updated_at = record.revision + 1, at
     # Stamped before the caregiver refresh, whose update flushes this row.
     await touch(record, access.target)
     await refresh_labor_media_access(db, record, previous_media)
+    await record_change(db, access, record, previous)
     await db.delete(item)
     return record
 

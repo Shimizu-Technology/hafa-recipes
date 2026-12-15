@@ -36,6 +36,7 @@ from app.domains.baby.schemas import (
 )
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import day_start, kind_query
+from app.domains.baby.viewer_revisions import load, viewer_revision
 
 
 def stamp_provider_default(data, previous=None):
@@ -104,7 +105,7 @@ class Occurrence(NamedTuple):
         first, last = self.day_span(profile_zone)
         return [first + timedelta(days=n) for n in range((last - first).days + 1)]
 
-    def item(self):
+    def item(self, access=None):
         event, local = self.event, lambda moment: moment and moment.astimezone(self.zone).isoformat()
         return {
             "event_id": str(self.row.id),
@@ -122,7 +123,7 @@ class Occurrence(NamedTuple):
             "child_id": self.row.child_id,
             "repeats": event.recurrence is not None,
             "changed": bool(self.changes),
-            "revision": self.row.revision,
+            "revision": viewer_revision(self.row, access),
         }
 
 
@@ -239,6 +240,8 @@ async def occurrences(db, owner, generation, child_id, window):
     ``MAX_OCCURRENCES`` and one more are built, however many events there are.
     """
     query = event_query(owner, generation, child_id, window)
+    if getattr(owner, "enabled", False):
+        query = query.add_columns(BabyRecord.space_id, BabyRecord.generation)
     rows = (await db.execute(query.limit(ROW_LIMIT + 1))).all()
     streams = []
     for start in range(0, min(len(rows), ROW_LIMIT), BATCH):
@@ -343,8 +346,9 @@ async def event_list(
         await owned(db, BabyChild, access, member.generation, child_id)
     zone = ZoneInfo(Profile.model_validate(member.profile).timezone)
     found, complete = await occurrences(db, access, member.generation, child_id, window_for(first, last, zone))
+    await load(db, access, [item.row for item in found[:MAX_OCCURRENCES]])
     return {
-        "items": [item.item() for item in found[:MAX_OCCURRENCES]],
+        "items": [item.item(access) for item in found[:MAX_OCCURRENCES]],
         "complete": complete and len(found) <= MAX_OCCURRENCES,
         "from": first,
         "to": last,
@@ -389,6 +393,8 @@ async def series_for_edit(db, access, generation, identifier, client):
     if parents_visit(row, access):
         # A parent's own visit is theirs to change, a date or the whole series (Dec 10).
         raise HTTPException(403, PARENTS_VISIT)
+    # Idempotent retries return before save_series checks the revision.
+    await load(db, access, [row])
     return row
 
 
@@ -423,9 +429,10 @@ def resaved(row, event):
 
 
 async def save_series(db, row, event, revision, access):
-    from app.domains.baby.router import record_response, revision_matches
+    from app.domains.baby.router import record_response
+    from app.domains.baby.viewer_revisions import check
 
-    revision_matches(row, revision)
+    await check(db, row, revision, access)
     resaved(row, event)
     await touch(row, access.target)
     await db.commit()
@@ -513,8 +520,11 @@ async def split_replay(db, prior, fingerprint, access, generation, identifier, u
         raise HTTPException(409, "This save identity was already used with different content")
     if prior.deleted_at:
         raise HTTPException(410, "This entry was removed; create a new entry")
+    await load(db, access, [prior])
     try:
-        series = record_response(await owned(db, BabyRecord, access, generation, identifier), access)
+        current = await owned(db, BabyRecord, access, generation, identifier)
+        await load(db, access, [current])
+        series = record_response(current, access)
     except HTTPException:
         series = None  # Deleted or moved since; the new series is still what was asked for.
     return {"series": series, "event": record_response(prior, access)}
@@ -534,8 +544,8 @@ async def split_series(
         can_create,
         check_for_member,
         record_response,
-        revision_matches,
     )
+    from app.domains.baby.viewer_revisions import check
 
     only_current_clients(client)
     access.check_generation(generation)
@@ -591,7 +601,7 @@ async def split_series(
         # A series edit is not a sharing decision, even when its author removes the source words.
         new.data["just_me"] = True
     stamp_provider_default(new.data, row.data)
-    revision_matches(row, body.revision)
+    await check(db, row, body.revision, access)
     if not is_start(row.occurred_at, zone, event.rule, body.from_start):
         raise HTTPException(422, "That is not one of this event's dates")
     last = body.from_start.astimezone(zone).date() - timedelta(days=1)
