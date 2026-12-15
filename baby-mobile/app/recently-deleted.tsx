@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
@@ -60,28 +60,38 @@ export default function RecentlyDeleted() {
     if (code === "already_back") void b.sync();
     return true;
   }
-  const previewing = useRef<typeof asked>(undefined);
-  useEffect(() => () => { previewing.current = undefined; }, [asked]);
+  // Closing must retire both pending steps immediately, before React commits
+  // the dismissal. Profile changes alone do not replace the open question.
+  const preview = useRef<{ started: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (asked) preview.current = { started: false };
+    return () => { preview.current = null; };
+  }, [asked]);
+  function closeQuestion() {
+    preview.current = null;
+    setAsked(undefined);
+  }
   const stale = !!asked && !asked.refusal && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
   useEffect(() => {
-    if (!asked || !stale || previewing.current === asked) return;
+    const opening = preview.current;
+    if (!asked || !stale || !opening || opening.started) return;
     let active = true;
     // A second correction may put the refreshed profiles ahead of the prompt.
     // Request at most one new comparison per opening. Never replay a restore.
     async function update(current: NonNullable<typeof asked>) {
       await b.refresh();
-      if (!active || current.rechecked || !needsProfileRefresh(current.question, b.latest().bootstrap?.children ?? [])) return;
+      if (!active || !opening || preview.current !== opening || current.rechecked || !needsProfileRefresh(current.question, b.latest().bootstrap?.children ?? [])) return;
       const fenced = fence(current.item);
       if (!fenced) return;
       // Profile sync may toggle stale while this is in flight. Only closing or
       // replacing the question should discard its answer.
-      previewing.current = current;
+      opening.started = true;
       try {
         await b.api.restoreTrash(current.item, fenced, { to: "preview" });
       } catch (error) {
-        if (!(error instanceof ApiError) || previewing.current !== current) return;
+        if (!(error instanceof ApiError) || preview.current !== opening) return;
         if (removeUnavailable(current.item, error.code)) {
-          setAsked(undefined);
+          closeQuestion();
           toast(messageFor(error));
           return;
         }
@@ -174,7 +184,7 @@ export default function RecentlyDeleted() {
     { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", item.kind === "file") },
   ]);
   // The sheet closes on a choice; a further question opens it again with the new place.
-  const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { setAsked(undefined); restore(item, choice); };
+  const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { closeQuestion(); restore(item, choice); };
   const sheet = asked?.refusal ? { title: "Can’t restore this item", message: asked.refusal, confirm: null, apart: "" }
     : asked && restoreSheet(asked.question, bootstrap?.children ?? [],
     familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again, asked.item.kind === "entry");
@@ -201,7 +211,7 @@ export default function RecentlyDeleted() {
         { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline", disabled: busy, onPress: () => restore(chosen) },
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
       ] : []} />
-    <ActionSheet visible={!!asked} onClose={() => setAsked(undefined)} title={sheet?.title} message={sheet?.message}
+    <ActionSheet visible={!!asked} onClose={closeQuestion} title={sheet?.title} message={sheet?.message}
       cancelTitle="Keep in Recently Deleted"
       actions={asked && !asked.refusal && sheet ? [
         ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,

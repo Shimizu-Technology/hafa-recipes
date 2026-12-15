@@ -331,6 +331,26 @@ describe("Recently Deleted", () => {
       expect(mock.toast).toHaveBeenCalledWith("said " + code);
       expect(mock.baby.sync).toHaveBeenCalledTimes(code === "already_back" ? 1 : 0);
     });
+    it.each(["erased", "already_back", "refresh"])("ignores %s delivered in the same batch as cancellation", async code => {
+      const api = withChildren();
+      let finish!: () => void;
+      mock.baby.refresh = vi.fn(() => code === "refresh" ? new Promise<void>(resolve => { finish = resolve; }) : Promise.resolve());
+      api.restoreTrash.mockRejectedValueOnce(changed(2)).mockImplementationOnce(() => new Promise((_, reject) => {
+        finish = () => reject(new ApiError("said " + code, code === "erased" ? 410 : 409, false, undefined, code));
+      }));
+      await mount();
+      await choose(0, "Restore photo");
+      await act(async () => {
+        question().props.onClose();
+        finish();
+      });
+      expect(question().props.visible).toBe(false);
+      expect(tiles()).toHaveLength(1);
+      expect(mock.toast).not.toHaveBeenCalled();
+      expect(mock.announce).not.toHaveBeenCalled();
+      expect(mock.baby.sync).not.toHaveBeenCalled();
+      expect(api.restoreTrash).toHaveBeenCalledTimes(code === "refresh" ? 1 : 2);
+    });
     it.each([false, true])("refreshes an outdated comparison without restoring (cancel: %s)", async cancel => {
       const api = withChildren();
       mock.baby.refresh = vi.fn(async () => {
