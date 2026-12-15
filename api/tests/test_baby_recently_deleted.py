@@ -1847,22 +1847,28 @@ async def test_mixed_birth_milestone_restores_text_and_ordinary_photo(fam):
     assert (await restore_photo(fam, retained, to="restricted")).status_code == 409
 
 
-async def test_detached_milestone_keeps_ready_snapshot_photo_after_confirmation(fam):
+@pytest.mark.parametrize("legacy_personal", [False, True])
+async def test_detached_milestone_keeps_ready_snapshot_photo_after_confirmation(fam, legacy_personal):
     fam.api.settings.baby_shared_photo_holds_enabled = False
-    child = await child_named(fam, "K")
-    photo = await recheck.upload(fam.api, fam.family, "owner")
-    await save(fam, fam.h, title="Other", data={"attachment_ids": [photo]})
-    milestone = await save(fam, fam.h, "milestone", title="Sits", child_id=child,
+    space = fam.personal if legacy_personal else fam.family
+    headers = {**fam.h, "X-Baby-Space": str(space)}
+    child = (await fam.c.post(API + "/children", headers=headers, json={"name": "K"})).json()["id"]
+    photo = await recheck.upload(fam.api, space, "owner")
+    await save(fam, headers, title="Other", data={"attachment_ids": [photo]})
+    milestone = await save(fam, headers, "milestone", title="Sits", child_id=child,
                            data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
-    await delete(fam, fam.h, milestone)
+    await delete(fam, headers, milestone)
     entry, = await held(fam)
     assert not entry.attachment_ids
     async with fam.api.sessions() as db:
         (await db.get(BabyChild, UUID(child))).deleted_at = now()
+        if legacy_personal:
+            old = await db.get(BabyTrash, entry.id)
+            old.snapshot = {key: value for key, value in old.snapshot.items() if key != "split_files"}
         await db.commit()
-    prompt = await restore_photo(fam, entry)
+    prompt = await restore_photo(fam, entry, headers)
     assert prompt.status_code == 409
-    result = await restore_photo(fam, entry, confirm=prompt.json()["detail"]["confirm"])
+    result = await restore_photo(fam, entry, headers, confirm=prompt.json()["detail"]["confirm"])
     assert result.status_code == 200
     assert result.json()["record"]["data"]["attachment_ids"] == [photo]
 

@@ -864,8 +864,8 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     candidates = item.attachment_ids if grant.role != "parent" else data.get("attachment_ids")
     returning_files = None
     if detached:
-        if record.kind == "milestone" and "split_files" not in snapshot:
-            # A live link elsewhere cannot prove a legacy milestone kept this photo.
+        if grant.space.kind == "family" and record.kind == "milestone" and "split_files" not in snapshot:
+            # Only family milestones could have a dismissed caregiver split before split_files.
             candidates = item.attachment_ids
         allowed = [value for value in candidates or [] if value not in protected and value not in excluded]
         returning_files = await returnable(db, item, allowed, set(item.attachment_ids))
