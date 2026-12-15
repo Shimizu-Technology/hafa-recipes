@@ -860,20 +860,25 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam, delet
     assert items[0]["files"] == []
 
 
-@pytest.mark.parametrize("shared_holds", [False, True])
+@pytest.mark.parametrize("shared_holds,missing_deleter", [(False, False), (True, False), (False, True)])
 @pytest.mark.parametrize("whole", [False, True])
-async def test_birth_day_deleted_before_last_milestone_link(fam, shared_holds, whole):
+async def test_birth_day_deleted_before_last_milestone_link(fam, shared_holds, whole, missing_deleter):
     fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
     child = await child_named(fam, "K")
     photo = await recheck.upload(fam.api, fam.family, "caregiver")
     milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=child,
                            data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
     photos = [photo]
-    if whole:
+    if whole and not missing_deleter:
         photos.append(await recheck.upload(fam.api, fam.family, "owner"))
     step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": photos})
     await delete(fam, fam.h, step)
     birth, = await held(fam)
+    if missing_deleter:
+        # Family trash survives account deletion with ON DELETE SET NULL.
+        async with fam.api.sessions() as db:
+            (await db.get(BabyTrash, birth.id)).deleted_by = None
+            await db.commit()
     if whole:
         await delete(fam, fam.hc, milestone)
     else:
@@ -894,11 +899,30 @@ async def test_birth_day_deleted_before_last_milestone_link(fam, shared_holds, w
     assert kept.purge_after == birth.purge_after and set(kept.attachment_ids) == set(photos)
     if not shared_holds:
         job = await job_of(fam, kept)
+        if missing_deleter:
+            assert kept.deleted_by is None and job.app_user_id == "caregiver"
         assert job.next_attempt_at == birth.purge_after
         assert job.storage_prefix_count == len(set(job.storage_prefixes)) == len(photos)
     restored = await fam.c.post(f"{API}/trash/{birth.id}/restore", headers=fam.h)
     assert restored.status_code == 200, restored.text
     assert restored.json()["record"]["data"]["attachment_ids"] == photos
+
+
+@pytest.mark.parametrize("shared_holds", [False, True])
+async def test_expired_journal_does_not_block_upload_deletion_before_sweep(fam, monkeypatch, shared_holds):
+    fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    await save(fam, fam.hc, "milestone", title="Sits", child_id=await child_named(fam, "K"),
+               data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    journal = await save(fam, fam.h, title="Firsts", data={"attachment_ids": [photo]})
+    await delete(fam, fam.h, journal)
+    item, = await held(fam)
+    path = f"{API}/attachments/{photo}"
+    monkeypatch.setattr(trash, "now", lambda: item.purge_after - timedelta(seconds=1))
+    assert (await fam.c.delete(path, headers=fam.hc)).status_code == 404
+    monkeypatch.setattr(trash, "now", lambda: item.purge_after)
+    assert (await fam.c.delete(path, headers=fam.hc)).status_code == 204
+    assert (await held(fam))[0].id == item.id
 
 
 async def test_caregiver_cannot_erase_birth_day_snapshot_while_another_entry_uses_upload(fam):

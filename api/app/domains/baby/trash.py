@@ -201,7 +201,7 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
-async def retained_birth_photos(db, row, identifiers, retired, at):
+async def retained_birth_photos(db, actor, row, identifiers, retired, at):
     """Keep Birth day protection when the last ordinary link disappears after the journal was deleted."""
     wanted = {str(value) for value in identifiers}
     if not wanted:
@@ -229,7 +229,8 @@ async def retained_birth_photos(db, row, identifiers, retired, at):
         job = await waiting_cleanup(db, item, now())
         prefix = stored_prefix(file)
         if job is None:
-            job = cleanup_job(item.deleted_by, [prefix], after=item.purge_after)
+            # The current write retires the bytes. The original deleter may no longer have an account.
+            job = cleanup_job(actor, [prefix], after=item.purge_after)
             db.add(job)
             await db.flush()
             item.cleanup_job_id = job.id
@@ -257,7 +258,7 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
     retired = held + others
     if not is_labor_record(SimpleNamespace(kind=row.kind, data=snapshot.get("data"))):
-        linked.update(await retained_birth_photos(db, row, identifiers, retired, at))
+        linked.update(await retained_birth_photos(db, access.actor, row, identifiers, retired, at))
     held, others = [], []
     for file in retired + shared_files:
         # The caregiver can delete their milestone normally without releasing or
@@ -292,7 +293,7 @@ async def keep_files(db, access, generation, row, identifiers, before=None, *, u
     before = before or file_snapshot(access, row)
     held, at = [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, unchanged=unchanged)
-    protected = set() if before.get("labor") else await retained_birth_photos(db, row, identifiers, held, at)
+    protected = set() if before.get("labor") else await retained_birth_photos(db, access.actor, row, identifiers, held, at)
     # Taken off here while another entry still has it: this removal gets its own 30 days all the same.
     held += [file for file in await still_used(db, access, generation, identifiers)
              if access.target.role == "parent" or file.app_user_id == access.actor]
@@ -393,6 +394,10 @@ async def drop_file(db, file, access) -> bool:
     items = list(await db.scalars(select(BabyTrash).where(
         BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation, references,
     ).order_by(BabyTrash.id).with_for_update()))
+    if caregiver:
+        # Recovery ends at the deadline even if the sweep has not run yet.
+        at = now()
+        items = [item for item in items if item.purge_after > at]
     if caregiver and items:
         # A file ID cannot grant more authority than the current role has in
         # Recently Deleted. Check every affected item before releasing any.
