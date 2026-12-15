@@ -134,7 +134,8 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
     if (!page) return true;
     if (row.kind === "event" && row.data.birth_record === true) terminal.add(key);
     const prior = before.get(row.id);
-    const unchanged = !page.has_more && prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+    const unchanged = (!page.has_more || deletedRecords.has(key)) && prior &&
+      prior.space_id === row.space_id && prior.generation === row.generation &&
       prior.revision === row.revision;
     if ((unchanged || terminal.has(key)) &&
         (row.generation === undefined || page.generation === row.generation)) return false;

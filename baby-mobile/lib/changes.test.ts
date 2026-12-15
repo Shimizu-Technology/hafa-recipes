@@ -472,3 +472,16 @@ it("invalidates a direct read on a committed record deletion before the next pag
   expect(seen).toEqual([personal, personal]);
   stop();
 });
+
+it("removes a cached event on a held partial page only if the cached revision still matches", () => {
+  const event = { ...row("event", 1, personal), kind: "event" as const };
+  const before = start({ records: [event] });
+  const delayed = answer(page(personal, [{ id: event.id, seq: 7, entity: "record", removed: true }], { has_more: true }));
+  for (const revision of [1, 2]) {
+    const current = { ...event, revision };
+    const kept = new Set<string>();
+    const after = keepBirthRemovals(before, start({ records: [current], laborArrivalVersion: 1 }), delayed, kept);
+    expect(after.records).toEqual(revision === 1 ? [] : [current]);
+    expect(kept.has(personal + ":" + event.id)).toBe(revision === 1);
+  }
+});
