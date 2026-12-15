@@ -1220,7 +1220,8 @@ async def test_paging_when_theres_nothing_or_exactly_a_page(fam):
         await delete(fam, fam.h, record)
     exact = (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": 3})).json()
     assert len(exact["items"]) == 3 and exact["next"] is None
-    for bad in ("nonsense", "W10", trash.base64.urlsafe_b64encode(b'["2026-12-01T00:00:00", "x"]').decode()):
+    for bad in ("nonsense", "W10", trash.base64.urlsafe_b64encode(b'["2026-12-01T00:00:00+00:00", 12]').decode(),
+                trash.base64.urlsafe_b64encode(b'["2026-12-01T00:00:00", "x"]').decode()):
         assert (await fam.c.get(API + "/trash", headers=fam.h, params={"before": bad})).status_code == 422
     for limit in (0, 501):
         assert (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": limit})).status_code == 422

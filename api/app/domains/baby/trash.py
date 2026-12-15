@@ -488,7 +488,10 @@ def page_mark(item):
 
 def read_mark(before):
     try:
-        at, identifier = json.loads(base64.urlsafe_b64decode(before + "=" * (-len(before) % 4)))
+        values = json.loads(base64.b64decode(before + "=" * (-len(before) % 4), altchars=b"-_", validate=True))
+        if not isinstance(values, list) or len(values) != 2 or not all(isinstance(v, str) for v in values):
+            raise ValueError
+        at, identifier = values
         at = datetime.fromisoformat(at)
         if at.tzinfo is None:
             raise ValueError

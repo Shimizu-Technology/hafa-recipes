@@ -260,6 +260,36 @@ describe("Recently Deleted", () => {
     const older = () => all("Button").find((n) => /older/.test(n.props.accessibilityLabel));
     const press = async (node = older()) => { await act(async () => { node!.props.onPress(); }); await act(async () => undefined); };
 
+    it("keeps Show older reachable after deleting the only loaded item", async () => {
+      const api = setup();
+      api.trash.mockResolvedValueOnce({ items: [item("one")], days: 30, next: "more" })
+        .mockResolvedValueOnce({ items: [item("two")], days: 30, next: null });
+      await mount();
+      await choose(0, "Delete now");
+      await act(async () => mock.alert.mock.calls[0][2][1].onPress());
+      expect(tiles()).toHaveLength(0);
+      await press();
+      expect(tiles()).toHaveLength(1);
+      expect(api.trash).toHaveBeenLastCalledWith({ before: "more", limit: 60 });
+    });
+    it("clears parent tiles and ignores an older page arriving after demotion", async () => {
+      const { api } = paged();
+      await mount();
+      let finish!: () => void;
+      api.trash.mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ items: [item("private")], days: 30, next: null });
+      })).mockResolvedValueOnce({ items: [], days: 30, next: null });
+      await press();
+      await act(async () => { tiles()[0].props.onPress(); });
+      const { state } = mock.baby;
+      mock.baby.state = { ...state, bootstrap: { ...state.bootstrap, spaces: state.bootstrap.spaces.map(
+        (space: { id: string }) => space.id === "fam" ? { ...space, role: "caregiver", access_version: 2 } : space) } };
+      await act(async () => renderer!.update(<RecentlyDeleted />));
+      await act(async () => finish());
+      expect(sheet().props.visible).toBe(false);
+      expect(tiles()).toHaveLength(0);
+      expect(older()).toBeUndefined();
+    });
     it("shows the newest page, then older ones from Show older until there are no more", async () => {
       const { api } = paged();
       await mount();

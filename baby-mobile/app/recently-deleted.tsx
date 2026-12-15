@@ -29,7 +29,18 @@ const PAGE = 60;
  * has left. In a family both parents see what either deleted there; a caregiver only their own milestones and photos.
  * Read when it opens and kept in memory only, like the album.
  */
+function audience(state: DeviceState) {
+  return JSON.stringify([state.bootstrap?.generation, readAccessKey(state.bootstrap),
+    state.changes?.access, state.changes?.memberships]);
+}
+
 export default function RecentlyDeleted() {
+  const b = useBaby();
+  // Clear the grid, selected item and cursor together when the reader's grant changes.
+  return <DeletedList key={JSON.stringify([b.owner, audience(b.state)])} />;
+}
+
+function DeletedList() {
   const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
     [next, setNext] = useState<string | null>(null), [older, setOlder] = useState<"idle" | "busy" | "failed">("idle"),
@@ -41,25 +52,31 @@ export default function RecentlyDeleted() {
     let active = true;
     // A Show older still in flight belongs to the list this replaces.
     read.current += 1;
-    const want = Math.max(shown.current, PAGE);
+    const want = shown.current;
     setFailed(false);
     // Read again as far as she'd scrolled, so a restore never takes the older items she'd opened away.
     (async () => {
-      let found: TrashItem[] = [], before: string | null = null;
+      const found: TrashItem[] = [], seen = new Set<string>();
+      let before: string | null = null;
       do {
         const answer = await b.api.trash({ limit: PAGE, ...(before ? { before } : {}) });
-        found = [...found, ...answer.items.filter((one) => !found.some((seen) => seen.id === one.id))];
+        if (!active) return;
+        for (const item of answer.items) if (!seen.has(item.id)) {
+          seen.add(item.id);
+          found.push(item);
+        }
         before = answer.next ?? null;
       } while (before && found.length < want);
       return { found, before };
-    })().then(({ found, before }) => {
-      if (!active) return;
+    })().then(result => {
+      if (!active || !result) return;
+      const { found, before } = result;
       shown.current = found.length;
       setItems(found);
       setNext(before);
       setOlder("idle");
     }).catch(() => { if (active) setFailed(true); });
-    return () => { active = false; };
+    return () => { active = false; read.current += 1; };
   }, [attempt]);
   async function showOlder() {
     if (!next || older === "busy") return;
@@ -83,7 +100,9 @@ export default function RecentlyDeleted() {
   const drop = (item: TrashItem) => setItems((now) => now?.filter((one) => one.id !== item.id));
   /** Its own space's fence, as this phone holds it now: a restore or Delete now goes only there, and nowhere it's left. */
   const fence = (item: TrashItem) => {
-    const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
+    const current = b.latest ? b.latest() : b.state;
+    if (audience(current) !== audience(b.state)) return null;
+    const space = current.bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
   async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean) {
@@ -161,7 +180,7 @@ export default function RecentlyDeleted() {
       <Button secondary title="Try again" onPress={() => setAttempt((n) => n + 1)} />
     </View>
       : !items ? <Loading label="Looking for what was deleted…" />
-      : !items.length ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
+      : !items.length && !next ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
       : <View style={{ gap: 12 }}>
         <View testID="recently-deleted" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
           {items.map((item) => <DeletedTile key={item.id} item={item} timeZone={bootstrap?.profile.timezone} onPress={() => setChosen(item)} />)}
