@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Column,
@@ -949,7 +949,7 @@ async def restore_choice(identifier: UUID, user: User, db: Database, generation:
 
 @router.post("/trash/{identifier}/restore")
 async def restore(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None,
-                  choice: RestoreChoice | None = Body(default=None)):
+                  choice: RestoreChoice | None = None):
     access.check_generation(generation)
     item, grant, files = await held_item(db, access, identifier, write=True)
     if choice and choice.to == "restricted":
