@@ -5,12 +5,12 @@ import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWind
 import { useBaby } from "@/lib/context";
 import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
-import { retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
+import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
 import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
-import { feedWrite, finishFeed, startFeed, switchFeed, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
+import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
 import { router } from "expo-router";
 import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
@@ -81,17 +81,17 @@ export const twoAcrossTextLimit = 1.6;
 const QuickWritePending = createContext(false);
 
 /** One big choice inside a panel or running card. `strong` marks the suggested one. */
-export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
+export function Option({ label, detail, spoken, hint, strong, height = 76, wraps, twoColumns, singleLine, disabled: unavailable, pending, onPress }: { label: string; detail?: string;
   /** What VoiceOver reads, when label and detail together don't read as one phrase. */
   spoken?: string; hint?: string; strong?: boolean; height?: number;
   /** One of too many for a row, so it wraps rather than splitting a word. */
-  wraps?: boolean; twoColumns?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
+  wraps?: boolean; twoColumns?: boolean; singleLine?: boolean; disabled?: boolean; pending?: string; onPress: () => void }) {
   const disabled = useContext(QuickWritePending) || !!unavailable,
     c = useColors(), { fontScale } = useWindowDimensions(), limit = twoColumns ? twoAcrossTextLimit : 0;
   return <PressTarget accessibilityRole="button" accessibilityState={{ busy: !!pending, disabled: !!disabled }} accessibilityLabel={pending ?? spoken ?? (detail ? `${label}, ${detail}` : label)} accessibilityHint={hint} disabled={disabled} onPress={onPress}
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
-    <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }} numberOfLines={pending ? 1 : undefined} adjustsFontSizeToFit={!!pending}>{pending ?? label}</Text>
+    <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }} numberOfLines={pending || singleLine ? 1 : undefined} adjustsFontSizeToFit={!!pending || singleLine}>{pending ?? label}</Text>
     {!!detail && <Text key={`d:${fontScale}`} accessibilityElementsHidden={!!pending} maxFontSizeMultiplier={limit} style={{ opacity: pending ? 0 : 1, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
   </PressTarget>;
 }
@@ -120,58 +120,50 @@ function Tile({ icon, label, hint, primary, open, many, twoColumns, docked, onPr
   </PressTarget>;
 }
 
-/**
- * The running feed, kept compact so the page under it stays usable: side and elapsed time, Switch and Done.
- * Ignoring it is fine; the feed is already saved. Past the hour it asks whether the feed ended, and when.
- */
-function RunningCard({ feed, timeZone, pending, onSwitch, onDone }: { feed: RunningFeed; pending?: "switch" | "finish"; timeZone?: string | null; onSwitch: () => void; onDone: () => void }) {
-  const c = useColors(), { fontScale } = useWindowDimensions(), now = useSecondClock(true),
-    // "Ended earlier…" open at the hour carries on as "It ended at…", with what she'd chosen.
+type PendingTap = { id: string; action: FeedControl | "sleep"; at: Date };
+
+/** One row of controls in the same order while timing, paused, or asking about a forgotten end. */
+function RunningCard({ feed, timeZone, writing, onAction }: { feed: RunningFeed; writing?: PendingTap; timeZone?: string | null; onAction: (kind: FeedControl) => void }) {
+  const c = useColors(), { fontScale } = useWindowDimensions(),
+    pending = writing?.id === feed.record.id ? writing.action : undefined,
+    tick = useSecondClock(!feed.paused),
+    // Freeze at the tap even while the accessibility check or local write is slow.
+    now = writing && (pending === "pause" || pending === "finish") ? writing.at : tick,
     ending = useState<string | null>(null), [, setEnding] = ending,
-    open = feed.segments[feed.segments.length - 1], side = open.side,
-    earlier = feed.segments.slice(0, -1)
-      .map((s) => `${word[s.side]} ${clockText(new Date(s.ended_at!).getTime() - new Date(s.started_at).getTime())}`).join(", "),
-    spent = clockText(now.getTime() - new Date(open.started_at).getTime()),
-    // Past the hour a ticking clock means nothing; it asks instead. The one-tap end says how long it would make the feed.
-    overdue = now.getTime() - new Date(feed.started_at).getTime() >= runningLimit,
-    recent = touchedRecently(feed.record, now),
-    length = duration((now.getTime() - new Date(feed.started_at).getTime()) / 60_000),
-    // Mid-sentence, "Yesterday 9:29 PM" reads as "yesterday 9:29 PM".
+    [savingEnd, setSavingEnd] = useState(false),
+    side = feed.segments[feed.segments.length - 1].side, opposite = other(side),
+    totals = feedTotals(feed.segments, now), spent = clockText(totals[side] * 1000),
+    status = feed.paused ? "Paused" : "Feeding",
+    earlier = feed.side === "both" ? ` · ${word[opposite]} ${clockText(totals[opposite] * 1000)} · Total ${clockText(totals.total * 1000)}` : "",
+    long = totals.total * 1000 >= runningLimit, overdue = long && !feed.paused,
+    recent = touchedRecently(feed.record, now), length = duration(totals.total / 60),
     began = friendlyTime(feed.started_at, now, timeZone).replace(/^(Yesterday|Today)\b/, (word) => word.toLowerCase()),
     opens = { accessibilityRole: "button" as const, accessibilityHint: "Opens this feed", onPress: () => router.push({ pathname: "/record/[id]", params: { id: feed.record.id } }) },
-    // One line: each Switch adds a side to it, and a second line would push Switch down under her thumb. The feed has them all.
-    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} numberOfLines={1} style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
-    switchSide = <Option label="Switch" detail={`to ${word[other(side)]}`} spoken={`Switch to ${word[other(side)]}`} height={quickTarget} disabled={!!pending} pending={pending === "switch" ? "Switching…" : undefined} onPress={onSwitch} />;
+    eyebrow = (text: string) => <Text key={`e:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} numberOfLines={1} adjustsFontSizeToFit style={{ ...typeScale.footnote, fontFamily: fonts.semibold, color: c.accentText }}>{text}</Text>,
+    locked = !!writing || savingEnd,
+    controls = <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <Option label="Switch" singleLine detail={`to ${word[opposite]}`} spoken={`Switch to ${word[opposite]}`} height={quickTarget}
+        disabled={locked || feed.paused} pending={pending === "switch" ? "Switching…" : undefined} onPress={() => { if (!feed.paused) onAction("switch"); }} />
+      <Option label={feed.paused ? "Resume" : "Pause"} singleLine height={quickTarget} disabled={locked}
+        pending={pending === "pause" ? "Pausing…" : pending === "resume" ? "Resuming…" : undefined}
+        onPress={() => onAction(feed.paused ? "resume" : "pause")} />
+      <Option label="Done" detail={long ? "ended now" : undefined} singleLine spoken={overdue ? `Done — ended now, ${length} feed` : "Done"} strong={!overdue || recent}
+        height={quickTarget} hint="Records how long this feed took" disabled={locked} pending={pending === "finish" ? "Stopping…" : undefined} onPress={() => onAction("finish")} />
+    </View>;
   // Another feed's card starts closed.
   useEffect(() => setEnding(null), [feed.record.id]);
-  if (overdue) return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 12, gap: 10, borderWidth: 2, borderColor: c.accent }}>
-    <PressTarget {...opens} accessibilityLabel={`Still feeding? ${word[side]} side, started ${began}, ${length} ago`}
-      style={{ paddingHorizontal: 4, gap: 2 }}>
-      {eyebrow("Still feeding?")}
-      <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ fontFamily: fonts.semibold, fontSize: 22, lineHeight: 28, color: c.text }}>{`${word[side]} · started ${began}`}</Text>
-      <Text key={`c:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: c.muted }}>{`Running ${length}. Say when it ended so the log is right.`}</Text>
+  return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 10, gap: 8 }}>
+    <PressTarget {...opens} accessibilityLabel={`${overdue ? "Still feeding?" : status}, ${side} side, started ${began}, ${length} total. You can put the phone down; it stays saved.`}
+      style={{ minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
+      {eyebrow(overdue ? "Still feeding?" : status + earlier)}
+      <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} adjustsFontSizeToFit style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>
+        {`${word[side]} · ${overdue ? `started ${began}` : spent}`}
+      </Text>
+      {long && <Text key={`c:${fontScale}`} maxFontSizeMultiplier={1.4} style={{ ...typeScale.footnote, color: c.muted }}>{`${feed.paused ? "Active" : "Running"} ${length}. Say when it ended so the log is right.`}</Text>}
     </PressTarget>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {switchSide}
-      <Option label="Done — ended now" detail={`${length} feed`} strong={recent} height={quickTarget} hint="Records that this feed ended just now" disabled={!!pending} pending={pending === "finish" ? "Stopping…" : undefined} onPress={onDone} />
-    </View>
-    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={!recent} ending={ending} />
-  </View>;
-  return <View style={{ backgroundColor: c.surface, borderRadius: radii.card, padding: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-    {/* Read as one line, and not again every second. */}
-    <PressTarget {...opens} accessibilityLabel={`Feeding, ${side} side, started ${friendlyTime(feed.started_at, now, timeZone)}. You can put the phone down; it stays saved.`}
-      style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : "auto", minHeight: quickTarget, justifyContent: "center", paddingHorizontal: 4 }}>
-      {eyebrow(earlier ? `Feeding · ${earlier}` : "Feeding")}
-      <Text key={`t:${fontScale}`} maxFontSizeMultiplier={1.4} numberOfLines={1} style={{ fontFamily: fonts.semibold, fontSize: 26, lineHeight: 32, color: c.text, fontVariant: ["tabular-nums"] }}>{`${word[side]} · ${spent}`}</Text>
-    </PressTarget>
-    <View style={{ flexGrow: 1, flexBasis: fontScale >= 1.3 ? "100%" : 168, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {switchSide}
-      <Option label="Done" strong height={quickTarget} hint="Records how long this feed took" disabled={!!pending} pending={pending === "finish" ? "Stopping…" : undefined} onPress={onDone} />
-    </View>
-    {/* The timer ran on after the feed: say when it really ended, without waiting for the hour. */}
-    <View style={{ flexBasis: "100%", gap: 8 }}>
-      <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} label="Ended earlier…" quiet ending={ending} />
-    </View>
+    {controls}
+    <FeedEnded key={feed.record.id} record={feed.record} timeZone={timeZone} strong={overdue && !recent} disabled={!!writing} onSaving={setSavingEnd}
+      label={overdue ? "It ended at…" : "Ended earlier…"} quiet={!overdue} ending={ending} />
   </View>;
 }
 
@@ -639,7 +631,7 @@ type QuickPanelName = "breast" | "bottle" | "diaper" | "sleep";
 /** What the breast, bottle, diaper and sleep panels know and do, so anywhere that shows `QuickPanels` logs the same way. */
 export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: QuickProps) {
   const b = useBaby(), toast = useToast(),
-    [pending, setPending] = useState<{ id: string; action: "switch" | "finish" | "sleep" }>(),
+    [pending, setPending] = useState<PendingTap>(),
     flow = { ...useLogFlow<QuickPanelName>(pastDay, afterSave), pending },
     { when } = flow,
     save: typeof flow.save = (label, action, details, after) => flow.save(who ? `${label}, for ${who}` : label, action, details, after),
@@ -703,8 +695,8 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     return heldTap(openSleeps.length > 1 ? `${openSleeps.length} sleeps ended` : careSummary("sleep", first, openSleep.occurred_at), async (hold) => {
       const ids = await queueSleepEnds(b, openSleeps.map((row) => row.id), time, hold, before);
       if (!ids) toast(sleepsChanged);
-      return ids && (async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); });
-    }, openSleep.id, "sleep");
+      return ids && { ids, undo: async () => { if (!(await takeBack(b, ids))) throw Error("This sleep has already ended. You can change it in Tracker."); } };
+    }, { id: openSleep.id, action: "sleep", at: time });
   }
   function sleep() {
     const time = when();
@@ -713,24 +705,24 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     const record = careWrite("sleep", child.id, {}, time);
     return save("Sleep started", () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
   }
-  /** A Switch or Done waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens `recordId`. */
-  async function heldTap(label: string, action: (hold: number) => Promise<(() => Promise<unknown>) | null>, recordId: string, kind: "switch" | "finish" | "sleep") {
+  /** A timer tap waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens the record. */
+  async function heldTap(label: string, action: (hold: number) => Promise<{ ids: string[]; undo: () => Promise<unknown> } | null>, tap: PendingTap) {
     const undoLeft = flow.side();
     let until = 0, held: string[] = [];
     // Claim the write before the first await, including the VoiceOver check.
     return save(label, async () => {
-      setPending({ id: recordId, action: kind });
+      setPending(tap);
       try {
         const shown = undoShown(await AccessibilityInfo.isScreenReaderEnabled().catch(() => false));
-        const before = new Set((b.latest?.() ?? b.state).outbox.map((m) => m.id)), undo = await action(shown + undoGrace);
-        if (!undo) return undo;
+        const queued = await action(shown + undoGrace);
+        if (!queued) return null;
         // Undo's time starts once the tap is written, however long that took, and what this tap queued waits that long too.
         until = Date.now() + shown;
-        held = (b.latest?.() ?? b.state).outbox.filter((m) => !before.has(m.id)).map((m) => m.id);
+        held = queued.ids;
         await holdLonger(b, held, until + undoGrace);
-        return undo;
+        return queued.undo;
       } finally { setPending(undefined); }
-    }, { recordId, undoLeft }, () => ({ until, held }));
+    }, { recordId: tap.id, undoLeft }, () => ({ until, held }));
   }
   return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
@@ -738,7 +730,7 @@ type Quick = ReturnType<typeof useQuickLog>;
 
 /** A quick tile says what's under way, so it reads the same wherever it's shown. */
 export function quickFace({ running, legacyTimer, openSleep, openSleeps, pastDay }: Quick, tracker: Tracker): { icon: IconName; label: string; hint: string } {
-  if (tracker.id === "breast" && (running || legacyTimer) && !pastDay) return { icon: tracker.icon, label: "Feeding", hint: tracker.detail! };
+  if (tracker.id === "breast" && (running || legacyTimer) && !pastDay) return { icon: tracker.icon, label: running?.paused ? "Paused" : "Feeding", hint: tracker.detail! };
   if (tracker.id === "sleep" && openSleep) return { icon: "moon", label: "Sleeping", hint: openSleeps.length > 1 ? `${openSleeps.length} sleeps are running. Ends them` : "Ends the current sleep" };
   return { icon: tracker.icon, label: tracker.label, hint: tracker.detail! };
 }
@@ -775,15 +767,16 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
       large-text lead, or inline above the tiles), it goes under the card instead, so a Switch never pushes down the card
       it was tapped on. */}
     {!topDown && justSaved}
-    {showStatus && running && <RunningCard feed={running} pending={flow.pending?.id === running.record.id && flow.pending.action !== "sleep" ? flow.pending.action : undefined} timeZone={timeZone}
-      onSwitch={() => {
-        const at = new Date();
-        void heldTap(`Switched to ${word[other(running.segments[running.segments.length - 1].side)]}`, (hold) => switchFeed(b, running, at, hold), running.record.id, "switch");
-      }}
-      onDone={() => {
+    {showStatus && running && <RunningCard feed={running} writing={flow.pending} timeZone={timeZone}
+      onAction={(kind) => {
         const at = new Date(),
-          done = withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() });
-        void heldTap(careSummary("feeding", done, running.started_at), (hold) => finishFeed(b, running, at, hold), running.record.id, "finish");
+          label = kind === "finish" ? careSummary("feeding", withFeedAction(running.record.data, { id: "preview", action: "finish", at: at.toISOString() }), running.started_at)
+            : kind === "switch" ? `Switched to ${word[other(running.segments[running.segments.length - 1].side)]}`
+            : kind === "pause" ? "Feed paused" : "Feed resumed";
+        void heldTap(label, async (hold) => {
+          const { id, undo } = await queueFeedTap(b, running, kind, at, hold);
+          return { ids: [id], undo };
+        }, { id: running.record.id, action: kind, at });
       }} />}
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} pending={flow.pending?.id === openSleep.id} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}

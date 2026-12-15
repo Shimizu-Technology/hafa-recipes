@@ -863,7 +863,7 @@ export const plainFeedNotice = "This feed was changed, and the saved one stands.
 export const finishedFeedNotice = "This feed had already finished.";
 /** A timer control that landed after the feed's finish does nothing, so she hears about it rather than seeing nothing change. */
 export function feedTapTooLate(action: { action: string; at: string }, result: BabyRecord) {
-  return ["switch", "pause", "resume"].includes(action.action) && !!result.data.end_at && instant(result.data.end_at) <= instant(action.at);
+  return ["switch", "pause", "resume"].includes(action.action) && !!result.data.end_at && instant(result.data.end_at) < instant(action.at);
 }
 /** Tries a tap again with the same id, further apart each time, so a bad minute on the server doesn't lose or suspend it. */
 export function retryLater<T extends Extract<Mutation, { type: "reminder_prefs" | "feed_action" | "session_action" | "child_birth" | "child_tracking" | "save" | "event_split" | "delete" }>>(change: T, now = Date.now()): T {

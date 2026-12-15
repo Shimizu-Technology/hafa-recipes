@@ -119,7 +119,9 @@ describe("pausing a timed breastfeed", () => {
   it("counts only active time toward the hour and applies same-instant taps before finish", () => {
     const row = feed("x", [start(), pause(3)]);
     expect(feedOverdue(row, new Date(at(200)))).toBe(false);
+    expect(suggestedFeedEnd(row, new Date(at(200)))).toBe(at(3));
     const back = withRecordAction(row, resume(200));
+    expect(suggestedFeedEnd(back, new Date(at(300)))).toBe(at(217));
     expect(reduceFeed(back.data.actions)?.paused).toBe(false);
     expect(feedOverdue(back, new Date(at(256)))).toBe(false);
     expect(feedOverdue(back, new Date(at(257)))).toBe(true);

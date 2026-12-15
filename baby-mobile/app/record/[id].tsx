@@ -12,7 +12,8 @@ import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "
 import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
 import { holdLonger, queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
 import { undoGrace, undoShown } from "../../lib/running-feed";
-import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
+import { feedOverdue, feedProgress, feedTotals, reduceFeed, runningFeedLabel } from "@/lib/feed-reducer";
+import { clockText } from "../../lib/feed-timer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
@@ -180,6 +181,10 @@ export default function RecordDetail() {
     child = b.state.bootstrap!.children.find((c) => c.id === record.child_id),
     title = record.kind === "source" ? sourceTitle(record) : record.kind === "journal" ? writtenTitle(record) : record.title,
     data = record.data,
+    progress = record.kind === "feeding" ? feedProgress(record, b.records) : undefined,
+    feed = progress ? reduceFeed(data.actions) : undefined,
+    breakdown = feed && (feed.paused && progress === "running" || progress === "finished" && feed.duration_minutes === data.duration_minutes && feed.side === data.side)
+      ? feedTotals(feed.segments) : undefined,
     // Care and the timers read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
@@ -222,9 +227,13 @@ export default function RecordDetail() {
       {record.kind === "feeding" && (
         <Card tone="hero">
           <Copy kind="heading">{careSummary("feeding", data, record.occurred_at)}</Copy>
-          {feedProgress(record, b.records) === "running" && <Copy tone="muted">{feedOverdue(record) ? "Still feeding? Say when it ended." : "Feeding now"}</Copy>}
-          {feedProgress(record, b.records) === "no_end" && <Copy tone="muted">No end time</Copy>}
-          {["running", "no_end"].includes(feedProgress(record, b.records) ?? "") && <FeedEnded record={record} timeZone={clock} strong={feedOverdue(record)} />}
+          {progress === "running" && <Copy tone="muted">{runningFeedLabel(record, "Still feeding? Say when it ended.")}</Copy>}
+          {breakdown && <Copy numeric>{[
+            feed?.side !== "right" && `Left ${clockText(breakdown.left * 1000)}`,
+            feed?.side !== "left" && `Right ${clockText(breakdown.right * 1000)}`,
+          ].filter(Boolean).join(" · ")}</Copy>}
+          {progress === "no_end" && <Copy tone="muted">No end time</Copy>}
+          {(progress === "running" || progress === "no_end") && <FeedEnded record={record} timeZone={clock} strong={feedOverdue(record)} />}
         </Card>
       )}
       {record.kind === "sleep" && (

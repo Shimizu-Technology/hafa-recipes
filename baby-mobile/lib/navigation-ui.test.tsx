@@ -138,6 +138,19 @@ beforeEach(() => {
   };
 });
 afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+it("shows active totals in feeding history, including both left segments around a pause", async () => {
+  const at = (minutes: number) => new Date(Date.UTC(2026, 9, 30, 0, minutes)).toISOString();
+  const feed = { ...row("feed", "feeding"), data: { method: "breast", side: "both", duration_minutes: 9, state: "finished",
+    actions: [{ id: "s", action: "start", side: "left", at: at(0) }, { id: "p", action: "pause", at: at(3) },
+      { id: "r", action: "resume", at: at(10) }, { id: "x", action: "switch", side: "right", at: at(12) },
+      { id: "f", action: "finish", at: at(16) }] } };
+  mock.baby.records = [feed];
+  mock.baby.state = { ...mock.baby.state, records: [feed] };
+  mock.params = { id: "feed" };
+  await mount(<RecordDetail />);
+  const words = renderer!.root.findAll(n => typeof n.props.children === "string").map(n => n.props.children);
+  expect(words).toEqual(expect.arrayContaining(["Breastfeeding · Both sides · 9 min", "Left 05:00 · Right 04:00"]));
+});
 it("reads a sleep's times on the family's clock, as Tracker does", async () => {
   const sleep = { ...row("nap", "sleep"), data: { end_at: "2026-10-30T01:00:00Z" } };
   mock.baby.records = [sleep];

@@ -83,7 +83,7 @@ export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold
   return logCare(b, record, (state) => noTimer(state, record.child_id), undefined, hold);
 }
 
-export type FeedControl = "switch" | "pause" | "resume" | "finish";
+export type FeedControl = Exclude<FeedAction["action"], "start">;
 
 /** Keep the exact tap's id alongside Undo, even when another write lands while this one is saving. */
 export async function queueFeedTap(b: Account, feed: RunningFeed, action: FeedControl, now: Date, hold: number) {
