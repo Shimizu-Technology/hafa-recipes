@@ -11,6 +11,7 @@ vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePic
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: mock.back, dismissTo: mock.dismissTo, canGoBack: () => true } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
 vi.mock("expo-document-picker", () => ({}));
+vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/events", () => import("./events"));
