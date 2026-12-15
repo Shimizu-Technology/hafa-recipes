@@ -205,8 +205,7 @@ export default function Edit() {
           let row = b.records.find((r) => r.id === params.id);
           if (!row) {
             const removed = new Set<string>(), personal = b.state.bootstrap?.personal_space_id;
-            stopObserving = observeRemovals(b.api, (space, id) => {
-              if (id !== params.id) return;
+            stopObserving = observeRemovals(b.api, params.id, space => {
               removed.add(space);
               setFetched(known => known && (known.space_id ?? personal) === space ? undefined : known);
             });

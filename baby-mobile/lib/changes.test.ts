@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChanges as applied, calendarReadOutdated, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
+import { applyChanges as applied, keepBirthRemovals, observeRemovals, reportRemovals, calendarReadOutdated, type ChangesAnswer, type ChangesPage, removedFrom, sameChanges } from "./changes";
 import { accessKey, spacesLive } from "./spaces";
 import { sanitizeFamilyAccess } from "./family-access";
 import { decideAlert, defaultRule, type LaborAlert } from "./labor-rule";
@@ -430,4 +430,32 @@ describe("#988 round 5: a records read lands only while what she may see is as i
     // Or a /changes pass already saw the later version and reset the family: the late read would put the moment back.
     expect(readStillFits(now(4, 5), fresh, key)).toBe(false);
   });
+});
+
+it("notifies an editor of the removal retained across a concurrent birth restore", () => {
+  const api = {}, seen: string[] = [], kept = new Set<string>();
+  const stop = observeRemovals(api, "note", space => seen.push(space));
+  const delayed = answer(page(personal, [{ id: "note", seq: 3, removed: true }]));
+  const state = keepBirthRemovals(start(), start({ laborArrivalVersion: 1 }), delayed, kept);
+  expect(removedFrom(state, personal, "note")).toBe(true);
+  expect(seen).toEqual([]);
+  reportRemovals(api, delayed, kept);
+  expect(seen).toEqual([personal]);
+  stop();
+});
+
+it("waits for the last page when replaying a move out and back during reset", () => {
+  const api = {}, seen: string[] = [];
+  const stop = observeRemovals(api, "note", space => seen.push(space));
+  const out = answer(page(personal, [{ id: "note", seq: 3, removed: true }], { has_more: true }));
+  reportRemovals(api, answer(page(personal, [], { reset: true })));
+  reportRemovals(api, out);
+  reportRemovals(api, answer(page(family, [])));
+  expect(seen).toEqual([]);
+  reportRemovals(api, answer(page(personal, [{ ...row("note", 2, personal), entity: "record", seq: 4 }])));
+  expect(seen).toEqual([]);
+  reportRemovals(api, out);
+  reportRemovals(api, answer(page(personal, [])));
+  expect(seen).toEqual([personal]);
+  stop();
 });

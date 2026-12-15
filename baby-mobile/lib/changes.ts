@@ -96,7 +96,7 @@ function mergeFeedChild(state: DeviceState, children: Child[], item: Extract<Cha
 /** A delayed page may predate a local Journal restore or deletion. Do
  * not advance its cursor, but honor removals for unchanged records.
  * Whole Birth events cannot be restored, even when their papers can. */
-export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer) {
+export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer, kept?: Set<string>) {
   const removed = new Map<string, ChangesPage>();
   let children = state.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
@@ -149,6 +149,7 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
       ambiguous = true;
     }
   }
+  for (const key of removed.keys()) kept?.add(key);
   const retained = [...(state.removed ?? []).filter(key => !removed.has(key)), ...removed.keys()];
   return { ...state, records, removed: retained.slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
@@ -159,23 +160,37 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
 const removalKey = (space: string, id: string) => `${space}:${id}`;
 // A direct editor read can outlive the bounded removal history. Notify open
 // editors only after a page commits, scoped to this account session.
-type RemovalListener = (space: string, id: string) => void;
+type RemovalListener = (page: ChangesPage, kept?: ReadonlySet<string>) => void;
 const listeners = new WeakMap<object, Set<RemovalListener>>();
-export function observeRemovals(api: object, listener: RemovalListener) {
+export function observeRemovals(api: object, id: string, invalidate: (space: string) => void) {
   const active = listeners.get(api) ?? new Set<RemovalListener>();
+  // A move out can be followed by a move back on the next page of a reset.
+  // Only the last event in the completed pass settles this record's absence.
+  const pending = new Set<string>();
+  const listener: RemovalListener = (page, kept) => {
+    if (page.reset) {
+      pending.delete(page.id);
+      return;
+    }
+    if (kept) {
+      if (kept.has(removalKey(page.id, id))) invalidate(page.id);
+      return;
+    }
+    for (const item of page.items) {
+      if (item.id !== id) continue;
+      if (item.removed) pending.add(page.id);
+      else if (item.entity === "record") pending.delete(page.id);
+    }
+    if (!page.has_more && pending.delete(page.id)) invalidate(page.id);
+  };
   listeners.set(api, active);
   active.add(listener);
   return () => { active.delete(listener); };
 }
-export function reportRemovals(api: object, answer: ChangesAnswer) {
+export function reportRemovals(api: object, answer: ChangesAnswer, kept?: ReadonlySet<string>) {
   const active = listeners.get(api);
   if (!active?.size) return;
-  for (const page of answer.spaces) {
-    if (page.reset) continue;
-    for (const item of page.items) if (item.removed) {
-      for (const listener of active) listener(page.id, item.id);
-    }
-  }
+  for (const page of answer.spaces) for (const listener of active) listener(page, kept);
 }
 
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
