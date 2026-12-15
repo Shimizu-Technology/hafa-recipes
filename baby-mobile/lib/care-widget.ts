@@ -2,7 +2,7 @@ import * as Native from "../modules/hafa-baby-care/src";
 import type { PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { careGlance, glanceChild, nextSide } from "./care-glance";
-import { feedActivityState, newestFirst, runningFeed } from "./feed-reducer";
+import { feedActivityState, newestFirst, runningFeed, withRecordAction } from "./feed-reducer";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { accessConfirmed, holdsSpace } from "./family-access";
 import { spacesLive } from "./spaces";
@@ -75,7 +75,7 @@ interface Saved {
 }
 type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState" | "configureCareSession" | "publishCareSnapshot"
   | "pendingCareTaps" | "flushCareTaps" | "purgeCareSpace" | "dropCareSession" | "discardCareTaps" | "clearCareSession" | "evictForeignCare"
-  | "reconcileFeedActivities" | "feedStoppedOutsideApp">;
+  | "feedChanges" | "reconcileFeedActivities" | "feedStoppedOutsideApp">;
 
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
@@ -555,6 +555,24 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
         .finally(() => clearTimeout(timer));
+    },
+    // Display only. Never move native taps into the JS outbox or write them back to the vault.
+    visibleFeeds(state: DeviceState, rows: BabyRecord[], owner: string) {
+      const boot = state.bootstrap;
+      if (!native.nativeCareAvailable || retired || !owner || !boot?.active || !rows.some(row => row.data.state === "running" && row.kind === "feeding")) return rows;
+      const changes = native.feedChanges(owner);
+      if (!changes.length) return rows;
+      return rows.map(row => {
+        if (row.kind !== "feeding" || row.data.state !== "running" || !row.data.actions?.length) return row;
+        return changes.reduce((current, change) => {
+          // A provisional start has the queue's space but no server generation yet.
+          if (change.record_id !== row.id || change.child_id !== row.child_id || change.space_id !== row.space_id ||
+            (row.generation !== change.generation && !(row.revision === 0 && row.generation == null)) ||
+            !careSpaceLive(boot, change.space_id, change.generation)) return current;
+          const { id, at, action, side } = change;
+          return withRecordAction(current, { id, at, action, ...(side ? { side } : {}) });
+        }, row);
+      });
     },
     /** After every change to her rows: see `queueActivities`. */
     activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => {

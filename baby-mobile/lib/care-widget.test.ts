@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CareSessionState, FeedActivities, PendingCareTap } from "../modules/hafa-baby-care/src";
+import type { CareSessionState, FeedActivities, FeedChange, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { accessConfirmed } from "./family-access";
 import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapCount, feedActivities, careTapLabel, createCareWidget, renewalDue, renewalWindow, revokeCareToken, type CareBinding, type IssuedCareToken } from "./care-widget";
@@ -95,6 +95,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
+    feedChanges: vi.fn((_owner: string): FeedChange[] => []),
     feedStoppedOutsideApp: vi.fn((recordId: string): boolean | null => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
     evictForeignCare: vi.fn((owner: string) => {
@@ -577,6 +578,18 @@ describe("the feed Live Activity (M4)", () => {
   });
   it("names the baby only with the setting on, first name only", () => {
     expect(feedActivities(state(), [...rows, mineRunning("leon")], { ...options, showChildName: true }).feeds[0].child_label).toBe("Mia");
+  });
+  it("shows a native pause offline only on the matching feed without changing the saved row", () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    const row = mineRunning("leon");
+    const change = { ...binding, record_id: row.id, id: "p1", action: "pause" as const, at: now.toISOString() };
+    native.feedChanges.mockReturnValue([change, change, { ...change, generation: 3, id: "old" }]);
+    const shown = widget.visibleFeeds(state(), [row], "leon");
+    expect(shown[0].data.actions?.map(action => action.id)).toEqual(["c1", "c2", "p1"]);
+    expect(row.data.actions).toHaveLength(2);
+    const provisional = { ...row, revision: 0, generation: undefined };
+    expect(widget.visibleFeeds(state(), [provisional], "leon")[0].data.actions?.map(a => a.id)).toEqual(["c1", "c2", "p1"]);
+    expect(widget.visibleFeeds(state({ active: false }), [row], "leon")).toEqual([row]);
   });
   it("releases native controls after the app start lands even when the card looks the same", async () => {
     const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);

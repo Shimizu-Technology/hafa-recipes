@@ -79,7 +79,7 @@ vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args:
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
   flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
   adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
-  stopped: vi.fn((_recordId: string) => false) }));
+  visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn((_recordId: string) => false) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({

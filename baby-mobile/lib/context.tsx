@@ -238,6 +238,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     [syncing, setSyncing] = useState(false),
     [online, setOnline] = useState(true),
     [unreachable, setUnreachable] = useState(false),
+    [foreground, setForeground] = useState(0),
     [changeTick, setChangeTick] = useState(0);
   const ref = useRef(state),
     // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
@@ -1351,7 +1352,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void funcs.current.sync();
+      if (status === "active") {
+        setForeground(n => n + 1);
+        void funcs.current.sync();
+      }
       else if (status === "background") void funcs.current.release().catch(() => undefined);
     });
     const net = NetInfo.addEventListener((network) => {
@@ -1502,13 +1506,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
     }
   }
+  const visible = useMemo(() => careWidget.visibleFeeds(state, pendingRecords(state), owner), [careWidget, owner, state, foreground, syncing]);
   return (
     <Context.Provider
       value={{
         api,
         owner,
         state,
-        records: pendingRecords(state),
+        records: visible,
         ready,
         error,
         needsSignIn,

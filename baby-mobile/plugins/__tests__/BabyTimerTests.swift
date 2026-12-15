@@ -205,6 +205,7 @@ struct BabyTimerTests {
       let care = try store("local-start")
       try care.localStarts(["app-feed"], owner: "leon")
       let pause = try care.enqueueFeedAction(recordId: "app-feed", action: "pause")!
+      try check(try care.feedChanges(owner: "leon").first?["action"] as? String == "pause" && care.feedChanges(owner: "other").isEmpty, "only current owner sees queued pause")
       try care.localStarts([], owner: "other")
       let api = FakeAPI()
       let client = BabyCareSyncClient(store: care, transport: api.transport)
@@ -214,6 +215,7 @@ struct BabyTimerTests {
       try care.localStarts([], owner: "leon")
       let sent = await client.flushPending()
       try check(sent.sent == 1 && api.log.last == "pause app-feed -", "pause follows accepted app start")
+      try check(try care.feedChanges(owner: "leon").first?["at"] as? String == pause.feedAction?.at, "sent pause keeps the original time until sync")
     }
 
     do {

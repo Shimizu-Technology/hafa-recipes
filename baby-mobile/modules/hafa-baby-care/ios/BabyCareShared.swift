@@ -349,6 +349,8 @@ struct BabyCareSentFeedTap: Codable, Hashable {
   var identity: BabyCareIdentity
   /// The baby it was for, so a purge takes only that family's and a Start is checked against that baby's.
   var binding: BabyCareBinding
+  var actionAt: String? = nil
+  var side: String? = nil
 }
 
 /// One entry of `care-pending-v1.json`. The body carries the client ID the API is idempotent by, so sending it again
@@ -966,6 +968,31 @@ final class BabyCareStore: @unchecked Sendable {
     }
   }
 
+  /// Running changes the app might not have read yet. Queued and sent are read under
+  /// one lock so a POST completing during foregrounding cannot hide its tap.
+  func feedChanges(owner: String, now: Date = Date()) throws -> [[String: Any]] {
+    try withFileLock {
+      let state = try readState()
+      guard let session = state.session, session.identity.owner == owner, state.snapshot != nil else { return [] }
+      let binding = session.binding
+      var rows = [[String: Any]]()
+      func add(_ record: String, _ id: String, _ action: String, _ at: String?, _ side: String?) {
+        guard let at, ["switch", "pause", "resume"].contains(action) else { return }
+        var row: [String: Any] = ["record_id": record, "id": id, "action": action, "at": at,
+          "space_id": binding.spaceId, "child_id": binding.childId, "generation": binding.generation]
+        if let side { row["side"] = side }
+        rows.append(row)
+      }
+      for tap in Self.sent(state, session, now: now) {
+        add(tap.recordId, tap.actionId, tap.action, tap.actionAt, tap.side)
+      }
+      for tap in try readPendingStrictly() where tap.identity == session.identity && tap.binding == binding {
+        if let f = tap.feedAction { add(f.recordId, f.actionId, f.action, f.at, f.side) }
+      }
+      return rows
+    }
+  }
+
   /// This session's feed taps: queued, and sent within `feedSentKept`, for BabyTimerPlan.held.
   func feedTaps(now: Date = Date()) throws -> [BabyTimerTap] {
     try withFileLock {
@@ -1140,7 +1167,8 @@ final class BabyCareStore: @unchecked Sendable {
       guard state.session?.identity == tap.identity else { return }
       // To the millisecond, as the snapshot's "as of" is, so a send and a snapshot within the same second compare right.
       let sent = BabyCareSentFeedTap(recordId: feed.recordId, actionId: feed.actionId, action: feed.action,
-                                     sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding)
+                                     sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding,
+                                     actionAt: tap.feedAction?.at, side: tap.feedAction?.side)
       state.sentFeedTaps = Array(((state.sentFeedTaps ?? []).filter { $0.actionId != feed.actionId } + [sent]).filter { kept in
         kept.identity == tap.identity && BabyCareShared.instant(kept.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
       }.suffix(20))
