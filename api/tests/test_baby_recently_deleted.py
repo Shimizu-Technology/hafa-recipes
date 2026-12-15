@@ -836,19 +836,50 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam, delet
     caregiver = reads(fam)["caregiver"]
     items = await listed(fam, caregiver)
     assert len(items) == 1
-    path = f"{API}/trash/{items[0]['id']}/files/{photo}"
-    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
-    for suffix in ("", "?size=thumb"):
-        assert (await fam.c.get(path + suffix, headers=caregiver)).status_code == 404
-    assert items[0]["files"] == []
+    owner = reads(fam)["owner"]
+    parent_items = await listed(fam, owner)
+    visible = next(item for item in parent_items if any(file["id"] == photo for file in item["files"])
+                   and item["record_id"] == items[0]["record_id"])
     if delete_labor:
-        target = f"{API}/trash/{items[0]['id']}"
-        before = next(item for item in await held(fam) if str(item.id) == items[0]["id"])
-        refused = await fam.c.delete(target, headers=fam.hc)
-        assert (refused.status_code, refused.json()["detail"]) == (403, {"code": "not_yours"})
-        after = next(item for item in await held(fam) if item.id == before.id)
-        assert photo in after.attachment_ids and after.purge_after == before.purge_after
-        assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+        assert visible["kind"] == "file" and visible["id"] != items[0]["id"]
+    assert (await fam.c.get(f"{API}/trash/{visible['id']}/files/{photo}", headers=owner)).status_code == 200
+    for identifier in {items[0]["id"], visible["id"]}:
+        for suffix in ("", "?size=thumb"):
+            assert (await fam.c.get(f"{API}/trash/{identifier}/files/{photo}{suffix}", headers=caregiver)).status_code == 404
+    assert items[0]["files"] == []
+
+
+async def test_caregiver_cannot_erase_deleted_birth_day_upload_without_shared_holds(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    _, _, photo = await caregivers_milestone(fam, delete_labor=True)
+    item, = [row for row in await held(fam) if photo in row.attachment_ids]
+    assert item.snapshot["data"]["birth_step"] == "check"
+    assert (await fam.c.delete(f"{API}/attachments/{photo}", headers=fam.hc)).status_code == 404
+    path = f"{API}/trash/{item.id}/files/{photo}"
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+
+
+@pytest.mark.parametrize("delete_labor", [False, True])
+async def test_caregiver_delete_now_leaves_birth_day_hold_private(fam, delete_labor):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    milestone, _, photo = await caregivers_milestone(fam, link_labor=True, delete_labor=delete_labor)
+    visible, = await listed(fam, reads(fam)["caregiver"])
+    assert visible["files"] == []
+    target = f"{API}/trash/{visible['id']}"
+    before = next(item for item in await held(fam)
+                  if str(item.record_id) == milestone["id"] and photo in item.attachment_ids)
+    assert before.kind == "file" and before.snapshot["parents"]
+    direct = f"{API}/attachments/{photo}"
+    assert (await fam.c.delete(direct, headers=fam.hc)).status_code == 404
+    assert (await fam.c.delete(target, headers=fam.hc)).status_code == 204
+    assert (await fam.c.delete(direct, headers=fam.hc)).status_code == 404
+    assert await listed(fam, reads(fam)["caregiver"]) == []
+    after = next(item for item in await held(fam) if item.id == before.id)
+    assert photo in after.attachment_ids and after.purge_after == before.purge_after
+    path = f"{API}/trash/{after.id}/files/{photo}"
+    assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
+    assert (await fam.c.get(path, headers=reads(fam)["caregiver"])).status_code == 404
+    assert (await fam.c.delete(f"{API}/trash/{after.id}", headers=fam.hc)).status_code == 404
 
 
 async def take_off(fam, record, photo):

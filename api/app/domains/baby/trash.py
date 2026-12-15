@@ -210,9 +210,13 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
     held, others, at = [], [], now()
     await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others, unchanged=unchanged)
     # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
-    for file in await still_used(db, access, generation, identifiers):
-        (others if access.target.role != "parent" and file.app_user_id != access.actor else held).append(file)
+    shared_files = await still_used(db, access, generation, identifiers)
     linked = await labor_linked_ids(db, access, generation, identifiers) if identifiers else set()
+    for file in shared_files:
+        # The caregiver can delete their milestone normally without releasing or
+        # learning about a Birth day hold, even for a file they uploaded.
+        parents_only = file.app_user_id != access.actor or str(file.id) in linked
+        (others if access.target.role != "parent" and parents_only else held).append(file)
     if linked:
         snapshot = {**snapshot, "protected_files": sorted(linked)}
     if others:
@@ -319,16 +323,24 @@ async def retained(db, prefix):
     return bool(await db.scalar(select(or_(*checks))))
 
 
-async def drop_file(db, file) -> bool:
+async def drop_file(db, file, *, caregiver=False) -> bool:
     """An explicit Delete of a file ends every removal of it still held: it goes with the file, now."""
     if not await table_exists(db):
         return False
     dropped = False
     value = str(file.id)
-    for item in list(await db.scalars(select(BabyTrash).where(
+    items = list(await db.scalars(select(BabyTrash).where(
             BabyTrash.space_id == file.space_id, BabyTrash.generation == file.generation,
             BabyTrash.attachment_ids.contains([value]),
-    ).order_by(BabyTrash.id).with_for_update())):
+    ).order_by(BabyTrash.id).with_for_update()))
+    # Uploader ownership cannot override a Birth day hold after the live link is gone.
+    if caregiver:
+        for item in items:
+            snapshot = item.snapshot
+            entry = SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))
+            if snapshot.get("labor") or value in snapshot.get("protected_files", ()) or is_labor_record(entry):
+                raise HTTPException(404, "Attachment unavailable")
+    for item in items:
         dropped = True
         rest = [other for other in item.attachment_ids if other != value]
         if item.kind == "file" and not rest:

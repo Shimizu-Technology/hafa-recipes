@@ -137,7 +137,10 @@ since lost.
   - Every private recovery uses a new file ID and a read-only journal item marked `private_recovery`.
     Today, Ask, ordinary sharing and child galleries exclude it. It can still be opened and deleted from Journal.
     The original cleanup must still be waiting before staging and again at commit. A Birth day link recorded at
-    removal stays protected even if the Birth day entry is later deleted.
+    removal stays protected even if the Birth day entry is later deleted. When a caregiver deletes a
+    milestone, a shared Birth day photo goes into a separate parent-only item even if the caregiver
+    uploaded it. Deleting the milestone permanently leaves that item intact. A caregiver cannot erase
+    the held photo through its attachment ID.
     Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
     original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
     or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.
