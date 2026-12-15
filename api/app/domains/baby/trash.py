@@ -38,6 +38,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
+from sqlalchemy.exc import DBAPIError
 
 from app.domains.baby import security
 from app.domains.baby.access import (
@@ -201,23 +202,26 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
-async def matching_removals(db, row, wanted, at, *, lock):
+async def matching_removals(db, row, wanted, at, *, lock, sweeping=False):
     if not wanted:
         return []
     keys = cast(sorted(wanted), ARRAY(Text))
     query = select(BabyTrash).where(
         BabyTrash.space_id == row.space_id, BabyTrash.generation == row.generation,
-        BabyTrash.purge_after > at,
         or_(BabyTrash.attachment_ids.op("?|")(keys),
             BabyTrash.snapshot["data"]["attachment_ids"].op("?|")(keys)),
     ).order_by(BabyTrash.purge_after.desc(), BabyTrash.id)
-    return await db.scalars(query.with_for_update() if lock else query)
+    if at is not None:
+        query = query.where(BabyTrash.purge_after > at)
+    if sweeping:
+        query = query.where(BabyTrash.deleted_at < row.purge_after)
+    return await db.scalars(query.with_for_update(nowait=sweeping) if lock else query)
 
 
-async def protect_existing_removals(db, row, identifiers, at):
+async def protect_existing_removals(db, row, identifiers, at, *, sweeping=False):
     """A removed Birth day link protects earlier recoveries even when new shared holds are off."""
     wanted = {str(value) for value in identifiers}
-    for item in await matching_removals(db, row, wanted, at, lock=True):
+    for item in await matching_removals(db, row, wanted, at, lock=True, sweeping=sweeping):
         snapshot = item.snapshot
         if snapshot.get("labor") or is_labor_record(SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
             continue
@@ -226,22 +230,31 @@ async def protect_existing_removals(db, row, identifiers, at):
         item.snapshot = {**snapshot, "protected_files": sorted(protected)}
 
 
+def protected_ids(item):
+    snapshot = item.snapshot
+    if snapshot.get("labor") or unverified_journal_file(item) or is_labor_record(
+            SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
+        return set(named(item))
+    return set(snapshot.get("protected_files", ()))
+
+
 async def birth_protections(db, row, identifiers, at, *, lock=False):
-    """Protected IDs and the deleted Birth day entries that can reclaim their bytes."""
+    """Expired evidence restricts overlapping holds but can never reclaim bytes."""
     wanted = {str(value) for value in identifiers}
-    protected, entries = set(), {}
-    if not wanted:
-        return protected, entries
-    for item in await matching_removals(db, row, wanted, at, lock=lock):
-        snapshot = item.snapshot
-        protected.update(wanted.intersection(snapshot.get("protected_files", ())))
-        if item.kind == "file":
-            if snapshot.get("labor") or unverified_journal_file(item):
-                protected.update(wanted.intersection(item.attachment_ids))
-        elif is_labor_record(SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
-            for key in wanted.intersection(named(item)):
+    protected, entries, active_since = set(), {}, {}
+    # Newest deadlines first, so every surviving link is known before expiry evidence.
+    for item in await matching_removals(db, row, wanted, None, lock=lock):
+        keys = wanted.intersection(protected_ids(item))
+        if item.purge_after <= at:
+            protected.update(key for key in keys if active_since.get(key, at) < item.purge_after)
+            continue
+        for key in wanted.intersection(named(item)):
+            active_since[key] = min(active_since.get(key, item.deleted_at), item.deleted_at)
+        protected.update(keys)
+        if item.kind == "entry" and is_labor_record(SimpleNamespace(
+                kind=item.snapshot.get("kind"), data=item.snapshot.get("data"))):
+            for key in keys:
                 entries.setdefault(key, item)
-                protected.add(key)
     return protected, entries
 
 
@@ -508,12 +521,12 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
     # A file restore may hold the record before requesting the entry. Never wait on
     # either lock in the sweep, and leave busy entries intact for the next pass.
     candidates = (await db.execute(
-        select(BabyTrash.id, BabyTrash.record_id)
+        select(BabyTrash)
         .join(BabyRecord, BabyRecord.id == BabyTrash.record_id)
         .where(BabyTrash.purge_after <= at)
         .order_by(BabyTrash.purge_after, BabyTrash.id).limit(limit)
         .with_for_update(skip_locked=True)
-    )).all()
+    )).scalars().all()
     busy = set()
     if candidates and await labor_storage_available(db):
         # Child deletion may hold the link while waiting for another record in this batch.
@@ -523,7 +536,22 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
         existing = set(await db.scalars(links))
         if existing:
             busy = existing.difference(await db.scalars(links.with_for_update(skip_locked=True)))
-    expired = [row.id for row in candidates if row.record_id not in busy]
+    expired = []
+    for row in candidates:
+        if row.record_id in busy:
+            continue
+        protected = protected_ids(row)
+        if protected:
+            # Older rows predate the per-photo marker. Never remove the only
+            # evidence while a restore holds the surviving row's lock.
+            try:
+                async with db.begin_nested():
+                    await protect_existing_removals(db, row, protected, at, sweeping=True)
+            except DBAPIError as error:
+                if getattr(error.orig, "sqlstate", None) != "55P03":
+                    raise
+                continue
+        expired.append(row.id)
     purged = (await db.execute(delete(BabyTrash).where(BabyTrash.id.in_(expired)).returning(
         BabyTrash.kind, BabyTrash.space_id, BabyTrash.generation, BabyTrash.record_id, BabyTrash.snapshot))).all()
     await settle(db, purged)
@@ -1120,11 +1148,7 @@ async def delete_now(identifier: UUID, user: User, db: Database, generation: Gen
     at = now()
     # Older holds may be the only evidence of Birth day protection. Keep
     # that restriction on surviving links before Delete now removes it.
-    snapshot = item.snapshot
-    protected = snapshot.get("protected_files")
-    if snapshot.get("labor") or unverified_journal_file(item) or is_labor_record(
-            SimpleNamespace(kind=snapshot.get("kind"), data=snapshot.get("data"))):
-        protected = named(item)
+    protected = protected_ids(item)
     if protected:
         await protect_existing_removals(db, item, protected, at)
     await release(db, [item], at)

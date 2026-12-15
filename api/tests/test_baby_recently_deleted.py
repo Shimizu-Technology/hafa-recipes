@@ -1702,6 +1702,51 @@ async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, 
     assert (await fam.c.get(picture, headers=reads(fam)["owner"])).status_code == 200
 
 
+@pytest.mark.parametrize("shared_holds", [False, True])
+async def test_legacy_birth_day_expiry_preserves_later_milestone_privacy(fam, monkeypatch, shared_holds):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=await child_named(fam, "K"),
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    await delete(fam, fam.h, step)
+    await remove_photo(fam, fam.hc, milestone, [])
+    birth, later = await held(fam)
+    fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
+    async with fam.api.sessions() as db:
+        earlier = await db.get(BabyTrash, birth.id)
+        if not shared_holds:
+            # Before shared holds, only the entry snapshot named this photo.
+            earlier.attachment_ids = []
+            earlier.snapshot = {k: v for k, v in earlier.snapshot.items() if k != "shared"}
+        earlier.deleted_at -= timedelta(days=5)
+        earlier.purge_after -= timedelta(days=5)
+        at = earlier.purge_after + timedelta(seconds=1)
+        survivor = await db.get(BabyTrash, later.id)
+        survivor.snapshot = {k: v for k, v in survivor.snapshot.items() if k != "protected_files"}
+        await db.commit()
+    monkeypatch.setattr(trash, "now", lambda: at)
+    path = f"{API}/trash/{later.id}"
+    caregiver = reads(fam)["caregiver"]
+
+    async def check_access():
+        assert await listed(fam, caregiver) == []
+        assert (await fam.c.get(f"{path}/files/{photo}", headers=caregiver)).status_code == 404
+        assert (await restore_photo(fam, later, fam.hc)).status_code == 404
+        result = await fam.c.post(path + "/restore-choice", headers=fam.h, json={"to": "restricted"})
+        assert result.status_code == 409 and result.json()["detail"]["code"] == "stays_on_entry"
+
+    await check_access()
+    async with fam.api.sessions() as busy, fam.api.sessions() as sweep:
+        await busy.get(BabyTrash, later.id, with_for_update=True)
+        assert await purge_due(sweep, at=at) == 0
+    async with fam.api.sessions() as db:
+        assert await purge_due(db, at=at) == 1
+    await check_access()
+    remaining, = await held(fam)
+    assert (remaining.id, remaining.purge_after) == (later.id, later.purge_after)
+
+
 async def test_birth_day_move_during_private_recovery_protects_source(fam, monkeypatch):
     from app.domains.baby import moves
 
