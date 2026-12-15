@@ -274,6 +274,8 @@ class Settings(BaseSettings):
     baby_api_enabled: bool = False
     baby_family_enabled: bool = False
     baby_invites_enabled: bool = False
+    # Enable new shared-photo holds only once all cleanup workers respect them.
+    baby_shared_photo_holds_enabled: bool = False
     # Refuse a new family child without proof of the roster a parent reviewed (#1203). Turned on only after updated
     # builds are installed and every process that doesn't enforce it has drained; see app/domains/baby/roster.py.
     baby_child_roster_review_enforced: bool = False
@@ -283,6 +285,8 @@ class Settings(BaseSettings):
     baby_ai_enabled: bool = False
     baby_ai_model: str = ""
     baby_ask_v2_enabled: bool = False
+    # Off: with more than one child, Ask reads no child's records. It never widens what Ask may read.
+    baby_ask_child_reads_enabled: bool = True
     # Required for public/paid use; private family use has the recorded agent review.
     baby_ask_clinician_approval: str = ""
     # Agent-reviewed by Leon's decision, 2026-11-07. Public/paid releases retain both gates.
@@ -313,6 +317,9 @@ class Settings(BaseSettings):
     # Dedicated 32-byte urlsafe base64 HMAC key for labor replay receipt fingerprints.
     # Validated fail-closed at use time so startup and unrelated features stay unaffected.
     baby_labor_receipt_hmac_key: SecretStr | None = None
+    # Caregivers' record revisions skip parents' hidden-photo-only changes (#1240). 0 is off. Set after migration 077,
+    # on every instance; to turn it back on after turning it off, use a new, higher number.
+    baby_viewer_revision_epoch: int = 0
 
     @field_validator("baby_health_release_audience", mode="before")
     @classmethod

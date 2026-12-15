@@ -19,6 +19,7 @@ from tests import test_baby_family_records as records
 baby_api, family, widget = foundation.baby_api, foundation.family, credentials.widget
 pytestmark = [foundation.pytestmark, pytest.mark.parametrize("baby_api", [68], indirect=True)]
 API, CARE = credentials.API, credentials.CARE
+PAUSE_READER = {"X-Baby-Feed-Pause": "1"}
 
 
 @pytest.fixture
@@ -40,21 +41,23 @@ async def care(widget):
     bearer = {"Authorization": "Bearer " + issued["token"]}
     client = widget.api.client
 
-    async def snapshot(**params):
-        return await client.get(CARE + "/snapshot", headers=bearer, params=params)
+    async def snapshot(reader=False, **params):
+        return await client.get(CARE + "/snapshot", headers={**bearer, **(PAUSE_READER if reader else {})},
+                                params=params)
 
     async def log(body):
         return await client.post(CARE + "/records", headers=bearer, json=body)
 
-    async def tap(record_id, kind, body):
-        return await client.post(f"{CARE}/records/{record_id}/{kind}", headers=bearer, json=body)
+    async def tap(record_id, kind, body, reader=False):
+        return await client.post(f"{CARE}/records/{record_id}/{kind}", headers={**bearer, **(PAUSE_READER if reader else {})},
+                                 json=body)
 
     async def app_save(body, owner="owner"):
         return await client.post(API + "/records", headers=records.headers(widget.family, owner), json=body)
 
-    async def app_tap(record_id, kind, body, owner="owner"):
-        return await client.post(f"{API}/records/{record_id}/{kind}", headers=records.headers(widget.family, owner),
-                                 json=body)
+    async def app_tap(record_id, kind, body, owner="owner", reader=False):
+        return await client.post(f"{API}/records/{record_id}/{kind}", json=body,
+                                 headers={**records.headers(widget.family, owner), **(PAUSE_READER if reader else {})})
 
     async def dates(birth_date=None, due_date=None):
         async with widget.api.sessions() as db:
@@ -201,6 +204,69 @@ async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed
     assert widget_answer.json() == app_answer.json()
 
 
+def feed_tap(record, action, minutes, **fields):
+    # Exact active durations must be independent of request latency.
+    when = instant(record["occurred_at"]) + timedelta(minutes=minutes)
+    return {"action_id": str(uuid4()), "action": action, "at": when.isoformat(), **fields}
+
+
+async def test_the_widget_pauses_and_resumes_a_feed_and_the_snapshot_says_when_its_paused(care):
+    record = (await care.log(feed("left", minutes_ago=20))).json()
+    pause = feed_tap(record, "pause", 3)
+    first, again = (await care.tap(record["id"], "feed-action", pause, reader=True),
+                    await care.tap(record["id"], "feed-action", pause, reader=True))
+    assert first.status_code == again.status_code == 200, first.text
+    assert first.json() == again.json() and first.json()["data"]["state"] == "running"
+    running = (await care.snapshot(reader=True)).json()["running"][0]
+    assert running["paused"] is True and running["current_side"] == "left"
+    assert instant(running["segments"][-1]["ended_at"]) == instant(pause["at"])
+    # A switch while paused does nothing; resume picks the same side back up.
+    switch = feed_tap(record, "switch", 5, side="right")
+    assert (await care.tap(record["id"], "feed-action", switch, reader=True)).status_code == 200
+    resume = feed_tap(record, "resume", 10)
+    assert (await care.app_tap(record["id"], "feed-action", resume, reader=True)).status_code == 200
+    running = (await care.snapshot(reader=True)).json()["running"][0]
+    assert "paused" not in running and running["current_side"] == "left" and len(running["segments"]) == 2
+    finish = feed_tap(record, "finish", 15)
+    done = (await care.tap(record["id"], "feed-action", finish, reader=True)).json()
+    # 3 minutes before the pause and 5 after the resume.
+    assert done["data"]["state"] == "finished" and done["data"]["duration_minutes"] == 8
+    assert done["data"]["side"] == "left" and len(done["data"]["actions"]) == 5
+    assert (await care.tap(record["id"], "feed-action", {**pause, "action_id": str(uuid4()), "side": "left"},
+                           reader=True)).status_code == 422
+
+
+async def test_an_older_widget_and_app_never_see_a_paused_feed_tick(care):
+    record = (await care.log(feed("left", minutes_ago=20))).json()
+    # Only a build that reads pauses can send one, from the widget or the app.
+    pause = feed_tap(record, "pause", 3)
+    assert (await care.tap(record["id"], "feed-action", pause)).status_code == 422
+    assert (await care.app_tap(record["id"], "feed-action", pause)).status_code == 422
+    assert (await care.tap(record["id"], "feed-action", pause, reader=True)).status_code == 200
+    # The older widget shows no timer for it; the newer one shows it paused.
+    old, new = (await care.snapshot()).json(), (await care.snapshot(reader=True)).json()
+    assert old["running"] == [] and new["running"][0]["paused"] is True
+    assert old["last_feed"] == new["last_feed"] and old["next_side"] == new["next_side"] == "right"
+    # The older app reads it, one by one and in its changes, with no taps to count from.
+    app = records.headers(care.family)
+    alone = (await care.api.client.get(f"{API}/records/{record['id']}", headers=app)).json()
+    assert alone["data"]["state"] == "running" and "actions" not in alone["data"]
+    found = await care.api.client.get(f"{API}/changes", headers={"X-Baby-Client": "3", "X-Test-Owner": "owner"},
+                                      params={"cursor": "{}", "access_version": "{}", "limit": 100})
+    changed = {item["id"]: item for space in found.json()["spaces"] for item in space["items"]}
+    assert "actions" not in changed[record["id"]]["data"]
+    # An older widget's Stop lands; its answer has the true minutes and no taps.
+    finish = feed_tap(record, "finish", 15)
+    done = await care.tap(record["id"], "feed-action", finish)
+    assert done.status_code == 200, done.text
+    assert done.json()["data"]["duration_minutes"] == 3 and "actions" not in done.json()["data"]
+    # Once updated, the same phone gets everything back in its first full read of changes.
+    found = await care.api.client.get(f"{API}/changes", params={"cursor": "{}", "access_version": "{}", "limit": 100},
+                                      headers={"X-Baby-Client": "3", "X-Test-Owner": "owner", **PAUSE_READER})
+    changed = {item["id"]: item for space in found.json()["spaces"] for item in space["items"]}
+    assert [item["action"] for item in changed[record["id"]]["data"]["actions"]] == ["start", "pause", "finish"]
+
+
 async def test_a_tap_on_something_not_being_timed_conflicts_as_in_the_app(care):
     logged = (await care.log(diaper())).json()
     bottle = await care.app_save(app_record(care.child["id"], "feeding", {"method": "bottle", "amount": 3, "unit": "oz"}))
@@ -291,6 +357,7 @@ async def test_the_snapshot_counts_today_names_the_next_side_and_shows_whats_run
     assert [(entry["kind"], entry["record_id"], entry["mine"]) for entry in shown["running"]] == [
         ("feeding", running["id"], True), ("sleep", sleep.json()["id"], False)]
     assert shown["running"][0]["current_side"] == "right" and len(shown["running"][0]["segments"]) == 1
+    assert "paused" not in shown["running"][0]
     assert shown["show_child_name"] is False and shown["child_label"] == ""
     for private in ("Private note", "green", "seedy", "Baby", "color", "texture"):
         assert private not in str(shown), private

@@ -308,6 +308,15 @@ async def test_hidden_words_ask_replay_followup_export_and_reminders(matrix, act
             return AnswerOutput(message="Safe answer", citation_ids=[])
     monkeypatch.setattr("app.domains.baby.chat.BabyProvider", Provider)
     request = {"request_id": str(uuid4()), "message": "Summarize everything", "scope": "all"}
+    if actor == "other":
+        # This parent can see two children. Clarification and replay stay local.
+        clarification = await c.post(API + "/chat", headers=h, json=request)
+        assert clarification.status_code == 200 and clarification.json()["message"].startswith("Which child")
+        repeat = await c.post(API + "/chat", headers=h, json=request)
+        assert repeat.json() == clarification.json() and not contexts
+        foreign = {**request, "request_id": str(uuid4()), "conversation_id": owner.conversation_id}
+        assert (await c.post(API + "/chat", headers=h, json=foreign)).status_code == 404
+        request = {**request, "request_id": str(uuid4()), "child_id": seeded["family"]["child"]}
     first = await c.post(API + "/chat", headers=h, json=request)
     assert first.status_code == 200, first.text
     replay = await c.post(API + "/chat", headers=h, json=request)

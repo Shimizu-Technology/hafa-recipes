@@ -33,6 +33,7 @@ from app.domains.baby.access import (
     labor_record_condition,
     parents_visit,
     refresh_labor_media_access,
+    shown_to_caregivers,
     touch,
 )
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
@@ -62,7 +63,7 @@ from app.domains.baby.dependencies import (
 )
 from app.domains.baby.events import check_series_cap, day_marks, stamp_provider_default
 from app.domains.baby.events import router as events_router
-from app.domains.baby.feeds import instant, retimed, same_action
+from app.domains.baby.feeds import instant, paused_ever, retimed, same_action, without_pauses
 from app.domains.baby.imports import router as imports_router
 from app.domains.baby.labor_build85_dispatch import build85_create, build85_delete, build85_edit
 from app.domains.baby.labor_build85_mapping import retire_build85_mappings_for_record
@@ -150,7 +151,7 @@ from app.domains.baby.schemas import (
     contact_fields,
     today_photos_with,
 )
-from app.domains.baby.security import BabyRoute, new_kinds_enabled, push_enabled
+from app.domains.baby.security import BabyRoute, legacy_feed_reader, new_kinds_enabled, push_enabled
 from app.domains.baby.sessions import SESSION_KINDS, known_end
 from app.domains.baby.stats import (
     MAX_CUSTOM_DAYS,
@@ -177,6 +178,10 @@ from app.domains.baby.today import (
 from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, keep_entry, keep_files
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
+from app.domains.baby.viewer_revisions import before as before_change
+from app.domains.baby.viewer_revisions import check as check_revision
+from app.domains.baby.viewer_revisions import hidden_removal_viewers, record_change, translated
+from app.domains.baby.viewer_revisions import load as load_viewer_revisions
 
 router = APIRouter(prefix="/api/v1/baby", tags=["baby"], route_class=BabyRoute)
 KindsFilter = Annotated[list[Kind] | None, Query(max_length=len(get_args(Kind)))]
@@ -353,7 +358,8 @@ PARENT_WORDS = VISIT_PRIVATE_FIELDS - set(VISIT_LINKS) - {"provider_default_at",
 DIAPER_TEXTURE_FIELDS = ("texture", "texture_note")
 
 
-def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset()):
+def record_response(row, access=None, child_ids=None, visit_links=frozenset(), hidden_attachments=frozenset(),
+                    full=False):
     result = {
         key: getattr(row, key)
         for key in (
@@ -380,12 +386,15 @@ def record_response(row, access=None, child_ids=None, visit_links=frozenset(), h
     if isinstance(result["data"], dict) and "own_event_id" in result["data"] and row.id not in visit_links:
         # Her own link to a family visit, read only where `readable_visit_events` keeps it.
         result["data"] = {key: value for key, value in result["data"].items() if key != "own_event_id"}
+    if row.kind == "feeding" and not full and legacy_feed_reader():
+        result["data"] = without_pauses(result["data"])
     from app.domains.baby.access import visit_response
 
-    return visit_response(row, result, access, hidden_attachments)
+    return translated(visit_response(row, result, access, hidden_attachments), row, access)
 
 
 async def record_reply(db, row, access):
+    await load_viewer_revisions(db, access, [row])
     readable = await readable_journal_children(db, [row], access)
     hidden = await caregiver_labor_attachments(db, [row], access)
     return record_response(row, access, readable, await readable_visit_events(db, [row], access), hidden)
@@ -509,7 +518,8 @@ def user_timing(relevance):
 
 def app_record_data(kind, data):
     """A diaper's data as the app may write it: never with the care widget's mark (data.source "widget"), which only the
-    widget's log sets and its Undo checks. Dropped on every app create, replay and edit alike."""
+    widget's log sets and its Undo checks. Strip every submitted mark. record_change can preserve the
+    stored mark on a photo-only change invisible to caregivers."""
     if kind != "diaper" or not isinstance(data, dict):
         return data
     return {key: value for key, value in data.items() if key != "source"}
@@ -1281,6 +1291,7 @@ async def record_list(
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     hidden = await caregiver_labor_attachments(db, rows, owner)
+    await load_viewer_revisions(db, owner, rows)
     # Only a capable author's own private Checks gain a saved time; every other item is unchanged.
     times = await resolve_labor_check_times(db, rows, owner, headers=headers) if headers is not None else {}
     return {
@@ -1686,6 +1697,7 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     """
     can_create(body.kind, client)
     no_event_link_from_legacy(client, body.data)
+    pause_needs_reader(body.kind, body.data.get("actions"))
     if access.enabled and access.target.role == "caregiver" and body.kind not in CAREGIVER_KINDS:
         raise HTTPException(403, "This role cannot save this kind of item")
     caregiving = access.enabled and access.target.role == "caregiver"
@@ -1799,7 +1811,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     # Before the revision, so a caregiver's queued edit from an older build is refused for good, not sent to refresh.
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)
-    revision_matches(row, body.revision)
+    await check_revision(db, row, body.revision, access)
     # An older log may have been assigned offline before the sender lost
     # parent access. Check the current grant under the write lock.
     if (access.enabled and row.child_id is None and body.child_id is not None
@@ -1966,10 +1978,14 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
             BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active"
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
+    previous = before_change(row)
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
+    unchanged = await record_change(db, access, row, previous)
+    if removed_attachments and not unchanged:
+        unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
@@ -1977,8 +1993,8 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     # Files taken off an entry go to Recently Deleted, each on its own.
-    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments):
-        await retire_unreferenced_attachments(db, access, generation, removed_attachments)
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, unchanged=unchanged):
+        await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:
             await settle_running_feeds(db, access, generation, child_id, changed=row.id)
@@ -2000,7 +2016,14 @@ async def feed_action(
     return await add_feed_action(db, access, generation, await tapped_row(db, access, generation, identifier), body)
 
 
+def pause_needs_reader(kind, actions):
+    """A pause or resume only from a build that reads them: its own reply would leave them out."""
+    if kind == "feeding" and legacy_feed_reader() and paused_ever({"actions": actions}):
+        raise HTTPException(422, "Update Håfa Baby to pause a feed")
+
+
 async def add_feed_action(db, access, generation, row, body):
+    pause_needs_reader(row.kind, [{"action": body.action}])
     stored = row.data.get("actions", [])
     if (
         row.kind != "feeding"
@@ -2061,6 +2084,7 @@ async def set_session_end(db, access, row, body):
     if prior:
         if instant(prior["at"]) != instant(action["at"]) or prior.get("base") != action["base"]:
             raise HTTPException(409, "This save identity was already used with different content")
+        await load_viewer_revisions(db, access, [row])
         return record_response(row, access)
     if (current or {}).get("id") != action["base"]:
         raise HTTPException(409, "This contraction’s end was changed on another phone")
@@ -2080,6 +2104,7 @@ async def set_session_end(db, access, row, body):
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
     await db.commit()
+    await load_viewer_revisions(db, access, [row])
     return record_response(row, access)
 
 
@@ -2093,6 +2118,7 @@ async def add_session_action(db, access, row, body):
     if prior:
         if not same_action(prior, action):
             raise HTTPException(409, "This save identity was already used with different content")
+        await load_viewer_revisions(db, access, [row])
         return record_response(row, access)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
     values["data"]["session_actions"] = [*stored, {**action, "revision": row.revision + 1}]
@@ -2104,6 +2130,7 @@ async def add_session_action(db, access, row, body):
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
     await db.commit()
+    await load_viewer_revisions(db, access, [row])
     return record_response(row, access)
 
 
@@ -2178,7 +2205,7 @@ async def delete_record(
         row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
         if parents_visit(row, access):
             raise HTTPException(403, PARENTS_VISIT)
-        revision_matches(row, revision)
+        await check_revision(db, row, revision, access)
         anchors = await arrival_anchors(db, access, row)
         missing = {space_id for _, space_id in (anchors or ())} - {grant.id for grant in access.locked_spaces}
         if not missing:
@@ -2227,6 +2254,16 @@ async def delete_record(
         await retire_record_receipts(db, record_id=row.id)
     removed_attachments = row.data.get("attachment_ids", [])
     previous_media = labor_media_ids(row)
+    # Wiping a shared Moment clears its sharing flag, so its deletion cannot
+    # reach caregivers through the ordinary record feed. Refresh even when
+    # none of its photos were visible (or there were no photos at all).
+    if access.enabled and row.kind == "journal" and shown_to_caregivers(row):
+        unchanged = set(await db.scalars(update(BabySpaceMember).where(
+            BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active",
+            BabySpaceMember.role == "caregiver",
+        ).values(access_version=BabySpaceMember.access_version + 1).returning(BabySpaceMember.app_user_id)))
+    else:
+        unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
     child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
@@ -2234,8 +2271,8 @@ async def delete_record(
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
-    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
-        await retire_unreferenced_attachments(db, access, generation, removed_attachments)
+    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged) and removed_attachments:
+        await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, child_id)
     await db.commit()
@@ -2264,6 +2301,8 @@ async def export(user: User, db: Database, client: Client = None):
     records = [row for row in await rows(BabyRecord)
                if row.deleted_at is None and not (legacy_client(client) and row.kind not in V1_KINDS)]
     family = await contacts_for(db, member)
+    for start in range(0, len(records), 1000):
+        await load_viewer_revisions(db, access, records[start:start + 1000])
     readable = await readable_journal_children(db, records, access)
     links = await readable_visit_events(db, records, access)
     hidden = await caregiver_labor_attachments(db, records, access)
@@ -2282,7 +2321,8 @@ async def export(user: User, db: Database, client: Client = None):
         # The family's while she's one of its parents (contacts_for), whatever the build: an older one's save goes there too.
         **({"family_contacts": family.contacts} if family.space_id and any(g.id == family.space_id for g in access.member_spaces) else {}),
         "children": await child_responses(db, access, children, today),
-        "records": [record_response(row, access, readable, links, hidden) for row in records],
+        # Everything she saved, pauses included, whichever build asks.
+        "records": [record_response(row, access, readable, links, hidden, full=True) for row in records],
         "attachments": [metadata(row, access) for row in await rows(BabyAttachment) if row.state == "ready"],
         "conversations": [conversation_response(row) for row in await rows(BabyConversation)],
         "messages": [message_response(row, legacy=legacy_client(client)) for row in await rows(BabyMessage)],

@@ -359,7 +359,7 @@ async def test_chat_sends_the_pack_and_range_but_cannot_cite_the_pack(baby_api, 
     expecting = (
         await c.post("/api/v1/baby/children", headers=GEN, json={"name": "Noa", "due_date": "2026-12-10"})
     ).json()
-    await c.post("/api/v1/baby/children", headers=GEN, json={"name": "Kai", "birth_date": "2026-10-01"})
+    kai = (await c.post("/api/v1/baby/children", headers=GEN, json={"name": "Kai", "birth_date": "2026-10-01"})).json()["id"]
     await c.post("/api/v1/baby/children", headers=GEN, json={"name": "Lani"})
     await c.post("/api/v1/baby/children", headers={**GEN, "X-Test-Owner": "other"}, json={"name": "Stranger"})
     diaper = await log(baby_api, "diaper", "Diaper", guam(4, 19, 59), data={"type": "wet"})
@@ -380,40 +380,32 @@ async def test_chat_sends_the_pack_and_range_but_cannot_cite_the_pack(baby_api, 
             json={"request_id": str(uuid4()), "message": message, **fields},
         )
 
+    # Pregnancy questions also need a choice before any profile is sent.
+    assert (await post("How far along am I?")).json()["message"].startswith("Which child")
+    assert not calls
     # Pack data is never a citation target, even if the model tries.
-    assert (await post("How far along am I?")).status_code == 503
-    assert calls[0]["context_pack"] == {
-        "today": "2026-11-04",
-        "children": [
-            {
-                "name": "Kai", "stage": "baby", "baby_age_weeks": 4, "baby_age_days": 34,
-                "birth_date": "2026-10-01", "last_feed": None, "today_totals": EMPTY_DAY,
-            },
-            {"name": "Lani", "stage": "unknown"},
-            {"name": "Noa", "stage": "pregnancy", "pregnancy_week": 34, "pregnancy_day": 6, "due_date": "2026-12-10"},
-        ],
-        # The diaper above was logged with no child.
-        "care_with_no_child": {
-            "last_feed": None,
-            "today_totals": {
-                **EMPTY_DAY,
-                "diapers": {"count": 1, "pee": 1, "poo": 0, "dry": 0},
-            },
-        },
-    }
+    assert (await post("How far along am I?", child_id=kai)).status_code == 503
+    assert [item["name"] for item in calls[0]["context_pack"]["children"]] == ["Kai"]
     assert "Noa" not in json.dumps(calls[0]["context"])
+    assert diaper not in json.dumps(calls[0]["context"])
     assert expecting["id"] not in json.dumps(calls[0]["context_pack"])
     assert calls[0]["now_local"] == "2026-11-04T20:00+10:00"
 
-    cite[:] = [diaper]
+    # A recap among siblings asks which child, and nothing is sent.
     response = await post("What has happened?")
     assert response.status_code == 200, response.text
-    assert response.json()["citations"][0]["id"] == diaper
-    assert calls[1]["requested_range"] is None
-    assert [item["id"] for item in calls[1]["context"]] == [diaper]
+    assert response.json()["message"].startswith("Which child is this about?")
+    assert response.json()["citations"] == [] and len(calls) == 1
 
+    # Kai's recap never carries the diaper nobody was given.
     cite[:] = []
-    assert (await post("How was yesterday?")).status_code == 200
+    response = await post("What has happened?", child_id=kai)
+    assert response.status_code == 200, response.text
+    assert calls[1]["requested_range"] is None
+    assert diaper not in json.dumps(calls[1]["context"])
+    assert "care_with_no_child" not in calls[1]["context_pack"]
+
+    assert (await post("How was yesterday?", child_id=kai)).status_code == 200
     assert calls[2]["context"] == [] and calls[2]["requested_range"]["label"] == "yesterday"
 
     # A chat about one child only carries that child.
@@ -1075,6 +1067,11 @@ async def test_answer_chat_excludes_untrusted_history_in_both_ask_v1_and_v2_with
     monkeypatch.setattr(chat, "retrieve", fake_retrieve)
     monkeypatch.setattr(chat, "verify_context", fake_verify_context)
     monkeypatch.setattr(chat, "child_names", fake_child_names)
+
+    async def no_child_to_settle(db, readable, generation, body):
+        return chat.UNSCOPED
+
+    monkeypatch.setattr(chat, "settle", no_child_to_settle)
     monkeypatch.setattr(BabyProvider, "enabled", property(lambda self: True))
     monkeypatch.setattr(BabyProvider, "answer", fake_v1_answer)
     monkeypatch.setattr(ask_v2, "old_path_reply", fake_none)

@@ -265,6 +265,49 @@ async def test_a_running_feed_reminds_after_the_default_and_finishing_clears_it(
     assert await due_texts(push) == []
 
 
+async def feed_tap(api, feed, action, at):
+    response = await api.client.post(f"{RECORDS}/{feed['id']}/feed-action", headers={**WRITE, "X-Baby-Feed-Pause": "1"},
+                                      json={"action_id": str(uuid4()), "action": action, "at": at.isoformat()})
+    assert response.status_code == 200, response.text
+    api.worker.people.add("owner")  # What the route's wake does on the running worker.
+
+
+async def test_a_paused_feed_waits_and_a_resume_counts_only_the_time_timing(push):
+    await set_prefs(push, running_timer={"enabled": True})
+    started = now() - timedelta(minutes=50)
+    feed = await log(push, at=started, data=running_feed(started))
+    assert [row.due_at for row in await live(push, "running_timer")] == [started + timedelta(hours=1)]
+    await feed_tap(push, feed, "pause", started + timedelta(minutes=10))
+    assert await live(push, "running_timer") == []
+    # 20 minutes paused: due 20 minutes later than it would have been, under the same reminder.
+    resumed = started + timedelta(minutes=30)
+    await feed_tap(push, feed, "resume", resumed)
+    rows = await live(push, "running_timer")
+    assert [row.due_at for row in rows] == [started + timedelta(minutes=80)]
+    assert len(await rows_of(push, "running_timer")) == 1
+    await push.worker.tick()
+    assert push.expo.messages == [] and await due_texts(push) == []
+
+
+async def test_a_reminder_that_went_leaves_on_pause_and_returns_on_resume_without_going_again(push):
+    await set_prefs(push, running_timer={"enabled": True})
+    started = now() - timedelta(minutes=100)
+    feed = await log(push, at=started, data=running_feed(started))
+    await push.worker.tick()
+    assert len(push.expo.messages) == 1
+    assert await due_texts(push) == ["The feed timer has been running for 1.5 hours."]
+    # Paused 40 minutes ago, as a phone that was offline sends it.
+    await feed_tap(push, feed, "pause", now() - timedelta(minutes=40))
+    await rows_of(push)
+    assert await due_texts(push) == []
+    await feed_tap(push, feed, "resume", now())
+    await rows_of(push)
+    # The hour it was timing, not the 100 minutes since it started.
+    assert await due_texts(push) == ["The feed timer has been running for 1 hour."]
+    await push.worker.tick()
+    assert len(push.expo.messages) == 1 and len(await rows_of(push, "running_timer")) == 1
+
+
 async def test_an_open_sleep_reminds_at_the_persons_hours_and_an_end_cancels_it(push):
     await set_prefs(push, running_timer={"enabled": True, "sleep_hours": 2})
     started = now() - timedelta(minutes=30)

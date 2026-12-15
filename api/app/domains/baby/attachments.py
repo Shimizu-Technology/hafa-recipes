@@ -18,10 +18,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.config import get_settings
 from app.domains.baby import storage
 from app.domains.baby.access import (
+    CAREGIVER_PHOTO_KINDS,
     access_for,
     family_enabled,
     is_labor_linked_attachment,
     labor_linked_attachment,
+    shown_to_caregivers,
     touch,
 )
 from app.domains.baby.dependencies import Access, Database, Generation, User
@@ -185,7 +187,7 @@ def attachment_references(owner, generation, identifier):
     return or_(record, capture)
 
 
-async def retire_unreferenced_attachments(db, owner, generation, identifiers, *, held=None, others=None):
+async def retire_unreferenced_attachments(db, owner, generation, identifiers, *, held=None, others=None, unchanged=None):
     """Release candidates without unlinking another record or a live import.
 
     Account-first locking serializes saves/import admission with this check.
@@ -208,7 +210,8 @@ async def retire_unreferenced_attachments(db, owner, generation, identifiers, *,
         # uploader or another record still retains the bytes. Invalidate the
         # snapshot rather than disclose IDs of never-visible uploads in a delta.
         await db.execute(update(BabySpaceMember).where(
-            BabySpaceMember.space_id == owner.target.id, BabySpaceMember.status == "active"
+            BabySpaceMember.space_id == owner.target.id, BabySpaceMember.status == "active",
+            BabySpaceMember.app_user_id.not_in(unchanged or ()),
         ).values(access_version=BabySpaceMember.access_version + 1))
     # The owner lock makes references stable for the whole batch, avoiding one
     # separate scan per file on the shared production database.
@@ -708,19 +711,32 @@ async def release_attachment(identifier: UUID, user: User, db: Database, generat
 @router.delete("/attachments/{identifier}", status_code=204)
 async def delete_attachment(identifier: UUID, user: User, db: Database, generation: Generation,
                             access: Access = None):
+    from app.domains.baby.viewer_revisions import available, before, record_change
+
     access.check_generation(generation)
     row = await attachment_for(db, access, identifier, write=True, deleting=True)
     await acquire_asset_lock(db, identifier)
-    if row.state != "deleted":
+    from app.domains.baby.trash import drop_file
+
+    # Removing the last live link marks a recoverable photo deleted too.
+    dropped = await drop_file(db, row)
+    if dropped or row.state != "deleted":
         db.add(cleanup_job(user.id, [stored_prefix(row)]))
+    if row.state != "deleted":
         row.state = "deleted"
         await touch(row, access.grant(row) if access.enabled else None)
+        # Capture visibility before the first unlink. A labor entry may be processed before a shared Moment.
+        hidden = {str(identifier)} if access.enabled and await is_labor_linked_attachment(db, row) else set()
+        shared = False
         for record in await db.scalars(
             select(BabyRecord).where(
                 asset_scope(access, generation, BabyRecord)
             )
         ):
             if str(identifier) in record.data.get("attachment_ids", []):
+                if not hidden and record.deleted_at is None and (record.kind in CAREGIVER_PHOTO_KINDS or shown_to_caregivers(record)):
+                    shared = True
+                previous = before(record)
                 record.data = {
                     **record.data,
                     "attachment_ids": [
@@ -729,6 +745,14 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
                 }
                 record.revision, record.updated_at = record.revision + 1, now()
                 await touch(record, access.grant(record, kinds=False) if access.enabled else None)
+                await record_change(db, access, record, previous, previously_hidden=hidden)
+        # Other people's deleted uploads no longer appear by ID on caregiver pages.
+        # A previously shared link still has to disappear from their cached view.
+        if shared and access.enabled and await available(db):
+            await db.execute(update(BabySpaceMember).where(
+                BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active",
+                BabySpaceMember.role == "caregiver",
+            ).values(access_version=BabySpaceMember.access_version + 1))
         for job in await db.scalars(
             select(BabyImport).where(
                 asset_scope(access, generation, BabyImport),

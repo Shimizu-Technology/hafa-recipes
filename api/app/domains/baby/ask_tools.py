@@ -10,6 +10,14 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
+from app.domains.baby.ask_child import (
+    CATEGORY_LIMIT,
+    UNSCOPED,
+    allows,
+    category_posts,
+    general_event,
+    record_condition,
+)
 from app.domains.baby.ask_research import (
     TOOL_RULES,
     clean_query,
@@ -31,6 +39,7 @@ from app.domains.baby.schemas import DomainModel
 from app.domains.baby.stats import care_stats, custom_days, day_start, last_days, rolling_24h
 
 NOT_AVAILABLE = "not_available_for_this_question"
+NOT_THIS_CHILD = "only_the_chosen_child"
 MAX_CALLS_PER_ROUND = 8
 RESULT_CHARS = 30_000
 QUESTION_CHARS = 120_000  # Keeps every later request well inside its admission bound.
@@ -38,7 +47,6 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
-CATEGORY_LIMIT = 40
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Saved posts and journal entries have their own tools; a day's log is what was recorded that day.
 NOT_IN_DAY_LOG = ("source", "collection", "journal")
@@ -152,8 +160,10 @@ class AskTools:
     """One question's reads. ``tracked`` and ``citable`` are what the final recheck and citations use."""
 
     def __init__(self, *, user_id, client, personal_space_id, family, generation, zone, tracked, child_id=None,
-                 check=None, provider=None, question="", focus_id=None, history=(), child_names=()):
+                 check=None, provider=None, question="", focus_id=None, history=(), child_names=(), focus=UNSCOPED):
         self.user_id, self.client, self.personal_space_id = user_id, client, personal_space_id
+        # Settled from her request before the first round. Nothing the model or a stored entry says can change it.
+        self.focus = focus
         self.family, self.generation, self.zone, self.tracked = family, generation, zone, tracked
         self.child_id, self.check = child_id, check
         self.question, self.focus_id = question, focus_id
@@ -189,6 +199,8 @@ class AskTools:
         return chat_scopes(access)[0] if access.enabled else self.user_id
 
     async def call(self, db, owner, call):
+        if self.focus.source_id and call.get("name") not in {"open_entry", "research_trusted"}:
+            return unavailable(NOT_AVAILABLE)
         tool = TOOLS.get(call.get("name"))
         if tool is None:
             return unavailable("unknown_tool")
@@ -202,6 +214,8 @@ class AskTools:
             return await tool.read(self, db, owner, arguments)
         except ChoiceNeeded as needed:
             return {"error": "choose_child", "children": needed.children}
+        except NotThisChild:
+            return unavailable(NOT_THIS_CHILD)
         except HTTPException as failure:
             if failure.status_code == 404:
                 return unavailable("not_found")
@@ -328,9 +342,18 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     return found
 
 
-async def child_list(tools, db, owner):
+async def child_list(tools, db, owner, *, scoped=False):
     query = select(BabyChild).where(row_scope(BabyChild, owner, tools.generation), BabyChild.deleted_at.is_(None))
+    if scoped and tools.focus.scoped and not tools.focus.child_id:
+        return []
+    if scoped and tools.focus.child_id:
+        query = query.where(BabyChild.id == tools.focus.child_id)
     return list(await db.scalars(query.order_by(BabyChild.name).limit(LIST_LIMIT)))
+
+
+def in_focus(tools, query):
+    """A chosen child's question reads that child and general entries: never a sibling or an unassigned log."""
+    return query.where(record_condition(tools.focus)) if tools.focus.scoped else query
 
 
 def child_item(tools, child):
@@ -355,8 +378,18 @@ class ChoiceNeeded(Exception):
         self.children = children
 
 
+class NotThisChild(Exception):
+    """Another child, or logs no child was given, when her question is about one chosen child."""
+
+
 async def which_child(tools, db, owner, raw):
     """The child a read is about: the one named, the one in focus, or the only one there is."""
+    if tools.focus.scoped:
+        if raw is None or raw == str(tools.focus.child_id):
+            return tools.focus.child_id
+        if raw == "none":
+            return None  # Her own logs; the reads keep unassigned child logs out.
+        raise NotThisChild()
     if raw == "none":
         return None
     if raw is not None:
@@ -383,7 +416,7 @@ async def search_saved(tools, db, owner, arguments):
     from app.domains.baby.chat import ranked, term_matches
 
     terms = search_terms(arguments.query)
-    query = records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS))
+    query = in_focus(tools, records_query(owner, tools.generation).where(BabyRecord.kind.in_(SAVED_KINDS)))
     matched = bool(terms)
     if terms:
         matches = term_matches(terms)
@@ -412,7 +445,7 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
-    if is_labor_record(row):
+    if is_labor_record(row) or not allows(tools.focus, row):
         return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)
@@ -420,7 +453,8 @@ async def open_entry(tools, db, owner, arguments):
     if row.kind == "collection":
         # A category is its posts: what "Ask about this category" is asking about, and nothing more.
         members = list(await db.scalars(
-            records_query(owner, tools.generation, record_ids=(row.data.get("record_ids") or [])[:CATEGORY_LIMIT])
+            category_posts(owner, tools.generation, row) if tools.focus.source_id else
+            in_focus(tools, records_query(owner, tools.generation, record_ids=(row.data.get("record_ids") or [])[:CATEGORY_LIMIT]))
             .where(BabyRecord.kind.in_(SAVED_KINDS))
             .order_by(BabyRecord.occurred_at.desc())
         ))
@@ -435,7 +469,7 @@ async def open_entry(tools, db, owner, arguments):
     {},
 )
 async def baby_profile(tools, db, owner, arguments):
-    return {"children": [child_item(tools, child) for child in await child_list(tools, db, owner)]}
+    return {"children": [child_item(tools, child) for child in await child_list(tools, db, owner, scoped=True)]}
 
 
 class DayArguments(DomainModel):
@@ -467,14 +501,15 @@ async def day_log(tools, db, owner, arguments):
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
-    query = records_query(owner, tools.generation).where(
+    query = in_focus(tools, records_query(owner, tools.generation)).where(
         BabyRecord.occurred_at >= day_start(arguments.date, tools.zone),
         BabyRecord.occurred_at < day_start(arguments.date + timedelta(days=1), tools.zone),
         BabyRecord.kind.not_in(NOT_IN_DAY_LOG),
         BabyRecord.child_id == child if child else BabyRecord.child_id.is_(None),
     )
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
-    stats = await care_stats(
+    # With no child, the app's totals would be logs nobody assigned: not hers, and not the chosen child's.
+    stats = None if tools.focus.scoped and child is None else await care_stats(
         db, owner, tools.generation, child, tools.zone,
         custom_days(arguments.date, arguments.date, tools.zone, at), tracked=tools.tracked, checkup=True,
     )
@@ -482,7 +517,7 @@ async def day_log(tools, db, owner, arguments):
     return {
         "date": arguments.date.isoformat(),
         "child_id": str(child) if child else None,
-        "totals": day_totals(stats),
+        "totals": day_totals(stats) if stats else None,
         "entries": found,
         "all_entries_shown": len(rows) <= DAY_LIMIT and len(found) == len(rows),
     }
@@ -524,6 +559,8 @@ def stats_range_for(arguments, zone, at):
 )
 async def care_stats_tool(tools, db, owner, arguments):
     child = await which_child(tools, db, owner, arguments.child_id)
+    if tools.focus.scoped and child is None:
+        return unavailable(NOT_THIS_CHILD)
     stats = await care_stats(
         db, owner, tools.generation, child, tools.zone,
         stats_range_for(arguments, tools.zone, now()), tracked=tools.tracked, checkup=True,
@@ -560,18 +597,30 @@ async def events_tool(tools, db, owner, arguments):
     except HTTPException:
         raise ValueError("Unusable date range") from None
     child = UUID(arguments.child_id) if arguments.child_id else None
+    if tools.focus.scoped:
+        if child not in {None, tools.focus.child_id}:
+            return unavailable(NOT_THIS_CHILD)
+        child = tools.focus.child_id
     if child:
         await owned(db, BabyChild, owner, tools.generation, child)
     found, complete = await occurrences(
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )
+    if tools.focus.scoped:
+        # Deleted children can leave a visit behind with no child.
+        found = [item for item in found if not tools.focus.source_id and (
+            (item.row.child_id is not None and item.row.child_id == tools.focus.child_id) or general_event(item.row)
+        )]
     shown = found[:EVENT_LIMIT]
     rows = list(await db.scalars(select(BabyRecord).where(
         BabyRecord.id.in_({item.row.id for item in shown}),
         row_scope(BabyRecord, owner, tools.generation),
         BabyRecord.deleted_at.is_(None),
     )))
-    # Events are read as narrow columns, so what the recheck compares comes from the rows themselves.
+    # Bind each occurrence to the exact revision we register for citation.
+    revisions = {row.id: row.revision for row in rows if allows(tools.focus, row)}
+    if any(revisions.get(item.row.id) != item.row.revision for item in shown):
+        return unavailable(NOT_AVAILABLE)
     await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)
     for item in shown:
         tools.names.update(item.changes.get("attendees", item.event.attendees) or [])
@@ -599,7 +648,7 @@ async def journal_tool(tools, db, owner, arguments):
     from app.domains.baby.chat import ranked, term_matches
 
     terms = search_terms(arguments.query) if arguments.query else []
-    query = records_query(owner, tools.generation, kind="journal").where(not_labor_condition())
+    query = in_focus(tools, records_query(owner, tools.generation, kind="journal").where(not_labor_condition()))
     if arguments.from_date:
         query = query.where(BabyRecord.occurred_at >= day_start(arguments.from_date, tools.zone))
     if arguments.to_date:
