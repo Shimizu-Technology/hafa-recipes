@@ -10,6 +10,8 @@ import { BannerShown } from "../lib/offline-account";
 import type { EditorDraft } from "@/lib/models";
 import { photoLimit, type EntryMode } from "../lib/entry-shape";
 import { tooLong } from "../lib/text-limits";
+import { discardable } from "../lib/draft-content";
+import { inheritedFiles } from "../lib/outbox";
 import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
@@ -117,7 +119,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   status?: string;
   details: React.ReactNode;
   canDiscard: boolean;
-  /** A saved entry's Delete, last in the details sheet, under Discard (#1054). */
+  /** A saved entry's Delete, last in the details sheet, under Discard and apart from it (#1054). */
   deleting?: { title: string; onPress: () => void };
   onAttach: (kind: AttachKind) => void;
   onRemoveFile: (id: string) => void;
@@ -314,8 +316,10 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
             {/* Each asks first, so each waits for the sheet to go. */}
-            {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
-            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
+            {/* A saved entry reopened as it was has nothing to discard; a staged photo alone is something. */}
+            {canDiscard && (!draft.existing || discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id))) &&
+              <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
+            {!!deleting && <Button variant="delete" icon="trash-outline" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
             <Button secondary title="Done" onPress={() => closeSheet()} />

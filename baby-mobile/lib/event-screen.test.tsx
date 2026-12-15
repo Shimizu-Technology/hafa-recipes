@@ -188,8 +188,10 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     const b = setup([diaper]);
     mock.params = { id: "diaper", kind: "diaper" };
     await mount(Edit);
-    expect(buttons().slice(-2)).toEqual(["Discard this draft", "Delete entry"]);
-    await press("Button", "Delete entry");
+    // Opened as it was saved, there is nothing to discard: Delete names the diaper, last and apart.
+    expect(buttons().at(-1)).toBe("Delete diaper");
+    expect(buttons()).not.toContain("Discard changes");
+    await press("Button", "Delete diaper");
     expect(mock.alerts[0][0]).toBe("Delete this entry?");
     await act(async () => { await mock.alerts[0][2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
     expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", label: "Diaper", hold_until: expect.any(String) })]);
@@ -203,7 +205,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     b.state = { ...b.state, drafts: { "record:j": { ...j, body: "We walked far", files: [], existing: true } } };
     mock.params = { draft: "record:j" };
     await mount(Edit);
-    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete entry", onPress: expect.any(Function) });
+    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete journal entry", onPress: expect.any(Function) });
   });
   it("on a reopened draft of one date of a repeating event, takes that date off (#1056)", async () => {
     const b = setup([event()]);
@@ -221,11 +223,11 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     // A delete on its way: Save and Discard rest, and Save does nothing.
     let answer!: (reader: boolean) => void;
     mock.reader = new Promise((done) => { answer = done; });
-    await press("Button", "Delete entry");
+    await press("Button", "Delete diaper");
     // Confirmed, and still on its way.
     await act(async () => { void mock.alerts.at(-1)[2].find((one: { text: string }) => one.text === "Delete entry").onPress(); });
     expect(found("Button", (p) => p.title === "Save changes").props.busy).toBe(true);
-    expect(found("Button", (p) => p.title === "Discard this draft").props.disabled).toBe(true);
+    expect(found("Button", (p) => p.title === "Delete diaper").props.disabled).toBe(true);
     await act(async () => { found("Button", (p) => p.title === "Save changes").props.onPress(); });
     expect(b.state.outbox).toEqual([]);
     await act(async () => { answer(false); });
@@ -240,7 +242,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     const commit = b.commit.getMockImplementation();
     b.commit = vi.fn((change: (s: DeviceState) => DeviceState) => new Promise<void>((done) => { release = () => { void commit(change).then(done); }; }));
     await act(async () => { void found("Button", (p) => p.title === "Save changes").props.onPress(); });
-    await act(async () => { found("Button", (p) => p.title === "Delete entry").props.onPress(); });
+    await act(async () => { found("Button", (p) => p.title === "Delete diaper").props.onPress(); });
     expect(mock.alerts).toEqual([]);
     await act(async () => { release(); });
   });
@@ -250,7 +252,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     mock.params = { id: "diaper", kind: "diaper" };
     await mount(Edit);
     expect(mock.title).toBe("Your draft");
-    await press("Button", "Delete entry");
+    await press("Button", "Delete diaper");
     await confirmDelete();
     expect(b.state.outbox).toEqual([expect.objectContaining({ type: "delete", record: expect.objectContaining({ id: "diaper" }) })]);
   });
@@ -260,11 +262,11 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     mock.params = { id: "diaper", kind: "diaper" };
     await mount(Edit);
     b.commit = vi.fn(async () => { throw Error("This phone is full. Free up some space and try again."); });
-    await press("Button", "Delete entry");
+    await press("Button", "Delete diaper");
     await confirmDelete();
     expect(mock.toast).toHaveBeenCalledWith("This phone is full. Free up some space and try again.");
     expect(found("Notice", (p) => p.error).props.children).toBe("No connection. Try again when you're online.");
-    expect(found("Button", (p) => p.title === "Delete entry")).toBeDefined();
+    expect(found("Button", (p) => p.title === "Delete diaper")).toBeDefined();
   });
   it("saves nothing, and says nothing went wrong, when Save is tapped after the delete went through (#1056 review)", async () => {
     const j = optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} }), b = setup([j]);
@@ -293,7 +295,7 @@ describe("Delete, at the bottom of the editor (#1054)", () => {
     setup([optimisticRecord({ id: "j", kind: "journal", title: "Walk", body: "We walked", child_id: null, occurred_at: "2026-11-02T00:00:00.000Z", data: {} })]);
     mock.params = { id: "j", kind: "journal" };
     await mount(Edit);
-    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete entry", onPress: expect.any(Function) });
+    expect(found("JournalComposer", () => true).props.deleting).toEqual({ title: "Delete journal entry", onPress: expect.any(Function) });
     await act(async () => renderer!.unmount());
     mock.params = { kind: "journal" };
     await mount(Edit);
@@ -889,9 +891,9 @@ describe("the form opens on a name, a date and Save", () => {
   });
   it("doesn't offer to discard a form nothing has been put in", async () => {
     await openNew();
-    expect(renderer!.root.findAll((n) => n.props.title === "Discard this draft")).toHaveLength(0);
+    expect(renderer!.root.findAll((n) => n.props.title === "Discard draft")).toHaveLength(0);
     await act(async () => nameField().props.onChange("Dentist"));
-    expect(renderer!.root.findAll((n) => n.props.title === "Discard this draft")).toHaveLength(1);
+    expect(renderer!.root.findAll((n) => n.props.title === "Discard draft")).toHaveLength(1);
   });
   it("with reminders off, offers no reminder, and says nothing about one", async () => {
     await openNew();
@@ -1979,7 +1981,7 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     await act(async () => renderer!.unmount());
     await mount(Edit);
     expect(chips("Result status").props.value).toBe("pending");
-    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
+    expect(found("Button", p => p.title === "Discard draft")).toBeDefined();
   });
   it.each(["role", "move", "generation", "removed"])("refuses a changed test destination during commit (%s)", async change => {
     const b = setup([]);
@@ -2087,7 +2089,7 @@ describe("Add → Test: a done test or checkup, kept as the baby's visit", () =>
     // As she left it: the same time and words, not now.
     expect(when().props.value).toBe(kept.occurred_at);
     expect(field("Results (optional)").props.value).toBe("Normal");
-    expect(found("Button", p => p.title === "Discard this draft")).toBeDefined();
+    expect(found("Button", p => p.title === "Discard draft")).toBeDefined();
     await act(async () => field("Test or checkup").props.onChange("Weight check"));
     await press("Button", "Save test");
     expect(b.state.drafts["new:visit"]).toMatchObject({ id: "visit-draft", title: "OB checkup" });

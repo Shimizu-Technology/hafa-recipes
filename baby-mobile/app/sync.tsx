@@ -129,7 +129,7 @@ export default function Sync() {
           {canSendHeldToFamily(b.state, held) && <Button title="Send to family" disabled={busy || b.syncing} onPress={() => Alert.alert("Send to family?", `This shares the draft shown above${held.followups?.length ? " and its later saved changes" : ""} with your family.`, [
             { text: "Keep reviewing", style: "cancel" }, { text: "Send to family", onPress: () => void run(async () => { await b.commit((s) => sendHeldToFamily(s, held.id)); await b.sync(); }) },
           ])} />}
-          <Button variant="destructive" title="Discard this unfinished draft" disabled={busy || b.syncing} onPress={() => Alert.alert("Discard this draft?", heldDraftWarning(held.followups?.length), [
+          <Button variant="discard" icon="arrow-undo-outline" title="Discard this unfinished draft" disabled={busy || b.syncing} onPress={() => Alert.alert("Discard this draft?", heldDraftWarning(held.followups?.length), [
             { text: "Keep draft", style: "cancel" }, { text: "Discard draft", style: "destructive", onPress: () => void run(async () => {
               await b.discardHeld(held.id);
             }) },
@@ -327,7 +327,8 @@ export default function Sync() {
                 <Button secondary title="Retry" busy={busy} onPress={() => void run(() => retry(m))} />
               )}
               <Button
-                variant="destructive"
+                variant="discard"
+                icon="arrow-undo-outline"
                 disabled={b.syncing || busy}
                 title="Discard this queued change"
                 onPress={() =>

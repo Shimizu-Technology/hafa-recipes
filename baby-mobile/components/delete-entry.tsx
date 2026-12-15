@@ -3,7 +3,7 @@ import { Alert } from "react-native";
 import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { dayName, occurrenceAt, withoutDate, withoutFuture } from "../lib/events";
-import { kindName, messageFor, type BabyRecord, type Bootstrap, type LocalFile } from "../lib/models";
+import { kindName, kindWord, messageFor, type BabyRecord, type Bootstrap, type LocalFile } from "../lib/models";
 import { inheritedFiles } from "../lib/outbox";
 import { dayKey, recordDay } from "../lib/tracker";
 import { profileToday } from "../lib/timing";
@@ -24,6 +24,15 @@ import { deleteWithUndo } from "./record-menu";
 export function deletable(bootstrap: Pick<Bootstrap, "spaces"> | null | undefined, row: BabyRecord, owner: string) {
   const caregiver = familySpaces(bootstrap).some((space) => space.id === row.space_id && space.role === "caregiver");
   return !caregiver || (row.kind === "event" ? row.data.birth_record !== true && !row.data.completed_test && !parentsVisit(bootstrap, row, owner) : caregiverCanWrite(row.kind));
+}
+
+/**
+ * What a saved entry's Delete says, naming it: "Delete feed", "Delete diaper", "Delete moment". A log's own label
+ * isn't used, since it can be anything she typed.
+ */
+export function deleteTitle(row: BabyRecord) {
+  const name = row.kind === "feeding" ? "feed" : isConcern(row) ? "concern" : isMoment(row) ? "moment" : kindWord(row.kind).toLowerCase();
+  return `Delete ${name}`;
 }
 
 /** What a log is called in its toast: the name it has on its page. */
@@ -102,7 +111,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
     // What Recently Deleted keeps goes with Undo too, as a log does, and its toast says where it went.
     const bootstrap = (b.latest ? b.latest() : b.state).bootstrap,
       log = undoableDelete(stored) || goesToRecentlyDeleted(bootstrap ?? undefined, [stored.kind]), name = entryName(stored);
-    return { title: "Delete entry", sheet: null, ask: () => void (!guard?.busy() && Alert.alert(deleteQuestion(stored, waiting),
+    return { title: deleteTitle(stored), sheet: null, ask: () => void (!guard?.busy() && Alert.alert(deleteQuestion(stored, waiting),
       deleteDetail(stored, bootstrap, waiting), [
         { text: "Keep entry", style: "cancel" },
         { text: "Delete entry", style: "destructive", onPress: () => log

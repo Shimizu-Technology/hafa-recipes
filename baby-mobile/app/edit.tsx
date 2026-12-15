@@ -28,7 +28,7 @@ import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib
 import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
-import { keepDraft } from "../lib/draft-content";
+import { discardable, keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
 import { ensureAiConsent } from "../lib/ai-consent";
 import { staysWithBaby } from "../lib/well-visits";
@@ -179,7 +179,7 @@ export default function Edit() {
   const deleteEntry = useDeleteEntry(draft?.existing ? draft.id : !draft && error ? params.id : undefined,
       params.at ?? draft?.event_edit?.original_start, () => void leaveDeleted(), { run, busy: () => working.current }),
     deleteButton = deleteEntry && <>
-      <Button variant="destructive" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
+      <Button variant="delete" icon="trash-outline" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
       {deleteEntry.sheet}
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
@@ -1033,10 +1033,12 @@ export default function Edit() {
       else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
   }
   function discard() {
-    Alert.alert("Discard this draft?", "This removes the unfinished draft from this device.", [
+    // A saved entry's changes go, and the entry stays as it was saved: this never deletes it.
+    const saved = !!latest.current?.existing;
+    Alert.alert(saved ? "Discard your changes?" : "Discard this draft?", saved ? "The saved entry stays as it was." : "This removes the unfinished draft from this device.", [
       { text: "Keep writing", style: "cancel" },
       {
-        text: "Discard draft",
+        text: saved ? "Discard changes" : "Discard draft",
         style: "destructive",
         onPress: () =>
           void run(async () => {
@@ -1131,7 +1133,8 @@ export default function Edit() {
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing || !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+      {(draft.existing ? discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id)) : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
+        <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );
@@ -1590,7 +1593,9 @@ export default function Edit() {
           </Copy>
         </>
       )}
-      <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+      {/* Only when there's something to lose, a staged photo included. A saved entry's own Delete is apart, under it. */}
+      {(draft.existing ? discardable(draft, b.records.find((row) => row.id === draft.id), inheritedFiles(b.state, draft.id)) || !!logFormProblem.current : keeps(draft)) &&
+        <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );
