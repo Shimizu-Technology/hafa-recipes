@@ -30,7 +30,7 @@ export default function RecentlyDeleted() {
   const b = useBaby(), toast = useToast(), [loaded, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
     // Where a photo would go, asked before it goes back (#1239). `again` when a confirmed place changed meanwhile.
-    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean }>(),
+    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean; rechecked?: boolean }>(),
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
@@ -50,6 +50,30 @@ export default function RecentlyDeleted() {
     const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
+  const stale = !!asked && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
+  useEffect(() => {
+    if (!asked || !stale) return;
+    let active = true;
+    // A second correction may put the refreshed profiles ahead of the prompt.
+    // Request at most one new comparison per opening. Never replay a restore.
+    async function update(current: NonNullable<typeof asked>) {
+      await b.refresh();
+      if (!active || current.rechecked || !needsProfileRefresh(current.question, b.latest().bootstrap?.children ?? [])) return;
+      const fenced = fence(current.item);
+      if (!fenced) return;
+      try {
+        await b.api.restoreTrash(current.item, fenced, { to: "preview" });
+      } catch (error) {
+        if (!active || !(error instanceof ApiError)) return;
+        const question = restoreQuestion(error.code, error.detail);
+        if (question && (question.code === "confirm_destination" || canRecoverApart(current.item, question))) {
+          setAsked(open => open === current ? { ...current, question, again: true, rechecked: true } : open);
+        }
+      }
+    }
+    void update(asked).catch(() => undefined);
+    return () => { active = false; };
+  }, [asked, stale]);
   async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean,
     confirming = false) {
     if (busy) return;
@@ -73,7 +97,6 @@ export default function RecentlyDeleted() {
       // Nothing changed: the photo stays here with its own days left until she chooses.
       if (question?.code === "restricted_only" && !canRecoverApart(item, question))
         return toast(question.reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.");
-      if (question && needsProfileRefresh(question, b.latest().bootstrap?.children ?? [])) void b.refresh();
       if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
       if (code === "erased" || code === "already_back") drop(item);
       if (code === "already_back") void b.sync();

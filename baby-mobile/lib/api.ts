@@ -825,8 +825,8 @@ export function createBabyApi(
     trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
     /** Back where it was, in its own space: the entry as it reads now. */
     /** `to: "restricted"` keeps a photo apart; `confirm` is the token a `confirm_destination` answer gave (#1239). */
-    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence, choice: { to?: "original" | "restricted"; confirm?: string } = {}) =>
-      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore${choice.confirm || choice.to === "restricted" ? "-choice" : ""}`, "POST", choice, g),
+    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence, choice: { to?: "original" | "restricted" | "preview"; confirm?: string } = {}) =>
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore${choice.confirm || choice.to === "restricted" || choice.to === "preview" ? "-choice" : ""}`, "POST", choice, g),
     /** Gone for good, now. */
     deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
       request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),

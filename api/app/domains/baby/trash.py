@@ -839,11 +839,10 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     """Its words, baby, visit and files back on its row. Returns the row and the items that went back with it."""
     if record.deleted_at is None:
         # Back already, without what this held: those files' cleanup is due now.
-        await release(db, [item], at)
-        await db.commit()
+        if choice.to != "preview":
+            await release(db, [item], at)
+            await db.commit()
         raise gone("already_back")
-    # It comes back in a new lifecycle: any Build 85 mapping still active stays retired (#1114).
-    await retire_build85_mappings_for_record(db, record, at=at)
     snapshot = item.snapshot
     data = dict(snapshot.get("data") or {})
     child_id = await live_child(db, access, record.kind, snapshot.get("child_id"), item.space_id)
@@ -870,10 +869,12 @@ async def restore_entry(db, access, grant, item, record, at, choice):
         allowed = [value for value in candidates or [] if value not in protected and value not in excluded]
         returning_files = await returnable(db, item, allowed, set(item.attachment_ids))
         candidates = [str(file.id) for file in returning_files]
-    if (set(candidates or []) - protected) and (detached or choice.confirm is not None):
+    if choice.to == "preview" or ((set(candidates or []) - protected) and (detached or choice.confirm is not None)):
         where = audience(grant.space.kind, record.kind, data, is_labor_record(SimpleNamespace(kind=record.kind, data=data)))
         await confirm_place(db, access, grant, item, record, choice, {"child_id": str(child_id) if child_id else None,
                             "audience": where}, "subject" if detached else "changed", where)
+    # Only an actual restore starts a new lifecycle (#1114).
+    await retire_build85_mappings_for_record(db, record, at=at)
     await cancel_cleanup(db, item, at)
     held, absorbed = set(item.attachment_ids), [item]
     # A protected link was live elsewhere at removal. Keep its independent hold
@@ -924,7 +925,7 @@ class RestoreChoice(BaseModel):
     `confirm` is the token a `confirm_destination` answer gave for exactly where the entry is now."""
 
     model_config = ConfigDict(extra="ignore")
-    to: str = Field(default="original", pattern="^(original|restricted)$")
+    to: str = Field(default="original", pattern="^(original|restricted|preview)$")
     confirm: str | None = Field(default=None, max_length=128)
 
 
@@ -973,7 +974,7 @@ async def confirm_place(db, access, grant, item, record, choice, place, why, ori
     removed = await shown_place(db, access, item.snapshot.get("child_id"), original_audience)
     restore_to = await shown_place(db, access, place["child_id"], place["audience"])
     token = confirm_token(item, record, removed, restore_to)
-    if choice.confirm != token:
+    if choice.to == "preview" or choice.confirm != token:
         raise HTTPException(409, {
             "code": "confirm_destination", "reason": why, "confirm": token,
             "removed": removed, "restore_to": restore_to,
@@ -1067,8 +1068,9 @@ async def restore_file(db, access, grant, item, record, at, choice):
         # Never another person's upload back for a caregiver, nor its cleanup made due by them.
         raise HTTPException(404, "Item unavailable")
     if not rows:
-        await release(db, [item], at)
-        await db.commit()
+        if choice.to != "preview":
+            await release(db, [item], at)
+            await db.commit()
         raise gone("erased", 410)
     if unverified_journal_file(item):
         raise gone("unverified_origin")
@@ -1115,7 +1117,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
         if must_return:
             raise gone("stays_on_entry")
         raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain"})
-    if why is not None or choice.confirm is not None:
+    if choice.to == "preview" or why is not None or choice.confirm is not None:
         await confirm_place(db, access, grant, item, record, choice, place, why or "changed",
                             item.snapshot["audience"], original_only=must_return)
     await cancel_cleanup(db, item, at)
@@ -1139,7 +1141,7 @@ async def restore_choice(identifier: UUID, user: User, db: Database, generation:
                          access: Access = None):
     # A server predating confirmation ignores POST bodies on /restore. Explicit
     # choices use a distinct path so rollback cannot turn them into default restores.
-    if choice.to != "restricted" and not choice.confirm:
+    if choice.to == "original" and not choice.confirm:
         raise HTTPException(422, "Choose a recovery destination")
     return await restore(identifier, user, db, generation, access, choice)
 
@@ -1160,8 +1162,9 @@ async def restore(identifier: UUID, user: User, db: Database, generation: Genera
                              .with_for_update().execution_options(populate_existing=True))
     if item.kind == "entry":
         if record is None or record.space_id != item.space_id or record.generation != item.generation:
-            await release(db, [item], at)
-            await db.commit()
+            if not choice or choice.to != "preview":
+                await release(db, [item], at)
+                await db.commit()
             raise gone("erased", 410)
         if choice and choice.to == "restricted":
             raise gone("stays_on_entry")

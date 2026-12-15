@@ -858,9 +858,9 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
   it("never falls back to an ordinary restore when an older server rejects an explicit choice", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}, { status: 404 }));
     const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
-    for (const choice of [{ confirm: "fresh" }, { to: "restricted" as const }, {}])
+    for (const choice of [{ confirm: "fresh" }, { to: "restricted" as const }, { to: "preview" as const }, {}])
       await expect(api.restoreTrash(item, fence, choice)).rejects.toMatchObject({ status: 404 });
-    expect(transport.mock.calls.map(([url]) => String(url).split("/").pop())).toEqual(["restore-choice", "restore-choice", "restore"]);
+    expect(transport.mock.calls.map(([url]) => String(url).split("/").pop())).toEqual(["restore-choice", "restore-choice", "restore-choice", "restore"]);
   });
   it.each([
     [429, "no_room", "Not enough room to restore this. Delete something first."],

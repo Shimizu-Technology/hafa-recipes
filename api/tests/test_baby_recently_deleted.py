@@ -1354,6 +1354,27 @@ async def test_a_photo_off_an_entry_given_another_baby_asks_before_it_goes_back(
     assert await entry_photos(fam, record) == files and await held(fam) == []
 
 
+async def test_preview_after_two_profile_edits_cannot_restore_even_if_destination_reverts(fam):
+    first, second = await child_named(fam, "K"), await child_named(fam, "L")
+    record, files = await moment_for(fam, first)
+    item, = await held(fam)
+    record = await edit(fam, record, child_id=second)
+    path = f"{API}/trash/{item.id}/restore-choice"
+    for revision in (1, 2):
+        corrected = await fam.c.patch(f"{API}/children/{second}", headers=fam.ho,
+                                      json={"revision": revision, "name": f"Name {revision}"})
+        assert corrected.status_code == 200
+    preview = await fam.c.post(path, headers=fam.h, json={"to": "preview"})
+    assert preview.status_code == 409
+    detail = preview.json()["detail"]
+    assert detail["restore_to"]["child_revision"] == 3
+    record = await edit(fam, record, child_id=first)
+    again = await fam.c.post(path, headers=fam.h, json={"to": "preview"})
+    assert again.status_code == 409 and again.json()["detail"]["restore_to"]["child_id"] == first
+    assert await entry_photos(fam, record) == files[:1]
+    assert [(row.id, row.purge_after) for row in await held(fam)] == [(item.id, item.purge_after)]
+
+
 async def test_profile_correction_requires_a_new_photo_confirmation(fam):
     first, second = await child_named(fam, "K"), await child_named(fam, "L")
     record, files = await moment_for(fam, first)
@@ -1603,6 +1624,9 @@ async def test_deleted_child_on_whole_entry_requires_parent_and_leaves_split_hol
     detail = answer.json()["detail"]
     assert detail["original_only"] and detail["removed"]["child_unavailable"]
     assert detail["restore_to"]["child_id"] is None
+    preview = await fam.c.post(f"{API}/trash/{entry.id}/restore-choice", headers=fam.h,
+                               json={"to": "preview", "confirm": detail["confirm"]})
+    assert preview.status_code == 409 and preview.json()["detail"] == detail
     restored = await restore_photo(fam, entry, confirm=detail["confirm"])
     assert restored.json()["record"]["data"]["attachment_ids"] == [own]
     remaining, = await held(fam)

@@ -272,6 +272,31 @@ describe("Recently Deleted", () => {
         { id: "l2", name: "Lani", birth_date: "2026-03-01", revision: 1 }];
       return api;
     }
+    it.each([false, true])("refreshes an outdated comparison without restoring (cancel: %s)", async cancel => {
+      const api = withChildren();
+      const changed = (revision: number) => new ApiError("changed", 409, false, undefined, "confirm_destination",
+        { reason: "subject", confirm: "token" + revision, removed: { child_id: "k", audience: "parents", child_revision: 1 },
+          restore_to: { child_id: "l", audience: "parents", child_revision: revision } });
+      mock.baby.refresh = vi.fn(async () => {
+        mock.baby.state.bootstrap.children[1] = { id: "l", name: "Ana", revision: 3 };
+      });
+      let finish!: () => void;
+      api.restoreTrash.mockRejectedValueOnce(changed(2)).mockImplementationOnce(() => new Promise((_, reject) => {
+        finish = () => reject(changed(3));
+      }));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(photo, expect.anything(), { to: "preview" });
+      expect(question().props.actions.some((action: { title: string }) => action.title.startsWith("Restore to"))).toBe(false);
+      if (cancel) await act(async () => question().props.onClose());
+      await act(async () => finish());
+      expect(api.restoreTrash).toHaveBeenCalledTimes(2);
+      expect(question().props.visible).toBe(!cancel);
+      if (!cancel) {
+        await pick("Restore to Ana · Parents");
+        expect(api.restoreTrash).toHaveBeenLastCalledWith(photo, expect.anything(), { confirm: "token3" });
+      }
+    });
     it("withholds confirmation until a corrected profile replaces the cached name", async () => {
       const api = withChildren();
       mock.baby.refresh = vi.fn();

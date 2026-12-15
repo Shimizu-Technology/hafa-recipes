@@ -119,7 +119,10 @@ since lost.
   - The baby changed (assigned, moved to a sibling or taken off) or more people would see it: 409
     `confirm_destination` with `removed` and `restore_to` (`child_id`, `audience`; a baby the reader can't read is
     null) and a `confirm` token. Each visible child includes `child_revision`. The app refreshes mismatched
-    profiles and withholds confirmation until both match. The token binds the item, entry revision, space,
+    profiles and withholds confirmation until both match. If they still differ after refresh, the app
+    requests one new comparison with `{"to":"preview"}` on `/restore-choice`. This returns a question
+    or refusal without restoring or consuming the item, even when the destination has changed back.
+    Closing the sheet discards a late reply. The token binds the item, entry revision, space,
     generation, audience and both displayed profile revisions. Correcting a profile or changing the entry,
     even back to the same values, requires a fresh comparison. Sending the token back as
     `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
