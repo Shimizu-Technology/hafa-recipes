@@ -246,8 +246,9 @@ move, sweep and cleanup code running. The flag stops new shared holds. Existing 
 still need that code. A protected Birth day photo can have a `snapshot.shared` entry with no
 `cleanup_job_id`. Updating only the jobs referenced by the table would miss it.
 
-Before disabling the sweep or reverting migration 072, inventory shared attachment IDs and deadlines
-in the restricted maintenance environment, including holds with no job. Track new holds during the drain.
+Before the drain, inventory each held attachment ID, its deadline and its exact validated storage prefix
+from `stored_prefix`, including files in `snapshot.shared` with no job. Keep this inventory in the restricted
+maintenance environment. Include new holds throughout the drain. Stop if a prefix cannot be verified.
 Choose one of the following approaches.
 
 - **Preserve the original deadlines.** Keep recovery available and leave each `purge_after` and delayed job
@@ -261,10 +262,19 @@ Choose one of the following approaches.
   for shared files. Run the normal sweep for expired rows. If any item cannot be released, retain the
   table and compatible workers until it expires. Never erase storage prefixes directly.
 
-For either approach, stop new writes and drain outstanding transactions before the final check. Verify
-`SELECT count(*) FROM baby_trash` returns zero. Reconcile the retired shared files with their cleanup
-jobs and investigate missing, failed or unfinished work before proceeding. The compatible worker checks
-live links, imports and remaining holds under the attachment lock, so a file still in use survives.
+For either approach, stop new writes and drain outstanding transactions before the final check.
+Verify `SELECT count(*) FROM baby_trash` returns zero. Investigate failed or unfinished cleanup work.
+A completed job clears `storage_prefixes` and can have skipped a file still in use. Its status alone
+cannot establish that the bytes are gone.
+
+Reconcile every inventoried prefix while writes remain paused. Confirm any surviving live record or
+active import using the same space and generation checks as `retained`. Leave those files intact.
+For every other prefix, use a read-only listing in the configured Baby private storage location.
+Check the exact recorded prefix including its trailing slash, across all pages, for both originals
+and derivatives. Require a successful empty result even if the job has already cleared its prefixes.
+If any object remains, a listing fails or the inventory is incomplete, keep the sweep and compatible
+workers running, investigate and repeat verification before proceeding.
+
 Only after cleanup completes and writers can no longer create holds may you stop the sweep and run
 migration 072’s `revert_migration`. Dropping the table ends recovery permanently.
 
