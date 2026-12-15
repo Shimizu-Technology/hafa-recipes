@@ -344,6 +344,11 @@ class DurableDeletionCleanupWorker:
                         await acquire_recipe_media_lock(db, identifier)
                         if prefix.startswith("baby-private/"):
                             from app.domains.baby.storage import delete_private_prefix
+                            from app.domains.baby.trash import retained
+
+                            # Still in use or in Recently Deleted: whatever lets it go last queues its cleanup.
+                            if await retained(db, prefix):
+                                continue
 
                             deletion = asyncio.create_task(delete_private_prefix(prefix))
                         else:

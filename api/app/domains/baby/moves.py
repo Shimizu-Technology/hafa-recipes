@@ -21,6 +21,7 @@ from app.domains.baby.attachments import (
     cleanup_job,
     put_payload,
     read_bytes,
+    retire_unreferenced_attachments,
 )
 from app.domains.baby.labor_build85_mapping import (
     BabyLaborBuild85Mapping,
@@ -151,6 +152,20 @@ async def guard_family_media(db, access, row, destination):
         raise HTTPException(422, "A Birth day file is on another entry. Remove it from the other entry before moving this one")
 
 
+async def needs_copy(db, asset, moving_ids):
+    """A live link or recovery item left in the source space needs the original."""
+    from app.domains.baby.trash import BabyTrash, table_exists
+
+    link = str(asset.id)
+    if await db.scalar(select(BabyRecord.id).where(
+            BabyRecord.space_id == asset.space_id, BabyRecord.deleted_at.is_(None),
+            BabyRecord.id.not_in(moving_ids), BabyRecord.data["attachment_ids"].contains([link])).limit(1)):
+        return True
+    return await table_exists(db) and await db.scalar(select(BabyTrash.id).where(
+        BabyTrash.space_id == asset.space_id, BabyTrash.generation == asset.generation,
+        BabyTrash.purge_after > now(), BabyTrash.attachment_ids.contains([link])).limit(1)) is not None
+
+
 async def prepare_move_files(db, actor, access, record_id=None):
     """Stage immutable copies before account/space locks; receipts cover retries."""
     from types import SimpleNamespace
@@ -174,9 +189,7 @@ async def prepare_move_files(db, actor, access, record_id=None):
         size=asset.size, space_id=asset.space_id, generation=asset.generation, mime_type=asset.mime_type)
         for asset in await db.scalars(select(BabyAttachment).where(
             access.condition(BabyAttachment), BabyAttachment.id.in_(identifiers), BabyAttachment.state == "ready"))]
-    snapshots = [asset for asset in snapshots if await db.scalar(select(BabyRecord.id).where(
-        BabyRecord.space_id == asset.space_id, BabyRecord.deleted_at.is_(None),
-        BabyRecord.id.not_in(moving_ids), BabyRecord.data["attachment_ids"].contains([str(asset.id)])).limit(1))]
+    snapshots = [asset for asset in snapshots if await needs_copy(db, asset, moving_ids)]
     # Rollback releases even the discovery transaction before storage I/O.
     await db.rollback()
     prepared = {}
@@ -198,10 +211,7 @@ async def prepare_move_files(db, actor, access, record_id=None):
 
 async def move_file(db, access, asset, source, destination, record_id, batch_ids):
     await acquire_asset_lock(db, asset.id)
-    other = await db.scalar(select(BabyRecord.id).where(
-        BabyRecord.space_id == source.id, BabyRecord.deleted_at.is_(None), BabyRecord.id != record_id, BabyRecord.id.not_in(batch_ids),
-        BabyRecord.data["attachment_ids"].contains([str(asset.id)])).limit(1))
-    if other is None:
+    if not await needs_copy(db, asset, batch_ids | {record_id}):
         await moved_out(db, asset.id, source)
         asset.space_id, asset.generation = destination.id, destination.generation
         await touch(asset, destination)
@@ -288,6 +298,13 @@ async def moved_arrival_anchors(db, access, row, destination, *, just_me=False):
     if not anchorable(row, destination, data) or not await labor_storage_available(db):
         return None
     return []
+
+
+async def retire_copied_originals(db, access, source, file_map):
+    # Wait for all moving records and import jobs to point to their copies.
+    copied = [old for old, new in file_map.items() if old != new]
+    if copied:
+        await retire_unreferenced_attachments(db, replace(access, target=source), source.generation, copied)
 
 
 async def move_record(db, access, row, destination, *, just_me=False, batch_ids=frozenset(), file_map=None):
@@ -399,6 +416,8 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
         await moved_out(db, capture.id, source)
         capture.space_id, capture.generation = destination.id, destination.generation
         await touch(capture, destination)
+    if not batch_ids:
+        await retire_copied_originals(db, access, source, file_map)
     return row
 
 
@@ -458,6 +477,7 @@ async def create_family(db, access):
     for row in moving:
         await validate_relations(db, replace(access, target=destination), 1, row.child_id, row.data,
                                  record_id=row.id, kind=row.kind)
+    await retire_copied_originals(db, access, personal, file_map)
     await carried(db, access, children, today, file_map)
     await rotate_credentials(db, access)
     return space
