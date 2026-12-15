@@ -12,7 +12,12 @@ import { forgetUploadDigests } from "./upload-digests";
  */
 interface Api { attachment: (id: string) => Promise<Attachment>; attachmentUrl: (id: string) => string; fileHeaders: () => Record<string, string> }
 interface Account { api: Api; getToken: (options?: { skipCache: boolean }) => Promise<string | null>; /** False while she signs out or erases (context.tsx). */ keeps?: () => boolean }
-interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: Promise<string | null>; refreshing?: boolean; previews: Map<string, PreviewGrant> }
+interface TokenRead {
+  result: Promise<string | null>;
+  forced: boolean;
+  follow: (fresh: Promise<string | null>) => void;
+}
+interface Scope { key: string; info: Map<string, Promise<Attachment>>; token?: { value: string; until: number }; asking?: TokenRead; previews: Map<string, PreviewGrant> }
 
 /** Pictures this account has drawn, at most this much decoded in memory, so a long album can't take the phone's memory. */
 const memoryBudget = 160 * 1024 * 1024;
@@ -42,25 +47,27 @@ export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
   return found;
 }
 
-interface PreviewGrant { audience?: string; revoked: Set<() => void> }
+interface PreviewGrant { audience: string; issued: number; approved: number; revoked: Set<() => void> }
 
 /** Readers of the same image share revocation. A denial retires the grant
  * even for reads started earlier that have not yet received their answer. */
-export function previewGrant(b: Account, id: string) {
+export function previewGrant(b: Account, id: string, audience: string) {
   const scope = scopeOf(b.api);
-  const grant: PreviewGrant = scope.previews.get(id) ?? { revoked: new Set() };
+  const prior = scope.previews.get(id);
+  const grant: PreviewGrant = prior?.audience === audience ? prior : { audience, issued: 0, approved: 0, revoked: new Set() };
+  const read = ++grant.issued;
   scope.previews.set(id, grant);
   const valid = () => current(b, scope) && scope.previews.get(id) === grant;
   return {
     valid,
-    remember: (audience: string) => { if (valid()) grant.audience = audience; },
-    allows: (audience: string) => valid() && grant.audience === audience,
+    remember: () => { if (valid()) grant.approved = Math.max(grant.approved, read); },
+    allows: () => valid() && grant.approved > 0,
     subscribe: (listener: () => void) => {
       grant.revoked.add(listener);
       return () => { grant.revoked.delete(listener); };
     },
     revoke: () => {
-      if (!valid()) return;
+      if (!valid() || read < grant.approved) return;
       scope.previews.delete(id);
       grant.revoked.forEach(listener => listener());
       grant.revoked.clear();
@@ -88,16 +95,23 @@ export function peekFileToken(b: Pick<Account, "api">) {
 export function fileToken(b: Account, force = false): Promise<string | null> {
   const scope = scopeOf(b.api), ready = peekFileToken(b);
   if (!force && ready) return Promise.resolve(ready);
-  if (scope.asking && (!force || scope.refreshing)) return scope.asking;
+  const prior = scope.asking;
+  if (prior && (!force || prior.forced)) return prior.result;
   if (force) scope.token = undefined;
-  scope.refreshing = force;
-  const request = (force ? b.getToken({ skipCache: true }) : b.getToken()).then((value) => {
-    if (!current(b, scope) || scope.asking !== request) return null;
-    if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
-    return value;
-  }).finally(() => { if (scope.asking === request) scope.asking = undefined; });
-  scope.asking = request;
-  return request;
+  // Hand existing callers to the forced refresh immediately. The superseded
+  // read may finish much later, fail, or never settle.
+  let follow!: TokenRead["follow"];
+  const result = new Promise<string | null>((resolve, reject) => {
+    follow = resolve;
+    (force ? b.getToken({ skipCache: true }) : b.getToken()).then(value => {
+      if (!current(b, scope) || scope.asking?.result !== result) return resolve(null);
+      if (value) scope.token = { value, until: tokenUntil(value, Date.now()) };
+      resolve(value);
+    }, reject);
+  }).finally(() => { if (scope.asking?.result === result) scope.asking = undefined; });
+  scope.asking = { result, forced: force, follow };
+  prior?.follow(result);
+  return result;
 }
 
 /** A small picture for tiles and cards, or the whole photo for the viewer. */

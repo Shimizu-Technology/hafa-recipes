@@ -10,7 +10,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("../components/ui", () => ({ Icon: "Icon", PressTarget: "PressTarget", useColors: () => ({ muted: "#999" }) }));
 import { knownNotPhoto } from "./concerns";
 import { SavedThumb } from "../components/saved-thumb";
-import { clearPhotoCaches } from "./photo-cache";
+import { clearPhotoCaches, fileToken } from "./photo-cache";
 
 const token = `h.${btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 60 }))}.s`;
 let renderer: ReactTestRenderer | undefined;
@@ -153,4 +153,39 @@ it("keeps the drawn image when going offline after expiry, then withdraws it on 
     await act(async () => renderer!.update(<SavedThumb id="a" verify />));
     expect(images()).toHaveLength(0);
   } finally { vi.useRealTimers(); }
+});
+
+it("ignores an earlier denial after a new audience is authorized", async () => {
+  const b = account();
+  b.state = { changes: { access: "before" } };
+  let deny!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
+  await draw(<SavedThumb id="a" verify />);
+  b.state = { changes: { access: "after" } };
+  await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+  expect(images()).toHaveLength(1);
+  await act(async () => deny());
+  expect(images()).toHaveLength(1);
+});
+
+it("keeps a later verified thumbnail when an earlier active reader gets a late denial", async () => {
+  const b = account();
+  let deny!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
+  await draw(<><SavedThumb id="a" verify /><SavedThumb id="a" verify /></>);
+  expect(images()).toHaveLength(1);
+  await act(async () => deny());
+  expect(images()).toHaveLength(1);
+});
+
+it("lets a waiting thumbnail use the viewer retry before the original read returns", async () => {
+  const b = account();
+  let release!: () => void;
+  b.getToken.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve("older"); }));
+  await draw(<SavedThumb id="a" verify />);
+  expect(images()).toHaveLength(0);
+  await act(async () => { await fileToken(b, true); });
+  expect(images()).toHaveLength(1);
+  await act(async () => release());
+  expect(images()[0].source.headers.Authorization).toBe(`Bearer ${token}`);
 });

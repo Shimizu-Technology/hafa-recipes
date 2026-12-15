@@ -35,11 +35,10 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
   useEffect(() => {
     let active = true;
     const now = source;
-    const grant = verify && !journalOnly ? previewGrant(b, id) : undefined;
+    const grant = verify && !journalOnly ? previewGrant(b, id, photoAudience(b)) : undefined;
     const unsubscribe = grant?.subscribe(() => { setSource("file"); setFull(null); });
     const stop = () => { active = false; unsubscribe?.(); };
-    const audience = photoAudience(b);
-    if (grant?.allows(audience) && b.online === false && now && now !== "file") return stop;
+    if (grant?.allows() && b.online === false && now && now !== "file") return stop;
     setFull(null);
     if (now === "file" && !verify && !journalOnly) return;
     // Already showing from memory: only the whole photo, for a large look, is still to come.
@@ -51,16 +50,16 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     });
     void coming.then((token) => {
       if (!active || (grant && !grant.valid())) return;
-      if (token) grant?.remember(audience);
+      if (token) grant?.remember();
       if (!known) setSource(token ? savedPhotoSource(b, id, journalOnly ? "journal-thumb" : "thumb", token) : "file");
       if (sharp && token && !journalOnly) setFull(savedPhotoSource(b, id, "full", token));
     }).catch((error) => {
-      if (error?.status === 403 || error?.status === 404 || error?.status === 410) grant?.revoke();
       if (!active || known) return;
+      if (error?.status === 403 || error?.status === 404 || error?.status === 410) grant?.revoke();
       // A denied read must withdraw the preview. Only use a verified memory
       // thumbnail for the same audience during a network interruption.
       const cached = verify && !journalOnly && !error?.status && b.online === false &&
-        grant?.allows(audience) ? ready(b, id, "thumb") : null;
+        grant?.allows() ? ready(b, id, "thumb") : null;
       setSource(cached ?? "file");
       if (!cached) onError?.();
     });

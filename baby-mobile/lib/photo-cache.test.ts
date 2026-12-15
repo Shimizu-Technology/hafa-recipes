@@ -154,7 +154,8 @@ it("shares a forced refresh and ignores a stale token read that finishes later",
   const fresh = await Promise.all([fileToken(b, true), fileToken(b, true)]);
   expect(b.getToken).toHaveBeenCalledTimes(2);
   expect(b.getToken).toHaveBeenLastCalledWith({ skipCache: true });
+  expect(await stale).toBe(fresh[0]);
   release("old");
-  expect(await stale).toBeNull();
+  await Promise.resolve();
   expect(peekFileToken(b)).toBe(fresh[0]);
 });
