@@ -204,8 +204,10 @@ export default function Edit() {
         slotRef.current = openedSlot;
         let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
         restored.current = !!d;
-        const cached = params.id ? b.records.find(r => r.id === params.id) : undefined;
+        const recordId = params.id ?? (d?.existing ? d.id : undefined);
+        const cached = recordId ? b.records.find(r => r.id === recordId) : undefined;
         if (d?.data.private_recovery || cached?.data.private_recovery) {
+          staleAssignment.current = b.state.drafts[openedSlot];
           setPrivateRecovery(true);
           return;
         }
@@ -215,6 +217,7 @@ export default function Edit() {
             const start = b.state, fresh = await b.api.record(params.id);
             if (!active || !b.current()) return;
             if (fresh.data.private_recovery) {
+              staleAssignment.current = b.state.drafts[openedSlot];
               setPrivateRecovery(true);
               return;
             }
@@ -1176,8 +1179,21 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
-  if (privateRecovery)
-    return <Screen title="Recovered photo" back><Notice>Private recoveries are read-only. Open this entry in Journal to view it.</Notice></Screen>;
+  if (privateRecovery) {
+    const savedDraft = staleAssignment.current;
+    const unfinished = savedDraft && (!params.id || savedDraft.id === params.id) && b.state.drafts[openedSlot] === savedDraft;
+    return (
+      <Screen title="Recovered photo" back>
+        <Notice>Private recoveries are read-only. Open this entry in Journal to view it.</Notice>
+        {unfinished && <>
+          <Copy>You can copy your draft text before discarding it. The recovered photo stays in Journal.</Copy>
+          {!!savedDraft.title && <Copy selectable>{savedDraft.title}</Copy>}
+          {!!savedDraft.body && <Copy selectable>{savedDraft.body}</Copy>}
+          <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+        </>}
+      </Screen>
+    );
+  }
   if (!draft && !error && (entryMode ? "journal" : params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
   if (!draft)
     return (

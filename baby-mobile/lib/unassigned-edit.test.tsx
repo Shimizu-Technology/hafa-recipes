@@ -236,6 +236,27 @@ it.each([true, false])("keeps private recoveries read-only through assignment li
   expect(b.state.outbox).toEqual([]);
 });
 
+it.each(["journal", "direct"])("lets a parent read and discard an older recovery draft via %s", async route => {
+  const b = setup();
+  const recovered = { ...photo, data: { private_recovery: true, attachment_ids: ["f"] } };
+  const slot = "record:" + recovered.id;
+  mock.params = route === "journal" ? { draft: slot, kind: "journal" } : { id: recovered.id, kind: recovered.kind };
+  b.state.records = [recovered];
+  b.state.drafts[slot] = { ...recovered, existing: true, files: [], title: "My title", body: "My notes" };
+  await mount();
+  expect(all("JournalComposer")).toHaveLength(0);
+  expect(all("Copy").filter(n => n.props.selectable).map(n => n.props.children)).toEqual(["My title", "My notes"]);
+  const discard = all("Button").find(n => n.props.title === "Discard this draft")!;
+  vi.mocked(Alert.alert).mockImplementationOnce((_title, _body, buttons) => buttons![0].onPress?.());
+  await act(async () => discard.props.onPress());
+  expect(b.state.drafts[slot].body).toBe("My notes");
+  vi.mocked(Alert.alert).mockImplementationOnce((_title, _body, buttons) => buttons![1].onPress!());
+  await act(async () => discard.props.onPress());
+  expect(b.state.drafts[slot]).toBeUndefined();
+  expect(b.state.records).toEqual([recovered]);
+  expect(b.state.outbox).toEqual([]);
+});
+
 it("keeps family choices off an uncached personal photo on reload", async () => {
   const b = setup();
   mock.params = { id: photo.id, kind: photo.kind, assign: "1" };
