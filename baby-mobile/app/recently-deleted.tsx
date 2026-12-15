@@ -27,7 +27,7 @@ function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state
  * Read when it opens and kept in memory only, like the album.
  */
 export default function RecentlyDeleted() {
-  const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
+  const b = useBaby(), toast = useToast(), [loaded, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
     // Where a photo would go, asked before it goes back (#1239). `again` when a confirmed place changed meanwhile.
     [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean }>(),
@@ -40,7 +40,11 @@ export default function RecentlyDeleted() {
     b.api.trash().then((answer) => { if (active) setItems(answer.items); }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [attempt]);
-  const drop = (item: TrashItem) => setItems((now) => now?.filter((one) => one.id !== item.id));
+  // A refresh started before a deletion can finish after it. Trash IDs identify
+  // one deletion, so a later deletion of the same entry gets a different ID.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const drop = (item: TrashItem) => setRemoved(previous => new Set(previous).add(item.id));
+  const items = removed.size ? loaded?.filter(item => !removed.has(item.id)) : loaded;
   /** Its own space's fence, as this phone holds it now: a restore or Delete now goes only there, and nowhere it's left. */
   const fence = (item: TrashItem) => {
     const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);

@@ -199,17 +199,37 @@ describe("Recently Deleted", () => {
     expect(state.records).toEqual(outcome === "live" ? [note] : []);
     expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);
   });
-  it("refreshes the milestone thumbnail after Delete now removes a separate photo", async () => {
+  function splitMilestone() {
     const milestone = item("a", { entry: { ...item("a").entry!, kind: "milestone", moment: false } });
     const api = setup({ items: [milestone, item("b", { kind: "file", record_id: milestone.record_id, files: milestone.files })] });
+    return { api, refreshed: { items: [{ ...milestone, files: [] }], days: 30, next: null } };
+  }
+  it("refreshes the milestone thumbnail after Delete now removes a separate photo", async () => {
+    const { api, refreshed } = splitMilestone();
     await mount();
     expect(all("Image")).toHaveLength(2);
-    api.trash.mockResolvedValueOnce({ items: [{ ...milestone, files: [] }], days: 30 });
+    api.trash.mockResolvedValueOnce(refreshed);
     await choose(1, "Delete now");
     const buttons = mock.alert.mock.calls[0][2];
     await act(async () => buttons.find((one: { text: string }) => one.text === "Delete now").onPress());
     expect(tiles()).toHaveLength(1);
     expect(all("Image")).toHaveLength(0);
+  });
+  it("keeps an erased milestone out of a late photo refresh", async () => {
+    const { api, refreshed } = splitMilestone();
+    await mount();
+    let finish!: () => void;
+    api.trash.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(refreshed);
+    }));
+    for (const index of [1, 0]) {
+      await choose(index, "Delete now");
+      const buttons = mock.alert.mock.calls.at(-1)![2];
+      await act(async () => buttons.find((one: { text: string }) => one.text === "Delete now").onPress());
+    }
+    expect(tiles()).toHaveLength(0);
+    await act(async () => finish());
+    expect(tiles()).toHaveLength(0);
   });
   it("asks before Delete now, and erases only when she says so", async () => {
     const api = setup();
