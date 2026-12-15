@@ -82,16 +82,16 @@ class StartAction(DomainModel):
 
 
 class FeedTapInput(DomainModel):
-    """A widget's tap on a running feed: switch or finish only, and no revision, which is the API's to set."""
+    """A widget's tap on a running feed: switch, pause, resume or finish, and no revision, which is the API's to set."""
     id: UUID = Field(validation_alias="action_id")
-    action: Literal["switch", "finish"]
+    action: Literal["switch", "pause", "resume", "finish"]
     at: AwareDatetime
     side: Literal["left", "right"] | None = None
 
     @model_validator(mode="after")
     def side_matches_action(self):
-        if (self.action == "finish") != (self.side is None):
-            raise ValueError("Switch names a side; finish does not")
+        if (self.action == "switch") == (self.side is None):
+            raise ValueError("Switch names a side; pause, resume and finish do not")
         return self
 
 
@@ -204,14 +204,16 @@ async def contraction_rows(db, context, moment):
 
 
 def running_entries(glance, feed, actor):
-    """Up to three timers, newest first: the running feed and every open sleep."""
+    """Up to three timers, newest first: the running feed, paused or not, and every open sleep."""
     entries = [{"record_id": sleep["id"], "kind": "sleep", "started_at": sleep["occurred_at"],
                 "mine": sleep["app_user_id"] == actor} for sleep in glance["open_sleeps"]]
     if feed:
         record = feed["record"]
         entries.append({"record_id": record["id"], "kind": "feeding", "started_at": instant(feed["started_at"]),
                         "segments": feed["segments"][-MAX_SEGMENTS:], "current_side": feed["segments"][-1]["side"],
-                        "mine": record["app_user_id"] == actor})
+                        "mine": record["app_user_id"] == actor,
+                        # Only when paused, so an older widget's snapshot reads as it always has.
+                        **({"paused": True} if feed["paused"] else {})})
     entries.sort(key=lambda entry: (entry["started_at"], str(entry["record_id"])), reverse=True)
     return entries[:MAX_RUNNING]
 

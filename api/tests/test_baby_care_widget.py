@@ -201,6 +201,31 @@ async def test_a_started_feed_takes_taps_from_the_widget_and_the_app_as_one_feed
     assert widget_answer.json() == app_answer.json()
 
 
+async def test_the_widget_pauses_and_resumes_a_feed_and_the_snapshot_says_when_its_paused(care):
+    record = (await care.log(feed("left", minutes_ago=20))).json()
+    pause = {"action_id": str(uuid4()), "action": "pause", "at": at(17)}
+    first, again = await care.tap(record["id"], "feed-action", pause), await care.tap(record["id"], "feed-action", pause)
+    assert first.status_code == again.status_code == 200, first.text
+    assert first.json() == again.json() and first.json()["data"]["state"] == "running"
+    running = (await care.snapshot()).json()["running"][0]
+    assert running["paused"] is True and running["current_side"] == "left"
+    assert instant(running["segments"][-1]["ended_at"]) == instant(pause["at"])
+    # A switch while paused does nothing; resume picks the same side back up.
+    switch = {"action_id": str(uuid4()), "action": "switch", "at": at(15), "side": "right"}
+    assert (await care.tap(record["id"], "feed-action", switch)).status_code == 200
+    resume = {"action_id": str(uuid4()), "action": "resume", "at": at(10)}
+    assert (await care.app_tap(record["id"], "feed-action", resume)).status_code == 200
+    running = (await care.snapshot()).json()["running"][0]
+    assert "paused" not in running and running["current_side"] == "left" and len(running["segments"]) == 2
+    finish = {"action_id": str(uuid4()), "action": "finish", "at": at(5)}
+    done = (await care.tap(record["id"], "feed-action", finish)).json()
+    # 3 minutes before the pause and 5 after the resume.
+    assert done["data"]["state"] == "finished" and done["data"]["duration_minutes"] == 8
+    assert done["data"]["side"] == "left"
+    assert (await care.tap(record["id"], "feed-action", {**pause, "action_id": str(uuid4()), "side": "left"})
+            ).status_code == 422
+
+
 async def test_a_tap_on_something_not_being_timed_conflicts_as_in_the_app(care):
     logged = (await care.log(diaper())).json()
     bottle = await care.app_save(app_record(care.child["id"], "feeding", {"method": "bottle", "amount": 3, "unit": "oz"}))
@@ -291,6 +316,7 @@ async def test_the_snapshot_counts_today_names_the_next_side_and_shows_whats_run
     assert [(entry["kind"], entry["record_id"], entry["mine"]) for entry in shown["running"]] == [
         ("feeding", running["id"], True), ("sleep", sleep.json()["id"], False)]
     assert shown["running"][0]["current_side"] == "right" and len(shown["running"][0]["segments"]) == 1
+    assert "paused" not in shown["running"][0]
     assert shown["show_child_name"] is False and shown["child_label"] == ""
     for private in ("Private note", "green", "seedy", "Baby", "color", "texture"):
         assert private not in str(shown), private

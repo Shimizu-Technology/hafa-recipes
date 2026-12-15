@@ -46,6 +46,7 @@ def test_every_ordering_gives_one_result():
     assert all(item == stored[0] for item in stored)
     assert results[0] == {
         "finished": True,
+        "paused": False,
         "segments": [
             {"side": "left", "started_at": at(0), "ended_at": at(10)},
             {"side": "right", "started_at": at(10), "ended_at": at(20)},
@@ -159,6 +160,97 @@ def test_a_phone_with_a_wrong_clock_is_refused():
                 {"id": str(uuid4()), "action": "start", "at": late, "side": "left"},
             ]}}
         )
+
+
+# Left 3 minutes, paused 7, resumed for 2, right for 4: 9 minutes fed over 16 on the clock.
+PAUSED = [
+    action("start", 0, "left"),
+    action("pause", 3),
+    action("resume", 10),
+    action("switch", 12, "right"),
+    action("finish", 16),
+]
+
+
+def test_paused_time_is_left_out_of_the_duration_whatever_order_the_taps_arrive():
+    results = [reduce_feed(list(order)) for order in permutations(PAUSED)]
+    assert all(result == results[0] for result in results)
+    assert results[0]["duration_minutes"] == 9 and results[0]["paused"] is False
+    assert results[0]["segments"] == [
+        {"side": "left", "started_at": at(0), "ended_at": at(3)},
+        {"side": "left", "started_at": at(10), "ended_at": at(12)},
+        {"side": "right", "started_at": at(12), "ended_at": at(16)},
+    ]
+    assert (results[0]["side"], results[0]["started_side"], results[0]["end_at"]) == ("both", "left", at(16))
+    data = with_derived({"method": "breast", "actions": PAUSED})
+    assert (data["state"], data["duration_minutes"], data["end_at"]) == ("finished", 9, at(16))
+
+
+def test_a_paused_feed_is_still_running_and_says_so():
+    result = reduce_feed(PAUSED[:2])
+    assert result["paused"] is True and result["finished"] is False and result["duration_minutes"] is None
+    assert result["segments"] == [{"side": "left", "started_at": at(0), "ended_at": at(3)}]
+    assert with_derived({"method": "breast", "state": "running", "actions": PAUSED[:2]})["state"] == "running"
+    assert reduce_feed(PAUSED[:3])["paused"] is False
+    assert reduce_feed(PAUSED[:3])["segments"][-1] == {"side": "left", "started_at": at(10), "ended_at": None}
+
+
+def test_stopping_while_paused_keeps_the_pause_and_ends_at_the_stop():
+    stop = action("finish", 30)
+    result = reduce_feed([PAUSED[0], PAUSED[1], stop])
+    assert result["segments"] == [{"side": "left", "started_at": at(0), "ended_at": at(3)}]
+    assert (result["end_at"], result["duration_minutes"], result["paused"]) == (at(30), 3, False)
+    data = with_derived({"method": "breast", "actions": [PAUSED[0], PAUSED[1], stop]})
+    assert (data["state"], data["end_at"], data["duration_minutes"]) == ("finished", at(30), 3)
+
+
+def test_pauses_and_resumes_that_change_nothing_are_ignored():
+    start, finish = action("start", 0, "left"), action("finish", 10)
+    plain = reduce_feed([start, finish])
+    # A resume while running, a pause before any side, and a second pause or resume repeat nothing.
+    noisy = [action("pause", 0, hour=7), start, action("resume", 2), action("pause", 4), action("pause", 5),
+             action("resume", 6), action("resume", 7), finish]
+    result = reduce_feed(noisy)
+    assert result["duration_minutes"] == 8 and result["side"] == "left"
+    assert [(segment["started_at"], segment["ended_at"]) for segment in result["segments"]] == [
+        (at(0), at(4)), (at(6), at(10))]
+    # Taps after the earliest finish do nothing.
+    assert reduce_feed([start, finish, action("pause", 11), action("resume", 12), action("finish", 20)]) == plain
+
+
+def test_switches_while_paused_do_nothing_and_resume_reopens_the_last_side():
+    taps = [action("start", 0, "left"), action("pause", 2), action("switch", 3, "right"), action("resume", 5),
+            action("finish", 8)]
+    for order in permutations(taps):
+        result = reduce_feed(list(order))
+        assert result["side"] == "left" and result["duration_minutes"] == 5
+        assert [segment["side"] for segment in result["segments"]] == ["left", "left"]
+
+
+def test_a_feed_without_pauses_reduces_as_before():
+    result = reduce_feed(FEED)
+    assert result["duration_minutes"] == 30 and result["paused"] is False
+    assert len(result["segments"]) == 3
+
+
+def test_active_seconds_are_summed_before_rounding_once():
+    def seconds(value):
+        return f"2026-11-01T08:00:{value:02d}+10:00"
+    taps = [{"id": str(uuid4()), "action": kind, "at": seconds(second), **({"side": "left"} if kind == "start" else {})}
+            for kind, second in (("start", 0), ("pause", 20), ("resume", 40), ("finish", 59))]
+    # 20 s + 19 s = 39 s, 0.65 minutes; rounding each part first would give 0.33 + 0.32.
+    assert reduce_feed(taps)["duration_minutes"] == 0.65
+
+
+@pytest.mark.parametrize("item", [
+    {"id": str(uuid4()), "action": "pause", "at": at(1), "side": "left"},
+    {"id": str(uuid4()), "action": "resume", "at": at(1), "side": "right"},
+    {"id": str(uuid4()), "action": "switch", "at": at(1)},
+])
+def test_pause_and_resume_name_no_side(item):
+    with pytest.raises(ValidationError):
+        RecordCreate.model_validate({"kind": "feeding", "title": "Feed", "occurred_at": at(0),
+                                     "data": {"method": "breast", "actions": [action("start", 0, "left"), item]}})
 
 
 @pytest.mark.parametrize(
@@ -606,3 +698,30 @@ async def test_last_feed_agrees_with_the_running_feed_on_a_timestamp_tie(baby_ap
     async with baby_api.sessions() as db:
         latest = await last_feed(db, "owner", 1, UUID(child), zone, datetime(2030, 1, 1, tzinfo=zone))
     assert latest["side"] is None or latest["suggested_next_side"] != running["data"]["actions"][0]["side"]
+
+
+@needs_database
+async def test_pause_and_resume_through_the_endpoint_leave_paused_time_out(baby_api):
+    row = await create(baby_api)
+    taps = PAUSED[1:]
+    # Offline taps reach the API out of order, and a lost response makes the phone retry.
+    for item in (taps[2], taps[0], taps[3], taps[1], taps[0], taps[3]):
+        response = await tap(baby_api, row["id"], item)
+        assert response.status_code == 200, response.text
+    saved = await stored(baby_api, row["id"])
+    assert saved["revision"] == 5
+    assert (saved["data"]["state"], saved["data"]["duration_minutes"], saved["data"]["side"]) == ("finished", 9, "both")
+    assert saved["data"]["end_at"] == at(16)
+    # The same id for a different tap is refused, as for a switch.
+    assert (await tap(baby_api, row["id"], {**taps[0], "action": "resume"})).status_code == 409
+    assert (await tap(baby_api, row["id"], {**taps[0], "side": "left"})).status_code == 422
+
+
+@needs_database
+async def test_a_paused_feed_stays_the_running_feed_until_stopped(baby_api):
+    row = await create(baby_api)
+    paused = (await tap(baby_api, row["id"], PAUSED[1])).json()
+    assert paused["data"]["state"] == "running" and paused["data"]["duration_minutes"] is None
+    stop = action("finish", 30)
+    done = (await tap(baby_api, row["id"], stop)).json()
+    assert (done["data"]["state"], done["data"]["end_at"], done["data"]["duration_minutes"]) == ("finished", at(30), 3)

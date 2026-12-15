@@ -562,7 +562,7 @@ class SourceData(DomainModel):
 
 class FeedAction(DomainModel):
     id: UUID
-    action: Literal["start", "switch", "finish"]
+    action: Literal["start", "switch", "pause", "resume", "finish"]
     at: AwareDatetime
     side: Literal["left", "right"] | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -573,8 +573,8 @@ class FeedAction(DomainModel):
 
     @model_validator(mode="after")
     def side_matches_action(self):
-        if (self.action == "finish") != (self.side is None):
-            raise ValueError("Start and switch name a side; finish does not")
+        if (self.action in {"start", "switch"}) == (self.side is None):
+            raise ValueError("Start and switch name a side; pause, resume and finish do not")
         # A phone with a wrong clock must not hold "newest start" for a child far ahead.
         if self.at > datetime.now(UTC) + timedelta(days=1):
             raise ValueError("Check this phone's date and time")
