@@ -318,8 +318,9 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
         (others if access.target.role != "parent" and parents_only else held).append(file)
     if linked:
         snapshot = {**snapshot, "protected_files": sorted(linked)}
-    if others:
-        # Retain the exclusion even if Delete now removes the separate hold while a parent is deciding.
+    if others or row.kind == "milestone":
+        # An empty list distinguishes a known unsplit milestone from a legacy snapshot
+        # whose separate parent hold may already have been dismissed.
         snapshot = {**snapshot, "split_files": [str(file.id) for file in others]}
     item = trash_row(access, row, "entry", held, shared(snapshot, held), await hold(db, access.actor, held, at), at)
     db.add(item)
@@ -863,6 +864,9 @@ async def restore_entry(db, access, grant, item, record, at, choice):
     candidates = item.attachment_ids if grant.role != "parent" else data.get("attachment_ids")
     returning_files = None
     if detached:
+        if record.kind == "milestone" and "split_files" not in snapshot:
+            # A live link elsewhere cannot prove a legacy milestone kept this photo.
+            candidates = item.attachment_ids
         allowed = [value for value in candidates or [] if value not in protected and value not in excluded]
         returning_files = await returnable(db, item, allowed, set(item.attachment_ids))
         candidates = [str(file.id) for file in returning_files]

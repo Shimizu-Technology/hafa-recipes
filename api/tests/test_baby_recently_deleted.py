@@ -1892,7 +1892,8 @@ async def test_due_birth_cleanup_does_not_reject_milestone_removal(fam, whole):
     assert photo in later.snapshot["protected_files"]
 
 
-async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam):
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam, legacy):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")
     photo = await recheck.upload(fam.api, fam.family, "owner")
@@ -1904,6 +1905,9 @@ async def test_detached_milestone_cannot_reclaim_a_released_split_photo(fam):
     entry = next(row for row in entries if row.kind == "entry")
     apart = next(row for row in entries if row.kind == "file")
     async with fam.api.sessions() as db:
+        if legacy:
+            old = await db.get(BabyTrash, entry.id)
+            old.snapshot = {key: value for key, value in old.snapshot.items() if key != "split_files"}
         (await db.get(BabyChild, UUID(child))).deleted_at = now()
         await db.commit()
     assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
