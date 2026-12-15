@@ -102,7 +102,7 @@ enum BabyCareTimeline {
     case "unknown": return .addDates("Add a due date or birth date in Håfa Baby")
     default: return .openApp
     }
-    let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
+    let sent = state.session.map { BabyCareStore.displayTaps(state, $0, now: date) } ?? []
     let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true, appFeeds: state.appFeeds ?? [])
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
     var undo = logs.last { log in
@@ -197,10 +197,9 @@ enum BabyCareTimeline {
     guard let (record, side) = app.map({ ($0.recordId, $0.side) }) ?? known ?? started ?? accepted else { return nil }
     let running = snapshot.running.first { $0.recordId == record }
     var paused = app?.paused ?? (running?.paused == true), current = side
-    // Keep a sent transition visible while a snapshot from before the tap is still on screen.
-    let asOf = instant(snapshot.asOf) ?? .distantPast
-    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true && (instant(tap.sentAt) ?? .distantPast) >= asOf {
+    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true {
       if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
+      if tap.action == "switch" && !paused { current = tap.side }
     }
     for tap in actions where tap.recordId == record && app?.included.contains(tap.actionId) != true {
       if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }

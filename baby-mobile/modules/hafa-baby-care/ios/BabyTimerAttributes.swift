@@ -265,6 +265,7 @@ struct BabyTimerTap: Equatable {
   /// "start", "switch" or "finish".
   var action: String
   var queued: Bool
+  var undoHeld = false
 }
 
 /// What reconciling this phone's activities with what the app says is running does, worked out without ActivityKit so
@@ -326,7 +327,8 @@ enum BabyTimerPlan: Equatable {
   /// that one isn't held.
   static func held(taps: [BabyTimerTap], feeds: [String: BabyTimerWanted], known: Set<String>, included: Set<String> = []) -> Set<String> {
     Set(taps.filter { tap in
-      if (tap.action == "pause" || tap.action == "resume") && included.contains(tap.actionId) { return false }
+      // An integrated Switch must only hold the card while Undo is still available.
+      if included.contains(tap.actionId) && ["switch", "pause", "resume"].contains(tap.action) { return tap.undoHeld }
       if tap.queued { return true }
       if let feed = feeds[tap.recordId] { return !feed.actionIds.contains(tap.actionId) }
       return tap.action == "start" && !known.contains(tap.recordId)

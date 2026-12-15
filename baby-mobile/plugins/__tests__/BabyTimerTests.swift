@@ -211,6 +211,49 @@ struct BabyTimerTests {
     }
 
     do {
+      let running = #"{"record_id":"f","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+      let clock = TestClock(at("2026-12-06T03:13:00Z"))
+      let api = FakeAPI()
+      api.log = ["start f"]
+      let care = try store("offline-after-post", snapshot(running: running))
+      let sender = BabyCareSyncClient(store: care, transport: api.transport, now: { clock.instant })
+      _ = try care.enqueueFeedAction(recordId: "f", action: "pause", now: clock.date)
+      let posted = await sender.flushPending()
+      try check(posted.sent == 1, "pause accepted before losing connectivity")
+      clock.date.addTimeInterval(420)
+      guard case .glance(let frozen) = BabyCareTimeline.content(at: clock.date, state: try care.state(), pending: []) else {
+        return try check(false, "paused glance")
+      }
+      try check(frozen.paused && frozen.feedingRecordId == "f", "seven-minute break survives failed snapshot GET")
+
+      let offline = try store("resume-over-app", snapshot(running: running))
+      let session = try offline.state().session!
+      let paused = BabyAppFeed(binding: session.binding, recordId: "f", included: [], pending: true, side: "left", paused: true)
+      try offline.localStarts([], owner: "leon", projections: [paused])
+      _ = try offline.enqueueFeedAction(recordId: "f", action: "resume", now: clock.date)
+      let resumed = await BabyCareSyncClient(store: offline, transport: api.transport, now: { clock.instant }).flushPending()
+      try check(resumed.sent == 1, "native Resume posted before app Pause")
+      let fresh = String(decoding: snapshot(running: running), as: UTF8.self).replacingOccurrences(of: "03:12:00", with: "03:21:00")
+      try offline.publishFetched(Data(fresh.utf8), identity: session.identity, tokenVersion: session.tokenVersion)
+      clock.date.addTimeInterval(65)
+      guard case .glance(let active) = BabyCareTimeline.content(at: clock.date, state: try offline.state(), pending: []) else {
+        return try check(false, "resumed glance")
+      }
+      try check(!active.paused && active.feeding, "sent Resume wins over unsynced app Pause")
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "switch", side: "right", now: clock.date) != nil, "Switch after accepted Resume")
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "pause", now: clock.date.addingTimeInterval(12)) != nil, "Pause after accepted Resume")
+      var taps = try offline.feedTaps()
+      let included = Set(taps.map(\.actionId))
+      try check(BabyTimerPlan.held(taps: taps, feeds: [:], known: ["f"], included: included).isEmpty, "offline Switch past Undo permits app Resume")
+      taps[0].undoHeld = true
+      try check(BabyTimerPlan.held(taps: taps, feeds: [:], known: ["f"], included: included) == ["f"], "preserve Switch Undo while open")
+      let back = BabyAppFeed(binding: session.binding, recordId: "f", included: included, pending: true, side: "left", paused: false)
+      try offline.localStarts([], owner: "leon", projections: [back])
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "switch", side: "right", now: clock.date.addingTimeInterval(30)) != nil,
+                "old queued Switch does not block switching again after app switched back")
+    }
+
+    do {
       let care = try store("local-start")
       try care.localStarts(["app-feed"], owner: "leon")
       let pause = try care.enqueueFeedAction(recordId: "app-feed", action: "pause")!
