@@ -2326,8 +2326,9 @@ describe("feed actions in the sync loop", () => {
     await act(async () => { await baby.discardQueued("end", null); await settle(); });
     expect(baby.records.find((r) => r.id === "feed")).toBeUndefined();
   });
-  it("tells her when a switch landed after the feed had already finished", async () => {
-    const late = { id: "swap", generation: 1, type: "feed_action" as const, record_id: "feed", action: { id: "swap", action: "switch" as const, at: "2026-11-04T12:09:30.000Z", side: "right" as const } };
+  it.each(["switch", "pause", "resume"] as const)("tells her when a %s landed after the feed had already finished", async (action) => {
+    const late = { id: "tap", generation: 1, type: "feed_action" as const, record_id: "feed",
+      action: { id: "tap", action, at: "2026-11-04T12:09:30.000Z", ...(action === "switch" ? { side: "right" as const } : {}) } };
     mock.api.feedAction = vi.fn(async () => timed({ revision: 3, data: { ...write.data, state: "finished", end_at: "2026-11-04T12:09:00.000Z" } }));
     mock.saved = { ...mock.saved!, outbox: [late] };
     await mount(); await flush();

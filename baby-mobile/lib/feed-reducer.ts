@@ -5,6 +5,7 @@ type Side = "left" | "right";
 export interface FeedSegment { side: Side; started_at: string; ended_at?: string }
 export interface ReducedFeed {
   state: "running" | "finished";
+  paused?: boolean;
   /** When the feed started: its start action, or the first side named. A segment can begin earlier if clocks differ. */
   started_at?: string;
   /** Where the feed started: what the next side is the opposite of. */
@@ -53,6 +54,16 @@ export function orderActions(actions: readonly FeedAction[]) {
   return [...actions].sort((a, b) => instant(a.at) - instant(b.at) || ends(a) - ends(b) || byId(a.id, b.id));
 }
 
+/** Accumulate in whole microseconds. Without a clock only closed segments count, including the one a pause closed. */
+export function feedTotals(segments: readonly FeedSegment[], now?: Date) {
+  const elapsed = { left: 0, right: 0 };
+  for (const segment of segments) {
+    const end = segment.ended_at ? instant(segment.ended_at) : now && now.getTime() * 1000;
+    if (end !== undefined) elapsed[segment.side] += Math.max(0, end - instant(segment.started_at));
+  }
+  return { left: elapsed.left / 1e6, right: elapsed.right / 1e6, total: (elapsed.left + elapsed.right) / 1e6 };
+}
+
 /**
  * Mirror of `reduce_feed` in the API's feeds.py. The earliest finish is terminal, and a switch before it applies even
  * if it arrived later; anything after it is kept but has no effect. The first action naming a side opens the first
@@ -65,9 +76,17 @@ export function reduceFeed(actions: readonly FeedAction[] | undefined): ReducedF
     finish = end < 0 ? undefined : ordered[end],
     segments: FeedSegment[] = [];
   for (const action of end < 0 ? ordered : ordered.slice(0, end)) {
-    const open = segments[segments.length - 1];
-    if (!action.side || open?.side === action.side) continue;
-    if (open) open.ended_at = action.at;
+    const last = segments[segments.length - 1];
+    if (action.action === "pause") {
+      if (last && !last.ended_at) last.ended_at = action.at;
+      continue;
+    }
+    if (action.action === "resume") {
+      if (last?.ended_at) segments.push({ side: last.side, started_at: action.at });
+      continue;
+    }
+    if (last?.ended_at || !action.side || last?.side === action.side) continue;
+    if (last) last.ended_at = action.at;
     segments.push({ side: action.side, started_at: action.at });
   }
   const start = ordered.find((action) => action.action === "start"),
@@ -75,9 +94,10 @@ export function reduceFeed(actions: readonly FeedAction[] | undefined): ReducedF
     side = sides.size > 1 ? "both" : segments[0]?.side,
     start_side = start?.side ?? segments[0]?.side,
     started_at = start?.at ?? segments[0]?.started_at;
-  if (!finish) return { state: "running", started_at, start_side, side, segments };
-  if (segments.length) segments[segments.length - 1].ended_at = finish.at;
-  const minutes = segments.length ? roundMinutes((instant(finish.at) - instant(segments[0].started_at)) / 1e6 / 60) : undefined;
+  const last = segments[segments.length - 1];
+  if (!finish) return { state: "running", paused: !!last?.ended_at, started_at, start_side, side, segments };
+  if (last && !last.ended_at) last.ended_at = finish.at;
+  const minutes = last ? roundMinutes(feedTotals(segments).total / 60) : undefined;
   return { state: "finished", started_at, start_side, side, segments, end_at: finish.at,
     ...(minutes !== undefined && minutes <= longestMinutes ? { duration_minutes: minutes } : {}) };
 }
@@ -130,21 +150,20 @@ export function runningFeed(rows: readonly BabyRecord[], childId: string | null,
   return { ...reduced, record: newest, started_at: reduced.started_at };
 }
 
-/**
- * A running feed as its Live Activity shows it (M4): the side now and since when, the finished time on each side, and
- * when "Still feeding?" takes over (the start plus `runningLimit`, as the app's own card). The name only with the setting on.
- */
+/** Shift the start forward by completed pause gaps for estimates and deadlines only. */
+function activeStart(boundary: string, closedSeconds: number) {
+  return instant(boundary) / 1000 - closedSeconds * 1000;
+}
+
+/** A paused activity stays frozen at its boundary. Resume moves the deadline forward by the whole gap. */
 export function feedActivityState(feed: RunningFeed, childLabel = ""): Omit<FeedActivity, "space_id" | "child_id" | "generation"> {
-  const segments = feed.segments, current = segments[segments.length - 1];
-  let left = 0, right = 0;
-  for (const segment of segments.slice(0, -1)) {
-    const seconds = Math.max(0, (Date.parse(segment.ended_at ?? current.started_at) - Date.parse(segment.started_at)) / 1000);
-    if (segment.side === "left") left += seconds;
-    else right += seconds;
-  }
+  const current = feed.segments[feed.segments.length - 1], closed = feedTotals(feed.segments),
+    boundary = current.ended_at ?? current.started_at;
   return {
-    record_id: feed.record.id, side: current.side === "right" ? "right" : "left", started_at: feed.started_at, side_started_at: current.started_at,
-    left_seconds: left, right_seconds: right, stale_at: new Date(Date.parse(feed.started_at) + runningLimit).toISOString(), child_label: childLabel,
+    record_id: feed.record.id, side: current.side, started_at: feed.started_at, side_started_at: boundary,
+    ...(feed.paused ? { paused: true } : {}),
+    left_seconds: closed.left, right_seconds: closed.right,
+    stale_at: new Date(activeStart(boundary, closed.total) + runningLimit).toISOString(), child_label: childLabel,
     action_ids: (feed.record.data.actions ?? []).map((action) => action.id),
   };
 }
@@ -157,26 +176,37 @@ export function feedProgress(record: BabyRecord, rows: readonly BabyRecord[], no
   return runningFeed(rows, record.child_id, now)?.record.id === record.id ? "running" : "no_end";
 }
 
+/** Display status is separate from the stored state: a paused feed is still running. */
+export function runningFeedLabel(record: BabyRecord, overdueLabel: string, now = new Date()) {
+  const feed = reduceFeed(record.data.actions);
+  if (feed?.paused) return "Feed paused";
+  return overdueFeed(feed, now) ? overdueLabel : "Feeding now";
+}
+
 /** A feed still running past `runningLimit`: screens ask when it ended instead of calling it "Feeding now". */
 export function feedOverdue(record: BabyRecord, now = new Date()) {
-  const started = reduceFeed(record.data.actions)?.started_at;
-  return !!started && now.getTime() - new Date(started).getTime() >= runningLimit;
+  return overdueFeed(reduceFeed(record.data.actions), now);
 }
-/** A side tapped this recently means she's probably still there, so the feed ended about now. */
+function overdueFeed(feed: ReducedFeed | undefined, now: Date) {
+  return feed?.state === "running" && !feed.paused && feedTotals(feed.segments, now).total * 1000 >= runningLimit;
+}
+/** A timer tap this recent means she's probably still there, so the feed ended about now. */
 export const recentFeedTouch = 15 * 60_000;
-/** Whether a side was started or switched within `recentFeedTouch` of now. */
+/** Whether the timer was touched within `recentFeedTouch` of now. */
 export function touchedRecently(record: BabyRecord, now = new Date()) {
   const times = (record.data.actions ?? []).map((action) => new Date(action.at).getTime()).filter(Number.isFinite);
   return !!times.length && now.getTime() - Math.max(...times) <= recentFeedTouch;
 }
 /**
- * Now, after a recent side tap. Otherwise a typical twenty minutes, bounded by now and the latest side tap
+ * Now, after a recent tap. Otherwise a typical twenty active minutes, bounded by now and the latest tap
  * so no segment is lost.
  */
 export function suggestedFeedEnd(record: BabyRecord, now = new Date()) {
   const actions = record.data.actions ?? [], times = actions.map((action) => new Date(action.at).getTime()).filter(Number.isFinite);
-  const start = new Date(record.occurred_at).getTime();
-  const end = touchedRecently(record, now) ? now.getTime() : Math.min(now.getTime(), Math.max(start + 20 * 60_000, ...times));
+  const feed = reduceFeed(actions), last = feed?.segments.at(-1);
+  const start = feed && last ? activeStart(last.started_at, feedTotals(feed.segments).total) : Date.parse(record.occurred_at);
+  const end = touchedRecently(record, now) ? now.getTime()
+    : Math.min(now.getTime(), Math.max(feed?.paused ? Date.parse(record.occurred_at) : start + 20 * 60_000, ...times));
   // A side tapped in this very millisecond keeps its own text: the API's microseconds are what `validFeedEnd` compares.
   const tapped = actions.filter((action) => new Date(action.at).getTime() === end).sort((a, b) => instant(b.at) - instant(a.at))[0];
   return tapped ? tapped.at : new Date(end).toISOString();

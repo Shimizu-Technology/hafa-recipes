@@ -526,6 +526,23 @@ describe("the feed Live Activity (M4)", () => {
       side_started_at: "2026-12-06T03:09:00Z", left_seconds: 240, right_seconds: 0, stale_at: "2026-12-06T04:05:00.000Z", child_label: "",
       action_ids: ["c1", "c2"] }]);
   });
+  it("freezes both totals at pause, then opens the same side with a later active-hour deadline", () => {
+    const feed = mineRunning("leon"), at = "2026-12-06T03:10:00Z",
+      snapshot = () => buildCareSnapshot(state(), [feed], binding, { ...options, confirmedAt: now }).running[0],
+      activity = () => feedActivities(state(), [feed], options).feeds[0];
+    feed.data.actions!.push({ id: "p", action: "pause", at });
+    expect(snapshot()).toMatchObject({ paused: true, current_side: "right" });
+    expect(snapshot().segments?.at(-1)?.ended_at).toBe(at);
+    expect(activity()).toMatchObject({ paused: true, started_at: feed.occurred_at, side_started_at: at,
+      left_seconds: 240, right_seconds: 60, action_ids: ["c1", "c2", "p"] });
+    feed.data.actions!.push({ id: "r", action: "resume", at: now.toISOString() });
+    expect(snapshot()).not.toHaveProperty("paused");
+    expect(activity()).not.toHaveProperty("paused");
+    expect(activity()).toMatchObject({ side: "right", side_started_at: now.toISOString(), left_seconds: 240,
+      right_seconds: 60, stale_at: "2026-12-06T04:07:00.000Z" });
+    expect(careTapLabel({ kind: "feed_action", body: { action: "pause" } })).toBe("Feed paused");
+    expect(careTapLabel({ kind: "feed_action", body: { action: "resume" } })).toBe("Feed resumed");
+  });
   it("lists every feed of the last day the rows have as known, running or not, sorted, so a Lock Screen tap they lack stays", () => {
     const old = row("f0", "feeding", "2026-12-05T03:11:00Z", { method: "breast", side: "left" });
     // In an order that isn't sorted: the list still comes back sorted, so the same rows always send the same list.

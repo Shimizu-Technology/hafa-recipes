@@ -522,6 +522,11 @@ describe("feed actions on the wire", () => {
     await api.feedAction("feed", { id: "end", action: "finish", at: "2026-11-04T12:09:00Z" }, 2);
     expect(calls[1].body).toEqual({ action_id: "end", action: "finish", at: "2026-11-04T12:09:00Z" });
   });
+  it.each(["pause", "resume"] as const)("posts %s like finish without a side", async (action) => {
+    const { api, calls } = capture(), at = "2026-11-04T12:03:00Z";
+    await api.feedAction("feed", { id: "tap", action, at }, 2);
+    expect(calls[0].body).toEqual({ action_id: "tap", action, at });
+  });
   it("sends a contraction's new end with the end it replaces, and a stop with neither", async () => {
     const { api, calls } = capture();
     await api.sessionAction("c", { id: "e2", action: "set_end", at: "2026-11-04T12:01:30Z", base: "e1" }, 2);

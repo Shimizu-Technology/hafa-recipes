@@ -87,6 +87,7 @@ export interface FeedActivity {
   generation: number;
   side: "left" | "right";
   started_at: string;
+  paused?: boolean;
   side_started_at: string;
   left_seconds: number;
   right_seconds: number;

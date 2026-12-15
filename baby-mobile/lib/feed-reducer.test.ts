@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feedLengthAt, feedOverdue, suggestedFeedEnd, touchedRecently, validFeedEnd, feedProgress, instant, newestFirst, orderActions, reduceFeed, retimedActions, roundMinutes, runningFeed, runningLimit, withFeedAction, withRecordAction } from "./feed-reducer";
+import { feedTotals, feedLengthAt, feedOverdue, suggestedFeedEnd, touchedRecently, validFeedEnd, feedProgress, instant, newestFirst, orderActions, reduceFeed, retimedActions, roundMinutes, runningFeed, runningLimit, withFeedAction, withRecordAction } from "./feed-reducer";
 import { optimisticRecord, type BabyRecord, type FeedAction } from "./models";
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 4, 12, minutes)).toISOString();
@@ -94,6 +94,45 @@ const feed = (id: string, actions: FeedAction[], child = "baby", extra: Partial<
 const plain = (id: string, minute: number, method: "breast" | "bottle", side?: "both"): BabyRecord =>
   optimisticRecord({ id, kind: "feeding", title: "Feeding", body: "", child_id: "baby", occurred_at: at(minute), data: { method, ...(side ? { side } : {}) } });
 const now = new Date(at(10));
+
+describe("pausing a timed breastfeed", () => {
+  const pause = (m: number): FeedAction => ({ id: `p${m}`, action: "pause", at: at(m) });
+  const resume = (m: number): FeedAction => ({ id: `r${m}`, action: "resume", at: at(m) });
+  it("counts L3, a seven-minute gap, L2 and R4 as nine minutes in every arrival order", () => {
+    const taps = [start(), pause(3), resume(10), swap(12, "right"), finish(16)];
+    for (const order of permutations(taps)) {
+      const result = reduceFeed(order)!;
+      expect(result).toMatchObject({ state: "finished", duration_minutes: 9, end_at: at(16), side: "both" });
+      expect(feedTotals(result.segments)).toEqual({ left: 300, right: 240, total: 540 });
+    }
+  });
+  it("ignores invalid, repeated and late transitions and stops at the real finish while paused", () => {
+    const row = feed("x", [pause(-1), start(), resume(1), pause(3), pause(3), swap(4, "right"), pause(5)]);
+    expect(reduceFeed(row.data.actions)).toMatchObject({ state: "running", paused: true, side: "left" });
+    expect(feedLengthAt(row, at(2000))).toBe(3);
+    expect(reduceFeed([...row.data.actions!, finish(20), finish(10), resume(12)])).toMatchObject({
+      state: "finished", end_at: at(10), duration_minutes: 3,
+      segments: [{ side: "left", started_at: at(0), ended_at: at(3) }],
+    });
+    expect(reduceFeed([start(), pause(3), resume(10), resume(11), finish(12)])?.duration_minutes).toBe(5);
+  });
+  it("counts only active time toward the hour and applies same-instant taps before finish", () => {
+    const row = feed("x", [start(), pause(3)]);
+    expect(feedOverdue(row, new Date(at(200)))).toBe(false);
+    expect(suggestedFeedEnd(row, new Date(at(200)))).toBe(at(3));
+    const back = withRecordAction(row, resume(200));
+    expect(suggestedFeedEnd(back, new Date(at(300)))).toBe(at(217));
+    expect(reduceFeed(back.data.actions)?.paused).toBe(false);
+    expect(feedOverdue(back, new Date(at(256)))).toBe(false);
+    expect(feedOverdue(back, new Date(at(257)))).toBe(true);
+    expect(reduceFeed([finish(3), resume(3), start(), pause(3)])?.segments).toHaveLength(2);
+  });
+  it("sums microseconds before rounding once, including a fractional second on either side of a gap", () => {
+    const taps = [start(), { ...pause(1), at: "2026-11-04T12:00:00.150001Z" }, resume(2),
+      { ...finish(3), at: "2026-11-04T12:02:00.150001Z" }];
+    expect(reduceFeed(taps)?.duration_minutes).toBe(0.01);
+  });
+});
 
 describe("the running feed for a baby", () => {
   it("is the newest start, whichever record arrived first; the older one is no longer running", () => {

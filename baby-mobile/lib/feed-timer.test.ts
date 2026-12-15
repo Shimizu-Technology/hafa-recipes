@@ -55,13 +55,14 @@ describe("elapsed time", () => {
     expect(resumeTimer(timer, at(9))).toBe(timer);
   });
 
-  it("switches sides into one continuous total, resuming a paused timer", () => {
+  it("switches sides into one continuous total, ignoring switches until resumed", () => {
     let timer = startTimer("baby", 2, "left", at(0));
     timer = switchSide(timer, at(8));
     expect(currentSide(timer)).toBe("right");
     expect(activeMs(timer, at(15))).toBe(15 * 60_000);
     timer = pauseTimer(timer, at(15));
-    timer = switchSide(timer, at(20));
+    expect(switchSide(timer, at(18))).toBe(timer);
+    timer = switchSide(resumeTimer(timer, at(20)), at(20));
     expect(isPaused(timer)).toBe(false);
     expect(currentSide(timer)).toBe("left");
     expect(activeMs(timer, at(21))).toBe(16 * 60_000);
@@ -72,7 +73,7 @@ describe("elapsed time", () => {
     expect(activeMs(timer, at(5))).toBe(0);
     timer = pauseTimer(timer, at(5));
     expect(timer.segments[0].ended_at).toBe(at(10).toISOString());
-    timer = switchSide(timer, at(20));
+    timer = resumeTimer(timer, at(20));
     expect(activeMs(timer, at(19))).toBe(0);
     expect(activeMs(timer, at(22))).toBe(2 * 60_000);
   });

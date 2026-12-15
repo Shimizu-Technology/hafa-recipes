@@ -39,6 +39,11 @@ export function pendingRecords(state: DeviceState) {
       const prior = rows.find((r) => r.id === change.record.id);
       rows = replaceRecord(rows, shown({
         ...change.record,
+        // A note can be queued behind several taps. As each syncs, its partial response mustn't
+        // hide a later pause, resume or finish already applied above. Keep manual corrections.
+        ...(prior?.data.actions?.length && change.record.kind === "feeding" && change.record.data.method === "breast"
+          && instant(change.record.occurred_at) === instant(prior.occurred_at) && derivedOnly(change.record)
+          ? { data: withServerFeed(change.record, prior).data } : {}),
         ...(prior && change.record.data.event_id && ["growth", "custom"].includes(change.record.kind) &&
           (prior.data.visit_time_edited || Date.parse(prior.occurred_at) !== Date.parse(change.record.occurred_at))
           ? { data: { ...change.record.data, visit_time_edited: true } } : {}),
@@ -856,9 +861,9 @@ export function rejectedNotice(change: Extract<Mutation, { type: "feed_action" |
 }
 export const plainFeedNotice = "This feed was changed, and the saved one stands.";
 export const finishedFeedNotice = "This feed had already finished.";
-/** A switch that landed after the feed's finish does nothing, so she hears about it rather than seeing nothing change. */
-export function switchTooLate(action: { action: string; at: string }, result: BabyRecord) {
-  return action.action === "switch" && !!result.data.end_at && instant(result.data.end_at) <= instant(action.at);
+/** A timer control that landed after the feed's finish does nothing, so she hears about it rather than seeing nothing change. */
+export function feedTapTooLate(action: { action: string; at: string }, result: BabyRecord) {
+  return ["switch", "pause", "resume"].includes(action.action) && !!result.data.end_at && instant(result.data.end_at) < instant(action.at);
 }
 /** Tries a tap again with the same id, further apart each time, so a bad minute on the server doesn't lose or suspend it. */
 export function retryLater<T extends Extract<Mutation, { type: "reminder_prefs" | "feed_action" | "session_action" | "child_birth" | "child_tracking" | "save" | "event_split" | "delete" }>>(change: T, now = Date.now()): T {
