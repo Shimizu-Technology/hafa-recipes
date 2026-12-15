@@ -14,7 +14,9 @@ function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: 
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" } } };
   return {
     state,
-    api: { profile: profileSave },
+    api: { profile: profileSave, lease: () => 0, bootstrapsAnswered: () => 0 },
+    current: () => true,
+    sync: vi.fn(async () => undefined),
     commit: vi.fn(async (change: (s: typeof state) => typeof state) => { Object.assign(state, change(state)); }),
   } as never as Parameters<typeof ensureAiConsent>[0] & { state: typeof state; api: { profile: typeof profileSave } };
 }

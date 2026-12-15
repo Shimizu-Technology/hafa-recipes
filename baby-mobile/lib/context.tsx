@@ -253,6 +253,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
     reportAgain = useRef(false),
     lastReport = useRef(""),
     rerun = useRef(false),
+    /** Bootstraps set aside in a row for a consent change's unknown order (#1214), each read again once, up to 3. */
+    consentRereads = useRef(0),
     // Passes begun, and the answers held back for naming an unlisted family, by the pass they were held in (`pullChanges`).
     passes = useRef(0), heldAnswers = useRef({ pass: -1, count: 0 }),
     /** A pass asked for while leaving the app found one running: its rerun runs in the background too, once. */
@@ -388,6 +390,13 @@ export function BabyProvider({ children }: PropsWithChildren) {
         older = true;
         return s;
       }
+      // Nor over a consent change answered while it was merging, unless it was read after that change: read it again.
+      if (api.consentOrdered?.(bootstrap) === false) {
+        older = true;
+        rereadConsent();
+        return s;
+      }
+      consentRereads.current = 0;
       mergedBootstrap.current = { api, order };
       freshIn.current = { api, at: reconnects.current };
       const fenced = fencedState(s, bootstrap),
@@ -410,6 +419,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     if (older || !current() || closing.current || deleting.current) return false;
     setReady(true);
     return true;
+  }
+  /** A fresh bootstrap, sent after the consent change, decides. Bounded: past 3 in a row, the next timed pass does. */
+  function rereadConsent() {
+    if (++consentRereads.current <= 3) rerun.current = true;
   }
   function noteFailure(e: unknown) {
     if (!current() || reauthenticating.current) return;
@@ -1232,7 +1245,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
           }
         }
     } catch (e) {
-      if (current()) noteFailure(e);
+      if (e instanceof ApiError && e.code === "consent_reread") rereadConsent();
+      else if (current()) noteFailure(e);
     } finally {
       // A failed upload/release must not leave reminders stale on every subsequent sync.
       if (restoreAfterSync && !reauthenticating.current) {

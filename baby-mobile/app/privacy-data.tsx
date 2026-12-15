@@ -5,8 +5,8 @@ import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
-import { ASK_CONSENT_BODY, acknowledgeAsk, confirmAskActions, needsAskAcknowledgment } from "@/lib/ai-consent";
-import { ASK_ACTIONS_WORDING, askActionsNewer, messageFor, type AskActions, type Bootstrap } from "@/lib/models";
+import { ASK_CONSENT_BODY, acknowledgeAsk, commitConsent, confirmAskActions, needsAskAcknowledgment, withConsentProfile } from "@/lib/ai-consent";
+import { ASK_ACTIONS_WORDING, messageFor, type AskActions, type Bootstrap, type Profile } from "@/lib/models";
 import { ApiError } from "@/lib/api";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile } from "@/lib/files";
@@ -49,13 +49,11 @@ export default function PrivacyData() {
   }
   async function consent(value: boolean) {
     await run(async () => {
-      const version = b.state.bootstrap!.ask_consent_version;
-      const result = await b.api.profile({ ai_consent: value,
-        ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, b.state.bootstrap!.generation);
-      // The API takes Ask's changes back with AI. Turning AI on again never brings them back.
-      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result,
-        ...(!result.ai_consent && s.bootstrap!.ask_actions ? { ask_actions: { ...s.bootstrap!.ask_actions, granted: false } } : {}) } }));
-      toast(value ? "AI processing enabled." : "AI permission removed.");
+      const { ask_consent_version: version, generation: g } = b.state.bootstrap!;
+      // Landed only in order (commitConsent): a late answer never undoes AI turned on and changes allowed on another phone.
+      if (await commitConsent(b, g, () => b.api.profile({ ai_consent: value,
+        ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, g), withConsentProfile))
+        toast(value ? "AI processing enabled." : "AI permission removed.");
     });
   }
   /**
@@ -87,9 +85,18 @@ export default function PrivacyData() {
     return b.current() && b.api.lease() === lease && now?.generation === g && now.ask_actions?.state === state;
   }
   async function send(write: () => Promise<Partial<AskActions>>, lease: number, g: number, opened: string | undefined) {
-    let result: Partial<AskActions>;
+    let landed: Partial<AskActions> | undefined;
     try {
-      result = await write();
+      // In order or not at all (commitConsent), and over only what it was opened against when it brings no state back.
+      await commitConsent(b, g, write, (now, result) => {
+        if (b.api.lease() !== lease || (!result.state && now.ask_actions?.state !== opened)) return undefined;
+        if (result.granted && !now.profile.ai_consent) return undefined;
+        landed = result;
+        // With nothing left to offer or take back (revoked while paused), an API sends only `granted: false`: the row goes.
+        return { ...now, ask_actions: result.state && typeof result.consent_version === "number"
+          ? { consent_version: result.consent_version, granted: result.granted === true, offered: result.offered, state: result.state }
+          : undefined };
+      }, (result) => result.state);
     } catch (e) {
       // A later change on this phone answers for itself.
       if (e instanceof ApiError && e.code === "ask_actions_superseded") return;
@@ -97,27 +104,7 @@ export default function PrivacyData() {
       if (e instanceof ApiError && e.code && ASK_ACTIONS_REREAD.has(e.code)) void b.sync().catch(() => undefined);
       throw e;
     }
-    let applied = false;
-    await b.commit((s) => {
-      const now = s.bootstrap;
-      // The same account and generation, and nothing newer synced in while this was out: another phone's revoke or AI
-      // off stays. Without a state to compare (a paused revoke), only if nothing has moved since it was sent.
-      if (!now || !b.current() || b.api.lease() !== lease || now.generation !== g) return s;
-      if (result.state ? askActionsNewer(now.ask_actions?.state, result.state) : now.ask_actions?.state !== opened) return s;
-      if (result.granted && !now.profile.ai_consent) return s;
-      applied = true;
-      // With nothing left to offer or take back (revoked while paused), an API sends only `granted: false`: the row goes.
-      return { ...s, bootstrap: { ...now,
-        ask_actions: result.state && typeof result.consent_version === "number"
-          ? { consent_version: result.consent_version, granted: result.granted === true, offered: result.offered, state: result.state }
-          : undefined } };
-    });
-    if (!applied) {
-      // What's on this phone is newer than this answer: reread rather than claim it.
-      void b.sync().catch(() => undefined);
-      return;
-    }
-    toast(result.granted ? "Ask can prepare changes for you to review." : "Ask won't prepare changes. Answers stay on.");
+    if (landed) toast(landed.granted ? "Ask can prepare changes for you to review." : "Ask won't prepare changes. Answers stay on.");
   }
   return (
     <Screen title="Privacy & data" back>
@@ -157,11 +144,12 @@ export default function PrivacyData() {
             : "Allow AI processing above to enable this. Saving originals always works."}
           onPress={() => {
             const save = () => void run(async () => {
-              const enabled = !profile.auto_process_shares;
-              const result = await b.api.profile({ auto_process_shares: enabled }, b.state.bootstrap!.generation);
-              await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
-              // The API has the last word: permission may have been withdrawn on another phone.
-              toast(result.auto_process_shares ? "Shared posts will process automatically." : "Automatic processing is off. Originals stay saved.");
+              const enabled = !profile.auto_process_shares, g = b.state.bootstrap!.generation;
+              let result: Profile | undefined;
+              // The API has the last word: permission may have been withdrawn on another phone. In order, like AI's own.
+              await commitConsent(b, g, () => b.api.profile({ auto_process_shares: enabled }, g),
+                (now, answer) => withConsentProfile(now, result = answer));
+              if (result) toast(result.auto_process_shares ? "Shared posts will process automatically." : "Automatic processing is off. Originals stay saved.");
             });
             if (profile.auto_process_shares) save();
             else Alert.alert("Automatically process shared posts?",

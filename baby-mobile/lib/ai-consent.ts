@@ -1,6 +1,6 @@
 import { Alert } from "react-native";
 import type { useBaby } from "./context";
-import type { Bootstrap } from "./models";
+import { askActionsNewer, type Bootstrap, type Profile } from "./models";
 
 export const AI_CONSENT_TITLE = "Allow optional AI processing?";
 export const AI_CONSENT_BODY =
@@ -71,25 +71,55 @@ export function confirmAiConsent(body = AI_CONSENT_BODY, title = AI_CONSENT_TITL
   );
 }
 
-/** Same server change as the Settings switch: turn AI processing on for this account. */
+/**
+ * A consent answer (AI on or off, Ask's changes granted or taken back) lands on this phone only where its order is known
+ * (#1214): nothing synced in while it was out, or its Ask permission state is no older than what did. Otherwise it may be
+ * older than what's shown, so it lands nowhere, and a fresh read (sent after it) shows her where things stand. True only
+ * when it landed, so nothing claims a change this phone isn't showing.
+ */
+export async function commitConsent<T>(b: ReturnType<typeof useBaby>, generation: number, write: () => Promise<T>,
+  apply: (bootstrap: Bootstrap, result: T) => Bootstrap | undefined, stateOf?: (result: T) => string | undefined) {
+  const lease = b.api.lease(), seen = b.api.bootstrapsAnswered();
+  const result = await write();
+  let applied = false;
+  await b.commit((s) => {
+    const now = s.bootstrap;
+    if (!now || !b.current() || b.api.lease() !== lease || now.generation !== generation) return s;
+    if (b.api.bootstrapsAnswered() !== seen) {
+      const ours = stateOf?.(result), theirs = now.ask_actions?.state;
+      if (!ours || !theirs || askActionsNewer(theirs, ours)) return s;
+    }
+    const next = apply(now, result);
+    if (!next) return s;
+    applied = true;
+    return { ...s, bootstrap: next };
+  });
+  if (!applied) void b.sync().catch(() => undefined);
+  return applied;
+}
+
+/** The profile AI answered with. Ask's changes go with AI, and turning AI on again never brings them back. */
+export function withConsentProfile(bootstrap: Bootstrap, profile: Profile): Bootstrap {
+  return { ...bootstrap, profile,
+    ...(!profile.ai_consent && bootstrap.ask_actions ? { ask_actions: { ...bootstrap.ask_actions, granted: false } } : {}) };
+}
+
+/** Same server change as the Settings switch: turn AI processing on for this account. True once this phone shows it. */
 export async function enableAiConsent(b: ReturnType<typeof useBaby>) {
-  const bootstrap = b.state.bootstrap!;
-  const result = await b.api.profile({ ai_consent: true,
-    ...(bootstrap.ask_consent_version ? { acknowledge_ai_consent_version: bootstrap.ask_consent_version } : {}) }, bootstrap.generation);
-  await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+  const bootstrap = b.state.bootstrap!, g = bootstrap.generation;
+  return commitConsent(b, g, () => b.api.profile({ ai_consent: true,
+    ...(bootstrap.ask_consent_version ? { acknowledge_ai_consent_version: bootstrap.ask_consent_version } : {}) }, g), withConsentProfile);
 }
 
 /** True when AI may run now, asking for (and saving) consent first if needed. */
 export async function ensureAiConsent(b: ReturnType<typeof useBaby>) {
   if (b.state.bootstrap?.profile.ai_consent) return true;
   if (!(await confirmAiConsent(consentCopy(b.state.bootstrap)))) return false;
-  await enableAiConsent(b);
-  return true;
+  return enableAiConsent(b);
 }
 
 /** Show what changed; on "Allow processing", record that this person saw this version. */
 export async function acknowledgeAsk(b: ReturnType<typeof useBaby>) {
   if (!(await confirmAiConsent(ASK_CONSENT_BODY, ASK_UPDATE_TITLE))) return false;
-  await enableAiConsent(b);
-  return true;
+  return enableAiConsent(b);
 }

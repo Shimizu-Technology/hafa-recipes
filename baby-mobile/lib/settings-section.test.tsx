@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: (() => ({})) as () => object, stored: undefined as object | undefined, needsAck: false, apply: false, toast: vi.fn(), lease: 0, acknowledge: vi.fn(async () => true), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(async () => undefined), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn(), confirmActions: vi.fn(async () => true), grant: vi.fn(async (): Promise<object> => ({ consent_version: 1, granted: true, offered: true, state: "1.1.2" })), revoke: vi.fn(async (): Promise<object> => ({ granted: false })), commits: [] as ((s: object) => object)[] }));
+const f = vi.hoisted(() => ({ exportFile: vi.fn(), exported: vi.fn(async () => ({})), latest: (() => ({})) as () => object, stored: undefined as object | undefined, needsAck: false, apply: false, toast: vi.fn(), lease: 0, acknowledge: vi.fn(async () => true), waiting: 0, section: undefined as string | undefined, reminders: undefined as { push: boolean } | undefined, bootstrap: {} as object, ask: null as number | null, name: "Parent", outbox: [] as object[], held: [] as object[], push: vi.fn(), openSettings: vi.fn(), needsSignIn: false, signInUnreachable: false, signInAgain: vi.fn(async () => undefined), signOut: vi.fn(), sync: vi.fn(async () => undefined), consent: false, auto: false, save: vi.fn(async (change: object) => change), alert: vi.fn(), confirmDelete: vi.fn(), confirmActions: vi.fn(async () => true), grant: vi.fn(async (): Promise<object> => ({ consent_version: 1, granted: true, offered: true, state: "1.1.2" })), revoke: vi.fn(async (): Promise<object> => ({ granted: false })), commits: [] as ((s: object) => object)[], answered: 0 }));
 vi.mock("@/lib/waiting-shares", () => ({ removedWarning: (n: number) => n < 0 ? "Any shares waiting on this phone will be removed." : `${n} shares waiting here will be removed.`, waitingShareCount: async () => f.waiting, useWaitingShareCount: () => Math.max(0, f.waiting) }));
 vi.mock("react-native", () => ({ Alert: { alert: f.alert }, Linking: { openSettings: f.openSettings }, ScrollView: "ScrollView", View: "View" }));
 vi.mock("expo-router", () => ({ Redirect: "Redirect", router: { push: f.push }, useLocalSearchParams: () => ({ section: f.section }) }));
@@ -9,10 +9,10 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("@/lib/share-session-state", () => ({ revokeShareSession() {} }));
 vi.mock("@/lib/account-deletion", () => ({ confirmAccountDeletion: f.confirmDelete }));
 vi.mock("@/lib/files", () => ({ exportFile: f.exportFile }));
-vi.mock("@/lib/ai-consent", () => ({ ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: f.acknowledge, needsAskAcknowledgment: () => f.needsAck, confirmAskActions: f.confirmActions }));
+vi.mock("@/lib/ai-consent", async () => ({ ...(await vi.importActual<object>("./ai-consent")), ASK_CONSENT_BODY: "NEW ASK WORDS", ASK_UPDATE_TITLE: "", acknowledgeAsk: f.acknowledge, needsAskAcknowledgment: () => f.needsAck, confirmAskActions: f.confirmActions }));
 // What the phone holds: what a commit left, else what the test set up. Where a test applies commits, `latest` reads them.
 const device = (): { bootstrap: { generation: number; profile: object; ask_actions?: object } } & object => (f.stored as never) ?? { outbox: f.outbox, heldDrafts: f.held, bootstrap: { generation: 1, ask_consent_version: f.ask, profile: { display_name: f.name, timezone: "Pacific/Guam", ai_consent: f.consent, auto_process_shares: f.auto }, children: [], reminders: f.reminders, ...f.bootstrap } };
-vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, current: () => true, api: { profile: f.save, export: f.exported, grantAskActions: f.grant, revokeAskActions: f.revoke, lease: () => f.lease }, commit: async (change: (s: object) => object) => { f.commits.push(change); if (f.apply) f.stored = change(device()); }, state: device() }) }));
+vi.mock("@/lib/context", () => ({ useBaby: () => ({ online: true, needsSignIn: f.needsSignIn, signInUnreachable: f.signInUnreachable, signInAgain: f.signInAgain, signOut: f.signOut, sync: f.sync, owner: "me", latest: f.latest, current: () => true, api: { profile: f.save, export: f.exported, grantAskActions: f.grant, revokeAskActions: f.revoke, lease: () => f.lease, bootstrapsAnswered: () => f.answered }, commit: async (change: (s: object) => object) => { f.commits.push(change); if (f.apply) f.stored = change(device()); }, state: device() }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", sectionHeadingLimit: 2.2, useColors: () => ({}), useToast: () => f.toast,
 }));
@@ -32,7 +32,7 @@ let view: ReactTestRenderer;
 const rows = () => view.root.findAll((node) => String(node.type) === "Row");
 const titles = () => rows().map((node) => node.props.title);
 const buttons = () => view.root.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
-beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(f, { waiting: 0, section: undefined, bootstrap: {}, ask: null, name: "Parent", outbox: [], held: [], reminders: undefined, consent: false, auto: false, needsSignIn: false, signInUnreachable: false }); f.signInAgain.mockClear(); f.push.mockClear(); f.save.mockClear(); f.alert.mockClear(); f.confirmDelete.mockClear(); f.confirmActions.mockClear(); f.grant.mockClear(); f.revoke.mockClear(); f.sync.mockClear(); f.acknowledge.mockClear(); f.commits = []; f.stored = undefined; f.lease = 0; f.needsAck = false; f.apply = false; f.toast.mockClear(); f.latest = () => device(); });
+beforeEach(() => { vi.stubGlobal("React", React); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); Object.assign(f, { waiting: 0, section: undefined, bootstrap: {}, ask: null, name: "Parent", outbox: [], held: [], reminders: undefined, consent: false, auto: false, needsSignIn: false, signInUnreachable: false }); f.signInAgain.mockClear(); f.push.mockClear(); f.save.mockClear(); f.alert.mockClear(); f.confirmDelete.mockClear(); f.confirmActions.mockClear(); f.grant.mockClear(); f.revoke.mockClear(); f.sync.mockClear(); f.acknowledge.mockClear(); f.commits = []; f.stored = undefined; f.lease = 0; f.needsAck = false; f.apply = false; f.toast.mockClear(); f.answered = 0; f.latest = () => device(); });
 afterEach(() => { act(() => view.unmount()); vi.unstubAllGlobals(); });
 const open = async (screen: React.ReactElement = <Settings />) => { await act(async () => { view = create(screen); }); };
 it.each([[undefined, false], ["ai", true]])("sends AI deep links to Privacy & data (%s)", async (section, sent) => {
@@ -297,6 +297,7 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     f.grant.mockImplementationOnce(async () => {
       f.stored = { ...device(), bootstrap: { ...device().bootstrap, profile: { ...device().bootstrap.profile, ai_consent: !("consent" in profile) },
         ask_actions: { ...offer().ask_actions, ...synced } } };
+      f.answered++;
       return { consent_version: 1, granted: true, offered: true, state: "1.1.2" };
     });
     await open(<PrivacyData />);
@@ -309,6 +310,7 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     f.consent = true; f.bootstrap = offer({ granted: true, offered: false });
     f.revoke.mockImplementationOnce(async () => {
       f.stored = { ...device(), bootstrap: { ...device().bootstrap, ask_actions: { ...offer().ask_actions, granted: true, state: "1.1.5" } } };
+      f.answered++;
       return { granted: false };
     });
     await open(<PrivacyData />);
@@ -385,6 +387,68 @@ describe("Ask's reviewed changes are a permission of their own (#1214)", () => {
     expect(f.revoke).toHaveBeenCalledWith(1);
     expect(f.grant).not.toHaveBeenCalled();
     expect(after().bootstrap.ask_actions).toBeUndefined();
+  });
+  // The three orderings an independent review found, each in both arrival orders (#1214).
+  const synced = (bootstrap: object) => { f.stored = { ...device(), bootstrap: { ...device().bootstrap, ...bootstrap } }; f.answered++; };
+  const aiSwitch = () => view.root.findAll((n) => String(n.type) === "Choice").find((n) => /^Allow my selected/.test(n.props.label))!;
+  it.each([["after", true], ["before", false]])("a grant held while the rollout paused and another phone revoked: sync lands %s it", async (_, syncedFirst) => {
+    f.consent = true; f.bootstrap = offer();
+    f.grant.mockImplementationOnce(async () => {
+      // Paused and revoked elsewhere: bootstrap leaves Ask's changes out altogether.
+      if (syncedFirst) synced({ ask_actions: undefined });
+      return { consent_version: 1, granted: true, offered: true, state: "1.1.2" };
+    });
+    await open(<PrivacyData />);
+    await tap();
+    if (syncedFirst) {
+      expect(after().bootstrap.ask_actions).toBeUndefined();
+      expect(f.toast).not.toHaveBeenCalled();
+      expect(f.sync).toHaveBeenCalledTimes(1);
+    } else {
+      // Nothing newer on this phone: the grant stands until the next sync (whose order the API checks) says otherwise.
+      expect(after().bootstrap.ask_actions).toMatchObject({ granted: true, state: "1.1.2" });
+      expect(f.toast).toHaveBeenCalledWith("Ask can prepare changes for you to review.");
+    }
+    expect(f.grant).toHaveBeenCalledTimes(1);
+  });
+  it("a grant's answer still lands over a bootstrap read before it", async () => {
+    f.consent = true; f.bootstrap = offer();
+    f.grant.mockImplementationOnce(async () => { synced({ ask_actions: offer().ask_actions }); return { consent_version: 1, granted: true, offered: true, state: "1.1.2" }; });
+    await open(<PrivacyData />);
+    await tap();
+    expect(after().bootstrap.ask_actions).toMatchObject({ granted: true, state: "1.1.2" });
+    expect(f.toast).toHaveBeenCalledWith("Ask can prepare changes for you to review.");
+  });
+  it.each([["after", true], ["before", false]])("AI off held while another phone turned AI on and allowed changes: sync lands %s it", async (_, syncedFirst) => {
+    f.consent = true; f.bootstrap = offer({ granted: false });
+    f.save.mockImplementationOnce(async (change: object) => {
+      if (syncedFirst) synced({ profile: { ...device().bootstrap.profile, ai_consent: true, ai_consent_version: 1 }, ask_actions: { ...offer().ask_actions, granted: true, state: "1.3.4" } });
+      return { ...device().bootstrap.profile, ...change };
+    });
+    await open(<PrivacyData />);
+    await act(async () => { aiSwitch().props.onPress(); });
+    if (syncedFirst) {
+      expect(after().bootstrap).toMatchObject({ profile: { ai_consent: true }, ask_actions: { granted: true, state: "1.3.4" } });
+      expect(f.toast).not.toHaveBeenCalled();
+      expect(f.sync).toHaveBeenCalledTimes(1);
+    } else {
+      expect(after().bootstrap).toMatchObject({ profile: { ai_consent: false }, ask_actions: { granted: false } });
+      expect(f.toast).toHaveBeenCalledWith("AI permission removed.");
+    }
+    expect(f.save).toHaveBeenCalledTimes(1);
+  });
+  it("AI on held while another phone turned it off lands nowhere, and never grants Ask's changes", async () => {
+    f.consent = false; f.bootstrap = offer({ granted: false });
+    f.save.mockImplementationOnce(async (change: object) => {
+      synced({ profile: { ...device().bootstrap.profile, ai_consent: false } });
+      return { ...device().bootstrap.profile, ...change };
+    });
+    f.alert.mockImplementationOnce((_t: string, _b: string, buttons: { text: string; onPress?: () => void }[]) => buttons.find((x) => x.text === "Allow processing")!.onPress!());
+    await open(<PrivacyData />);
+    await act(async () => { aiSwitch().props.onPress(); });
+    expect(after().bootstrap).toMatchObject({ profile: { ai_consent: false }, ask_actions: { granted: false } });
+    expect(f.toast).not.toHaveBeenCalled();
+    expect(f.sync).toHaveBeenCalledTimes(1);
   });
   it("turning AI off turns it off on this phone too", async () => {
     f.consent = true; f.bootstrap = offer({ granted: true });

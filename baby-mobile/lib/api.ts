@@ -225,9 +225,13 @@ export function createBabyApi(
    * caregiver, same space and generation). Each is numbered as it's sent; one answering after a later-sent one has, or
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
-  let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0, askActionsWrites = 0;
-  /** The newest Ask permission state a grant or revoke answered with: a bootstrap holding an older one is older than it. */
-  let askActionsState: string | undefined;
+  let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0, bootstrapsAnswered = 0;
+  /**
+   * Consent's own order (#1214), apart from the fences above: every bootstrap sent before a consent change answered may
+   * have been read on either side of it. One lands only when its Ask permission state proves it was read after; the
+   * rest are read again (`consent_reread`). `askActionsState` is what the latest change answered with, or nothing.
+   */
+  let consentWrites = 0, consentFencedThrough = 0, askActionsState: string | undefined;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -455,7 +459,8 @@ export function createBabyApi(
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
         if (path === "/bootstrap") {
           if (sent < newestBootstrap || sent <= fencedThrough) throw stale;
-          if (askActionsNewer(askActionsState, answer.ask_actions?.state)) throw stale;
+          if (!consentOrdered(answer, sent))
+            throw new ApiError("Your AI permission changed. Reading it again.", 410, true, undefined, "consent_reread");
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) {
             const before = accessVersions.get(`${id}:${now}`);
             if (before !== undefined && version < before) throw stale;
@@ -469,6 +474,7 @@ export function createBabyApi(
         }
         if (path === "/bootstrap") {
           newestBootstrap = sent;
+          bootstrapsAnswered++;
           bootstrapOrder.set(answer, sent);
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) accessVersions.set(`${id}:${now}`, version);
           ended ||= !![...knownGenerations.keys()].some((id) => !answer.spaces?.some((space) => space.id === id));
@@ -552,22 +558,38 @@ export function createBabyApi(
   }
 
   /**
-   * A grant, a revoke or AI turned off (#1214). Once it's answered, no bootstrap sent before it can land over it, and an
-   * answer to one sent before a later one of these is set aside (`ask_actions_superseded`) rather than undoing it here.
-   * A bootstrap sent while it was out may hold this change or a newer one from another phone. With a state to compare, it
-   * lands unless it's older; without one (AI off, or a paused revoke) it's stopped too, so this phone errs toward off and
-   * the next sync shows anything newer.
+   * Whether a bootstrap can land after the consent changes answered so far: sent after the latest, or holding an Ask
+   * permission state no older than what it answered with. Without states to compare (AI on or off, a paused revoke, a
+   * bootstrap without the permission) order is unknown, and it's read again.
    */
-  async function askActionsWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
-    const mine = ++askActionsWrites, before = bootstrapsSent, result = await send();
-    const state = (result as { state?: unknown } | undefined)?.state;
-    if (ordered && typeof state === "string") {
-      fencedThrough = Math.max(fencedThrough, before);
-      if (!askActionsNewer(askActionsState, state)) askActionsState = state;
-    } else {
-      fencedThrough = bootstrapsSent;
+  function consentOrdered(answer: Bootstrap, sent: number) {
+    const theirs = answer.ask_actions?.state;
+    if (askActionsNewer(askActionsState, theirs)) return false;
+    return sent > consentFencedThrough || (!!askActionsState && !!theirs);
+  }
+
+  /**
+   * AI turned on or off, a grant or a revoke (#1214). Once sent it may land whatever the answer, so every bootstrap sent
+   * until then is fenced (`consentOrdered`). An answer to one sent before a later grant or revoke is set aside
+   * (`ask_actions_superseded`) rather than undoing it here.
+   */
+  async function consentWrite<T>(send: () => Promise<T>, ordered = true): Promise<T> {
+    const mine = ++consentWrites;
+    const settle = (result?: T) => {
+      consentFencedThrough = bootstrapsSent;
+      if (mine !== consentWrites) return false;
+      const state = (result as { state?: unknown } | undefined)?.state;
+      askActionsState = ordered && typeof state === "string" ? state : undefined;
+      return true;
+    };
+    let result: T;
+    try {
+      result = await send();
+    } catch (e) {
+      settle();
+      throw e;
     }
-    if (ordered && mine !== askActionsWrites)
+    if (!settle(result) && ordered)
       throw new ApiError("A newer change to this permission was made.", 409, true, undefined, "ask_actions_superseded");
     return result;
   }
@@ -597,21 +619,26 @@ export function createBabyApi(
      */
     fenceBootstraps: () => { fencedThrough = bootstrapsSent; laborWrites = undefined; },
     bootstrapFence: () => fencedThrough,
+    /** Bootstraps this client has taken, so far: one more while a consent change was out leaves its order unknown. */
+    bootstrapsAnswered: () => bootstrapsAnswered,
+    /** A merge under way checks this again: a consent change may have answered since its bootstrap was taken. */
+    consentOrdered: (answer: Bootstrap) => consentOrdered(answer, bootstrapOrder.get(answer) ?? 0),
     enroll: (g: number) => {
       epoch++;
       laborWrites = undefined;
       return request<Bootstrap>("/enroll", "POST", {}, g);
     },
-    profile: (change: ProfileChange, g: Fence) => change.ai_consent === false
-      ? askActionsWrite(() => request<Profile>("/profile", "PATCH", change, g), false)
+    // What's sent to OpenAI, and when: AI itself or shares processed automatically. Ordered against bootstraps (#1214).
+    profile: (change: ProfileChange, g: Fence) => change.ai_consent !== undefined || change.auto_process_shares !== undefined
+      ? consentWrite(() => request<Profile>("/profile", "PATCH", change, g), false)
       : request<Profile>("/profile", "PATCH", change, g),
     /**
      * Only after this person read this build's own action disclosure, against the `state` read when it opened. Never the
      * API's version: wording this build doesn't bundle can't be accepted here. Turning AI off takes it back too.
      */
-    grantAskActions: (state: string, g: Fence) => askActionsWrite(() =>
+    grantAskActions: (state: string, g: Fence) => consentWrite(() =>
       request<AskActions>("/ask/actions/consent", "PUT", { acknowledge_version: ASK_ACTIONS_WORDING, state }, g)),
-    revokeAskActions: (g: Fence) => askActionsWrite(() =>
+    revokeAskActions: (g: Fence) => consentWrite(() =>
       request<Partial<AskActions>>("/ask/actions/consent", "DELETE", undefined, g)),
     /**
      * The older save, for a draft typed against an API without /care-contacts. It names the record the draft was typed
