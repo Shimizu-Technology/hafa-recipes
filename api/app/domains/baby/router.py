@@ -179,8 +179,8 @@ from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 from app.domains.baby.viewer_revisions import before as before_change
 from app.domains.baby.viewer_revisions import check as check_revision
+from app.domains.baby.viewer_revisions import hidden_removal_viewers, record_change, translated
 from app.domains.baby.viewer_revisions import load as load_viewer_revisions
-from app.domains.baby.viewer_revisions import record_change, translated
 
 router = APIRouter(prefix="/api/v1/baby", tags=["baby"], route_class=BabyRoute)
 KindsFilter = Annotated[list[Kind] | None, Query(max_length=len(get_args(Kind)))]
@@ -517,7 +517,8 @@ def user_timing(relevance):
 
 def app_record_data(kind, data):
     """A diaper's data as the app may write it: never with the care widget's mark (data.source "widget"), which only the
-    widget's log sets and its Undo checks. Dropped on every app create, replay and edit alike."""
+    widget's log sets and its Undo checks. Strip every submitted mark. record_change can preserve the
+    stored mark on a photo-only change invisible to caregivers."""
     if kind != "diaper" or not isinstance(data, dict):
         return data
     return {key: value for key, value in data.items() if key != "source"}
@@ -1968,6 +1969,8 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
     unchanged = await record_change(db, access, row, previous)
+    if removed_attachments and not unchanged:
+        unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
@@ -2236,6 +2239,7 @@ async def delete_record(
         await retire_record_receipts(db, record_id=row.id)
     removed_attachments = row.data.get("attachment_ids", [])
     previous_media = labor_media_ids(row)
+    unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
     child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()
@@ -2243,8 +2247,8 @@ async def delete_record(
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     # A journal entry, milestone or question is wiped all the same, and kept for her in Recently Deleted.
-    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments) and removed_attachments:
-        await retire_unreferenced_attachments(db, access, generation, removed_attachments)
+    if not await keep_entry(db, access, generation, row, snapshot, removed_attachments, unchanged=unchanged) and removed_attachments:
+        await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         await settle_running_feeds(db, access, generation, child_id)
     await db.commit()

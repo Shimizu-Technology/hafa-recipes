@@ -162,6 +162,20 @@ def photo_ids(data):
     return [str(value) for value in (data.get("attachment_ids") or []) if value] if isinstance(data, dict) else []
 
 
+async def hidden_removal_viewers(db, access, row, removed):
+    """A visible field edit or deletion still need not reset readers who never saw these files."""
+    if (not removed or not access.enabled or row.kind not in HIDDEN_PHOTO_KINDS
+            or shown_to_caregivers(row) or not await available(db)):
+        return set()
+    viewers = select(BabySpaceMember.app_user_id).where(
+        BabySpaceMember.space_id == row.space_id, BabySpaceMember.role == "caregiver",
+        BabySpaceMember.status == "active")
+    if row.kind == "milestone":
+        viewers = viewers.where(BabySpaceMember.app_user_id.not_in(select(BabyAttachment.app_user_id).where(
+            BabyAttachment.id.in_(removed), BabyAttachment.app_user_id.is_not(None))))
+    return set(await db.scalars(viewers))
+
+
 async def record_change(db, access, row, previous, *, previously_hidden=frozenset()):
     """After a change to `row`, under its lock: note it for each caregiver it changed nothing visible for.
 
@@ -176,6 +190,11 @@ async def record_change(db, access, row, previous, *, previously_hidden=frozense
     if any(previous[key] != getattr(row, key) for key in ("title", "body", "child_id", "occurred_at")):
         return
     rest = {key: value for key, value in old.items() if key != "attachment_ids"}
+    # A hidden photo alone must not change the widget origin that caregivers
+    # see. Only restore a mark from storage. Viewer revisions still guard Undo.
+    widget = row.kind == "diaper" and rest.get("source") == "widget" and "source" not in new
+    if widget:
+        rest.pop("source")
     if rest != {key: value for key, value in new.items() if key != "attachment_ids"}:
         return
     before_ids, after_ids = photo_ids(old), photo_ids(new)
@@ -186,6 +205,8 @@ async def record_change(db, access, row, previous, *, previously_hidden=frozense
         BabySpaceMember.status == "active", BabySpaceMember.app_user_id != access.actor)))
     if not caregivers:
         return
+    if widget:
+        row.data = {**new, "source": "widget"}
     touched = sorted(set(before_ids) | set(after_ids))
     labor = previously_hidden | await labor_linked_ids(db, access, row.generation, touched)
     hidden_row = row.kind in HIDDEN_PHOTO_KINDS and not shown_to_caregivers(row)

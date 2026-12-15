@@ -36,6 +36,7 @@ from app.domains.baby.schemas import (
 )
 from app.domains.baby.security import BabyRoute
 from app.domains.baby.stats import day_start, kind_query
+from app.domains.baby.viewer_revisions import load, viewer_revision
 
 
 def stamp_provider_default(data, previous=None):
@@ -104,7 +105,7 @@ class Occurrence(NamedTuple):
         first, last = self.day_span(profile_zone)
         return [first + timedelta(days=n) for n in range((last - first).days + 1)]
 
-    def item(self):
+    def item(self, access=None):
         event, local = self.event, lambda moment: moment and moment.astimezone(self.zone).isoformat()
         return {
             "event_id": str(self.row.id),
@@ -122,7 +123,7 @@ class Occurrence(NamedTuple):
             "child_id": self.row.child_id,
             "repeats": event.recurrence is not None,
             "changed": bool(self.changes),
-            "revision": self.row.revision,
+            "revision": viewer_revision(self.row, access),
         }
 
 
@@ -205,7 +206,10 @@ def event_query(owner, generation, child_id, window, *, family_only=False):
     changed = BabyRecord.data.op("@?")(literal_column("'$.exceptions[*].overrides ? (@ != null)'::jsonpath"))
     last_start = (window.lo - LOOKBACK - 2 * SLACK).date().isoformat()
     until = BabyRecord.data["recurrence"]["until"].as_string()
-    query = kind_query(owner, generation, ("event",), *EVENT_COLUMNS).where(
+    columns = EVENT_COLUMNS
+    if getattr(owner, "enabled", False):
+        columns += (BabyRecord.space_id, BabyRecord.generation)
+    query = kind_query(owner, generation, ("event",), *columns).where(
         or_(
             and_(recurring, or_(until.is_(None), until >= last_start, changed)),
             and_(BabyRecord.occurred_at < window.hi + SLACK, BabyRecord.occurred_at >= window.lo - LOOKBACK - SLACK),
@@ -343,8 +347,9 @@ async def event_list(
         await owned(db, BabyChild, access, member.generation, child_id)
     zone = ZoneInfo(Profile.model_validate(member.profile).timezone)
     found, complete = await occurrences(db, access, member.generation, child_id, window_for(first, last, zone))
+    await load(db, access, [item.row for item in found[:MAX_OCCURRENCES]])
     return {
-        "items": [item.item() for item in found[:MAX_OCCURRENCES]],
+        "items": [item.item(access) for item in found[:MAX_OCCURRENCES]],
         "complete": complete and len(found) <= MAX_OCCURRENCES,
         "from": first,
         "to": last,
@@ -389,6 +394,8 @@ async def series_for_edit(db, access, generation, identifier, client):
     if parents_visit(row, access):
         # A parent's own visit is theirs to change, a date or the whole series (Dec 10).
         raise HTTPException(403, PARENTS_VISIT)
+    # Idempotent retries return before save_series checks the revision.
+    await load(db, access, [row])
     return row
 
 
@@ -505,7 +512,6 @@ async def end_series(
 async def split_replay(db, prior, fingerprint, access, generation, identifier, user):
     """The answer to a split that already happened: her retry, whatever has changed since."""
     from app.domains.baby.router import record_response
-    from app.domains.baby.viewer_revisions import load
 
     if access.enabled:
         access.grant(prior)

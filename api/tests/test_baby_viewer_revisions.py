@@ -8,6 +8,7 @@ from sqlalchemy import text
 from app.domains.baby.models import BabyAttachment, BabySpaceMember
 from app.domains.baby.viewer_revisions import BabyRecordViewerRevision, forget_role
 from tests import test_baby_access as foundation
+from tests import test_baby_care_widget as widget_tests
 from tests import test_baby_family_recheck as recheck
 from tests import test_baby_family_records as records
 from tests import test_baby_integration as shared
@@ -16,6 +17,7 @@ from tests.test_baby_diaper_photos import make_caregiver
 from tests.test_baby_family_attachments import upload  # noqa: F401 - a fixture
 
 baby_api, family, pytestmark = foundation.baby_api, foundation.family, foundation.pytestmark
+widget, care = widget_tests.widget, widget_tests.care
 API = "/api/v1/baby"
 
 
@@ -380,3 +382,62 @@ async def test_erasing_labor_photo_linked_to_shared_moment_is_invisible(baby_api
     changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
     after = next(p for p in changes["spaces"] if p["id"] == str(family))
     assert not after["reset"] and not after["items"]
+
+
+async def test_calendar_and_repeat_retries_keep_the_caregiver_revision(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    event = await save(c, mine, "event", {"timezone": "Pacific/Guam", "category": "other",
+                                         "recurrence": {"frequency": "daily"}}, "Reading")
+    await make_caregiver(baby_api, family)
+    await parent_sets_photos(c, family, event, [await upload()])
+    listing = await c.get(f"{API}/events", headers=theirs, params={"from": "2026-10-20", "to": "2026-10-22"})
+    assert {item["revision"] for item in listing.json()["items"]} == {1}
+    path = f"{API}/events/{event['id']}"
+    change = {"revision": 1, "original_start": event["occurred_at"], "cancelled": True}
+    for _ in range(2):
+        result = await c.put(path + "/occurrences", headers=theirs, json=change)
+        assert result.status_code == 200, result.text
+        assert result.json()["revision"] == 2
+    for _ in range(2):
+        result = await c.delete(path + "/occurrences", headers=theirs,
+                                params={"revision": 2, "original_start": event["occurred_at"]})
+        assert result.json()["revision"] == 3
+    for _ in range(2):
+        result = await c.post(path + "/end-series", headers=theirs, json={"revision": 3, "from_date": "2026-10-23"})
+        assert result.json()["revision"] == 4
+
+
+@pytest.mark.parametrize("delete", [True, False])
+async def test_hidden_unlink_during_visible_change_does_not_reset_caregiver(baby_api, family, upload, delete):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, photo = await photographed_diaper(baby_api, family, upload)
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    params = {field: json.dumps({p["id"]: p[field] for p in pages}) for field in ("cursor", "access_version")}
+    path = f"{API}/records/{diaper['id']}"
+    if delete:
+        result = await c.delete(path, headers=theirs, params={"revision": diaper["revision"]})
+        assert result.status_code == 204, result.text
+    else:
+        result = await c.patch(path, headers=mine, json={"revision": diaper["revision"], "title": "Changed",
+                                                        "data": {**diaper["data"], "attachment_ids": []}})
+        assert result.status_code == 200, result.text
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    page = next(p for p in changes["spaces"] if p["id"] == str(family))
+    assert not page["reset"]
+    assert [item["id"] for item in page["items"]] == [diaper["id"]]
+    assert photo not in json.dumps(page)
+
+
+@pytest.mark.parametrize("baby_api", [68], indirect=True)
+@pytest.mark.parametrize("visible_edit", [False, True])
+async def test_hidden_parent_photo_keeps_caregiver_widget_undo(care, upload, visible_edit):  # noqa: F811
+    await make_caregiver(care.api, care.family)
+    logged = (await care.log(widget_tests.diaper())).json()
+    parent = await parent_sets_photos(care.api.client, care.family, logged, [await upload()])
+    assert parent["revision"] == 2
+    if visible_edit:
+        edited = await care.api.client.patch(f"{API}/records/{logged['id']}", headers=records.headers(care.family),
+                                             json={"revision": 2, "title": "Change"})
+        assert edited.status_code == 200, edited.text
+    undone = await care.undo(logged["id"])
+    assert undone.status_code == (404 if visible_edit else 204), undone.text

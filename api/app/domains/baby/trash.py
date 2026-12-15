@@ -170,7 +170,7 @@ def shared(snapshot, files):
     return {**snapshot, "shared": ids} if ids else snapshot
 
 
-async def keep_entry(db, access, generation, row, snapshot, identifiers):
+async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
     """After `delete_record` wipes a journal entry, milestone or question: keep what it held, files and all.
 
     A caregiver's delete takes the parents' photos off too, into an item of their own that only the parents see, so the
@@ -180,7 +180,7 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
     if row.kind not in KEPT_KINDS or not getattr(access, "enabled", False) or not await available(db):
         return False
     held, others, at = [], [], now()
-    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others)
+    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, others=others, unchanged=unchanged)
     # A file another entry still uses is held too, so this entry can still take it back after that one lets it go.
     for file in await still_used(db, access, generation, identifiers):
         (others if access.target.role != "parent" and file.app_user_id != access.actor else held).append(file)
