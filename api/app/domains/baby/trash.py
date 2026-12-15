@@ -34,6 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgresUUID
 
+from app.domains.baby import security
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
     access_for,
@@ -148,6 +149,9 @@ def trash_row(access, row, kind, files, snapshot, job, at):
 
 async def still_used(db, access, generation, identifiers):
     """The files a save or delete just took off this entry that another entry or an import still uses, each locked."""
+    # Gate creation only. Existing holds must survive a rollback of the writer.
+    if not getattr(security.get_settings(), "baby_shared_photo_holds_enabled", False):
+        return []
     candidates = sorted({UUID(str(value)) for value in identifiers})
     if not candidates:
         return []

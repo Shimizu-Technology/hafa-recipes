@@ -825,8 +825,9 @@ async def take_off(fam, record, photo):
     return taken.json()
 
 
-async def on_two_moments(fam):
+async def on_two_moments(fam, *, enabled=True):
     """One photo on two moments, each with a photo of its own too."""
+    fam.api.settings.baby_shared_photo_holds_enabled = enabled
     photo = await recheck.upload(fam.api, fam.family, "owner")
     pair = []
     for title in ("Bath", "Park"):
@@ -1022,3 +1023,24 @@ async def test_deleting_a_shared_photo_for_good_ends_its_removals(fam):
     assert await held(fam) == [] and photo not in await entry_photos(fam, park)
     await run_cleanup(fam, due=False)
     assert not await stored(fam, photo)
+
+
+async def test_shared_holds_roll_out_only_after_cleanup_workers(fam):
+    photo, (first, second) = await on_two_moments(fam, enabled=False)
+    await take_off(fam, first, photo)
+    assert await held(fam) == []
+    await take_off(fam, second, photo)
+    (ordinary,) = await held(fam)
+    assert ordinary.attachment_ids == [photo]
+
+
+async def test_disabling_new_shared_holds_preserves_existing_recovery(fam):
+    photo, order, (earlier, later) = await taken_off_both(fam, 0)
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    erased = await fam.c.delete(f"{API}/trash/{later.id}", headers=fam.h)
+    assert erased.status_code == 204, erased.text
+    await run_cleanup(fam, due=False)
+    assert await stored(fam, photo)
+    restored = await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)
+    assert restored.status_code == 200, restored.text
+    assert photo in await entry_photos(fam, order[0])

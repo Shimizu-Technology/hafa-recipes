@@ -213,3 +213,11 @@ and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and
    the existing rule that a former member's family entries stay with the family (ROADMAP, "Leaving, deleting,
    un-sharing"). Before Leon's decision only the deleter could see an item, so the build purged it when they left.
    Leon can reverse this: purge on leave would erase family moments the other parent can now restore.
+
+### Rolling out independent photo recovery
+
+Deploy the API and cleanup worker with `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` (the default).
+This preserves the previous behavior for new removals while another entry still uses the photo.
+Enable creation only after all old cleanup workers have drained and restore permissions are verified.
+To stop creating new shared holds, set the flag back to false. Keep the compatible cleanup and recovery
+code running. Reverting to a worker that ignores existing holds could permanently erase a recoverable image.
