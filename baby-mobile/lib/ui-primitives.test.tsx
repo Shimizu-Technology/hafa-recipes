@@ -118,6 +118,8 @@ it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text s
   await mount(<Row title="Park day" detail="1 photo" leading={tile} thumb={photo} onPress={() => {}} />);
   const holder = (id: string) => renderer!.root.findAll((n) => n.props.testID === id)[0].parent!.parent!;
   expect(typeof holder("lead").props.style.marginTop).toBe("number");
+  const entryButton = renderer!.root.findByType("AnimatedPressable" as React.ElementType);
+  expect(entryButton.findAll(node => node.props.testID === "photo")).toHaveLength(0);
   expect(holder("photo").props.style.marginTop).toBe(holder("lead").props.style.marginTop);
   expect(renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(0);
   await act(async () => renderer!.update(<Row title="Park day" detail="1 photo" leading={tile} thumb={null} onPress={() => {}} />));

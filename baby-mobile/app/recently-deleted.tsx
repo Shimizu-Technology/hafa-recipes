@@ -143,7 +143,7 @@ export default function RecentlyDeleted() {
       actions={asked && sheet ? [
         ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
           disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
-        ...(asked.item.kind === "file" && !(asked.question.code === "confirm_destination" && asked.question.original_only) ? [
+        ...(asked.item.kind === "file" && asked.item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") && !(asked.question.code === "confirm_destination" && asked.question.original_only) ? [
           { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
           onPress: () => answer(asked.item, { to: "restricted" }) }] : []),
       ] : []} />

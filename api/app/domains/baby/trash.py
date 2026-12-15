@@ -791,6 +791,8 @@ async def check_restricted(db, item, rows):
     if item.snapshot.get("labor") or item.snapshot.get("protected_files"):
         raise gone("stays_on_entry")
     for row in rows:
+        if not row.mime_type.startswith("image/") and row.mime_type != "application/pdf":
+            raise gone("stays_on_entry")
         if await is_labor_linked_attachment(db, row):
             raise gone("stays_on_entry")
 
@@ -810,7 +812,7 @@ async def prepare_recovery(db, access, item, grant, files):
                                  size=row.size, space_id=row.space_id, generation=row.generation, mime_type=row.mime_type)
                  for row in rows]
     # Staging releases the transaction before storage I/O. Lock and authorize again.
-    await stage_copies(db, actor, snapshots)
+    await stage_copies(db, actor, snapshots, private=True)
     return await access_for(db, actor, client=client, space_id=space, write=True)
 
 

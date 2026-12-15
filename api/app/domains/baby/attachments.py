@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
-from sqlalchemy import String, Text, and_, cast, false, func, or_, select, text, update
+from sqlalchemy import String, Text, and_, cast, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -77,12 +77,16 @@ def attachment_prefix(identifier, owner, generation):
     return f"baby-private/{owner_hash}/{generation}/{UUID(str(identifier))}/"
 
 
+# The object leaf survives deletion and expiry of both the journal and its recovery hold.
+PRIVATE_COPY = "private-recovery"
+
+
 def stored_prefix(row):
     from app.deletion_cleanup import is_allowed_cleanup_prefix
 
     prefix, leaf = row.object_key.rsplit("/", 1)
     prefix += "/"
-    if leaf != "asset" or not is_allowed_cleanup_prefix(prefix) or prefix.split("/")[3] != str(row.id):
+    if leaf not in ("asset", PRIVATE_COPY) or not is_allowed_cleanup_prefix(prefix) or prefix.split("/")[3] != str(row.id):
         raise HTTPException(409, "Attachment storage needs review")
     return prefix
 
@@ -104,30 +108,11 @@ async def refresh_access(db, access, generation, space_id=None):
 
 
 def private_recovery_link():
-    """Private recovery copies never inherit uploader access for a caregiver."""
-    return select(BabyRecord.id).where(
-        BabyRecord.space_id == BabyAttachment.space_id, BabyRecord.generation == BabyAttachment.generation,
-        BabyRecord.deleted_at.is_(None), BabyRecord.data.contains({"private_recovery": True}),
-        BabyRecord.data["attachment_ids"].contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
-    ).correlate(BabyAttachment).exists()
+    return BabyAttachment.object_key.endswith("/" + PRIVATE_COPY)
 
 
-async def held_private_copy(db):
-    """A deleted recovery has no live journal link. Its original permissions last through trash."""
-    from app.domains.baby.trash import BabyTrash, available
-
-    if not await available(db):
-        return false()
-    return select(BabyTrash.id).where(
-        BabyTrash.space_id == BabyAttachment.space_id, BabyTrash.generation == BabyAttachment.generation,
-        BabyTrash.snapshot["data"].contains({"private_recovery": True}),
-        BabyTrash.attachment_ids.contains(func.jsonb_build_array(cast(BabyAttachment.id, String))),
-    ).correlate(BabyAttachment).exists()
-
-
-async def private_copy(db, identifier):
-    return await db.scalar(select(BabyAttachment.id).where(
-        BabyAttachment.id == identifier, private_recovery_link())) is not None
+def private_copy(row):
+    return row.object_key.endswith("/" + PRIVATE_COPY)
 
 
 def attachment_visibility(access):
@@ -150,13 +135,9 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if not access.enabled:
         return await access.row(db, BabyAttachment, identifier, write=write) if write else row
     grant = access.grant(row)
-    if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or await private_copy(db, row.id)):
+    if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or private_copy(row)):
         raise HTTPException(404, "Attachment unavailable")
     if deleting:
-        if grant.role == "caregiver" and row.state == "deleted" and await db.scalar(
-            select(BabyAttachment.id).where(BabyAttachment.id == identifier, await held_private_copy(db))
-        ):
-            raise HTTPException(404, "Attachment unavailable")
         if row.app_user_id != access.actor and not (grant.space.kind == "family" and grant.role == "parent"):
             raise HTTPException(403, "Only the uploader or a family parent can delete this file")
     reference = True
@@ -630,7 +611,7 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
     result = metadata(row, access)
-    if await private_copy(db, row.id):
+    if private_copy(row):
         result["private_recovery"] = True
     return result
 
@@ -715,9 +696,11 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
     # Older clients pass the default download to the system share sheet.
-    if size != "journal" and row.mime_type.startswith("image/") and await private_copy(db, identifier):
+    if private_copy(row) and row.mime_type != "application/pdf" and not (
+        row.mime_type.startswith("image/") and size in ("journal", "journal-thumb")
+    ):
         raise HTTPException(404, "Attachment unavailable")
-    if size == "thumb" and row.mime_type.startswith("image/"):
+    if size in ("thumb", "journal-thumb") and row.mime_type.startswith("image/"):
         payload, media_type = await thumbnail_bytes(row)
     else:
         payload, media_type = await read_bytes(row), row.mime_type

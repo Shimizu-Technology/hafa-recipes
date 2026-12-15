@@ -370,6 +370,20 @@ it("offers the photo, camera and file through one small control", async () => {
   await act(async () => control("Add a photo or file").props.onPress());
   expect(scope.sheet.mock.calls[0][0].options).toEqual(["Cancel", "Photo library", "Take a photo", "Choose a file"]);
 });
+it("withdraws a saved preview when sync removes its link without dropping the draft", async () => {
+  const account = setup([entry({ data: { attachment_ids: ["pic"] } })]);
+  account.api.attachment = vi.fn(async () => ({ mime_type: "image/jpeg" }));
+  account.api.attachmentUrl = () => "https://api/pic";
+  account.api.fileHeaders = () => ({});
+  account.getToken = async () => "token";
+  scope.params = { id: "old" };
+  await open();
+  expect(control("View photo full screen, Photo 1")).toBeDefined();
+  account.records = account.state.records = [entry({ revision: 3 })];
+  await act(async () => renderer!.update(<Edit />));
+  expect(control("View photo full screen, Photo 1")).toBeUndefined();
+  expect(control("Remove saved attachment 1")).toBeDefined();
+});
 it("shows a photo once, however far along its upload is, from the copy on this phone, and removing it lets go of its upload", async () => {
   const file = { id: "f1", uri: "file:///a.jpg", name: "a.jpg", mime_type: "image/jpeg", uploaded_id: "up-1" };
   const draft: EditorDraft = { ...entry({ data: { attachment_ids: ["up-1", "up-2"] } }), files: [file], existing: true };

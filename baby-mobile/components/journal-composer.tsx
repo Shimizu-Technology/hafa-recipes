@@ -143,6 +143,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   }, []);
   // Once it's uploaded, a new photo is in both lists until the record settles. It's one photo, and the copy here shows offline.
   const localFiles = draft.files, held = new Set(localFiles.map((file) => file.uploaded_id ?? b.state.fileUploads?.[file.id])),
+    liveEntry = draft.existing ? b.records.find(row => row.id === draft.id) : undefined,
     savedIds = (draft.data.attachment_ids ?? []).filter((id) => !held.has(id)),
     count = savedIds.length + localFiles.length,
     shown = useRef(count), roomy = fontScale < dateWordsFit, photo = mode === "photo";
@@ -232,7 +233,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
           </PressTarget> : null;
   const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} previewLabel={`Photo ${index + 1}`} /></Tile>)}
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>{liveEntry && liveEntry.revision > (draft.revision ?? 0) && !liveEntry.data.attachment_ids?.includes(id)
+      ? <Icon name="image-outline" color={c.muted} />
+      : <SavedThumb key={liveEntry?.revision ?? "uncached"} id={id} verify previewLabel={`Photo ${index + 1}`} />}</Tile>)}
     {localFiles.map(localTile)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);

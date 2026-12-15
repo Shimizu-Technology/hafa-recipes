@@ -71,14 +71,14 @@ export function fileToken(b: Account): Promise<string | null> {
 }
 
 /** A small picture for tiles and cards, or the whole photo for the viewer. */
-export type PhotoSize = "thumb" | "full";
+export type PhotoSize = "thumb" | "full" | "journal-thumb";
 /**
  * Where a saved photo's picture comes from. The key names this account and the photo, never the token. An API without
  * small pictures ignores `size` and sends the whole photo, so older APIs keep working.
  */
 export function savedPhotoSource(b: Pick<Account, "api">, id: string, size: PhotoSize, token: string) {
   const url = b.api.attachmentUrl(id);
-  return { uri: size === "thumb" ? `${url}?size=thumb` : url, cacheKey: `${scopeOf(b.api).key}:${id}:${size}`,
+  return { uri: size === "full" ? url : `${url}?size=${size}`, cacheKey: `${scopeOf(b.api).key}:${id}:${size}`,
     headers: { Authorization: `Bearer ${token}`, ...b.api.fileHeaders() } };
 }
 

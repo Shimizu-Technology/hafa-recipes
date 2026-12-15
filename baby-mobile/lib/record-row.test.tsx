@@ -9,7 +9,8 @@ vi.mock("expo-router", () => ({ router: { push: vi.fn() } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => ({ owner: "kami", state: { outbox: m.outbox, bootstrap: { children: m.children, spaces: m.spaces, people: { kami: "Kami", leon: "Leon" }, profile: { timezone: "Pacific/Guam" } } } }) }));
 vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/care-format", () => import("./care-format"));
-vi.mock("../components/ui", () => ({ Row: "Row", fonts: {}, useColors: () => ({}) }));
+vi.mock("../components/photo-viewer", () => ({ PhotoViewer: "PhotoViewer" }));
+vi.mock("../components/ui", () => ({ PressTarget: "PressTarget", Row: "Row", fonts: {}, useColors: () => ({}) }));
 vi.mock("../components/saved-post-row", () => ({ SavedPostRow: "SavedPostRow" }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
@@ -167,6 +168,7 @@ describe("#989: a journal entry's photo in the list", () => {
   it("shows the first saved photo at the end of the row, and says it has one", async () => {
     const { held, shown } = await thumb(row("journal", { attachment_ids: ["a", "b"] }, "Park day"));
     expect(shown!.findByType("SavedThumb" as never).props.id).toBe("a");
+    expect(shown!.findByType("SavedThumb" as never).props.previewLabel).toBeTruthy();
     expect(held.detail).toContain("2 photos");
   });
   it("shows one still waiting on this phone", async () => {
@@ -174,6 +176,11 @@ describe("#989: a journal entry's photo in the list", () => {
     m.outbox = [{ id: "m", generation: 1, type: "save", record: entry, files: [{ id: "f", uri: "file:///f.jpg", name: "f.jpg", mime_type: "image/jpeg" }] }];
     const { held, shown } = await thumb(entry);
     expect(shown!.findByType("Image" as never).props.source).toEqual({ uri: "file:///f.jpg" });
+    const open = shown!.findByType("PressTarget" as never);
+    await act(async () => open.props.onPress());
+    const viewer = shown!.findByType("PhotoViewer" as never);
+    expect(viewer.props.photos[0].file.uri).toBe("file:///f.jpg");
+    await act(async () => viewer.props.onClose());
     expect(held.detail).toContain("1 photo");
   });
   it("passes by an item known to be a file for the first photo, counting it as a paper, and still says photo once a thumbnail learns it", async () => {

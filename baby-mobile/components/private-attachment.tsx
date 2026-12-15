@@ -1,10 +1,9 @@
-import { PhotoPreview } from "./photo-preview";
+import { PhotoPreview, photoAudience } from "./photo-preview";
 import { useEffect, useState } from "react";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type Attachment } from "@/lib/models";
 import { openAttachment } from "@/lib/files";
-import { readAccessKey } from "../lib/changes";
 import { savedPhotoSource } from "../lib/photo-cache";
 import { rememberAttachmentType } from "../lib/concerns";
 import { Button, Card, Copy, Loading, Notice } from "./ui";
@@ -13,7 +12,7 @@ import { Button, Card, Copy, Loading, Notice } from "./ui";
 export function PrivateAttachment({ id, viewOnly = false }: { id: string; viewOnly?: boolean }) {
   const b = useBaby();
   // Drop the open viewer and the previous image before another audience can render.
-  const scope = JSON.stringify([b.owner, b.state.bootstrap?.generation, readAccessKey(b.state.bootstrap), id]);
+  const scope = JSON.stringify([photoAudience(b), id]);
   return <AttachmentCard key={scope} id={id} viewOnly={viewOnly} />;
 }
 
@@ -69,7 +68,7 @@ function AttachmentCard({ id, viewOnly }: { id: string; viewOnly: boolean }) {
         />
       </PhotoPreview>}
       <Copy kind="small">{metadata.name}</Copy>
-      {(!metadata.mime_type.startsWith("image/") || !journalOnly) && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
+      {(metadata.mime_type === "application/pdf" || !journalOnly) && <Button secondary title={metadata.mime_type.startsWith("image/") ? "Open or share photo" : "Open " + metadata.name}
         icon="open-outline" busy={busy} onPress={() => void open()} />}
     </>}
     {!!error && <><Notice error>{error}</Notice><Button secondary title="Try again" onPress={() => setAttempt(a => a + 1)} /></>}

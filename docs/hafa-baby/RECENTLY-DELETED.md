@@ -138,11 +138,15 @@ since lost.
     original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
     or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.
     A dismissed parent photo cannot return through another record that uses the same file.
-    Journal previews a private image with `size=journal` after the same access checks as any download.
+    Journal uses `size=journal-thumb` for its list and `size=journal` for detail and full screen.
+    All three require current access. A thumbnail opens separately from its entry.
     Older builds cannot open that image through their share action. The gallery query excludes private
     recoveries before counting and paging. PDFs keep the system document action.
-    A parent who later becomes a caregiver
-    loses access to the copy even if they made it.
+    Audio and video can return to their original entry only.
+    A parent who later becomes a caregiver loses access to the copy even if they made it.
+    Private copies use the object name `private-recovery` inside the usual per-attachment directory.
+    That distinction survives the expiry of the trash item, keeping even the deletion out of caregiver sync.
+    Keep support for both object names in cleanup and access checks when rolling back.
     The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
   - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
     or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.

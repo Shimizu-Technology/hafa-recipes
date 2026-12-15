@@ -402,10 +402,10 @@ describe("clearing what's retired", () => {
 });
 
 describe("opening a family file", () => {
-  it("never downloads a private recovery into a shareable file", async () => {
+  it.each(["image/jpeg", "video/mp4", "audio/mpeg"])("never downloads recovered %s into a shareable file", async (mime_type) => {
     native.download.mockClear();
     native.share.mockClear();
-    const api = { lease: () => 1, attachment: async () => ({ private_recovery: true, mime_type: "image/jpeg" }) } as unknown as BabyApi;
+    const api = { lease: () => 1, attachment: async () => ({ private_recovery: true, mime_type }) } as unknown as BabyApi;
     await expect(openAttachment(api, "private", async () => "token", "owner", () => true)).rejects.toThrow("Journal");
     expect(native.download).not.toHaveBeenCalled();
     expect(native.share).not.toHaveBeenCalled();

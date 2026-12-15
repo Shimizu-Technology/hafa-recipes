@@ -74,3 +74,19 @@ it("opens the saved editor photo but leaves a document tile alone", async () => 
   await act(async () => taps[0].props.onPress());
   expect(renderer!.root.find(node => String(node.type) === "PhotoViewer").props.start).toBe("a");
 });
+
+it("uses private Journal previews and drops an enlarged photo when permissions change", async () => {
+  const b = account();
+  b.state = { bootstrap: { spaces: [{ id: "fam", role: "parent", generation: 1, access_version: 1 }] } };
+  const tile = () => <SavedThumb id="a" previewLabel="Recovered" journalOnly />;
+  await draw(tile());
+  expect(images()[0].source.uri).toBe("https://api/a?size=journal-thumb");
+  expect(images()[0].cachePolicy).toBe("none");
+  await act(async () => renderer!.root.find(node => String(node.type) === "PressTarget").props.onPress());
+  expect(renderer!.root.find(node => String(node.type) === "PhotoViewer").props.photos[0].journalOnly).toBe(true);
+  b.state.bootstrap.spaces[0].role = "caregiver";
+  b.api.attachment.mockRejectedValueOnce(Error("Unavailable"));
+  await act(async () => renderer!.update(tile()));
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAll(node => String(node.type) === "PhotoViewer")).toHaveLength(0);
+});

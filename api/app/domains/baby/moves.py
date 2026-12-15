@@ -16,6 +16,7 @@ from app.domains.baby.access import (
     touch,
 )
 from app.domains.baby.attachments import (
+    PRIVATE_COPY,
     acquire_asset_lock,
     attachment_prefix,
     cleanup_job,
@@ -193,7 +194,7 @@ async def prepare_move_files(db, actor, access, record_id=None):
     await stage_copies(db, actor, snapshots)
 
 
-async def stage_copies(db, actor, snapshots):
+async def stage_copies(db, actor, snapshots, *, private=False):
     # Rollback releases even the discovery transaction before storage I/O.
     await db.rollback()
     prepared = {}
@@ -207,9 +208,10 @@ async def stage_copies(db, actor, snapshots):
             await receipts.commit()
             receipt_id = receipt.id
         payload = await read_bytes(asset)
-        await put_payload(prefix + "asset", payload, asset.mime_type)
+        key = prefix + (PRIVATE_COPY if private else "asset")
+        await put_payload(key, payload, asset.mime_type)
         prepared[asset.id] = ((asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation),
-                              identifier, prefix, receipt_id)
+                              identifier, key, receipt_id)
     db.info["baby_move_files"] = prepared
 
 
@@ -229,7 +231,7 @@ async def claim_copy(db, access, asset, destination):
     signature = (asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation)
     if prepared is None or prepared[0] != signature:
         raise HTTPException(409, "Attached files changed; retry the move")
-    _, identifier, prefix, receipt_id = prepared
+    _, identifier, key, receipt_id = prepared
     from app.models.deletion import DeletionCleanupJob
 
     intent = await db.scalar(select(DeletionCleanupJob).where(
@@ -238,7 +240,7 @@ async def claim_copy(db, access, asset, destination):
         raise HTTPException(409, "Staged attachment copy expired; retry the move")
     copy = BabyAttachment(id=identifier, app_user_id=access.actor, space_id=destination.id,
         generation=destination.generation, name=asset.name, mime_type=asset.mime_type,
-        size=asset.size, object_key=prefix + "asset", byte_hash=asset.byte_hash, state="ready",
+        size=asset.size, object_key=key, byte_hash=asset.byte_hash, state="ready",
         cleanup_job_id=receipt_id)
     await touch(copy, destination)
     intent.status, intent.completed_at, intent.storage_prefixes = "completed", now(), []

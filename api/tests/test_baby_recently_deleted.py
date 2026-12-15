@@ -1545,8 +1545,9 @@ async def test_private_copy_restorer_loses_uploader_access_on_demotion(fam):
     private, = restored.json()["record"]["data"]["attachment_ids"]
     path = f"{API}/attachments/{private}"
     assert (await fam.c.get(path + "/metadata", headers=reads(fam)["other"])).json()["private_recovery"]
+    assert (await fam.c.get(path + "?size=journal-thumb", headers=reads(fam)["other"])).status_code == 200
     await demote(fam)
-    for suffix in ("", "/metadata", "?size=thumb", "?size=journal"):
+    for suffix in ("", "/metadata", "?size=thumb", "?size=journal", "?size=journal-thumb"):
         assert (await fam.c.get(path + suffix, headers=reads(fam)["other"])).status_code == 404
     assert private not in (await fam.c.get(API + "/changes", headers=reads(fam)["other"])).text
     assert private not in (await fam.c.get(API + "/export", headers=reads(fam)["other"])).text
@@ -1558,7 +1559,11 @@ async def test_private_copy_restorer_loses_uploader_access_on_demotion(fam):
     assert changes.status_code == 200 and private not in changes.text
     kept, = await held(fam)
     assert kept.attachment_ids == [private]
-    assert (await restore_photo(fam, kept)).status_code == 200
+    assert (await fam.c.delete(f"{API}/trash/{kept.id}", headers=fam.h)).status_code == 204
+    assert not await held(fam)
+    assert (await fam.c.delete(path, headers=fam.ho)).status_code == 404
+    changes = await fam.c.get(API + "/changes", headers=reads(fam)["other"])
+    assert changes.status_code == 200 and private not in changes.text
 
 
 @pytest.mark.parametrize("hidden", [False, True])
@@ -1629,3 +1634,16 @@ async def test_older_mixed_parent_hold_restores_only_ordinary_photo(fam):
     assert restored.json()["record"]["data"]["attachment_ids"] == [ordinary]
     retained, = await held(fam)
     assert retained.attachment_ids == [protected] and retained.purge_after == entry.purge_after
+
+
+@pytest.mark.parametrize("mime", ["audio/mpeg", "video/mp4"])
+async def test_private_recovery_never_creates_a_share_only_media_item(fam, mime):
+    record, files = await moment(fam)
+    await remove_photo(fam, fam.h, record, files[:1])
+    item, = await held(fam)
+    async with fam.api.sessions() as db:
+        (await db.get(BabyAttachment, UUID(files[1]))).mime_type = mime
+        await db.commit()
+    result = await restore_photo(fam, item, to="restricted")
+    assert result.status_code == 409 and result.json()["detail"]["code"] == "stays_on_entry"
+    assert (await restore_photo(fam, item)).status_code == 200
