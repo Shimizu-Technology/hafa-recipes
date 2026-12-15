@@ -544,6 +544,20 @@ describe("the feed Live Activity (M4)", () => {
     expect(careTapLabel({ kind: "feed_action", body: { action: "pause" } })).toBe("Feed paused");
     expect(careTapLabel({ kind: "feed_action", body: { action: "resume" } })).toBe("Feed resumed");
   });
+  it("keeps the full elapsed time after the snapshot drops older segments", () => {
+    const feed = mineRunning("leon");
+    const at = (seconds: number) => new Date(Date.parse("2026-12-06T03:09:00Z") + seconds * 1000).toISOString();
+    for (let i = 0; i < 12; i++) {
+      feed.data.actions!.push({ id: `pause-${i}`, action: "pause", at: at(10 * i + 5) });
+      if (i < 11) feed.data.actions!.push({ id: `resume-${i}`, action: "resume", at: at(10 * i + 10) });
+    }
+    const running = buildCareSnapshot(state(), [feed], binding, { ...options, confirmedAt: now }).running[0];
+    expect(running.segments).toHaveLength(10);
+    expect(running.paused).toBe(true);
+    expect(feedActivities(state(), [feed], options).feeds[0]).toMatchObject({
+      paused: true, left_seconds: 240, right_seconds: 60, side_started_at: at(115),
+    });
+  });
   it("lists every feed of the last day the rows have as known, running or not, sorted, so a Lock Screen tap they lack stays", () => {
     const old = row("f0", "feeding", "2026-12-05T03:11:00Z", { method: "breast", side: "left" });
     // In an order that isn't sorted: the list still comes back sorted, so the same rows always send the same list.
