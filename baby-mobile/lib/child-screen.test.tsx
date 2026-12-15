@@ -290,6 +290,29 @@ describe("a new baby in a family is checked against the family's babies first (#
     expect(f.back).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("shows a newer sync even when the conflict refresh loses the race (sync first %s)", async first => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    const sync = async () => act(async () => { f.children = [bean]; view.update(<ChildEditor />); });
+    if (first) await sync();
+    await act(async () => finish(false));
+    if (!first) {
+      expect(JSON.stringify(view.toJSON())).not.toContain("No babies in your family yet.");
+      await sync();
+    }
+    expect(rows().map(row => row.title)).toEqual(["Bean"]);
+    expect(addButton()).toEqual([]);
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.drafts?.new).toMatchObject({ creation_id: "new-id", attempted: true });
+    expect((f.drafts?.new as ChildDraft | undefined)?.roster).toBeUndefined();
+  });
+
   it("finishes the conflict refresh before a parent can review and retry", async () => {
     let finish!: (merged: boolean) => void;
     f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));

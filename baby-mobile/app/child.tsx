@@ -97,7 +97,7 @@ function ChildEditor() {
     target = child ? undefined : familyTarget(b.state),
     [review, setReview] = useState<ChildRosterReview | undefined>(() => restored?.form.stage === form.stage ? restored?.roster : undefined),
     [roster, setRoster] = useState<FamilyRoster | null>(null),
-    [refreshed, setRefreshed] = useState<ReturnType<typeof familyTarget>>(),
+    [conflict, setConflict] = useState<{ target: NonNullable<ReturnType<typeof familyTarget>>; merged: boolean }>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     working = useRef(false),
@@ -140,10 +140,10 @@ function ChildEditor() {
   useEffect(() => () => void keepDraft(), []);
   // The problem shows next to Save, which is often at the fold, and the family's babies under it. Keep them on screen.
   useEffect(() => {
-    if (!error && !roster && !refreshed) return;
+    if (!error && !roster && !conflict) return;
     const timer = setTimeout(() => scroller.current?.scrollToEnd(), 50);
     return () => clearTimeout(timer);
-  }, [error, roster, refreshed]);
+  }, [error, roster, conflict, b.state.bootstrap?.children.length]);
   function switchUnit(unit: ChildForm["unit"]) {
     const problem = measureProblem(form, edits.touched);
     if (problem) {
@@ -211,16 +211,16 @@ function ChildEditor() {
     }
   }
 
-  const profileRows = (items: Child[], open: (id: string) => void) => <>
-      <Copy kind="label">Babies already in your family</Copy>
+  const profileRows = (items: Child[], open: (id: string) => void, local = false) => <>
+      <Copy kind="label">{local ? "Family profiles on this phone" : "Babies already in your family"}</Copy>
       {items.length ? items.map((item) => <Row key={item.id} title={item.name} icon="person-outline"
         detail={item.id === creationId ? "Saved from this phone" : babyDetailLine(item)}
         onPress={() => open(item.id)} />)
-        : <Copy kind="small" tone="muted">No babies in your family yet.</Copy>}
+        : <Copy kind="small" tone="muted">{local ? "Tap Save profile to check the latest family list." : "No babies in your family yet."}</Copy>}
   </>;
   // Conflict recovery shows current profiles without fetching a new proof.
   // Only Save profile opens the review that can authorize another attempt.
-  const changedProfiles = target && refreshed?.space_id === target.space_id && refreshed.generation === target.generation
+  const changedProfiles = target && conflict?.target.space_id === target.space_id && conflict.target.generation === target.generation
     ? b.state.bootstrap!.children.filter(item => item.space_id === target.space_id) : undefined;
 
   /** The family's babies, as she checks this one isn't already here. Any of them opens; adding is her own tap. */
@@ -266,7 +266,7 @@ function ChildEditor() {
       const pending = conflictRefresh.get(b.api);
       if (pending) await pending;
       const answer = readRoster(await b.api.childRoster(target.space_id), target);
-      setRefreshed(undefined);
+      setConflict(undefined);
       setRoster(answer ?? null);
       if (!answer) setError("Your family changed. Sync, then try again. What you typed is kept.");
     } catch (e) {
@@ -333,7 +333,10 @@ function ChildEditor() {
       if (rosterRefusal(e)) {
         const refresh = conflictRefresh.get(b.api) ?? b.refreshProfiles().catch(() => false);
         conflictRefresh.set(b.api, refresh);
-        if (await refresh) setRefreshed(target);
+        // A newer sync may win before or after this request settles. Keep
+        // displaying the live family rows, without claiming the list is complete.
+        const merged = await refresh;
+        if (target) setConflict({ target, merged });
         if (conflictRefresh.get(b.api) === refresh) conflictRefresh.delete(b.api);
       }
       // Read the profile again: a new revision to save over, or that it's gone.
@@ -355,7 +358,7 @@ function ChildEditor() {
         setCreationId(Crypto.randomUUID());
         keepReview(undefined);
         setRoster(null);
-        setRefreshed(undefined);
+        setConflict(undefined);
         setKept(false);
         setFromEarlier(false);
         setError("");
@@ -431,7 +434,7 @@ function ChildEditor() {
         {!!error && <Notice error>{error}</Notice>}
         <Button title="Save profile" size="lg" busy={busy} onPress={() => void save()} />
         {/* Under Save, so Save stays where it was. */}
-        {changedProfiles && !roster && profileRows(changedProfiles, id => router.push({ pathname: "/child", params: { id } }))}
+        {changedProfiles && !roster && profileRows(changedProfiles, id => router.push({ pathname: "/child", params: { id } }), !conflict?.merged)}
         {roster && heldReview(roster, target) && familyRoster(roster)}
         {child && <Row title="Buttons & cards" detail="Choose what’s on Today and Tracker" icon="options-outline" onPress={() => router.push({ pathname: "/what-shows", params: { child: child.id } })} />}
       </>}
