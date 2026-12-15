@@ -295,6 +295,7 @@ export function createBabyApi(
             ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }),
             // Bootstrap asks as 3 to hear what's on. A credential asks as 3 so this build is never counted as an old phone: the API treats a client below 3 asking as one, and takes back its readiness.
             "X-Baby-Client": String(live || path === "/bootstrap" || path === "/share/session" ? familyClient : babyClient),
+            ...(!path.startsWith("/api/") ? { "X-Baby-Feed-Pause": "1" } : {}),
             ...(space ? { "X-Baby-Space": space } : {}),
             ...(generation === undefined ? {} : { "X-Baby-Generation": String(generation) }),
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),

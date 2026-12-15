@@ -1429,6 +1429,7 @@ actor BabyCareSyncClient {
     request.httpMethod = method
     request.httpBody = body
     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    request.setValue("1", forHTTPHeaderField: "X-Baby-Feed-Pause")
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
     return request

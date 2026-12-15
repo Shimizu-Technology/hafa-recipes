@@ -571,6 +571,7 @@ describe("the client level", () => {
     const { api, last, answers } = wire();
     answers({ generation: 1, children: [], ai_available: false, profile: {} });
     await api.bootstrap();
+    expect(last().headers["X-Baby-Feed-Pause"]).toBe("1");
     expect(last().headers["X-Baby-Client"]).toBe("3");
     expect(last().headers["X-Baby-Space"]).toBeUndefined();
   });

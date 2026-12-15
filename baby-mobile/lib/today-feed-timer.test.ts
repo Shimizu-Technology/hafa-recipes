@@ -173,7 +173,7 @@ it("marks Pause itself busy during a slow write and keeps the time of the tap", 
     account.state = change(account.state);
   });
   await press("Pause");
-  expect(find("Button", p => p.title === "Pause")[0].props.busy).toBe(true);
+  expect(find("Button", p => p.title === "Pausing…")[0].props.busy).toBe(true);
   expect(find("Button", p => p.title === "Stop")[0].props.busy).toBeFalsy();
   await elapsed(6000);
   await act(async () => release());
