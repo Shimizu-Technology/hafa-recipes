@@ -111,6 +111,15 @@ struct BabyTimerTests {
       let queued = try care.pending(), snap = try care.state().snapshot!
       try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: queued)?.paused == true, "widget sees queued pause offline")
       try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: Array(queued.dropLast()))?.paused == false, "widget sees queued resume")
+      let ids = Set(queued.compactMap { $0.feedAction?.actionId })
+      let projection = BabyAppFeed(binding: snap.binding, recordId: record, included: ids, side: "left", paused: false)
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: queued, appFeeds: [projection])?.paused == false, "app Resume wins over included native Pause")
+      try check(BabyTimerPlan.held(taps: queued.compactMap(\.feedTap), feeds: [:], known: [record], included: ids) == [record], "preserve Start Undo")
+      try check(BabyTimerPlan.held(taps: queued.dropFirst().compactMap(\.feedTap), feeds: [:], known: [record], included: ids).isEmpty, "integrated pauses permit activity updates")
+      try care.localStarts([], owner: "leon", projections: [projection])
+      try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "right", now: minute(12)) != nil, "switch after app Resume")
+      try check(BabyTimerWords.frozen(4500) == "1:15:00", "long pause clock")
+
     }
 
     do {
@@ -216,6 +225,11 @@ struct BabyTimerTests {
       let sent = await client.flushPending()
       try check(sent.sent == 1 && api.log.last == "pause app-feed -", "pause follows accepted app start")
       try check(try care.feedChanges(owner: "leon").first?["at"] as? String == pause.feedAction?.at, "sent pause keeps the original time until sync")
+      let later = Date().addingTimeInterval(420)
+      try check(try care.feedChanges(owner: "leon", now: later).count == 1, "unread pause survives a seven-minute break")
+      try care.localStarts([], owner: "leon", observed: [pause.feedAction!.actionId])
+      try check(try care.feedChanges(owner: "leon", now: later).isEmpty, "app has the exact pause")
+
     }
 
     do {

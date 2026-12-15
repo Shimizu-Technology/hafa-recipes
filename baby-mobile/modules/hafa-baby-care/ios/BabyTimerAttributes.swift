@@ -221,10 +221,16 @@ struct BabyTimerWanted: Equatable {
 /// left_seconds, right_seconds, stale_at, child_label, action_ids}], known: [record_id]}`. `known` is every feed the
 /// app has rows for, running or not. An entry that doesn't read is left out, which ends its activity rather than showing
 /// something wrong.
-enum BabyTimerDesired {
-  static func decode(_ data: Data) -> (feeds: [String: BabyTimerWanted], known: Set<String>, local: Set<String>, owner: String?) {
+struct BabyTimerDesired {
+  var feeds: [String: BabyTimerWanted] = [:]
+  var known: Set<String> = []
+  var local: Set<String> = []
+  var owner: String?
+  var projections: [BabyAppFeed] = []
+  var observed: Set<String> = []
+  static func decode(_ data: Data) -> Self {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let rows = root["feeds"] as? [[String: Any]] else {
-      return ([:], [], [], nil)
+      return Self()
     }
     var feeds: [String: BabyTimerWanted] = [:]
     for row in rows {
@@ -241,7 +247,13 @@ enum BabyTimerDesired {
         actionIds: Set(row["action_ids"] as? [String] ?? []))
     }
     let known = Set((root["known"] as? [String] ?? []) + feeds.keys)
-    return (feeds, known, Set(root["local"] as? [String] ?? []), root["owner"] as? String)
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let projections = (root["projections"] as? [[String: Any]] ?? []).compactMap { row -> BabyAppFeed? in
+      try? decoder.decode(BabyAppFeed.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+    return Self(feeds: feeds, known: known, local: Set(root["local"] as? [String] ?? []), owner: root["owner"] as? String,
+                projections: projections, observed: Set(root["observed"] as? [String] ?? []))
   }
 }
 
@@ -312,8 +324,9 @@ enum BabyTimerPlan: Equatable {
   /// for Undo, or offline), or one sent that the app's rows don't have (a start for a feed it doesn't know, or an
   /// action its running feed doesn't list). A sent Stop for a feed the app no longer lists is what the app shows, so
   /// that one isn't held.
-  static func held(taps: [BabyTimerTap], feeds: [String: BabyTimerWanted], known: Set<String>) -> Set<String> {
+  static func held(taps: [BabyTimerTap], feeds: [String: BabyTimerWanted], known: Set<String>, included: Set<String> = []) -> Set<String> {
     Set(taps.filter { tap in
+      if (tap.action == "pause" || tap.action == "resume") && included.contains(tap.actionId) { return false }
       if tap.queued { return true }
       if let feed = feeds[tap.recordId] { return !feed.actionIds.contains(tap.actionId) }
       return tap.action == "start" && !known.contains(tap.recordId)

@@ -51,12 +51,13 @@ enum BabyTimerWords {
   /// "Switch to Right".
   static func switchTitle(_ state: BabyTimerAttributes.ContentState) -> String { "Switch to \(other(state.side))" }
 
-  /// "14m", "1h 5m": a whole feed's length, for the ended state (a running one counts live on screen).
   static func frozen(_ seconds: Double) -> String {
     let count = max(0, Int(seconds))
+    if count >= 3600 { return String(format: "%d:%02d:%02d", count / 3600, count / 60 % 60, count % 60) }
     return String(format: "%d:%02d", count / 60, count % 60)
   }
 
+  /// "14m", "1h 5m": a whole feed's length, for the ended state (a running one counts live on screen).
   static func length(_ seconds: Double) -> String {
     let minutes = max(0, Int(seconds / 60))
     return minutes < 60 ? "\(minutes)m" : minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"

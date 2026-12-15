@@ -80,8 +80,10 @@ type CareNative = Pick<typeof Native, "nativeCareAvailable" | "careSessionState"
 const sameBinding = (a?: Partial<CareBinding> | null, b?: Partial<CareBinding> | null) =>
   !!a && !!b && a.space_id === b.space_id && a.child_id === b.child_id && a.generation === b.generation;
 
+type ActivityState = Pick<DeviceState, "bootstrap" | "selectedChild"> & Partial<Pick<DeviceState, "records" | "outbox">>;
+
 /** The baby the widget shows, Today's, in the space and generation its token is bound to. Null with nothing to show. */
-export function careBinding(state: Pick<DeviceState, "bootstrap" | "selectedChild">): CareBinding | null {
+export function careBinding(state: ActivityState): CareBinding | null {
   const bootstrap = state.bootstrap, child = glanceChild(state);
   if (!bootstrap || bootstrap.active === false || !spacesLive(bootstrap) || !child) return null;
   const space = bootstrap.spaces!.find((one) => one.id === (child.space_id ?? bootstrap.personal_space_id));
@@ -157,7 +159,7 @@ const knownFeedsFor = day;
  * counts as this phone's. Before birth there's none (#938), whatever the rows say. The first name only with the setting
  * on. `known` is every feed of the last day the rows have, running or not, sorted so an unchanged list sends nothing.
  */
-export function feedActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[],
+export function feedActivities(state: ActivityState, rows: BabyRecord[],
                                options: { owner: string; now: Date; showChildName: boolean }): Native.FeedActivities {
   const bootstrap = state.bootstrap, binding = careBinding(state), { now } = options;
   const known = rows.filter((row) => row.kind === "feeding" && now.getTime() - Date.parse(row.occurred_at) < knownFeedsFor).map((row) => row.id).sort();
@@ -258,7 +260,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     activityChain: Promise<unknown> = Promise.resolve(),
     // The latest rows `activities` was given, so a card that waited for the session is drawn from them, not from the
     // older rows a slow publish captured (#954).
-    latest: { state: Pick<DeviceState, "bootstrap" | "selectedChild">; rows: BabyRecord[]; owner: string } | null = null,
+    latest: { state: ActivityState; rows: BabyRecord[]; owner: string } | null = null,
     // Moved by erase(): a publish that began before it writes nothing after it.
     epoch = 0,
     // A token request still out. Sign-out waits for it, so the revocation is the last thing the API hears.
@@ -342,6 +344,25 @@ export function createCareWidget(env: CareWidgetEnvironment) {
     return !evicted.failed;
   }
 
+  // Display only. Never move native taps into the JS outbox or write them back to the vault.
+  function visibleFeeds(state: Pick<DeviceState, "bootstrap">, rows: BabyRecord[], owner: string, incoming?: Native.FeedChange[]) {
+    const boot = state.bootstrap;
+    if (!native.nativeCareAvailable || retired || !owner || !boot?.active || !rows.some(row => row.kind === "feeding")) return rows;
+    const changes = incoming ?? native.feedChanges(owner);
+    if (!changes.length) return rows;
+    return rows.map(row => {
+      if (row.kind !== "feeding" || !row.data.actions?.length) return row;
+      return changes.reduce((current, change) => {
+        // A provisional start has the queue's space but no server generation yet.
+        if (change.record_id !== row.id || change.child_id !== row.child_id || change.space_id !== row.space_id ||
+          (row.generation !== change.generation && !(row.revision === 0 && row.generation == null)) ||
+          !careSpaceLive(boot, change.space_id, change.generation)) return current;
+        const { id, at, action, side } = change;
+        return withRecordAction(current, { id, at, action, ...(side ? { side } : {}) });
+      }, row);
+    });
+  }
+
   /**
    * After every change to her rows (a feed started, switched or finished here, or a sync): this phone's feed Live
    * Activities follow (M4). One at a time on their own queue, and taken at the epoch it was asked in: nothing after
@@ -349,7 +370,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
    * wouldn't start (the app not in front, say) is asked for again on the next call. A card for a baby the native session
    * isn't set up for yet waits; the publish queues another call once it has set the session up.
    */
-  function queueActivities(state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) {
+  function queueActivities(state: ActivityState, rows: BabyRecord[], owner: string) {
     if (!native.nativeCareAvailable || retired || !owner) return Promise.resolve();
     const at = epoch, live = () => !retired && epoch === at;
     const next = activityChain.catch(() => undefined).then(async () => {
@@ -361,7 +382,21 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       const binding = careBinding(state);
       const local = rows.filter((row) => binding && row.kind === "feeding" && row.revision === 0 &&
         row.child_id === binding.child_id && row.data.actions?.some((tap) => tap.action === "start")).map((row) => row.id).sort();
-      const desired = { ...feedActivities(state, rows, { owner, now: clock(), showChildName }), local, owner };
+      const changes = native.feedChanges(owner), merged = visibleFeeds(state, rows, owner, changes), now = clock();
+      // Only a server row can retire a native receipt. A display merge never acknowledges itself.
+      const observed = changes.filter(c => state.records?.some(r => r.id === c.record_id &&
+        r.data.actions?.some(a => a.id === c.id))).map(c => c.id);
+      const feed = binding && runningFeed(merged, binding.child_id, now);
+      const edits = new Set(state.outbox?.flatMap(m => m.type === "feed_action" ? [m.record_id] : []));
+      const projections = merged.flatMap(row => {
+        if (!binding || row.kind !== "feeding" || row.child_id !== binding.child_id || row.space_id !== binding.space_id ||
+          (row.generation !== binding.generation && row.revision !== 0)) return [];
+        const included = changes.filter(c => c.record_id === row.id && row.data.actions?.some(a => a.id === c.id)).map(c => c.id);
+        if (!included.length && !edits.has(row.id) && !local.includes(row.id)) return [];
+        const active = feed && feed.record.id === row.id ? feed : undefined;
+        return [{ binding, record_id: row.id, included, pending: edits.has(row.id) || local.includes(row.id), side: active?.segments.at(-1)?.side, paused: !!active?.paused }];
+      });
+      const desired = { ...feedActivities(state, merged, { owner, now, showChildName }), local, owner, observed, projections };
       const sent = JSON.stringify(desired);
       // A card for a baby the native session isn't set up for yet (the widget moving to another baby, as the publish
       // waits for): its Switch and Stop would be refused, so it waits. A revoked session goes through, so its cards end.
@@ -403,7 +438,7 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       if (waiting() || !live()) return;
     }
     const now = clock(), saved = await readSaved(),
-      snapshot = buildCareSnapshot(state, rows, binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
+      snapshot = buildCareSnapshot(state, visibleFeeds(state, rows, owner), binding, { owner, now, confirmedAt, showChildName: (await env.secret.getItemAsync(nameKey)) === "on" }),
       phone = await installation(),
       // "As of" and the confirmation move every sync; only a change in what the widget shows writes before republishAfter.
       { as_of: _, access_confirmed_at: __, ...content } = snapshot, contentKey = JSON.stringify(content),
@@ -556,26 +591,9 @@ export function createCareWidget(env: CareWidgetEnvironment) {
       return Promise.race([native.flushCareTaps(owner).catch(() => null), new Promise<null>((done) => { timer = setTimeout(() => done(null), flushWait); })])
         .finally(() => clearTimeout(timer));
     },
-    // Display only. Never move native taps into the JS outbox or write them back to the vault.
-    visibleFeeds(state: DeviceState, rows: BabyRecord[], owner: string) {
-      const boot = state.bootstrap;
-      if (!native.nativeCareAvailable || retired || !owner || !boot?.active || !rows.some(row => row.data.state === "running" && row.kind === "feeding")) return rows;
-      const changes = native.feedChanges(owner);
-      if (!changes.length) return rows;
-      return rows.map(row => {
-        if (row.kind !== "feeding" || row.data.state !== "running" || !row.data.actions?.length) return row;
-        return changes.reduce((current, change) => {
-          // A provisional start has the queue's space but no server generation yet.
-          if (change.record_id !== row.id || change.child_id !== row.child_id || change.space_id !== row.space_id ||
-            (row.generation !== change.generation && !(row.revision === 0 && row.generation == null)) ||
-            !careSpaceLive(boot, change.space_id, change.generation)) return current;
-          const { id, at, action, side } = change;
-          return withRecordAction(current, { id, at, action, ...(side ? { side } : {}) });
-        }, row);
-      });
-    },
+    visibleFeeds,
     /** After every change to her rows: see `queueActivities`. */
-    activities: (state: Pick<DeviceState, "bootstrap" | "selectedChild">, rows: BabyRecord[], owner: string) => {
+    activities: (state: ActivityState, rows: BabyRecord[], owner: string) => {
       if (native.nativeCareAvailable && !retired && owner) latest = { state, rows, owner };
       return queueActivities(state, rows, owner);
     },

@@ -1,3 +1,4 @@
+import { withRecordAction } from "./feed-reducer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CareSessionState, FeedActivities, FeedChange, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
@@ -604,6 +605,22 @@ describe("the feed Live Activity (M4)", () => {
     const provisional = { ...row, revision: 0, generation: undefined };
     expect(widget.visibleFeeds(state(), [provisional], "leon")[0].data.actions?.map(a => a.id)).toEqual(["c1", "c2", "p1"]);
     expect(widget.visibleFeeds(state({ active: false }), [row], "leon")).toEqual([row]);
+  });
+  it("combines native Pause with offline app Done or Resume before drawing every surface", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    const feed = mineRunning("leon"), pause = { ...binding, record_id: feed.id, id: "p1", action: "pause" as const, at: "2026-12-06T03:10:00Z" };
+    native.feedChanges.mockReturnValue([pause]);
+    const stopped = withRecordAction(feed, { id: "done", action: "finish", at: "2026-12-06T03:20:00Z" });
+    expect(widget.visibleFeeds(state(), [stopped], "leon")[0].data.duration_minutes).toBe(5);
+    const resumed = withRecordAction(feed, { id: "r1", action: "resume", at: now.toISOString() });
+    await widget.activities(state(), [resumed], "leon");
+    expect(native.reconcileFeedActivities.mock.calls[0][0]).toMatchObject({
+      observed: [], projections: [{ included: ["p1"], paused: false, side: "right" }],
+      feeds: [{ left_seconds: 240, right_seconds: 60, action_ids: ["c1", "c2", "p1", "r1"] }],
+    });
+    const synced = withRecordAction(resumed, pause);
+    await widget.activities({ ...state(), records: [synced] }, [synced], "leon");
+    expect(native.reconcileFeedActivities.mock.calls[1][0]).toMatchObject({ observed: ["p1"] });
   });
   it("releases native controls after the app start lands even when the card looks the same", async () => {
     const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);

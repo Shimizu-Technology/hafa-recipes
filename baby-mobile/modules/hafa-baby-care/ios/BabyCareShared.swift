@@ -320,6 +320,16 @@ struct BabyCareSession: Codable, Hashable {
 }
 
 /// `care-state-v1.json`: the snapshot, and what the extension needs to fetch a fresh one.
+// The app's combined view of the two outboxes. No names or access timestamps.
+struct BabyAppFeed: Codable, Hashable {
+  var binding: BabyCareBinding
+  var recordId: String
+  var included: Set<String>
+  var pending: Bool = false
+  var side: String?
+  var paused: Bool
+}
+
 struct BabyCareState: Codable, Hashable {
   var snapshot: BabyCareSnapshot?
   var session: BabyCareSession?
@@ -338,6 +348,8 @@ struct BabyCareState: Codable, Hashable {
   var snapshotFetched: Bool?
   // Starts in the app outbox must reach the server before this queue posts their taps.
   var localFeedIds: Set<String>?
+  var appFeeds: [BabyAppFeed]?
+  var unobserved: [BabyCareSentFeedTap]?
 }
 
 /// A feed Start, Switch or Stop from here the API has: until the app's rows have it too, the Lock Screen keeps it.
@@ -659,12 +671,18 @@ final class BabyCareStore: @unchecked Sendable {
     return (state, session, token)
   }
 
-  func localStarts(_ ids: Set<String>, owner: String) throws {
+  @discardableResult
+  func localStarts(_ ids: Set<String>, owner: String, projections: [BabyAppFeed] = [], observed: Set<String> = []) throws -> Bool {
     try withFileLock {
       var state = try readState()
-      guard state.session?.identity.owner == owner, (state.localFeedIds ?? []) != ids else { return }
+      guard let session = state.session, session.identity.owner == owner else { return false }
+      let before = state
+      let feeds = projections.filter { $0.binding == session.binding }
+      state.appFeeds = feeds.isEmpty ? nil : feeds
       state.localFeedIds = ids.isEmpty ? nil : ids
-      try write(state, BabyCareShared.stateFile)
+      state.unobserved?.removeAll { observed.contains($0.actionId) }
+      if before != state { try write(state, BabyCareShared.stateFile) }
+      return before.appFeeds != state.appFeeds
     }
   }
 
@@ -763,7 +781,9 @@ final class BabyCareStore: @unchecked Sendable {
                                                                             credential: credential, tokenVersion: BabyCareShared.version(of: token),
                                                                             showChildName: snapshot.showChildName),
                               recentLogs: recentLogs, sentFeedTaps: sentFeedTaps,
-                              localFeedIds: held == identity && current.session?.binding == snapshot.binding ? current.localFeedIds : nil), BabyCareShared.stateFile)
+                              localFeedIds: held == identity && current.session?.binding == snapshot.binding ? current.localFeedIds : nil,
+                              appFeeds: held == identity && current.session?.binding == snapshot.binding ? current.appFeeds : nil,
+                              unobserved: held == identity ? current.unobserved?.filter { $0.binding == snapshot.binding } : nil), BabyCareShared.stateFile)
     }
   }
 
@@ -814,6 +834,10 @@ final class BabyCareStore: @unchecked Sendable {
       }
       state.snapshot = snapshot
       state.snapshotFetched = true
+      // Once the API has the native taps, its newer snapshot can also reflect
+      // another phone's Stop. Keep only work still waiting on this phone.
+      let waiting = Set(try readPendingStrictly().compactMap { $0.feedAction?.actionId })
+      state.appFeeds?.removeAll { !$0.pending && $0.included.isDisjoint(with: waiting) }
       // A refused token (a 403 on a tap) still reads; only the app's new token clears the refusal, so the refused tap
       // isn't sent again on every refresh.
       if !state.requiresReconnect { state.lastError = nil }
@@ -871,6 +895,7 @@ final class BabyCareStore: @unchecked Sendable {
       // A Stop still queued here, or one the API took moments ago: that feed has stopped, whatever an older snapshot says.
       let sent = Self.sent(state, session, now: now), finished = Set(sent.filter { $0.action == "finish" }.map(\.recordId))
       let stopped = Set(mine.compactMap(\.feedAction).filter { $0.action == "finish" }.map(\.recordId)).union(finished)
+      if state.appFeeds?.contains(where: { $0.binding == session.binding && $0.side != nil && !stopped.contains($0.recordId) }) == true { return nil }
       if mine.contains(where: { $0.feedStart.map { !stopped.contains($0.recordId) } == true }) { return nil }
       if snapshot.running.contains(where: { $0.kind == "feeding" && !stopped.contains($0.recordId) }) { return nil }
       // A Start that went in the last 5 minutes, and that no snapshot since has shown stopped: that feed is still
@@ -908,7 +933,10 @@ final class BabyCareStore: @unchecked Sendable {
       // A pause and resume name the desired state. A fast pause, resume, pause
       // is intentional, even when all three arrive within the repeat window.
       let transition = action == "pause" || action == "resume"
-      let lastTransition = queued.last { $0.action == "pause" || $0.action == "resume" }?.action
+      let app = state.appFeeds?.first { $0.binding == session.binding && $0.recordId == recordId }
+      if let app, app.side == nil { return nil }
+      let lastTransition = queued.last { app?.included.contains($0.actionId) != true && ($0.action == "pause" || $0.action == "resume") }?.action
+        ?? app.map { $0.paused ? "pause" : "resume" }
       if (transition && lastTransition == action) || (action == "switch" && lastTransition == "pause") { return nil }
       let repeated = !transition && queued.contains { tap in
         tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
@@ -983,7 +1011,7 @@ final class BabyCareStore: @unchecked Sendable {
         if let side { row["side"] = side }
         rows.append(row)
       }
-      for tap in Self.sent(state, session, now: now) {
+      for tap in state.unobserved ?? [] where tap.identity == session.identity && tap.binding == binding {
         add(tap.recordId, tap.actionId, tap.action, tap.actionAt, tap.side)
       }
       for tap in try readPendingStrictly() where tap.identity == session.identity && tap.binding == binding {
@@ -1169,6 +1197,10 @@ final class BabyCareStore: @unchecked Sendable {
       let sent = BabyCareSentFeedTap(recordId: feed.recordId, actionId: feed.actionId, action: feed.action,
                                      sentAt: BabyCareShared.preciseInstant(now), identity: tap.identity, binding: tap.binding,
                                      actionAt: tap.feedAction?.at, side: tap.feedAction?.side)
+      // The five-minute duplicate guard can expire before the app reads a long pause.
+      if sent.actionAt != nil && ["switch", "pause", "resume"].contains(sent.action) {
+        state.unobserved = (state.unobserved ?? []).filter { $0.actionId != sent.actionId } + [sent]
+      }
       state.sentFeedTaps = Array(((state.sentFeedTaps ?? []).filter { $0.actionId != feed.actionId } + [sent]).filter { kept in
         kept.identity == tap.identity && BabyCareShared.instant(kept.sentAt).map { now.timeIntervalSince($0) < BabyCareShared.feedSentKept } == true
       }.suffix(20))

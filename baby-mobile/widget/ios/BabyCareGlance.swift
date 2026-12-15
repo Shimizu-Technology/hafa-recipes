@@ -103,7 +103,7 @@ enum BabyCareTimeline {
     default: return .openApp
     }
     let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
-    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true)
+    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true, appFeeds: state.appFeeds ?? [])
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
     var undo = logs.last { log in
       !log.undone && log.refusedAt == nil
@@ -186,21 +186,23 @@ enum BabyCareTimeline {
   /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
   /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
   static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = [],
-                          fetched: Bool = false) -> (recordId: String, side: String?, paused: Bool)? {
+                          fetched: Bool = false, appFeeds: [BabyAppFeed] = []) -> (recordId: String, side: String?, paused: Bool)? {
+    let projections = appFeeds.filter { $0.binding == snapshot.binding }
     let actions = pending.compactMap(\.feedAction)
-    let stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
+    let stopped = Set(projections.filter { $0.side == nil }.map(\.recordId) + actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
     let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
     let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
     let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot, fetched: fetched).last { !stopped.contains($0) }.map { ($0, String?.none) }
-    guard let (record, side) = known ?? started ?? accepted else { return nil }
+    let app = projections.first { $0.side != nil && !stopped.contains($0.recordId) }
+    guard let (record, side) = app.map({ ($0.recordId, $0.side) }) ?? known ?? started ?? accepted else { return nil }
     let running = snapshot.running.first { $0.recordId == record }
-    var paused = running?.paused == true, current = side
+    var paused = app?.paused ?? (running?.paused == true), current = side
     // Keep a sent transition visible while a snapshot from before the tap is still on screen.
     let asOf = instant(snapshot.asOf) ?? .distantPast
-    for tap in sent where tap.recordId == record && (instant(tap.sentAt) ?? .distantPast) >= asOf {
+    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true && (instant(tap.sentAt) ?? .distantPast) >= asOf {
       if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
     }
-    for tap in actions where tap.recordId == record {
+    for tap in actions where tap.recordId == record && app?.included.contains(tap.actionId) != true {
       if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
       if tap.action == "switch" && !paused { current = tap.side }
     }
