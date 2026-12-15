@@ -236,7 +236,10 @@ describe("a new baby in a family is checked against the family's babies first (#
     for (const second of [false, true]) {
       reset();
       f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
-      if (second) f.child.mockRejectedValueOnce(refused("roster_changed"));
+      if (second) {
+        f.child.mockRejectedValueOnce(refused("roster_changed"));
+        f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean, { ...bean, id: "personal", space_id: "p", name: "Private" }]; return true; });
+      }
       await ready("Peanut");
       await save();
       await add();
@@ -250,6 +253,7 @@ describe("a new baby in a family is checked against the family's babies first (#
       expect(f.request).not.toHaveBeenCalled();
       expect(f.roster).toHaveBeenCalledOnce();
       expect(f.refreshProfiles).toHaveBeenCalledOnce();
+      expect(rows().map(row => row.title)).toEqual(["Bean"]);
       expect(shown("Notice").flat()).toEqual(["Your family’s babies changed on another phone. What you typed is kept. Tap Save profile to check them again."]);
       expect(field("Name or nickname").props.value).toBe("Peanut");
       expect(addButton()).toEqual([]);
