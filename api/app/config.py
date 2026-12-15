@@ -274,6 +274,8 @@ class Settings(BaseSettings):
     baby_api_enabled: bool = False
     baby_family_enabled: bool = False
     baby_invites_enabled: bool = False
+    # Enable new shared-photo holds only once all cleanup workers respect them.
+    baby_shared_photo_holds_enabled: bool = False
     # Refuse a new family child without proof of the roster a parent reviewed (#1203). Turned on only after updated
     # builds are installed and every process that doesn't enforce it has drained; see app/domains/baby/roster.py.
     baby_child_roster_review_enforced: bool = False
