@@ -388,6 +388,13 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
                 data.pop(key, None)
                 if key == "from_visit":
                     data["medical_visit"] = True
+    if attachment_ids and is_labor_record(row):
+        # A move removes the Birth day link from the source. Earlier holds
+        # there still protect the original, even if the destination gets a copy.
+        from app.domains.baby.trash import protect_existing_removals, table_exists
+
+        if await table_exists(db):
+            await protect_existing_removals(db, row, attachment_ids, now())
     await clean_links(db, access, row, source, batch_ids)
     replacements = {key: value for key, value in file_map.items() if key in attachment_ids}
     for asset in sorted(assets, key=lambda item: item.id):

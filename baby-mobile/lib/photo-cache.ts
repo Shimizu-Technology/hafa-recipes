@@ -49,6 +49,17 @@ export function attachmentInfo(b: Pick<Account, "api" | "keeps">, id: string) {
 
 interface PreviewGrant { audience: string; independentReads: number; approved: number; recheck?: Promise<Attachment>; revoked: Set<(recheck: boolean) => void> }
 
+/** A terminal sign-in failure can come from any request, including background sync. */
+export function revokePhotoAccess(api: Api) {
+  const scope = scopes.get(api);
+  if (!scope) return;
+  scopes.delete(api);
+  for (const preview of scope.previews.values()) {
+    preview.revoked.forEach(listener => listener(false));
+    preview.revoked.clear();
+  }
+}
+
 /** Readers of the same image share revocation. A denial retires the grant
  * even for reads started earlier that have not yet received their answer. */
 export function previewGrant(b: Account, id: string, audience: string) {
@@ -78,16 +89,7 @@ export function previewGrant(b: Account, id: string, audience: string) {
       grant.revoked.add(listener);
       return () => { grant.revoked.delete(listener); };
     },
-    signInRequired: () => {
-      if (!current(b, scope)) return;
-      const grants = [...scope.previews.values()];
-      scope.previews.clear();
-      scope.token = undefined;
-      for (const preview of grants) {
-        preview.revoked.forEach(listener => listener(false));
-        preview.revoked.clear();
-      }
-    },
+    signInRequired: () => { if (current(b, scope)) revokePhotoAccess(b.api); },
     revoke: () => {
       // An earlier denial may already have replaced this grant. A second
       // denial still applies to the same account, photo and audience.

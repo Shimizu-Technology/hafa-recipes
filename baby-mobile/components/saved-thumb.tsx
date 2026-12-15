@@ -26,6 +26,7 @@ type ThumbProps = { id: string; journalOnly?: boolean; verify?: boolean; preview
   /** It couldn't be read or drawn. */ onError?: () => void };
 export function SavedThumb(props: ThumbProps) {
   const b = useBaby();
+  if (b.needsSignIn) return null;
   return <Picture key={JSON.stringify([props.id, photoAudience(b), props.journalOnly])} {...props} />;
 }
 

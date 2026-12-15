@@ -362,3 +362,17 @@ it("withdraws every verified thumbnail after a terminal account rejection", asyn
   await draw(tiles());
   expect(images()).toHaveLength(0);
 });
+
+it("unmounts an open preview during background sign-in loss without retrying offline", async () => {
+  const b = account();
+  b.online = true;
+  const tile = () => <SavedThumb id="a" verify previewLabel="Journal" />;
+  await draw(tile());
+  act(() => renderer!.root.findByType("PressTarget" as any).props.onPress());
+  b.needsSignIn = true;
+  b.online = false;
+  await act(async () => renderer!.update(tile()));
+  expect(images()).toHaveLength(0);
+  expect(renderer!.root.findAllByType("PhotoViewer" as any)).toHaveLength(0);
+  expect(b.api.attachment).toHaveBeenCalledTimes(1);
+});

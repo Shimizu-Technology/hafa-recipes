@@ -127,7 +127,7 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { clearPhotoCaches } from "./photo-cache";
+import { clearPhotoCaches, revokePhotoAccess } from "./photo-cache";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
@@ -212,13 +212,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     (offlineRef.current || (clerk.session?.id === sessionId && clerk.session.user.id === userId));
   // Read when called: `closing` and `deleting` are set up below.
   const keeps = () => current() && !closing.current && !deleting.current;
-  const api = useMemo(() => createBabyApi(
+  const api: BabyApi = useMemo(() => createBabyApi(
     configuration.apiBase,
     (options) => token.current(options ?? {}),
     () => current() && !reauthenticating.current,
     fetch,
     () => ref.current.bootstrap,
-    (required) => setNeedsSignIn(required)
+    (required) => {
+      if (required) revokePhotoAccess(api);
+      setNeedsSignIn(required);
+    }
   ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);

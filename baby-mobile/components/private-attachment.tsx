@@ -11,6 +11,7 @@ import { Button, Card, Copy, Loading, Notice } from "./ui";
 /** Authorized images never enter a public URL or the shared image disk cache. */
 export function PrivateAttachment({ id, viewOnly = false }: { id: string; viewOnly?: boolean }) {
   const b = useBaby();
+  if (b.needsSignIn) return <Notice error>Sign in again to open this file.</Notice>;
   // Drop the open viewer and the previous image before another audience can render.
   const scope = JSON.stringify([photoAudience(b), id]);
   return <AttachmentCard key={scope} id={id} viewOnly={viewOnly} />;

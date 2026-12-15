@@ -1695,6 +1695,40 @@ async def test_earlier_milestone_hold_loses_access_after_birth_day_removal(fam, 
     assert (await fam.c.get(picture, headers=reads(fam)["owner"])).status_code == 200
 
 
+async def test_birth_day_move_during_private_recovery_protects_source(fam, monkeypatch):
+    from app.domains.baby import moves
+
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = await child_named(fam, "K")
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    pair = [await save(fam, fam.hc, "milestone", title="First", child_id=child,
+                       data={"milestone_id": key, "attachment_ids": [photo]})
+            for key in ("6m-motor-1", "2m-social-1")]
+    await remove_photo(fam, fam.hc, pair[0], [])
+    original, = await held(fam)
+    stage = moves.stage_copies
+
+    async def stage_then_move(db, actor, snapshots, **kwargs):
+        await stage(db, actor, snapshots, **kwargs)
+        if not kwargs.get("private"):
+            return
+        step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+        fam.api.settings.baby_shared_photo_holds_enabled = False
+        await remove_photo(fam, fam.h, pair[1], [])
+        moved = await fam.c.post(f"{API}/records/{step['id']}/move", headers=fam.h,
+                                 json={"space_id": str(fam.personal), "revision": step["revision"]})
+        assert moved.status_code == 200, moved.text
+
+    monkeypatch.setattr(moves, "stage_copies", stage_then_move)
+    path = f"{API}/trash/{original.id}"
+    result = await fam.c.post(path + "/restore-choice", headers=fam.ho, json={"to": "restricted"})
+    assert result.status_code == 409, result.text
+    assert result.json()["detail"]["code"] == "stays_on_entry"
+    assert (await fam.c.get(f"{path}/files/{photo}", headers=reads(fam)["caregiver"])).status_code == 404
+    assert (await restore_photo(fam, original)).json()["detail"]["code"] == "stays_on_entry"
+    assert (await held(fam))[0].purge_after == original.purge_after
+
+
 async def test_labor_link_at_removal_outlives_birth_entry(fam):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")
