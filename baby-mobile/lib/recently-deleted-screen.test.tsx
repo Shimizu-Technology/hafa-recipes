@@ -199,6 +199,18 @@ describe("Recently Deleted", () => {
     expect(state.records).toEqual(outcome === "live" ? [note] : []);
     expect(currentListRows(state, [note], state.laborArrivalVersion)).toEqual(outcome === "live" ? [note] : []);
   });
+  it("refreshes the milestone thumbnail after Delete now removes a separate photo", async () => {
+    const milestone = item("a", { entry: { ...item("a").entry!, kind: "milestone", moment: false } });
+    const api = setup({ items: [milestone, item("b", { kind: "file", record_id: milestone.record_id, files: milestone.files })] });
+    await mount();
+    expect(all("Image")).toHaveLength(2);
+    api.trash.mockResolvedValueOnce({ items: [{ ...milestone, files: [] }], days: 30 });
+    await choose(1, "Delete now");
+    const buttons = mock.alert.mock.calls[0][2];
+    await act(async () => buttons.find((one: { text: string }) => one.text === "Delete now").onPress());
+    expect(tiles()).toHaveLength(1);
+    expect(all("Image")).toHaveLength(0);
+  });
   it("asks before Delete now, and erases only when she says so", async () => {
     const api = setup();
     await mount();

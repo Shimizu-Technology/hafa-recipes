@@ -115,9 +115,10 @@ export default function RecentlyDeleted() {
       // Leave the marker for ordered sync if confirmation failed.
     }
   }, choice.to === "restricted" ? "Recovered as a private photo." : "Restored.", true, !!choice.confirm);
+  // Deleting a separate photo can also change a milestone’s thumbnail.
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },
+    { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", item.kind === "file") },
   ]);
   // The sheet closes on a choice; a further question opens it again with the new place.
   const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { setAsked(undefined); restore(item, choice); };

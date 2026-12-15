@@ -1898,9 +1898,10 @@ async def test_due_birth_cleanup_does_not_reject_milestone_removal(fam, whole):
     assert photo in later.snapshot["protected_files"]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("detached", [False, True])
-async def test_milestone_cannot_reclaim_a_released_split_photo(fam, legacy, detached):
+@pytest.mark.parametrize(("legacy", "detached", "already_dismissed"), [
+    (False, False, False), (False, True, False), (True, False, False), (True, True, False), (True, True, True),
+])
+async def test_milestone_cannot_reclaim_a_released_split_photo(fam, legacy, detached, already_dismissed):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = await child_named(fam, "K")
     photo = await recheck.upload(fam.api, fam.family, "owner")
@@ -1917,11 +1918,11 @@ async def test_milestone_cannot_reclaim_a_released_split_photo(fam, legacy, deta
             old.snapshot = {key: value for key, value in old.snapshot.items() if key != "split_files"}
         if detached:
             (await db.get(BabyChild, UUID(child))).deleted_at = now()
-        if legacy and detached:
+        if already_dismissed:
             # Simulate a dismissal that already happened before upgrade.
             await db.delete(await db.get(BabyTrash, apart.id))
         await db.commit()
-    if not (legacy and detached):
+    if not already_dismissed:
         assert (await fam.c.delete(f"{API}/trash/{apart.id}", headers=fam.ho)).status_code == 204
     restored = await restore_photo(fam, entry)
     assert restored.status_code == 200, restored.text
