@@ -36,7 +36,16 @@ from app.domains.baby.access import (
     shown_to_caregivers,
     touch,
 )
-from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
+from app.domains.baby.ask_gate import (
+    ASK_ACTIONS_CONSENT_VERSION,
+    ASK_ACTIONS_KEY,
+    ASK_CONSENT_VERSION,
+    ask_actions_capable,
+    ask_actions_on,
+    ask_actions_state,
+    ask_v2_consented,
+    ask_v2_on,
+)
 from app.domains.baby.attachments import retire_unreferenced_attachments, upload_router
 from app.domains.baby.attachments import router as attachments_router
 from app.domains.baby.chat import router as chat_router
@@ -129,6 +138,7 @@ from app.domains.baby.schemas import (
     NEW_KINDS,
     SERVER_PROFILE_FIELDS,
     V1_KINDS,
+    AskActionsConsent,
     CareContactsChange,
     CareContactsPatch,
     ChildCreate,
@@ -693,6 +703,10 @@ async def bootstrap_state(user, db, *, create, request):
         # Present only while the new Ask is on: the disclosure version the app must show.
         "ask_consent_version": ASK_CONSENT_VERSION if ask_v2_on(user.id) else None,
     }
+    if (actions := ask_actions_state(member, user.id, request)) is not None:
+        # Only to a build that shows the action disclosure, while Leon's action decision is on (#1214). Never in the
+        # answers' ask_consent_version, so builds 32 and 88 never see or accept it.
+        result["ask_actions"] = actions
     if push_enabled():
         # Only with the flag on, so a phone reads nothing else about it and asks nothing of it until then.
         from app.domains.baby.push import device_routines_ready
@@ -920,6 +934,9 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
                     await touch(source, job_access.grant(source) if access.enabled else None)
     # Anything a later release stored stays, so rolling back to this one and saving loses none of it.
     member.profile, member.updated_at = {**member.profile, **profile.model_dump()}, now()
+    if not profile.ai_consent:
+        # Turning AI off stops Ask's changes too, from any build. Turning it back on never restores them.
+        member.profile = {k: v for k, v in member.profile.items() if k != ASK_ACTIONS_KEY}
     if not profile.auto_process_shares:
         from app.domains.baby.share_models import BabyShareCapture
         from app.domains.baby.share_router import share_schema_available
@@ -984,6 +1001,43 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
         await touch(personal.space, personal)
     await db.commit()
     return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
+
+
+@router.put("/ask/actions/consent")
+async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, generation: Generation,
+                            request: Request, access: Access = None):
+    """Reviewed record changes from Ask (#1214): their own permission, accepted only on a build that shows it."""
+    access.check_generation(generation)
+    member = access.member
+    if not ask_actions_capable(request) or not ask_actions_on(user.id):
+        raise HTTPException(403, {"code": "ask_actions_unavailable"})
+    if body.acknowledge_version != ASK_ACTIONS_CONSENT_VERSION or not ask_v2_consented(member.profile):
+        raise HTTPException(422, "Review the current permission for changes before accepting it")
+    grant = {"version": ASK_ACTIONS_CONSENT_VERSION, "consent_epoch": member.consent_epoch, "generation": member.generation}
+    member.profile, member.updated_at = {**member.profile, ASK_ACTIONS_KEY: grant}, now()
+    await ask_actions_touch(access, member)
+    await db.commit()
+    return ask_actions_state(member, user.id, request)
+
+
+@router.delete("/ask/actions/consent")
+async def revoke_ask_actions(user: User, db: Database, generation: Generation, request: Request,
+                             access: Access = None):
+    """Taking it back always works, from any build and with the flag off. Answers and manual logging stay as they are."""
+    access.check_generation(generation)
+    member = access.member
+    if ASK_ACTIONS_KEY in member.profile:
+        member.profile, member.updated_at = {k: v for k, v in member.profile.items() if k != ASK_ACTIONS_KEY}, now()
+        await ask_actions_touch(access, member)
+        await db.commit()
+    return ask_actions_state(member, user.id, request) or {"granted": False}
+
+
+async def ask_actions_touch(access, member):
+    # The other phones' next sync rereads bootstrap, as after a profile save.
+    if access.enabled:
+        personal = next(g for g in access.member_spaces if g.id == member.personal_space_id)
+        await touch(personal.space, personal)
 
 
 @router.get("/children")

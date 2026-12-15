@@ -166,6 +166,12 @@ export interface BabySpace {
   /** A family's active parents, from an API that sends them: who changes a parent's own visit (Dec 10). */
   parents?: string[];
 }
+/** Ask may prepare changes for review (#1214). Separate from answers: taking this back leaves Ask's answers on. */
+export interface AskActions {
+  consent_version: number;
+  granted: boolean;
+}
+
 export interface Bootstrap {
   profile: Profile;
   children: Child[];
@@ -198,6 +204,8 @@ export interface Bootstrap {
   recently_deleted?: { days: number };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
+  /** Only while Leon's action decision is on, to a build that shows it: Ask's reviewed changes, a permission of their own. */
+  ask_actions?: AskActions;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */
   contacts?: CareContacts;
   /** What a save goes against: an API that sends it keeps an after-hours number, and saves only at /care-contacts. Until then this phone offers neither. */

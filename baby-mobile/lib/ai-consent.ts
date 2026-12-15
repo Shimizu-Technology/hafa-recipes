@@ -18,6 +18,31 @@ export const ASK_CONSENT_BODY =
   "Recipes and Workouts data are not included. You can turn this off at any time in Settings.";
 export const ASK_UPDATE_TITLE = "Ask can now do more";
 
+/** Reviewed changes (#1214): their own permission, read and accepted by each parent. Raising the API's version shows this again. */
+export const ASK_ACTIONS_TITLE = "Let Ask prepare changes?";
+export const ASK_ACTIONS_BODY =
+  "Ask can prepare a change for you to review, such as logging a feed, correcting an amount, adding to a list or moving an appointment. " +
+  "OpenAI receives your request and the Baby records Ask needs to prepare it, as it does for answers. " +
+  "Nothing is saved until you check the child, time, amounts and exact change and tap Confirm. " +
+  "A confirmed change is saved as your entry and is shared like one you type yourself, so other parents in your family see it the same way. " +
+  "Undo reverses only that change, and not after someone else has edited the record. " +
+  "You can turn this off at any time in Settings. Ask's answers stay on, and you can always log by hand. Turning off AI processing turns this off too.";
+
+/** Resolves true only on "Allow changes". */
+export function confirmAskActions(): Promise<boolean> {
+  return new Promise((resolve) =>
+    Alert.alert(
+      ASK_ACTIONS_TITLE,
+      ASK_ACTIONS_BODY,
+      [
+        { text: "Keep off", style: "cancel", onPress: () => resolve(false) },
+        { text: "Allow changes", onPress: () => resolve(true) },
+      ],
+      { onDismiss: () => resolve(false) }
+    )
+  );
+}
+
 export function consentCopy(bootstrap: Bootstrap | null | undefined) {
   return bootstrap?.ask_consent_version ? ASK_CONSENT_BODY : AI_CONSENT_BODY;
 }

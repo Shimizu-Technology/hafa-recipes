@@ -1,4 +1,5 @@
 import type {
+  AskActions,
   Attachment,
   Bootstrap,
   BabyRecord,
@@ -48,6 +49,12 @@ export const babyClient = 2 as const;
 export const familyClient = 3 as const;
 export const laborHeader = "X-Baby-Labor" as const;
 export const laborCapability = "1" as const;
+/**
+ * This build shows the separate permission for Ask's reviewed changes (#1214). Sent only where it matters, bootstrap and that
+ * permission, so the API offers it to no other build. It grants nothing: the person still accepts it on its own.
+ */
+export const askActionsHeader = "X-Baby-Ask-Actions" as const;
+export const askActionsCapability = "1" as const;
 export const sendsCareDetails = true;
 /** What a write is fenced by: a generation, and the space it's for. A bare generation is the personal space's. */
 export type Fence = number | { generation: number; space_id?: string | null };
@@ -300,6 +307,7 @@ export function createBabyApi(
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
             ...extraHeaders,
             ...(sendLabor ? { [laborHeader]: laborCapability } : {}),
+            ...(path === "/bootstrap" || path === "/ask/actions/consent" ? { [askActionsHeader]: askActionsCapability } : {}),
           },
           ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
           signal: abort.signal,
@@ -562,6 +570,10 @@ export function createBabyApi(
       return request<Bootstrap>("/enroll", "POST", {}, g);
     },
     profile: (change: ProfileChange, g: Fence) => request<Profile>("/profile", "PATCH", change, g),
+    /** Only after this person read the action disclosure this version names. Turning AI off takes it back too. */
+    grantAskActions: (version: number, g: Fence) =>
+      request<AskActions>("/ask/actions/consent", "PUT", { acknowledge_version: version }, g),
+    revokeAskActions: (g: Fence) => request<Partial<AskActions>>("/ask/actions/consent", "DELETE", undefined, g),
     /**
      * The older save, for a draft typed against an API without /care-contacts. It names the record the draft was typed
      * for, `personal` or a family's id, so an API that has rolled forward since saves it only there, or turns it down

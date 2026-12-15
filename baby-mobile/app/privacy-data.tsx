@@ -5,7 +5,7 @@ import { Alert } from "react-native";
 import { router } from "expo-router";
 import { revokeShareSession } from "@/lib/share-session-state";
 import { useBaby } from "@/lib/context";
-import { ASK_CONSENT_BODY } from "@/lib/ai-consent";
+import { ASK_CONSENT_BODY, confirmAskActions } from "@/lib/ai-consent";
 import { messageFor } from "@/lib/models";
 import { confirmAccountDeletion } from "@/lib/account-deletion";
 import { exportFile } from "@/lib/files";
@@ -17,6 +17,7 @@ export default function PrivacyData() {
   const b = useBaby(), waiting = useWaitingShareCount(),
     toast = useToast(),
     profile = b.state.bootstrap!.profile,
+    actions = b.state.bootstrap!.ask_actions,
     [busy, setBusy] = useState(false),
     working = useRef(false);
   async function run(action: () => Promise<void>) {
@@ -38,8 +39,19 @@ export default function PrivacyData() {
       const version = b.state.bootstrap!.ask_consent_version;
       const result = await b.api.profile({ ai_consent: value,
         ...(!value ? { auto_process_shares: false } : version ? { acknowledge_ai_consent_version: version } : {}) }, b.state.bootstrap!.generation);
-      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result } }));
+      // The API takes Ask's changes back with AI. Turning AI on again never brings them back.
+      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!, profile: result,
+        ...(!result.ai_consent && s.bootstrap!.ask_actions ? { ask_actions: { ...s.bootstrap!.ask_actions, granted: false } } : {}) } }));
       toast(value ? "AI processing enabled." : "AI permission removed.");
+    });
+  }
+  async function changes(value: boolean) {
+    await run(async () => {
+      const offered = b.state.bootstrap!.ask_actions!, g = b.state.bootstrap!.generation;
+      const result = value ? await b.api.grantAskActions(offered.consent_version, g) : await b.api.revokeAskActions(g);
+      await b.commit((s) => ({ ...s, bootstrap: { ...s.bootstrap!,
+        ask_actions: s.bootstrap!.ask_actions && { ...s.bootstrap!.ask_actions, granted: result.granted === true } } }));
+      toast(result.granted ? "Ask can prepare changes for you to review." : "Ask won't prepare changes. Answers stay on.");
     });
   }
   return (
@@ -91,6 +103,14 @@ export default function PrivacyData() {
               "New posts you share with Baby will be sent to OpenAI for processing. You can keep browsing, and turn this off at any time.",
               [{ text: "Keep off", style: "cancel" }, { text: "Allow processing", onPress: save }]);
           }} />
+        {actions && <Choice label="Let Ask prepare changes for me to review" selected={actions.granted && profile.ai_consent}
+          disabled={busy || !profile.ai_consent}
+          detail={profile.ai_consent ? "Nothing is saved until you confirm it. Answers work either way, and you can always log by hand."
+            : "Allow AI processing above to enable this. Manual logging always works."}
+          onPress={() => {
+            if (actions.granted) void changes(false);
+            else void confirmAskActions().then((allowed) => { if (allowed) return changes(true); });
+          }} />}
       </Card>
       <SettingsGroup title="On this phone" note="Private drafts and offline entries are stored with device-protected storage. Signing out clears this account’s local files and reminders. Unsynced work should be synced or exported first.">
         <Row
