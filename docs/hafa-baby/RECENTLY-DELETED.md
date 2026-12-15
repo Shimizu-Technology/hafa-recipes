@@ -246,9 +246,18 @@ move, sweep and cleanup code running. The flag stops new shared holds. Existing 
 still need that code. A protected Birth day photo can have a `snapshot.shared` entry with no
 `cleanup_job_id`. Updating only the jobs referenced by the table would miss it.
 
-Before the drain, inventory each held attachment ID, its deadline and its exact validated storage prefix
-from `stored_prefix`, including files in `snapshot.shared` with no job. Keep this inventory in the restricted
-maintenance environment. Include new holds throughout the drain. Stop if a prefix cannot be verified.
+Removing migration 072 is a separate operation. Before the first inventory, pause all Baby hold writers
+and removers, including the sweep, and let in-flight transactions finish. The feature flag alone
+cannot do this. While paused, durably record each held attachment ID, deadline and exact validated
+`stored_prefix` in the restricted maintenance environment. Include `snapshot.shared` files with no job.
+Stop if any prefix cannot be verified.
+
+Keep new hold creation fenced through the rollback. Resume only the selected recovery, release and
+cleanup operations below. If any allowed operation can create or change holds, require durable capture
+of every new attachment and prefix in the same transaction before allowing it. Periodic scans miss
+items created and released between scans. If these controls are unavailable, leave 072 in place and
+continue normal recovery and cleanup with compatible code.
+
 Choose one of the following approaches.
 
 - **Preserve the original deadlines.** Keep recovery available and leave each `purge_after` and delayed job
@@ -269,11 +278,18 @@ cannot establish that the bytes are gone.
 
 Reconcile every inventoried prefix while writes remain paused. Confirm any surviving live record or
 active import using the same space and generation checks as `retained`. Leave those files intact.
-For every other prefix, use a read-only listing in the configured Baby private storage location.
-Check the exact recorded prefix including its trailing slash, across all pages, for both originals
-and derivatives. Require a successful empty result even if the job has already cleared its prefixes.
-If any object remains, a listing fails or the inventory is incomplete, keep the sweep and compatible
-workers running, investigate and repeat verification before proceeding.
+For every other prefix, verify originals and derivatives with read-only storage calls, even if the job
+has cleared its prefixes. Use the configured Baby bucket and the exact prefix with its trailing slash.
+Check `GetBucketVersioning` before listing and keep the bucket configuration stable through verification.
+
+- For `Enabled` or `Suspended`, use `ListObjectVersions`. Follow both the next key marker and next version
+  ID marker through the final page. Require zero versions (including null versions) and zero delete
+  markers across all pages. A delete marker can hide older bytes from a current-object listing.
+- For a confirmed never-versioned bucket, use `ListObjectsV2` through the final continuation token.
+  Require zero objects across all pages.
+
+If any object, version or marker remains, a call fails, versioning is uncertain, pagination is incomplete
+or the inventory has gaps, retain 072 and compatible cleanup, investigate and repeat verification.
 
 Only after cleanup completes and writers can no longer create holds may you stop the sweep and run
 migration 072’s `revert_migration`. Dropping the table ends recovery permanently.
