@@ -18,9 +18,11 @@ from app.domains.baby.ask_gate import (
     ask_v2_allowed,
 )
 from app.domains.baby.models import BabyMembership
+from tests import test_baby_access as foundation
 from tests import test_baby_integration as shared
 
 baby_api = shared.baby_api
+family = foundation.family
 needs_database = pytest.mark.skipif(not shared.DATABASE_URL, reason="Disposable TEST_DATABASE_URL required")
 BASE = "/api/v1/baby"
 GEN = shared.GEN
@@ -390,3 +392,16 @@ async def test_other_wording_can_take_back_but_never_grant(baby_api):
     assert shown["granted"] is True and shown["offered"] is False
     assert (await c.delete(f"{BASE}/ask/actions/consent", headers=other)).json() == {"granted": False}
     assert not ask_actions_granted(await stored(baby_api))
+
+
+@needs_database
+async def test_family_generation_cannot_grant_or_revoke_personal_permission(baby_api, family):
+    c = baby_api.client
+    turn_on(baby_api)
+    await answers_on(c)
+    headers = {**NEW, "X-Baby-Space": str(family), "X-Baby-Generation": "7"}
+    state = await opened(c)
+    assert (await grant(c, headers=headers, state=state)).status_code == 403
+    assert (await grant(c, state=state)).status_code == 200
+    assert (await c.delete(f"{BASE}/ask/actions/consent", headers=headers)).status_code == 403
+    assert ask_actions_granted(await stored(baby_api))

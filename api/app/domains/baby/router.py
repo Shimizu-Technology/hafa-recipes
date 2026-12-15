@@ -1004,6 +1004,17 @@ async def patch_profile(body: ProfilePatch, user: User, db: Database, generation
     return Profile.model_validate(member.profile).model_dump(exclude=SERVER_PROFILE_FIELDS)
 
 
+async def personal_consent_member(db, access, generation):
+    # A family generation never authorizes a change to individual consent.
+    if access.enabled and access.target.id != access.personal_space_id:
+        raise HTTPException(403, "Ask permission belongs to your personal Baby space")
+    access.check_generation(generation)
+    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    if member is None or generation != member.generation:
+        raise HTTPException(409, "Baby data changed; refresh before saving")
+    return member
+
+
 @router.put("/ask/actions/consent")
 async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, generation: Generation,
                             request: Request, access: Access = None):
@@ -1012,8 +1023,7 @@ async def grant_ask_actions(body: AskActionsConsent, user: User, db: Database, g
     Bound to the exact state the disclosure was opened against, read under the account's lock: a request delayed past a
     revoke, AI turned off or on, or another grant is refused, and the phone asks again rather than retrying.
     """
-    access.check_generation(generation)
-    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    member = await personal_consent_member(db, access, generation)
     if refusal := ask_actions_grant_refusal(member, user.id, request, body.acknowledge_version, body.state):
         raise HTTPException(*refusal)
     member.profile, member.updated_at = ask_actions_with_grant(member), now()
@@ -1029,8 +1039,7 @@ async def revoke_ask_actions(user: User, db: Database, generation: Generation, r
 
     It always raises the revision, granted or not, so a grant still on its way from an earlier disclosure can't land after it.
     """
-    access.check_generation(generation)
-    member = await db.get(BabyMembership, access.member.app_user_id, with_for_update=True, populate_existing=True)
+    member = await personal_consent_member(db, access, generation)
     member.profile, member.updated_at = ask_actions_revoked(member.profile), now()
     await ask_actions_touch(access, member)
     await db.commit()
