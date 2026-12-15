@@ -59,10 +59,10 @@ content lives on in `baby_trash` alone.
 This is the main privacy choice. Every existing read path (lists, search, `/changes`, export, Ask context and tools,
 Today, widgets, caregiver views, stats, reminders) already treats a deleted row and a `deleted` file as gone, and
 builds 61 to 75 see exactly what they see today. Nothing has to be re-audited, because no read path ever sees the kept
-content. The only code that reads `baby_trash` is the four Recently Deleted routes below.
+content. The recovery routes, moves, sweep and cleanup worker consult these holds.
 
-Code deployed before 072 runs keeps today's behavior (`to_regclass('public.baby_trash')` decides). A rollback of the
-code leaves the table unread, and the delayed jobs still erase the files on time.
+Code deployed before 072 runs keeps today's behavior (`to_regclass('public.baby_trash')` decides). After 072,
+keep the compatible sweep and cleanup worker running until all holds and cleanup work have drained.
 
 As a second guard, the seven-day reclaim of unused uploads (`reconcile_attachment_quota`) never takes a file that an
 unexpired `baby_trash` row holds, whatever its state.
@@ -241,19 +241,32 @@ since lost.
 
 ## Rollback
 
-1. A code rollback is enough on its own: older code never reads the table, and every held file is still erased on time
-   by its own cleanup job. Deletes made after the rollback go at once, as before.
-2. To drop the table as well, decide first what happens to what it holds, since nothing can be restored once it's gone.
-   To keep the 30-day promise, leave the jobs alone. To erase the held files now instead, run this before the drop; it
-   touches only jobs the worker hasn't started:
+For an application rollback, set `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` and keep the compatible recovery,
+move, sweep and cleanup code running. The flag stops new shared holds. Existing holds and ordinary deletes
+still need that code. A protected Birth day photo can have a `snapshot.shared` entry with no
+`cleanup_job_id`. Updating only the jobs referenced by the table would miss it.
 
-   ```sql
-   UPDATE deletion_cleanup_jobs SET next_attempt_at = now(), updated_at = now()
-   WHERE status = 'queued' AND id IN (SELECT cleanup_job_id FROM baby_trash WHERE cleanup_job_id IS NOT NULL);
-   ```
+Before disabling the sweep or reverting migration 072, inventory shared attachment IDs and deadlines
+in the restricted maintenance environment, including holds with no job. Track new holds during the drain.
+Choose one of the following approaches.
 
-3. Then `DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72;` (what `revert_migration` does). No
-   other table refers to it.
+- **Preserve the original deadlines.** Keep recovery available and leave each `purge_after` and delayed job
+  intact. Keep running `purge_due` through the last deadline. It calls `settle` in the same transaction
+  that removes expired rows. For retired files in each snapshot’s shared list, this queues a cleanup check
+  even when the hold had no job. Retry skipped rows after busy locks clear. A pass that returns zero
+  can still leave locked holds.
+- **Erase now, only with explicit authorization to end recovery early.** Pause other writes and drain
+  in-flight requests. Use the current Delete now path for each unexpired item under the appropriate owner or parent.
+  It preserves protections on surviving holds, then `release` advances queued jobs and calls `settle`
+  for shared files. Run the normal sweep for expired rows. If any item cannot be released, retain the
+  table and compatible workers until it expires. Never erase storage prefixes directly.
+
+For either approach, stop new writes and drain outstanding transactions before the final check. Verify
+`SELECT count(*) FROM baby_trash` returns zero. Reconcile the retired shared files with their cleanup
+jobs and investigate missing, failed or unfinished work before proceeding. The compatible worker checks
+live links, imports and remaining holds under the attachment lock, so a file still in use survives.
+Only after cleanup completes and writers can no longer create holds may you stop the sweep and run
+migration 072’s `revert_migration`. Dropping the table ends recovery permanently.
 
 Tests: `api/tests/test_baby_recently_deleted.py`. The four routes are also in `test_baby_privacy_matrix.py` (every role
 and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and off), each against a real kept item.
