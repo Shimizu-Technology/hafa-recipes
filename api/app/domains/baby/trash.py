@@ -772,7 +772,7 @@ async def shown_place(db, access, value, audience):
     return {"child_id": value, "audience": audience}
 
 
-async def confirm_place(db, access, grant, item, record, choice, place, why, original_audience):
+async def confirm_place(db, access, grant, item, record, choice, place, why, original_audience, *, original_only=True):
     if grant.role != "parent":
         raise gone("needs_parent", 403)
     token = confirm_token(item, record, place)
@@ -781,18 +781,21 @@ async def confirm_place(db, access, grant, item, record, choice, place, why, ori
             "code": "confirm_destination", "reason": why, "confirm": token,
             "removed": await shown_place(db, access, item.snapshot.get("child_id"), original_audience),
             "restore_to": await shown_place(db, access, place["child_id"], place["audience"]),
-            **({"original_only": True} if item.kind == "entry" or item.snapshot.get("labor") else {}),
+            **({"original_only": True} if original_only else {}),
         })
+
+
+def original_only(item, rows):
+    return bool(item.snapshot.get("labor") or item.snapshot.get("protected_files") or any(
+        not row.mime_type.startswith("image/") and row.mime_type != "application/pdf" for row in rows))
 
 
 async def check_restricted(db, item, rows):
     if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
         raise gone("unverified_origin")
-    if item.snapshot.get("labor") or item.snapshot.get("protected_files"):
+    if original_only(item, rows):
         raise gone("stays_on_entry")
     for row in rows:
-        if not row.mime_type.startswith("image/") and row.mime_type != "application/pdf":
-            raise gone("stays_on_entry")
         if await is_labor_linked_attachment(db, row):
             raise gone("stays_on_entry")
 
@@ -883,15 +886,18 @@ async def restore_file(db, access, grant, item, record, at, choice):
         if (item.snapshot.get("labor") or item.snapshot.get("protected_files")
                 or await labor_linked_ids(db, access, item.generation, item.attachment_ids)):
             raise gone("stays_on_entry")
+    must_return = original_only(item, rows)
     if not live:
         if not parent:
             raise gone("entry_gone")
+        if must_return:
+            raise gone("stays_on_entry")
         # Never followed into another space or generation, and never named there.
         raise HTTPException(409, {"code": "restricted_only", "reason": "deleted" if same else "moved"})
     kept = [str(value) for value in record.data.get("attachment_ids") or []]
     merged = kept + [str(row.id) for row in rows if str(row.id) not in kept]
     if len(merged) > MAX_FILES.get(record.kind, 20):
-        if item.snapshot.get("labor"):
+        if must_return:
             raise gone("stays_on_entry")
         if not parent:
             raise gone("entry_full")
@@ -901,7 +907,7 @@ async def restore_file(db, access, grant, item, record, at, choice):
     if record.child_id and not await live_child(db, access, record.kind, record.child_id, record.space_id):
         if not parent:
             raise gone("needs_parent", 403)
-        if item.snapshot.get("labor"):
+        if must_return:
             raise gone("stays_on_entry")
         raise HTTPException(409, {"code": "restricted_only", "reason": "unavailable"})
     place = destination(grant, record)
@@ -909,9 +915,12 @@ async def restore_file(db, access, grant, item, record, at, choice):
     if why == "uncertain":
         if not parent:
             raise gone("needs_parent", 403)
+        if must_return:
+            raise gone("stays_on_entry")
         raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain"})
     if why is not None or choice.confirm is not None:
-        await confirm_place(db, access, grant, item, record, choice, place, why or "changed", item.snapshot["audience"])
+        await confirm_place(db, access, grant, item, record, choice, place, why or "changed",
+                            item.snapshot["audience"], original_only=must_return)
     await cancel_cleanup(db, item, at)
     files = await put_back(db, access, item, rows)
     merged = kept + [value for value in files if value not in kept]

@@ -1671,3 +1671,19 @@ async def test_personal_photo_confirmation_loses_its_family_child(fam):
     assert remaining.purge_after == item.purge_after
     recovered = await restore_photo(fam, item, personal, to="restricted")
     assert recovered.status_code == 200 and recovered.json()["record"]["child_id"] is None
+
+
+@pytest.mark.parametrize("mime", ["audio/mpeg", "video/mp4"])
+async def test_original_only_media_has_no_private_recovery_offer(fam, mime):
+    record, files = await moment_for(fam, await child_named(fam, "K"))
+    item, = await held(fam)
+    async with fam.api.sessions() as db:
+        (await db.get(BabyAttachment, UUID(files[1]))).mime_type = mime
+        await db.commit()
+    record = await edit(fam, record, child_id=None)
+    prompt = (await restore_photo(fam, item)).json()["detail"]
+    assert prompt["code"] == "confirm_destination" and prompt["original_only"] is True
+    await delete(fam, fam.h, record)
+    for choice in ({}, {"confirm": prompt["confirm"]}):
+        result = await restore_photo(fam, item, **choice)
+        assert result.status_code == 409 and result.json()["detail"] == {"code": "stays_on_entry"}
