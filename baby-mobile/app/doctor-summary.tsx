@@ -195,6 +195,7 @@ export default function DoctorSummary() {
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
+    subjectScope = JSON.stringify([b.owner, generation, childId]),
     readScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly, params.visit]),
     accessStamp = accessKey(b.state.bootstrap),
     synced = useMemo(() => checkupFingerprint(b.state, childId, params.visit), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId, params.visit]),
@@ -249,11 +250,18 @@ export default function DoctorSummary() {
   const visitScope = params.visit ? "visit:" + params.visit : undefined;
   function blocked(server: boolean) {
     const denied = refusedSummaries.get(b.api);
-    return denied?.has("account") || denied?.has(readScope) || (!server && visitScope && denied?.has(visitScope));
+    return denied?.has("account") || denied?.has(subjectScope) || denied?.has(readScope) || (!server && visitScope && denied?.has(visitScope));
+  }
+  function rememberDenial(error: unknown) {
+    if (!deniedRead(error)) return;
+    // A sibling read can establish account access but cannot authorize
+    // this child's cached records, including on a different visit.
+    refuseCached(b.api, "account");
+    refuseCached(b.api, subjectScope);
   }
   function recordFailure(error: unknown) {
     if (!(error instanceof ApiError) || !error.status) return;
-    if (deniedRead(error)) refuseCached(b.api, "account");
+    rememberDenial(error);
     setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
   }
 
@@ -271,13 +279,14 @@ export default function DoctorSummary() {
         // successful list alone cannot establish access to a specific visit.
         if (beforeRead === refusedSummaries.get(b.api)) {
           beforeRead?.delete("account");
+          beforeRead?.delete(subjectScope);
           beforeRead?.delete(readScope);
         }
         setEntries({ key, rows: filterDates(loaded), server: true, failed: false });
       },
       (e) => {
         if (!active) return;
-        if (deniedRead(e)) refuseCached(b.api, "account");
+        rememberDenial(e);
         const offline = e instanceof ApiError && e.status === 0 && !blocked(false);
         setEntries({ key, rows: phone, server: false, failed: true, offline, tooLong: e instanceof SummaryTooLong ? e.message : undefined });
       });

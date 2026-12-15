@@ -316,6 +316,21 @@ describe("her own logs", () => {
     expect(confirmButton()).toBeUndefined();
     expect(mock.shared).toEqual([]);
   });
+  it("a successful sibling read cannot clear another child's refusal", async () => {
+    mock.baby.state.bootstrap.children.push(child("noa", "Noa"));
+    mock.baby.state.records = [question];
+    mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Unavailable", 404));
+    await mount();
+    mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+    await act(async () => whose()!.props.onChange("noa"));
+    await settle();
+    mock.baby.api.records.mockRejectedValue(new ApiError("Offline", 0));
+    await act(async () => whose()!.props.onChange("baby"));
+    await settle();
+    await act(async () => { await button("Share questions and notes")!.props.onPress(); });
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
   it("keeps changed Me records out of a second preview when the refresh goes offline", async () => {
     mock.baby.state.records = [{ ...question, child_id: null, created_by: "owner" }];
     mock.baby.api.records = vi.fn().mockRejectedValue(new ApiError("Offline", 0));
