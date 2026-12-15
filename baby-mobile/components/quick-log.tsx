@@ -87,7 +87,7 @@ export function Option({ label, detail, spoken, hint, strong, height = 76, wraps
     style={{ flexGrow: 1, flexBasis: twoColumns ? "45%" : fontScale >= 1.5 ? "100%" : wraps ? "30%" : 0, minWidth: 0, minHeight: Math.max(quickTarget, height), borderRadius: 20, paddingVertical: 8, paddingHorizontal: 6,
       alignItems: "center", justifyContent: "center", backgroundColor: strong ? c.action : c.tile }}>
     <Text key={fontScale} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 18, lineHeight: 23, textAlign: "center", color: strong ? c.onAction : c.text }} numberOfLines={pending ? 1 : undefined} adjustsFontSizeToFit={!!pending}>{pending ?? label}</Text>
-    {!!detail && <Text key={`d:${fontScale}`} maxFontSizeMultiplier={limit} style={{ fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
+    {!!detail && <Text key={`d:${fontScale}`} accessibilityElementsHidden={!!pending} maxFontSizeMultiplier={limit} style={{ opacity: pending ? 0 : 1, fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, textAlign: "center", color: strong ? c.onAction : c.muted }}>{detail}</Text>}
   </PressTarget>;
 }
 
@@ -798,7 +798,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {panel === "sleep" && <Panel title={openSleeps.length > 1 ? `${openSleeps.length} sleeps running` : openSleep ? `Sleeping since ${friendlyTime(openSleep.occurred_at, now, timeZone)}` : pastDay ? "Sleep, how long?" : "Sleep"} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {pastDay ? ([["30 min", 30], ["1 hr", 60], ["2 hr", 120], ["3 hr", 180]] as const).map(([label, minutes]) => <Option key={label} label={label} onPress={() => void sleepFor(minutes)} />)
-          : <Option label={openSleeps.length === 2 ? "End both" : openSleeps.length > 2 ? `End all ${openSleeps.length}` : openSleep ? "End" : "Start"} strong disabled={!!flow.pending} pending={flow.pending?.action === "sleep" ? "Ending…" : undefined} onPress={() => void sleep()} />}
+          : <Option label={openSleeps.length === 2 ? "End both" : openSleeps.length > 2 ? `End all ${openSleeps.length}` : openSleep ? "End" : "Start"} strong disabled={!!flow.pending} pending={flow.pending?.id === openSleep?.id && flow.pending?.action === "sleep" ? "Ending…" : undefined} onPress={() => void sleep()} />}
       </View>
     </Panel>}
   </>;

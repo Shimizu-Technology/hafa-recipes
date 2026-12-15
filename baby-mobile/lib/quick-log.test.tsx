@@ -166,6 +166,37 @@ it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", 
   }
 );
 
+it("releases the pending button on a failed Stop and lets the parent retry", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  b.queue.mockRejectedValueOnce(Error("Could not save"));
+  await press("Done");
+  expect(scope.toast).toHaveBeenCalled();
+  expect(feedActions()).toHaveLength(0);
+  expect(target("Done")?.props.accessibilityState.disabled).toBe(false);
+  await press("Done");
+  expect(feedActions()).toHaveLength(1);
+});
+
+it("shows a pending sleep end before the device answers", async () => {
+  setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Sleeping");
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("End")!.props.onPress(); });
+  expect(target("Ending…")?.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+  await act(async () => release(false));
+  await refresh();
+  expect(target("Ending…")).toBeUndefined();
+  expect(pendingRecords(scope.account.state)[0].data.end_at).toBeDefined();
+});
+
 it("switches and finishes through durable actions behind the record: both sides, a duration only once finished", async () => {
   const b = setup();
   await mount();
