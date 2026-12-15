@@ -7,7 +7,7 @@ import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
 import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
@@ -195,7 +195,7 @@ export default function DoctorSummary() {
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
-    subjectScope = JSON.stringify([b.owner, generation, childId]),
+    subjectScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly]),
     readScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly, params.visit]),
     accessStamp = accessKey(b.state.bootstrap),
     synced = useMemo(() => checkupFingerprint(b.state, childId, params.visit), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId, params.visit]),
@@ -252,15 +252,19 @@ export default function DoctorSummary() {
     const denied = refusedSummaries.get(b.api);
     return denied?.has("account") || denied?.has(subjectScope) || denied?.has(readScope) || (!server && visitScope && denied?.has(visitScope));
   }
-  function rememberDenial(error: unknown) {
+  function rememberReadFailure(error: unknown) {
+    if (error instanceof SummaryReadConflict) {
+      refuseCached(b.api, readScope, visitScope);
+      return;
+    }
     if (!deniedRead(error)) return;
     // A sibling read can establish account access but cannot authorize
     // this child's cached records, including on a different visit.
     refuseCached(b.api, "account", subjectScope, readScope, visitScope);
   }
   function recordFailure(error: unknown) {
-    if (!(error instanceof ApiError) || !error.status) return;
-    rememberDenial(error);
+    if (!(error instanceof SummaryReadConflict) && !(error instanceof ApiError && error.status)) return;
+    rememberReadFailure(error);
     setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
   }
 
@@ -287,7 +291,7 @@ export default function DoctorSummary() {
       },
       (e) => {
         if (!active) return;
-        rememberDenial(e);
+        rememberReadFailure(e);
         const offline = e instanceof ApiError && e.status === 0 && !blocked(false);
         setEntries({ key, rows: phone, server: false, failed: true, offline, tooLong: e instanceof SummaryTooLong ? e.message : undefined });
       });

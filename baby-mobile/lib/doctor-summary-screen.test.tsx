@@ -808,6 +808,48 @@ describe("questions and notes with no network", () => {
     expect(mock.shared[0]).toContain("Is this rash fine?");
     expect(mock.baby.api.record).toHaveBeenCalledTimes(1);
   });
+  it("a personal Me read cannot authorize another parent's cached visits", async () => {
+    mock.params = { visitOnly: "1", visit: "first" };
+    mock.baby.api.records.mockRejectedValue(new ApiError("Denied", 403));
+    await mount();
+    await act(async () => renderer!.unmount());
+    mock.params = { child: "me" };
+    mock.baby.api.records.mockResolvedValue({ items: [], has_more: false });
+    await mount();
+    await act(async () => renderer!.unmount());
+    const visit = cachedVisit(true);
+    mock.params.visitOnly = "1";
+    mock.baby.state.records[0] = { ...visit, data: { for_member: "other" } };
+    await mount();
+    await send();
+    expect(mock.shared).toEqual([]);
+  });
+
+  it.each(["load", "confirmation"])("keeps a checkup conflict at %s blocked after disconnect", async phase => {
+    const visit = { ...row("visit", "event", ""), data: { completed_test: true, timezone: "Pacific/Guam" } };
+    const linked = { ...question, data: { event_id: visit.id } };
+    mock.params = { child: "baby", visit: visit.id, completedTest: "1", eventZone: visit.data.timezone, at: visit.occurred_at };
+    mock.baby.state.records = [visit, linked];
+    mock.baby.api.records = vi.fn(async (f: any) => ({ items: f.kinds.includes("question") ? [linked] : [], has_more: false }));
+    const moved = { ...visit, child_id: "sibling", revision: 2 };
+    if (phase === "confirmation") mock.baby.api.records.mockRejectedValueOnce(new ApiError("Offline", 0));
+    mock.baby.api.record.mockResolvedValue(moved);
+    await mount();
+    if (phase === "confirmation") {
+      await act(async () => { await outgoing().props.onPress(); });
+      // Visit validation succeeds, but the subsequent record read sees a reassignment.
+      mock.baby.api.record.mockResolvedValueOnce(visit);
+      await act(async () => { await confirmButton()!.props.onPress(); });
+    }
+    offline();
+    mock.baby.api.record.mockRejectedValue(new ApiError("Offline", 0));
+    await act(async () => { await button("Try again")?.props.onPress(); });
+    await settle();
+    await send();
+    expect(confirmButton()).toBeUndefined();
+    expect(mock.shared).toEqual([]);
+  });
+
   it("a successful list retry cannot clear a visit refusal from the initial load", async () => {
     cachedVisit(true);
     mock.baby.api.records.mockRejectedValueOnce(new ApiError("Access changed", 403));

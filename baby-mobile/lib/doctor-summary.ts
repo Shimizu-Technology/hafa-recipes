@@ -174,6 +174,7 @@ export const localEntries = (state: DeviceState, childId: string | null, first: 
 
 /** More than a summary can read. Better no full page than one quietly missing a note she'd want the doctor to see. */
 export class SummaryTooLong extends Error {}
+export class SummaryReadConflict extends Error {}
 
 /** All of it, from the API. Queued changes count, as they do on the Day view. */
 export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pick<BabyApi, "record">>, state: DeviceState, childId: string | null, first: string, last: string, timezone?: string | null, eventId?: string, visitId = eventId, visitDay?: string, birthDay?: string | null, checkupZone?: string, checkupChild = childId) {
@@ -197,7 +198,7 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
           if (filters.occurred_to && time(row.occurred_at) >= time(filters.occurred_to)) continue;
         }
         if (!latest.has(row.id) || latest.get(row.id) !== row.revision)
-          throw Error("Records changed. Refresh the summary and try again.");
+          throw new SummaryReadConflict("Records changed. Refresh the summary and try again.");
       }
       return;
     }
@@ -230,10 +231,10 @@ export async function summaryEntries(api: Pick<BabyApi, "records"> & Partial<Pic
         throw error;
       });
     if (broad && !pending && (!visit || visit.revision !== broad.revision || visit.occurred_at !== broad.occurred_at))
-      throw Error("This checkup changed. Refresh the summary and try again.");
+      throw new SummaryReadConflict("This checkup changed. Refresh the summary and try again.");
     if (visit && (visit.id !== visitId || visit.kind !== "event" || !visit.data.completed_test ||
         visit.child_id !== checkupChild))
-      throw Error("This checkup changed. Reopen it and review the summary.");
+      throw new SummaryReadConflict("This checkup changed. Reopen it and review the summary.");
     if (visit) {
       rows.push(visit);
       checkupZone = visit.data.timezone;
