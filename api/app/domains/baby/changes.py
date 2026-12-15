@@ -106,14 +106,17 @@ async def changes(db: Database, access: ChangesAccess,
                     scope &= ((model.app_user_id == access.actor) | (model.state != "deleted")) & attachment_visibility(access)
                 else:
                     scope &= (model.state == "deleted") | attachment_visibility(access)
-            sequence = model.change_seq
+            query = select(model).where(scope, model.space_id == grant.id,
+                model.change_seq > start, model.change_seq <= ceiling)
             if viewer and model is BabyRecord:
                 # Keep the indexed lower bound even when this caregiver sees an earlier edit.
                 sequence = visible_sequence(access.actor)
-                scope &= sequence > start
-            query = select(model, sequence.label("visible_seq")).where(scope, model.space_id == grant.id,
-                model.change_seq > start, model.change_seq <= ceiling).order_by(sequence).limit(limit + 1)
-            candidates.extend((seq, entity, row) for row, seq in await db.execute(query))
+                visible = query.add_columns(sequence.label("visible_seq")).where(sequence > start)
+                candidates.extend((seq, entity, row) for row, seq in await db.execute(
+                    visible.order_by(sequence).limit(limit + 1)))
+            else:
+                rows = await db.scalars(query.order_by(model.change_seq).limit(limit + 1))
+                candidates.extend((row.change_seq, entity, row) for row in rows)
         tombstones = await db.scalars(select(BabyMovedOut).where(BabyMovedOut.space_id == grant.id,
             BabyMovedOut.seq > start, BabyMovedOut.seq <= ceiling).order_by(BabyMovedOut.seq).limit(limit + 1))
         candidates.extend((row.seq, "removed", row) for row in tombstones)
