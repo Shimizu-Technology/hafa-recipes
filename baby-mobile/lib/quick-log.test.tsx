@@ -143,6 +143,29 @@ it("saves Both finished, with no duration and no running card", async () => {
 
 const feedActions = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "feed_action") as Extract<Mutation, { type: "feed_action" }>[];
 
+it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", "finish"]])(
+  "acknowledges %s before the reader check and ignores repeat taps", async (button, pending, kind) => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 60_000);
+    const at = new Date().toISOString();
+    let release!: (on: boolean) => void;
+    scope.readerAnswer = new Promise(resolve => { release = resolve; });
+    const pressOnce = target(button)!.props.onPress;
+    await act(async () => { pressOnce(); pressOnce(); });
+    expect(texts()).toContain(pending);
+    expect(target(pending)?.props.accessibilityState.busy).toBe(true);
+    expect(feedActions()).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(6000); release(true); });
+    await refresh();
+    expect(texts()).not.toContain(pending);
+    expect(feedActions()).toHaveLength(1);
+    expect(feedActions()[0].action).toMatchObject({ action: kind, at });
+  }
+);
+
 it("switches and finishes through durable actions behind the record: both sides, a duration only once finished", async () => {
   const b = setup();
   await mount();

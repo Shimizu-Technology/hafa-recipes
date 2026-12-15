@@ -601,7 +601,7 @@ struct BabyCareGlanceTests {
     }
 
     do {
-      // A tap redraws at once: the redraw waits at most a second for the network, and a slower send redraws when done.
+      // A scheduled refresh can take a short wait. Pending taps are drawn locally first.
       let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000); return true }, later: {})
       try check(fast, "a quick send is waited for")
       let redrawn = Flag()
@@ -615,6 +615,21 @@ struct BabyCareGlanceTests {
       // refresh: the tap's send and the fetch both time out after the redraw.
       let failing = try store("slow-failure")
       try failing.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let input = try failing.timelineInput()
+      let budget = BabyCareTimeline.redrawWait(pending: input.pending, now: at("2026-12-06T03:20:01Z"))
+      try check(BabyCareTimeline.redrawWait(pending: input.pending, now: at("2026-12-06T03:20:15Z")) == 1, "a later retry gets time to send")
+      try check(budget == 0 && BabyCareTimeline.redrawWait(pending: []) == 1, "the tap needs no network wait")
+      let later = Flag()
+      let waitedOnTap = await BabyCareTimeline.settle(within: budget, {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        return true
+      }, later: { later.set() })
+      try check(!waitedOnTap && !later.isSet, "redraw before network completion")
+      guard case .glance(let immediate) = BabyCareTimeline.content(at: at("2026-12-06T03:20:01Z"), state: input.state, pending: input.pending)
+        else { return try check(false, "local widget") }
+      try check(immediate.undo?.type == "wet", "the local tap already offers Undo")
+      try await Task.sleep(nanoseconds: 400_000_000)
+      try check(later.isSet, "refresh again once the send succeeds")
       let client = BabyCareSyncClient(store: failing, transport: { _ in
         try await Task.sleep(nanoseconds: 300_000_000)
         throw URLError(.timedOut)

@@ -51,12 +51,17 @@ struct SwitchFeedSideIntent: LiveActivityIntent {
   @Parameter(title: "Feed")
   var recordId: String
 
+  @Parameter(title: "Current side") var fromSide: String?
+
   init() {}
-  init(recordId: String) { self.recordId = recordId }
+  init(recordId: String, from side: String) {
+    self.recordId = recordId
+    fromSide = side
+  }
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.switchSide(recordId)
+    await BabyTimerTaps.switchSide(recordId, from: fromSide)
     #endif
     return .result()
   }
@@ -136,11 +141,11 @@ enum BabyTimerTaps {
     await afterHold(started.recordId)
   }
 
-  static func switchSide(_ recordId: String, now: Date = Date()) async {
+  static func switchSide(_ recordId: String, from displayed: String?, now: Date = Date()) async {
     let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
     if current?.endedAt != nil { return }
-    let side = current.map { other($0.side) } ?? runningSide(store, recordId).flatMap(other)
-    guard let side else { return reload() }
+    let liveSide = current?.side ?? runningSide(store, recordId)
+    guard let side = BabyTimerRequests.switchDestination(from: displayed, current: liveSide) else { return reload() }
     let tap: BabyCarePendingTap?
     do {
       tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, sideBefore: current?.side,
@@ -207,8 +212,6 @@ enum BabyTimerTaps {
     }
     reload()
   }
-
-  private static func other(_ side: String) -> String? { side == "left" ? "right" : side == "right" ? "left" : nil }
 
   private static func runningSide(_ store: BabyCareStore, _ recordId: String) -> String? {
     (try? store.state())?.snapshot?.running.first { $0.recordId == recordId }?.currentSide

@@ -1,6 +1,38 @@
 import SwiftUI
 import WidgetKit
 
+// WidgetKit can mark the controls pending before the intent even starts in a cold app.
+// Keep the original footprint and leave the clock and child label alone. Only the
+// generic acknowledgement can shed the invalidated styling, never private content.
+private struct CareActionFeedback: ViewModifier {
+  @Environment(\.redactionReasons) private var reasons
+  let ink: Color
+
+  func body(content: Content) -> some View {
+    let pending = reasons.contains(.invalidated)
+    content
+      .opacity(pending ? 0 : 1)
+      .disabled(pending)
+      .accessibilityHidden(pending)
+      .overlay {
+        if pending {
+          Label("Updating…", systemImage: "hourglass")
+            .font(.headline)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(ink)
+            .environment(\.redactionReasons, reasons.subtracting(.invalidated))
+        }
+      }
+  }
+}
+
+extension View {
+  func careActionFeedback(_ ink: Color) -> some View {
+    modifier(CareActionFeedback(ink: ink)).invalidatableContent()
+  }
+}
+
 /// "Last feed and diapers": home small and medium, and the three Lock Screen sizes (design ticket M3).
 struct BabyCareWidget: Widget {
   var body: some WidgetConfiguration {
@@ -31,24 +63,24 @@ struct BabyCareProvider: TimelineProvider {
   func getSnapshot(in context: Context, completion: @escaping (BabyCareEntry) -> Void) {
     if context.isPreview { return completion(Self.sample(at: .now)) }
     let now = Date()
-    completion(BabyCareEntry(date: now, content: BabyCareTimeline.content(at: now, state: try? BabyCareStore.shared.state(),
-                                                                          pending: (try? BabyCareStore.shared.pending()) ?? [])))
+    let input = try? BabyCareStore.shared.timelineInput()
+    completion(BabyCareEntry(date: now, content: BabyCareTimeline.content(at: now, state: input?.state, pending: input?.pending ?? [])))
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<BabyCareEntry>) -> Void) {
     Task {
       let store = BabyCareStore.shared
-      // Waiting taps go first, then a fresh snapshot, when the one on disk is old. The app's publish reloads us too, and
-      // a fetch right after it would only spend the refresh budget. The redraw waits at most a second for the network
-      // (#938: a tap must show at once); a slower send carries on and redraws when it's done, if it changed anything.
-      if BabyCareTimeline.needsFetch(try? store.state(), pending: (try? store.pending()) ?? [], now: .now()) {
-        _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait, {
+      let input = try? store.timelineInput(), queued = input?.pending ?? []
+      // Draw local taps without waiting for a send. A later change requests a second timeline.
+      if BabyCareTimeline.needsFetch(input?.state, pending: queued, now: .now()) {
+        _ = await BabyCareTimeline.settle(within: BabyCareTimeline.redrawWait(pending: queued), {
           await BabyCareSyncClient.shared.refresh()
         }, later: {
           WidgetCenter.shared.reloadTimelines(ofKind: BabyCareTimeline.widgetKind)
         })
       }
-      let clock = BabyCareInstant.now(), now = clock.date, state = try? store.state(), pending = (try? store.pending()) ?? []
+      let latest = try? store.timelineInput(), clock = BabyCareInstant.now(), now = clock.date
+      let state = latest?.state, pending = latest?.pending ?? []
       let entries = BabyCareTimeline.entryDates(from: now, state: state, pending: pending).map {
         BabyCareEntry(date: $0, content: BabyCareTimeline.content(at: $0, state: state, pending: pending))
       }
@@ -400,6 +432,7 @@ private struct MediumView: View {
         }
       }
       .frame(maxWidth: 168)
+      .careActionFeedback(BabyCarePalette.text)
     }
     .dynamicTypeSize(...homeTypeLimit)
   }

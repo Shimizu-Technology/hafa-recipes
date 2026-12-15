@@ -71,12 +71,12 @@ enum BabyTimerWords {
     formatter.setLocalizedDateFormatFromTemplate("jmm")
     let name = state.childLabel.isEmpty ? "" : "\(state.childLabel), "
     let started = formatter.string(from: state.startedAt)
+    let note = state.note.map { " \($0)" } ?? ""
     if let ended = state.endedAt {
       let (left, right) = state.seconds(at: ended)
-      return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right))."
+      return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right)).\(note)"
     }
     if stale { return "\(name)Still feeding? Started \(started). Open Håfa Baby to finish it." }
-    let note = state.note.map { " \($0)." } ?? ""
     return "\(name)Feeding, \(side(state.side).lowercased()) side, started \(started).\(note)"
   }
 

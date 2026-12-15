@@ -284,14 +284,22 @@ enum BabyCareTimeline {
 
   static func instant(_ text: String) -> Date? { BabyCareShared.instant(text) }
 
-  /// How long a redraw waits for the network after a tap (#938): long enough for a quick send, short enough to feel instant.
-  static let redrawWait: TimeInterval = 1
+  /// A local change already has everything needed to draw the new state and Undo.
+  /// Give older retries a chance to send before WidgetKit suspends the extension.
+  static func redrawWait(pending: [BabyCarePendingTap], now: Date = Date()) -> TimeInterval {
+    guard let latest = pending.last, let created = instant(latest.createdAt) else { return 1 }
+    return abs(now.timeIntervalSince(created)) <= BabyCareShared.undoShown ? 0 : 1
+  }
 
   /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes, only if it
   /// says something changed (the widget redraws then): a slow failure doesn't reload the timeline. True if it finished
   /// in time.
   static func settle(within limit: TimeInterval, _ work: @escaping @Sendable () async -> Bool,
                      later: @escaping @Sendable () -> Void) async -> Bool {
+    if limit <= 0 {
+      Task { if await work() { later() } }
+      return false
+    }
     final class Once: @unchecked Sendable {
       private let lock = NSLock()
       private var done = false

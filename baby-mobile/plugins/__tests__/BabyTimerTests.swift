@@ -113,6 +113,7 @@ struct BabyTimerTests {
       // An ended card drops a note it had while the Stop waited ("Waiting to sync"), and any Undo.
       var waiting = offered
       waiting.note = "Waiting to sync"
+      try check(BabyTimerWords.spoken(waiting, stale: false, at: stop).contains("Waiting to sync"), "an ended timer speaks its pending status")
       let last = waiting.finished()
       try check(last.note == nil && last.undo == nil && last.endedAt == offered.endedAt && last.leftSeconds == offered.leftSeconds, "the final card has no note or Undo")
     }
@@ -124,6 +125,10 @@ struct BabyTimerTests {
                                   "data": .object(["method": .string("breast"), "side": .string("left"), "state": .string("running"),
                                                    "actions": .array([.object(["id": .string("a"), "action": .string("start"), "at": .string("2026-12-06T03:00:00Z"),
                                                                                "side": .string("left")])])])]), "a running breastfeed with one start on its side")
+      try check(BabyTimerRequests.switchDestination(from: "right", current: "right") == "left", "switch to the displayed destination")
+      try check(BabyTimerRequests.switchDestination(from: "right", current: "left") == nil, "a delayed repeat never switches back")
+      try check(BabyTimerRequests.switchDestination(from: nil, current: "left") == "right", "older card with no displayed side")
+      try check(BabyTimerRequests.switchDestination(from: "right", current: nil) == nil, "no running side")
       let switched = BabyTimerRequests.feedAction("switch", side: "right", actionId: "b", at: at("2026-12-06T03:06:00Z"))
       try check(switched == .object(["action_id": .string("b"), "action": .string("switch"), "at": .string("2026-12-06T03:06:00Z"), "side": .string("right")]),
                 "a switch names its side, by action_id")
@@ -174,6 +179,7 @@ struct BabyTimerTests {
       let record = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
       try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "right", now: at("2026-12-06T03:06:00Z")) != nil, "switch")
       try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "left", now: at("2026-12-06T03:06:03Z")) == nil, "a double-tapped Switch is one")
+      try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "right", now: at("2026-12-06T03:06:06Z")) == nil, "a delayed tap on the same side changes nothing")
       try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "left", now: at("2026-12-06T03:06:06Z")) != nil, "a switch 6 seconds later is another")
       try check(try care.enqueueFeedAction(recordId: record, action: "finish", now: at("2026-12-06T03:14:00Z")) != nil, "stop")
       try check(try care.enqueueFeedAction(recordId: record, action: "finish", now: at("2026-12-06T03:14:10Z")) == nil, "a second Stop is nothing")

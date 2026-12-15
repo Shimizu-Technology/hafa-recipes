@@ -653,6 +653,11 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
+
+  /// The widget must draw a snapshot and its local actions from the same instant.
+  func timelineInput() throws -> (state: BabyCareState, pending: [BabyCarePendingTap]) {
+    try withFileLock { (try readState(), try readPending()) }
+  }
   /// The session and its own token, read together.
   /// The state and whether its own token is here, read under one lock, for the app's session check.
   func status() throws -> (BabyCareState, Bool) {
@@ -880,6 +885,9 @@ final class BabyCareStore: @unchecked Sendable {
       if queued.contains(where: { $0.action == "finish" }) { return nil }
       // Already stopped from here, and the API has it: a Switch or a second Stop would only be refused.
       if Self.sent(state, session, now: now).contains(where: { $0.recordId == recordId && $0.action == "finish" }) { return nil }
+      // ActivityKit may still show the old side after the repeat window. The queue
+      // already holds the requested change, even across processes.
+      if action == "switch", let side, queued.last?.side == side { return nil }
       let repeated = queued.contains { tap in
         tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
       }

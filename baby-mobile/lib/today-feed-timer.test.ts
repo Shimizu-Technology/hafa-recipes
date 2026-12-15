@@ -161,6 +161,26 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.restoreAllMocks(); });
 
+it("marks Pause itself busy during a slow write and keeps the time of the tap", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  legacyTimer(account);
+  await render();
+  await elapsed(60_000);
+  let release!: () => void;
+  account.commit.mockImplementationOnce(async change => {
+    await new Promise<void>(resolve => { release = resolve; });
+    account.state = change(account.state);
+  });
+  await press("Pause");
+  expect(find("Button", p => p.title === "Pause")[0].props.busy).toBe(true);
+  expect(find("Button", p => p.title === "Stop")[0].props.busy).toBeFalsy();
+  await elapsed(6000);
+  await act(async () => release());
+  await render();
+  expect(clock()).toBe("01:00");
+});
+
 it("finishes a timer from an older build the old way: timed, switched, saved once with Undo, then gone", async () => {
   const account = setup();
   account.state.bootstrap!.children[0].birth_date = "2026-10-01";

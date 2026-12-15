@@ -130,6 +130,13 @@ extension BabyTimerAttributes: ActivityAttributes {}
 
 /// The requests a Lock Screen or widget tap queues, in the API's own shapes (api/app/domains/baby/care_widget.py).
 enum BabyTimerRequests {
+  /// A late second delivery of "Switch to Left" must never switch back to Right.
+  /// Older cards have no originating side, so they retain their original behavior.
+  static func switchDestination(from displayed: String?, current: String?) -> String? {
+    guard let current, displayed == nil || displayed == current else { return nil }
+    return current == "left" ? "right" : current == "right" ? "left" : nil
+  }
+
   /// The app's "Still feeding?" threshold (`runningLimit` in lib/feed-reducer.ts).
   static let stillFeedingAfter: TimeInterval = 60 * 60
   /// A second tap of the same kind on the same feed this soon is a double tap, not another one.
