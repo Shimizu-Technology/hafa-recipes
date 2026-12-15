@@ -215,6 +215,8 @@ async def matching_removals(db, row, wanted, at, *, lock, sweeping=False):
         query = query.where(BabyTrash.purge_after > at)
     if sweeping:
         query = query.where(BabyTrash.deleted_at < row.purge_after)
+    # A sweep may have marked a row already loaded by the trash list.
+    query = query.execution_options(populate_existing=True)
     return await db.scalars(query.with_for_update(nowait=sweeping) if lock else query)
 
 
@@ -536,12 +538,20 @@ async def purge_due(db, *, at=None, limit=PURGE_BATCH):
         existing = set(await db.scalars(links))
         if existing:
             busy = existing.difference(await db.scalars(links.with_for_update(skip_locked=True)))
+    # Writers lock their space before starting an unlink. If one is still
+    # collecting the files for a successor, leave the evidence for next time.
+    protections = {row.id: protected_ids(row) for row in candidates}
+    spaces = {row.space_id for row in candidates if protections[row.id]}
+    available_spaces = set(await db.scalars(select(BabySpace.id).where(
+        BabySpace.id.in_(spaces)).order_by(BabySpace.id).with_for_update(skip_locked=True))) if spaces else set()
     expired = []
     for row in candidates:
         if row.record_id in busy:
             continue
-        protected = protected_ids(row)
+        protected = protections[row.id]
         if protected:
+            if row.space_id not in available_spaces:
+                continue
             # Older rows predate the per-photo marker. Never remove the only
             # evidence while a restore holds the surviving row's lock.
             try:

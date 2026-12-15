@@ -1740,11 +1740,45 @@ async def test_legacy_birth_day_expiry_preserves_later_milestone_privacy(fam, mo
     async with fam.api.sessions() as busy, fam.api.sessions() as sweep:
         await busy.get(BabyTrash, later.id, with_for_update=True)
         assert await purge_due(sweep, at=at) == 0
-    async with fam.api.sessions() as db:
-        assert await purge_due(db, at=at) == 1
+    # Pause the list after it has already loaded the unmarked item.
+    attachments = trash.attachments_of
+
+    async def sweep_before_files(db, access, items):
+        monkeypatch.setattr(trash, "attachments_of", attachments)
+        async with fam.api.sessions() as sweep:
+            assert await purge_due(sweep, at=at) == 1
+        return await attachments(db, access, items)
+
+    monkeypatch.setattr(trash, "attachments_of", sweep_before_files)
     await check_access()
     remaining, = await held(fam)
     assert (remaining.id, remaining.purge_after) == (later.id, later.purge_after)
+
+
+async def test_birth_expiry_defers_while_milestone_removal_is_in_flight(fam, monkeypatch):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    photo = await recheck.upload(fam.api, fam.family, "caregiver")
+    milestone = await save(fam, fam.hc, "milestone", title="Sits", child_id=await child_named(fam, "K"),
+                           data={"milestone_id": "6m-motor-1", "attachment_ids": [photo]})
+    step = await save(fam, fam.h, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    await delete(fam, fam.h, step)
+    birth, = await held(fam)
+    retire = trash.retire_unreferenced_attachments
+    swept = []
+
+    async def sweep_during_removal(*args, **kwargs):
+        async with fam.api.sessions() as sweep:
+            swept.append(await purge_due(sweep, at=birth.purge_after))
+        await retire(*args, **kwargs)
+
+    monkeypatch.setattr(trash, "retire_unreferenced_attachments", sweep_during_removal)
+    await remove_photo(fam, fam.hc, milestone, [])
+    assert swept == [0]
+    async with fam.api.sessions() as db:
+        assert await purge_due(db, at=birth.purge_after) == 1
+    remaining, = await held(fam)
+    assert photo in remaining.snapshot["protected_files"]
+    assert await listed(fam, reads(fam)["caregiver"]) == []
 
 
 async def test_birth_day_move_during_private_recovery_protects_source(fam, monkeypatch):
