@@ -42,6 +42,7 @@ from app.domains.baby.access import (
     CAREGIVER_PHOTO_KINDS,
     access_for,
     family_enabled,
+    is_labor_linked_attachment,
     is_labor_record,
     labor_linked_attachment,
     labor_media_ids,
@@ -588,13 +589,16 @@ async def returnable(db, item, identifiers, held):
     return [rows[value] for value in dict.fromkeys(str(value) for value in identifiers) if value in rows]
 
 
-async def put_back(db, access, item, rows):
-    returning = [row for row in rows if row.state == "deleted"]
+async def check_room(db, access, item, returning):
     if returning:
         total = await db.scalar(select(func.coalesce(func.sum(BabyAttachment.size), 0)).where(
             asset_scope(access, item.generation, BabyAttachment), BabyAttachment.state != "deleted"))
         if total + sum(row.size for row in returning) > MAX_TOTAL_BYTES:
             raise gone("no_room", 429)
+
+
+async def put_back(db, access, item, rows):
+    await check_room(db, access, item, [row for row in rows if row.state == "deleted"])
     # Every one is stamped, so a phone that dropped a file with its entry reads it again.
     for row in rows:
         row.state = "ready"
@@ -690,12 +694,9 @@ def destination(grant, record):
 def changed(item, place):
     """None when the entry is where the photo left it, or seen by fewer people; else why a parent must look first."""
     was = item.snapshot.get("audience")
-    if was is None:
-        # Held before this was recorded: proven only when nobody new could see it, or the kind alone decides it.
-        if place["audience"] != "caregivers" or item.snapshot.get("kind") in CAREGIVER_PHOTO_KINDS:
-            was = place["audience"]
-        else:
-            return "uncertain"
+    # Older saves could capture the *new* child while removing a photo.
+    if was not in AUDIENCES or "labor" not in item.snapshot:
+        return "uncertain"
     if item.snapshot.get("child_id") != place["child_id"]:
         return "subject"
     if AUDIENCES.index(place["audience"]) > AUDIENCES.index(was):
@@ -714,14 +715,69 @@ async def shown_child(db, access, value):
     return value if value and value in await readable_children(db, access, [value]) else None
 
 
+def needs_private_copy(item, rows, actor):
+    # A former uploader can still open a ready file by ID. A split hold can
+    # also be named in the deleted milestone's original list of files.
+    return item.snapshot.get("of") or any(row.app_user_id != actor or row.state == "ready" for row in rows)
+
+
+async def check_restricted(db, item, rows):
+    if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
+        raise gone("unverified_origin")
+    if item.snapshot.get("labor"):
+        raise gone("stays_on_entry")
+    for row in rows:
+        if await is_labor_linked_attachment(db, row):
+            raise gone("stays_on_entry")
+
+
+async def prepare_recovery(db, access, item, grant, files):
+    from app.domains.baby.moves import stage_copies
+
+    if item.kind != "file" or grant.role != "parent":
+        return access
+    rows = files_for(access, grant, item, files)
+    await check_restricted(db, item, rows)
+    if not needs_private_copy(item, rows, access.actor):
+        return access
+    actor, client, space = access.actor, access.client, grant.id
+    snapshots = [SimpleNamespace(id=row.id, object_key=row.object_key, byte_hash=row.byte_hash,
+                                 size=row.size, space_id=row.space_id, generation=row.generation, mime_type=row.mime_type)
+                 for row in rows]
+    # Staging releases the transaction before storage I/O. Lock and authorize again.
+    await stage_copies(db, actor, snapshots)
+    return await access_for(db, actor, client=client, space_id=space, write=True)
+
+
+async def detach_split_files(db, item):
+    """A private recovery withdraws the link even if another live record keeps the original ready."""
+    if not item.snapshot.get("of"):
+        return
+    entry = await db.scalar(select(BabyTrash).where(
+        BabyTrash.id == UUID(item.snapshot["of"]), BabyTrash.kind == "entry",
+        BabyTrash.record_id == item.record_id, BabyTrash.space_id == item.space_id,
+        BabyTrash.generation == item.generation).with_for_update())
+    if entry is not None:
+        data = entry.snapshot.get("data") or {}
+        remaining = [key for key in data.get("attachment_ids", []) if key not in item.attachment_ids]
+        entry.snapshot = {**entry.snapshot, "data": {**data, "attachment_ids": remaining}}
+
+
 async def restricted(db, access, grant, item, rows, at):
     """Back as a private entry of its own in the photo's own space: no baby, not a moment, never shown to caregivers,
     and in a personal space kept there. It never brings back its entry, a timer, a reminder or a visit."""
-    if item.snapshot.get("labor"):
-        # A birth-day photo stays out of Photos & papers: only its own entry can take it back.
-        raise gone("stays_on_entry")
-    await cancel_cleanup(db, item, at)
-    files = await put_back(db, access, item, rows)
+    from app.domains.baby.moves import claim_copy
+
+    await check_restricted(db, item, rows)
+    if needs_private_copy(item, rows, access.actor):
+        await check_room(db, access, item, rows)
+        files = [str(await claim_copy(db, access, row, grant)) for row in rows]
+        await detach_split_files(db, item)
+        await release(db, [item], at)
+    else:
+        await cancel_cleanup(db, item, at)
+        files = await put_back(db, access, item, rows)
+        await db.delete(item)
     snapshot = item.snapshot
     occurred = datetime.fromisoformat(snapshot["occurred_at"]) if snapshot.get("occurred_at") else item.deleted_at
     data = {"attachment_ids": files, **({"just_me": True} if grant.space.kind != "family" else {})}
@@ -730,7 +786,6 @@ async def restricted(db, access, grant, item, rows, at):
         title="Recovered photo" if len(files) == 1 else "Recovered photos", body="", occurred_at=occurred, data=data,
         child_id=None, creation_hash=hashlib.sha256(json.dumps({"restored": str(item.id)}).encode()).hexdigest())
     await touch(record, access.target)
-    await db.delete(item)
     return record
 
 
@@ -745,6 +800,8 @@ async def restore_file(db, access, grant, item, record, at, choice):
         await release(db, [item], at)
         await db.commit()
         raise gone("erased", 410)
+    if item.snapshot.get("kind") == "journal" and "labor" not in item.snapshot:
+        raise gone("unverified_origin")
     if choice.to == "restricted":
         if not parent:
             raise gone("needs_parent", 403)
@@ -768,13 +825,13 @@ async def restore_file(db, access, grant, item, record, at, choice):
         if not parent:
             raise gone("needs_parent", 403)
         raise HTTPException(409, {"code": "restricted_only", "reason": "uncertain"})
-    if why is not None:
+    if why is not None or choice.confirm is not None:
         if not parent:
             raise gone("needs_parent", 403)
         token = confirm_token(item, record, place)
         if choice.confirm != token:
             raise HTTPException(409, {
-                "code": "confirm_destination", "reason": why, "confirm": token,
+                "code": "confirm_destination", "reason": why or "changed", "confirm": token,
                 "removed": {"child_id": await shown_child(db, access, item.snapshot.get("child_id")),
                             "audience": item.snapshot.get("audience")},
                 "restore_to": {"child_id": await shown_child(db, access, place["child_id"]),
@@ -800,7 +857,13 @@ async def restore_file(db, access, grant, item, record, at, choice):
 async def restore(identifier: UUID, user: User, db: Database, generation: Generation, access: Access = None,
                   choice: RestoreChoice | None = Body(default=None)):
     access.check_generation(generation)
-    item, grant, _ = await held_item(db, access, identifier, write=True)
+    item, grant, files = await held_item(db, access, identifier, write=True)
+    if choice and choice.to == "restricted":
+        fresh = await prepare_recovery(db, access, item, grant, files)
+        if fresh is not access:
+            access = fresh
+            access.check_generation(generation)
+            item, grant, _ = await held_item(db, access, identifier, write=True)
     at = now()
     record = await db.scalar(select(BabyRecord).where(BabyRecord.id == item.record_id)
                              .with_for_update().execution_options(populate_existing=True))

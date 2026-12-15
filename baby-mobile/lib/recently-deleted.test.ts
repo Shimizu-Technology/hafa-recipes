@@ -35,6 +35,11 @@ describe("Recently Deleted", () => {
       removed: { child_id: null, audience: "parents" }, restore_to: { child_id: null, audience: null } });
     expect(restoreQuestion("no_room", { reason: "deleted" })).toBeNull();
   });
+  it("asks again without claiming the audience grew when the entry moved back", () => {
+    const original = { child_id: "a", audience: "parents" };
+    const question = restoreQuestion("confirm_destination", { reason: "changed", confirm: "fresh", removed: original, restore_to: original });
+    expect(restoreSheet(question!, [], true, true).message).toContain("Check the destination again");
+  });
   it("names each place without guessing a baby", () => {
     const children = [{ id: "a", name: "Mia" }, { id: "b", name: "Mia", birth_date: "2026-02-01" }];
     expect(placeLine({ child_id: null, audience: "parents" }, children)).toBe("No child assigned · Parents");

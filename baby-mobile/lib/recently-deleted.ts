@@ -31,7 +31,7 @@ export interface RestorePlace { child_id: string | null; audience: "owner" | "pa
  * apart, as a private entry of its own in the same space.
  */
 export type RestoreQuestion =
-  | { code: "confirm_destination"; reason: "subject" | "audience"; confirm: string; removed: RestorePlace; restore_to: RestorePlace }
+  | { code: "confirm_destination"; reason: "subject" | "audience" | "changed"; confirm: string; removed: RestorePlace; restore_to: RestorePlace }
   | { code: "restricted_only"; reason: "deleted" | "moved" | "full" | "uncertain" };
 
 const audiences = ["owner", "parents", "caregivers"] as const;
@@ -47,7 +47,7 @@ export function restoreQuestion(code: string | undefined, detail: unknown): Rest
   const value = (detail ?? {}) as Record<string, unknown>;
   if (code === "restricted_only" && ["deleted", "moved", "full", "uncertain"].includes(value.reason as string))
     return { code, reason: value.reason as "deleted" };
-  if (code === "confirm_destination" && ["subject", "audience"].includes(value.reason as string) && typeof value.confirm === "string") {
+  if (code === "confirm_destination" && ["subject", "audience", "changed"].includes(value.reason as string) && typeof value.confirm === "string") {
     const removed = place(value.removed), restoreTo = place(value.restore_to);
     if (removed && restoreTo) return { code, reason: value.reason as "subject", confirm: value.confirm, removed, restore_to: restoreTo };
   }
@@ -74,7 +74,8 @@ export function restoreSheet(question: RestoreQuestion, children: readonly Pick<
     return {
       title: again ? "Its entry changed again" : "Check where this photo will go",
       message: [`When removed: ${placeLine(question.removed, children)}`, `Restore to: ${to}`,
-        question.reason === "subject" ? "Its entry is now about a different child." : "More people would see it there."].join("\n"),
+        question.reason === "changed" ? "The entry changed while you were deciding. Check the destination again."
+          : question.reason === "subject" ? "Its entry is now about a different child." : "More people would see it there."].join("\n"),
       confirm: `Restore to ${to}`, apart,
     };
   }

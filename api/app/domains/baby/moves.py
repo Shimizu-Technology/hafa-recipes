@@ -190,6 +190,10 @@ async def prepare_move_files(db, actor, access, record_id=None):
         for asset in await db.scalars(select(BabyAttachment).where(
             access.condition(BabyAttachment), BabyAttachment.id.in_(identifiers), BabyAttachment.state == "ready"))]
     snapshots = [asset for asset in snapshots if await needs_copy(db, asset, moving_ids)]
+    await stage_copies(db, actor, snapshots)
+
+
+async def stage_copies(db, actor, snapshots):
     # Rollback releases even the discovery transaction before storage I/O.
     await db.rollback()
     prepared = {}
@@ -216,6 +220,11 @@ async def move_file(db, access, asset, source, destination, record_id, batch_ids
         asset.space_id, asset.generation = destination.id, destination.generation
         await touch(asset, destination)
         return asset.id
+    return await claim_copy(db, access, asset, destination)
+
+
+async def claim_copy(db, access, asset, destination):
+    """Claim staged bytes only after rechecking access and locking the original."""
     prepared = db.info.get("baby_move_files", {}).get(asset.id)
     signature = (asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation)
     if prepared is None or prepared[0] != signature:

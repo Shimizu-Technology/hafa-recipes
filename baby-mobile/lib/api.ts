@@ -136,6 +136,7 @@ export const trashRefusals: Record<string, string> = {
   confirm_destination: "Its entry changed. Check where this photo will go.",
   restricted_only: "This photo can’t go back on its entry.",
   needs_parent: "Its entry changed. A parent needs to restore this photo.",
+  unverified_origin: "We can’t verify this older photo’s privacy settings. It stays in Recently Deleted until its expiry date.",
   stays_on_entry: "This photo can only go back on its own entry.",
 };
 /** The row isn't in the space this write named. `moved` says where it went, so the write can follow it. */

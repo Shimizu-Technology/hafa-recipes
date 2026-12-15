@@ -118,14 +118,18 @@ since lost.
     null) and a `confirm` token. The token is bound to the item, the entry's exact revision, space, generation, baby and
     audience, so any later change, even back to the same values, needs a new choice. Sending it back as
     `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
-  - The entry was deleted, moved to another space or generation, is full, or the hold predates `audience` and caregivers
-    would see it now: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is
+  - The entry was deleted, moved to another space or generation, is full, or the hold lacks reliable removal
+    information: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is
     never named.
   - A photo never brings its deleted entry back. The entry has its own item and comes back only from it.
   - `{"to": "restricted"}` recovers the photo apart, as a new journal entry in the hold's own space titled "Recovered
     photo", with no baby, not a moment and not shown to caregivers; `just_me` in a personal space, so Create family never
     takes it along. It never recreates the entry, a timer, a reminder or a visit. A birth-day photo is refused with 409
     `stays_on_entry`: it only goes back on its own entry, so it stays out of Photos & papers.
+  - Older journal holds without a Birth day marker stay in Recently Deleted until expiry (`unverified_origin`).
+    Their saved child may reflect a later assignment. Neither an empty request nor private recovery can bypass this.
+  - Recovery of a different uploader’s photo, a live shared file or a separate milestone hold uses a new private copy.
+    The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
   - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
     or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.
   - Cancelling sends nothing: the item keeps its expiry and its cleanup job.
