@@ -3940,12 +3940,16 @@ describe("the care widgets' hooks", () => {
     await act(async () => { await baby.signOut(); await settle(); });
     expect(care.activities).not.toHaveBeenCalled();
   });
-  it("tells the widgets when another phone erased the account", async () => {
+  it.each(["refresh", "refreshProfiles"] as const)("tells the widgets when %s detects erasure on another phone", async (method) => {
     await mount();
     care.publish.mockClear();
     const read = mock.api.bootstrap;
     mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), active: false, spaces: [] }));
-    await act(async () => { await baby.refresh(); await settle(); });
+    await act(async () => {
+      const merged = await baby[method]();
+      if (method === "refreshProfiles") expect(merged).toBe(true);
+      await settle();
+    });
     expect(care.publish).toHaveBeenCalled();
     expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
   });
