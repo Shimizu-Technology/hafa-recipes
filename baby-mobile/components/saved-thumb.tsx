@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
@@ -31,9 +31,13 @@ export function SavedThumb(props: ThumbProps) {
 
 function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown, onError }: ThumbProps) {
   const b = useBaby(), c = useColors(), [source, setSource] = useState<Source>(() => verify || journalOnly ? null : ready(b, id, "thumb")),
-    [full, setFull] = useState<Source>(null), [verification, setVerification] = useState(0);
+    [full, setFull] = useState<Source>(null), [verification, setVerification] = useState(0), consumed = useRef(0);
   useEffect(() => {
     let active = true;
+    // Share only the immediate retry triggered by a denial. Later reconnects
+    // need a fresh read even while that retry is still in flight.
+    const rechecking = verification !== consumed.current;
+    consumed.current = verification;
     const now = source;
     const grant = verify && !journalOnly ? previewGrant(b, id, photoAudience(b)) : undefined;
     const unsubscribe = grant?.subscribe(recheck => {
@@ -46,7 +50,7 @@ function Picture({ id, journalOnly, verify, previewLabel, sharp = false, onKnown
     setFull(null);
     if (now === "file" && !verify && !journalOnly) return;
     // Already showing from memory: only the whole photo, for a large look, is still to come.
-    const known = !!now && !verify && !journalOnly, coming = known ? fileToken(b) : (grant ? grant.metadata(verification > 0) : journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
+    const known = !!now && !verify && !journalOnly, coming = known ? fileToken(b) : (grant ? grant.metadata(rechecking) : journalOnly ? b.api.attachment(id) : attachmentInfo(b, id)).then((item) => {
       if (!active || (grant && !grant.valid())) return null;
       if ((verify || journalOnly) && b.keeps?.() !== false) rememberAttachmentType(id, item.mime_type);
       onKnown?.();

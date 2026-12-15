@@ -983,9 +983,11 @@ async def delete_now(identifier: UUID, user: User, db: Database, generation: Gen
     """Any parent of the family may erase what's kept there; a caregiver only their own milestone with their own photos."""
     access.check_generation(generation)
     item, grant, files = await held_item(db, access, identifier, write=True)
-    if grant.role != "parent" and any(value not in files or files[value].app_user_id != access.actor
-                                      for value in item.attachment_ids):
-        raise gone("not_yours", 403)
+    if grant.role != "parent":
+        # A previously protected upload remains parents-only after its live link disappears.
+        visible = {str(row.id) for row in files_for(access, grant, item, files)}
+        if not visible.issuperset(item.attachment_ids):
+            raise gone("not_yours", 403)
     await release(db, [item], now())
     await db.commit()
     return Response(status_code=204)

@@ -241,3 +241,32 @@ it.each(["denial first", "denial last"])("rechecks from an offline placeholder w
   expect(b.api.attachment).toHaveBeenCalledTimes(5);
   expect(images()).toHaveLength(1);
 });
+
+it.each([true, false])("starts a new read on reconnect while a shared retry is pending (access now %s)", async authorized => {
+  const b = account(), photo = { mime_type: "image/webp" };
+  b.online = false;
+  b.api.attachment.mockRejectedValue(new Error("offline"));
+  const connect = async (online: boolean) => {
+    b.online = online;
+    await act(async () => renderer!.update(<SavedThumb id="a" verify />));
+  };
+  await draw(<SavedThumb id="a" verify />);
+  let deny!: () => void, settleRetry!: () => void;
+  b.api.attachment.mockImplementationOnce(() => new Promise((_, reject) => { deny = () => reject({ status: 404 }); }));
+  await connect(true);
+  await connect(false);
+  b.api.attachment.mockResolvedValueOnce(photo).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    settleRetry = () => authorized ? reject({ status: 404 }) : resolve(photo);
+  }));
+  await connect(true);
+  await act(async () => deny());
+  expect(images()).toHaveLength(0);
+  await connect(false);
+  if (authorized) b.api.attachment.mockResolvedValue(photo);
+  else b.api.attachment.mockRejectedValue({ status: 404 });
+  await connect(true);
+  expect(b.api.attachment).toHaveBeenCalledTimes(7);
+  expect(images()).toHaveLength(authorized ? 1 : 0);
+  await act(async () => settleRetry());
+  expect(images()).toHaveLength(authorized ? 1 : 0);
+});

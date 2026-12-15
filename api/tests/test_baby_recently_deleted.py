@@ -841,6 +841,14 @@ async def test_caregiver_trash_cannot_open_own_upload_linked_to_labor(fam, delet
     for suffix in ("", "?size=thumb"):
         assert (await fam.c.get(path + suffix, headers=caregiver)).status_code == 404
     assert items[0]["files"] == []
+    if delete_labor:
+        target = f"{API}/trash/{items[0]['id']}"
+        before = next(item for item in await held(fam) if str(item.id) == items[0]["id"])
+        refused = await fam.c.delete(target, headers=fam.hc)
+        assert (refused.status_code, refused.json()["detail"]) == (403, {"code": "not_yours"})
+        after = next(item for item in await held(fam) if item.id == before.id)
+        assert photo in after.attachment_ids and after.purge_after == before.purge_after
+        assert (await fam.c.get(path, headers=reads(fam)["owner"])).status_code == 200
 
 
 async def take_off(fam, record, photo):
