@@ -176,7 +176,7 @@ export function createBabyApi(
   current: () => boolean,
   transport: (input: string, init?: RequestInit) => Promise<Response> = fetch,
   /** The bootstrap this phone holds, saved or fresh, which sets the client level. */
-  known: () => Pick<Bootstrap, "spaces" | "personal_space_id" | "visit_import_available" | "labor_links_available" | "labor_writes_available" | "active"> | undefined = () => undefined,
+  known: () => Pick<Bootstrap, "ask_actions" | "spaces" | "personal_space_id" | "visit_import_available" | "labor_links_available" | "labor_writes_available" | "active"> | undefined = () => undefined,
   onSignInRequired: (required: boolean) => void = () => {}
 ) {
   let epoch = 0,
@@ -232,6 +232,8 @@ export function createBabyApi(
    * rest are read again (`consent_reread`). `askActionsState` is what the latest change answered with, or nothing.
    */
   let consentWrites = 0, consentFencedThrough = 0, askActionsState: string | undefined;
+  // A response may wait behind vault writes. Remember consent as soon as we hear it.
+  let observedConsent: string | undefined, highestConsent: string | undefined;
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -458,7 +460,16 @@ export function createBabyApi(
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
         if (path === "/bootstrap") {
-          if (sent < newestBootstrap || sent <= fencedThrough) throw stale;
+          if (sent <= fencedThrough) throw stale;
+          if (sent < newestBootstrap) {
+            // An earlier request can read the server later. Its membership data cannot land,
+            // but its higher consent revision rules out an older grant even during the reread.
+            const state = answer.ask_actions?.state;
+            if (!askActionsNewer(state, highestConsent ?? known()?.ask_actions?.state)) throw stale;
+            observedConsent = highestConsent = state;
+            bootstrapsAnswered++;
+            throw new ApiError("Your AI permission changed. Reading it again.", 410, true, undefined, "consent_reordered");
+          }
           if (!consentOrdered(answer, sent))
             throw new ApiError("Your AI permission changed. Reading it again.", 410, true, undefined, "consent_reread");
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) {
@@ -474,6 +485,8 @@ export function createBabyApi(
         }
         if (path === "/bootstrap") {
           newestBootstrap = sent;
+          observedConsent = answer.ask_actions?.state;
+          if (observedConsent) highestConsent = observedConsent;
           bootstrapsAnswered++;
           bootstrapOrder.set(answer, sent);
           for (const { id, generation: now, access_version: version } of answer.spaces ?? []) accessVersions.set(`${id}:${now}`, version);
@@ -564,7 +577,8 @@ export function createBabyApi(
    */
   function consentOrdered(answer: Bootstrap, sent: number) {
     const theirs = answer.ask_actions?.state;
-    if (askActionsNewer(askActionsState, theirs)) return false;
+    if (askActionsNewer(askActionsState, theirs) || askActionsNewer(highestConsent, theirs) ||
+        askActionsNewer(known()?.ask_actions?.state, theirs)) return false;
     return sent > consentFencedThrough || (!!askActionsState && !!theirs);
   }
 
@@ -610,7 +624,14 @@ export function createBabyApi(
     onboard: (installationId: string) => request<{ status: "created" | "existing"; app_user_id: string }>(
       "/api/auth/clerk-transition/onboard", "POST", { installation_id: installationId, intent: "create_account" }),
     readBootstrap: () => request<Bootstrap>("/bootstrap", "GET"),
-    bootstrap: () => request<Bootstrap>("/bootstrap", "POST", {}),
+    bootstrap: async () => {
+      try {
+        return await request<Bootstrap>("/bootstrap", "POST", {});
+      } catch (error) {
+        if (!(error instanceof ApiError && error.code === "consent_reordered")) throw error;
+        return request<Bootstrap>("/bootstrap", "POST", {});
+      }
+    },
     /** When a bootstrap was sent, among this client's: a later one's answer is newer. 0 for one this client didn't fetch. */
     bootstrapOrder: (answer: Bootstrap) => bootstrapOrder.get(answer) ?? 0,
     /**
@@ -621,6 +642,7 @@ export function createBabyApi(
     bootstrapFence: () => fencedThrough,
     /** Bootstraps this client has taken, so far: one more while a consent change was out leaves its order unknown. */
     bootstrapsAnswered: () => bootstrapsAnswered,
+    observedConsent: () => observedConsent,
     /** A merge under way checks this again: a consent change may have answered since its bootstrap was taken. */
     consentOrdered: (answer: Bootstrap) => consentOrdered(answer, bootstrapOrder.get(answer) ?? 0),
     enroll: (g: number) => {

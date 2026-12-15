@@ -87,7 +87,8 @@ export async function commitConsent<T>(b: ReturnType<typeof useBaby>, generation
     if (!now || !b.current() || b.api.lease() !== lease || now.generation !== generation) return s;
     if (b.api.bootstrapsAnswered() !== seen) {
       const ours = stateOf?.(result), theirs = now.ask_actions?.state;
-      if (!ours || !theirs || askActionsNewer(theirs, ours)) return s;
+      const received = b.api.observedConsent();
+      if (!ours || !theirs || !received || askActionsNewer(received, ours) || askActionsNewer(theirs, ours)) return s;
     }
     const next = apply(now, result);
     if (!next) return s;

@@ -681,6 +681,28 @@ describe("the client level", () => {
     });
     describe("Ask's reviewed changes (#1214)", () => {
       const granted = { consent_version: 1, granted: true, offered: true, state: "1.1.1" };
+      it.each([true, false])("keeps the higher server revision across overlapping reads (revocation arrives first %s)", async first => {
+        const { api, answer: send } = queued();
+        const initial = api.bootstrap();
+        await send(0, { ...answer([]), ask_actions: granted });
+        await initial;
+        const a = api.bootstrap(), b = api.bootstrap();
+        const revoked = { ...answer([]), ask_actions: { ...granted, state: "1.1.2", granted: false } };
+        if (first) {
+          await send(1, revoked);
+          await a;
+          await send(2, { ...answer([]), ask_actions: granted });
+          await expect(b).rejects.toMatchObject({ code: "consent_reread" });
+        } else {
+          await send(2, { ...answer([]), ask_actions: granted });
+          const pending = await b;
+          await send(1, revoked);
+          // Reread the whole account instead of trusting older membership data.
+          await send(3, revoked);
+          await expect(a).resolves.toMatchObject({ ask_actions: revoked.ask_actions });
+          expect(api.consentOrdered(pending)).toBe(false);
+        }
+      });
       it.each([
         ["a grant", (api: ReturnType<typeof createBabyApi>) => api.grantAskActions("1.1.0", 1), granted],
         ["a revoke", (api: ReturnType<typeof createBabyApi>) => api.revokeAskActions(1), { granted: false }],

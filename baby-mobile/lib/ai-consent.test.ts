@@ -8,7 +8,7 @@ vi.mock("react-native", () => ({
   } },
 }));
 
-import { ASK_ACTIONS_BODY, ASK_ACTIONS_TITLE, confirmAskActions, AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
+import { commitConsent, ASK_ACTIONS_BODY, ASK_ACTIONS_TITLE, confirmAskActions, AI_CONSENT_BODY, ASK_CONSENT_BODY, acknowledgeAsk, consentCopy, ensureAiConsent, needsAskAcknowledgment } from "./ai-consent";
 
 function baby(consent: boolean, profileSave = vi.fn(async (value: { ai_consent: boolean }) => ({ ...value }))) {
   const state = { bootstrap: { generation: 3, profile: { ai_consent: consent, display_name: "Kai" } } };
@@ -139,5 +139,22 @@ it("retires the old action state and requests a fresh one when Ask enables AI", 
   press("Allow processing");
   await expect(on).resolves.toBe(true);
   expect(b.state.bootstrap.ask_actions?.state).toBeUndefined();
+  expect(b.sync).toHaveBeenCalledOnce();
+});
+
+it.each(["3.1.3", undefined])("skips a queued grant when a newer read has answered but hasn't persisted (%s)", async state => {
+  const b = baby(true);
+  Object.assign(b.state.bootstrap, { ask_actions: { state: "3.1.1", granted: false } });
+  let answered = 0;
+  Object.assign(b.api, { bootstrapsAnswered: () => answered, observedConsent: () => state });
+  const commit = b.commit;
+  b.commit = async (...args) => {
+    answered++;
+    return commit(...args);
+  };
+  const applied = await commitConsent(b, 3, async () => ({ state: "3.1.2", consent_version: 1, granted: true }),
+    (now, result) => ({ ...now, ask_actions: result }), result => result.state);
+  expect(applied).toBe(false);
+  expect(b.state.bootstrap.ask_actions?.granted).toBe(false);
   expect(b.sync).toHaveBeenCalledOnce();
 });
