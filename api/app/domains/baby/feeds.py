@@ -3,11 +3,15 @@
 The result depends only on the set of actions, never on the order they arrived. Order is
 ``(at, finish, id)``: ``at`` compared as an instant, a finish after any side action at the same instant (so
 a finish never swallows a switch it ties with), then ``id`` as its lowercase UUID text.
+
+A pause closes the open segment at its tap and a resume opens a new one on the same side, so paused
+time is in no segment and never counts toward the duration.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 MAX_DURATION_MINUTES = 1440  # FeedingData's bound; longer cannot be one feed.
+PAUSE_ACTIONS = frozenset({"pause", "resume"})
 
 
 def instant(value):
@@ -22,31 +26,43 @@ def reduce_feed(actions):
     """What a feed's actions add up to: the earliest finish ends it, and later actions do nothing.
 
     A switch before the finish applies even if it arrived after it. The first action naming a
-    side opens the first segment, so phones whose clocks differ still give one result.
+    side opens the first segment, so phones whose clocks differ still give one result. While
+    paused, switches do nothing, and a pause or resume that changes nothing is ignored.
     """
     actions = ordered(actions)
     finish = next((item for item in actions if item["action"] == "finish"), None)
     applied = actions[: actions.index(finish)] if finish else actions
-    segments = []
+    segments, paused = [], False
     for item in applied:
-        if segments and segments[-1]["side"] == item["side"]:
+        if item["action"] == "pause":
+            if segments and not paused:
+                segments[-1]["ended_at"], paused = item["at"], True
+        elif item["action"] == "resume":
+            if paused:
+                segments.append({"side": segments[-1]["side"], "started_at": item["at"], "ended_at": None})
+                paused = False
+        elif paused or (segments and segments[-1]["side"] == item["side"]):
             continue
-        if segments:
-            segments[-1]["ended_at"] = item["at"]
-        segments.append({"side": item["side"], "started_at": item["at"], "ended_at": None})
-    if segments and finish:
+        else:
+            if segments:
+                segments[-1]["ended_at"] = item["at"]
+            segments.append({"side": item["side"], "started_at": item["at"], "ended_at": None})
+    # Stopped while paused, the last segment keeps its pause; the feed still ends at the stop.
+    if segments and finish and not paused:
         segments[-1]["ended_at"] = finish["at"]
     start = next((item for item in actions if item["action"] == "start"), None)
     first = segments[0] if segments else None
     sides = {segment["side"] for segment in segments}
     duration = None
     if finish and segments:
-        seconds = (instant(finish["at"]) - instant(segments[0]["started_at"])).total_seconds()
-        duration = round(seconds / 60, 2)
+        active = sum((instant(segment["ended_at"]) - instant(segment["started_at"]) for segment in segments),
+                     timedelta())
+        duration = round(active.total_seconds() / 60, 2)
         if duration > MAX_DURATION_MINUTES:
             duration = None
     return {
         "finished": finish is not None,
+        "paused": paused and finish is None,
         "segments": segments,
         "side": "both" if len(sides) > 1 else next(iter(sides), None),
         "started_at": start["at"] if start else first and first["started_at"],
@@ -76,6 +92,24 @@ def with_derived(data):
     if result["end_at"]:
         derived["end_at"] = result["end_at"]
     return derived
+
+
+def paused_ever(data):
+    """Whether a feed's taps include a pause or resume, which a build before them can't reduce."""
+    actions = data.get("actions") if isinstance(data, dict) else None
+    return isinstance(actions, list) and any(
+        isinstance(item, dict) and item.get("action") in PAUSE_ACTIONS for item in actions)
+
+
+def without_pauses(data):
+    """A feed as a build that can't read pauses sees it: no taps, so its reducer finds nothing to time.
+
+    The stored side, state, end and active minutes stand as they are. With the taps it would count paused
+    time, and keep a paused feed ticking.
+    """
+    if not paused_ever(data):
+        return data
+    return {key: value for key, value in data.items() if key != "actions"}
 
 
 def retimed(actions, at):

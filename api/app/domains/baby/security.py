@@ -4,6 +4,7 @@ import asyncio
 import threading
 from collections import Counter
 from contextlib import AsyncExitStack
+from contextvars import ContextVar
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.dependencies.utils import get_dependant, solve_dependencies
@@ -13,6 +14,15 @@ from starlette.responses import JSONResponse
 from app.auth import ClerkUser, get_current_user
 from app.config import get_settings
 from app.domains.workouts.privacy import PrivateFailureRoute
+
+FEED_PAUSE_HEADER = "X-Baby-Feed-Pause"
+# Whether this request's app or widget reads feed pauses: None outside a Baby request (an export, a worker).
+_feed_pause_reader: ContextVar[bool | None] = ContextVar("baby_feed_pause_reader", default=None)
+
+
+def legacy_feed_reader():
+    """A Baby request from a build that predates pause and resume, so it gets feeds it can reduce."""
+    return _feed_pause_reader.get() is False
 
 
 class BabyRoute(PrivateFailureRoute):
@@ -37,12 +47,15 @@ class BabyRoute(PrivateFailureRoute):
                         raise HTTPException(413, "Choose a smaller upload")
                     chunks.append(chunk)
                 request._body = b"".join(chunks)
+            reader = _feed_pause_reader.set(request.headers.get(FEED_PAUSE_HEADER) == "1")
             try:
                 response = await original(request)
             except HTTPException as error:
                 if error.status_code != 409 or not isinstance(error.detail, dict) or error.detail.get("code") != "moved":
                     raise
                 response = JSONResponse(error.detail, status_code=409)
+            finally:
+                _feed_pause_reader.reset(reader)
             response.headers["Cache-Control"] = "private, no-store"
             return response
 
