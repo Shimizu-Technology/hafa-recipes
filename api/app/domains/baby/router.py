@@ -33,6 +33,7 @@ from app.domains.baby.access import (
     labor_record_condition,
     parents_visit,
     refresh_labor_media_access,
+    shown_to_caregivers,
     touch,
 )
 from app.domains.baby.ask_gate import ASK_CONSENT_VERSION, ask_v2_on
@@ -2239,7 +2240,16 @@ async def delete_record(
         await retire_record_receipts(db, record_id=row.id)
     removed_attachments = row.data.get("attachment_ids", [])
     previous_media = labor_media_ids(row)
-    unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
+    # Wiping a shared Moment clears its sharing flag, so its deletion cannot
+    # reach caregivers through the ordinary record feed. Refresh even when
+    # none of its photos were visible (or there were no photos at all).
+    if access.enabled and row.kind == "journal" and shown_to_caregivers(row):
+        unchanged = set(await db.scalars(update(BabySpaceMember).where(
+            BabySpaceMember.space_id == row.space_id, BabySpaceMember.status == "active",
+            BabySpaceMember.role == "caregiver",
+        ).values(access_version=BabySpaceMember.access_version + 1).returning(BabySpaceMember.app_user_id)))
+    else:
+        unchanged = await hidden_removal_viewers(db, access, row, removed_attachments)
     child_id, snapshot = row.child_id, entry_snapshot(row)
     row.deleted_at, row.title, row.body, row.data, row.child_id = now(), "", "", {}, None
     row.revision, row.updated_at = row.revision + 1, now()

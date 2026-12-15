@@ -206,10 +206,7 @@ def event_query(owner, generation, child_id, window, *, family_only=False):
     changed = BabyRecord.data.op("@?")(literal_column("'$.exceptions[*].overrides ? (@ != null)'::jsonpath"))
     last_start = (window.lo - LOOKBACK - 2 * SLACK).date().isoformat()
     until = BabyRecord.data["recurrence"]["until"].as_string()
-    columns = EVENT_COLUMNS
-    if getattr(owner, "enabled", False):
-        columns += (BabyRecord.space_id, BabyRecord.generation)
-    query = kind_query(owner, generation, ("event",), *columns).where(
+    query = kind_query(owner, generation, ("event",), *EVENT_COLUMNS).where(
         or_(
             and_(recurring, or_(until.is_(None), until >= last_start, changed)),
             and_(BabyRecord.occurred_at < window.hi + SLACK, BabyRecord.occurred_at >= window.lo - LOOKBACK - SLACK),
@@ -243,6 +240,8 @@ async def occurrences(db, owner, generation, child_id, window):
     ``MAX_OCCURRENCES`` and one more are built, however many events there are.
     """
     query = event_query(owner, generation, child_id, window)
+    if getattr(owner, "enabled", False):
+        query = query.add_columns(BabyRecord.space_id, BabyRecord.generation)
     rows = (await db.execute(query.limit(ROW_LIMIT + 1))).all()
     streams = []
     for start in range(0, min(len(rows), ROW_LIMIT), BATCH):

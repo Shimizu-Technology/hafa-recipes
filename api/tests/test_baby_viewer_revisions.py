@@ -465,3 +465,21 @@ async def test_shown_milestone_resets_only_for_visible_removals(baby_api, family
     page = next(p for p in changes["spaces"] if p["id"] == str(family))
     assert page["reset"] is visible
     assert photo not in json.dumps(page)
+
+
+@pytest.mark.parametrize("with_photo", [True, False])
+async def test_deleted_shared_moment_resets_even_without_a_visible_photo(baby_api, family, upload, with_photo):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    photos = [await upload()] if with_photo else []
+    if photos:
+        await save(c, mine, "journal", {"birth_step": "check", "check": {"dilation_cm": 4}, "attachment_ids": photos})
+    moment = await save(c, mine, "journal", {"moment": True, "caregivers": True, "attachment_ids": photos}, "Park")
+    await make_caregiver(baby_api, family)
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    page = next(p for p in pages if p["id"] == str(family))
+    assert moment["id"] in [item["id"] for item in page["items"]]
+    params = {field: json.dumps({page["id"]: page[field]}) for field in ("cursor", "access_version")}
+    result = await c.delete(f"{API}/records/{moment['id']}", headers=mine, params={"revision": 1})
+    assert result.status_code == 204, result.text
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    assert next(p for p in changes["spaces"] if p["id"] == str(family))["reset"]
