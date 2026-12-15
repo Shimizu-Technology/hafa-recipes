@@ -287,6 +287,40 @@ it("keeps text available offline until an uncached original can be checked", asy
   expect(all("JournalComposer")).toHaveLength(1);
 });
 
+it.each(["journal", "direct"])("preserves a newer draft while checking the original via %s", async route => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = route === "journal" ? { draft: slot, kind: "journal" } : { id: photo.id, kind: photo.kind };
+  const draft = { ...photo, existing: true, files: [], body: "Earlier" };
+  b.state.drafts[slot] = draft;
+  let finish!: (row: BabyRecord) => void;
+  b.api.record.mockReturnValue(new Promise<BabyRecord>(resolve => { finish = resolve; }));
+  await mount();
+  expect(b.api.record).toHaveBeenCalledWith(photo.id);
+  b.state = { ...b.state, drafts: { [slot]: { ...draft, body: "Newer" } } };
+  await act(async () => finish(photo));
+  expect(all("JournalComposer")).toHaveLength(0);
+  expect(all("Notice").find(n => n.props.error)?.props.children).toMatch(/draft changed.*open/i);
+  await act(async () => renderer!.unmount());
+  expect(b.saveDraft).not.toHaveBeenCalled();
+  expect(b.state.drafts[slot].body).toBe("Newer");
+});
+
+it("keeps Discard above a vault error so retry stays in place", async () => {
+  const b = setup(), slot = "record:" + photo.id;
+  mock.params = { draft: slot, kind: "journal" };
+  b.state.drafts[slot] = { ...photo, existing: true, files: [], data: { private_recovery: true } };
+  await mount();
+  b.commit.mockRejectedValueOnce(new Error("Draft storage unavailable"));
+  vi.mocked(Alert.alert).mockImplementationOnce((_title, _body, buttons) => buttons![1].onPress!());
+  const discard = all("Button").find(n => n.props.title === "Discard this draft")!;
+  await act(async () => discard.props.onPress());
+  const error = all("Notice").find(n => n.props.error)!;
+  expect(error.props.children).toBe("Draft storage unavailable");
+  const controls = renderer!.root.findAll(n => n === discard || n === error);
+  expect(controls[0] === discard).toBe(true);
+  expect(b.state.drafts[slot]).toBeDefined();
+});
+
 it("explains a superseded discard while preserving the replacement draft", async () => {
   const b = setup(), slot = "record:" + photo.id;
   mock.params = { draft: slot, kind: "journal" };

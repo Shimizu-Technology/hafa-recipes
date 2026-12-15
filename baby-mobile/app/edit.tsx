@@ -99,7 +99,7 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
-    [readOnlyDraft, setReadOnlyDraft] = useState<"private" | "unverified">(),
+    [readOnlyDraft, setReadOnlyDraft] = useState<"private" | "unverified" | "changed">(),
     staleAssignment = useRef<EditorDraft | undefined>(undefined),
     staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
@@ -202,7 +202,16 @@ export default function Edit() {
         setReadOnlyDraft(undefined);
         staleAssignment.current = undefined;
         slotRef.current = openedSlot;
-        let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
+        const openingDraft = b.state.drafts[openedSlot];
+        // A previous editor can finish saving while we verify the original.
+        // Never start autosave with a superseded or discarded draft.
+        const draftChanged = () => {
+          const current = (b.latest?.() ?? b.state).drafts[openedSlot];
+          if (current === openingDraft || JSON.stringify(current) === JSON.stringify(openingDraft)) return false;
+          setReadOnlyDraft("changed");
+          return true;
+        };
+        let d = openingDraft && settledDraft(openingDraft, b.state);
         restored.current = !!d;
         const recordId = params.id ?? (d?.existing ? d.id : undefined);
         const cached = recordId ? b.records.find(r => r.id === recordId) : undefined;
@@ -215,7 +224,7 @@ export default function Edit() {
         // supplies a draft key, so check its original before enabling edits.
         if (d?.existing && d.kind === "journal" && !cached && !params.assign) {
           const original = b.online === false ? undefined : await b.api.record(d.id).catch(() => undefined);
-          if (!active || !b.current()) return;
+          if (!active || !b.current() || draftChanged()) return;
           if (!original || original.id !== d.id || original.data.private_recovery) {
             staleAssignment.current = b.state.drafts[openedSlot];
             setReadOnlyDraft(original?.data.private_recovery ? "private" : "unverified");
@@ -226,7 +235,7 @@ export default function Edit() {
           let row = cached;
           if (!row || row.cache_partial) {
             const start = b.state, fresh = await b.api.record(params.id);
-            if (!active || !b.current()) return;
+            if (!active || !b.current() || draftChanged()) return;
             if (fresh.data.private_recovery) {
               staleAssignment.current = b.state.drafts[openedSlot];
               setReadOnlyDraft("private");
@@ -250,6 +259,7 @@ export default function Edit() {
                   throw Error("This entry or your access changed. Reopen No child assigned.");
                 return { ...state, records: replaceRecord(state.records, fresh) };
               });
+              if (!active || !b.current() || draftChanged()) return;
             }
             row = fresh;
           }
@@ -1190,6 +1200,8 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
+  if (readOnlyDraft === "changed")
+    return <Screen title="Your draft" back><Notice error>The draft changed. Open it again to see the latest version.</Notice></Screen>;
   if (readOnlyDraft) {
     const recovered = readOnlyDraft === "private";
     const savedDraft = staleAssignment.current;
@@ -1198,13 +1210,13 @@ export default function Edit() {
       <Screen title={recovered ? "Recovered photo" : "Your draft"} back>
         <Notice>{recovered ? "Private recoveries are read-only. Open this entry in Journal to view it."
           : "The saved entry couldn’t be checked. Reopen this draft when connected to try again."}</Notice>
-        {!!error && <Notice error>{error}</Notice>}
         {unfinished && <>
           <Copy>You can copy your text before discarding this draft. The saved entry stays unchanged.</Copy>
           {!!savedDraft.title && <Copy selectable>{savedDraft.title}</Copy>}
           {!!savedDraft.body && <Copy selectable>{savedDraft.body}</Copy>}
           <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
         </>}
+        {!!error && <Notice error>{error}</Notice>}
       </Screen>
     );
   }
