@@ -1967,7 +1967,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
     await touch(row, access.target)
-    await record_change(db, access, row, previous)
+    unchanged = await record_change(db, access, row, previous)
     await release_arrival_anchors(db, access, row, anchors)
     await refresh_labor_media_access(db, row, previous_media)
     if row.kind == "event" and row.child_id and row.child_id != previous_child:
@@ -1975,8 +1975,8 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     # Files taken off an entry go to Recently Deleted, each on its own.
-    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments):
-        await retire_unreferenced_attachments(db, access, generation, removed_attachments)
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, unchanged=unchanged):
+        await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:
             await settle_running_feeds(db, access, generation, child_id, changed=row.id)
@@ -2273,6 +2273,8 @@ async def export(user: User, db: Database, client: Client = None):
     records = [row for row in await rows(BabyRecord)
                if row.deleted_at is None and not (legacy_client(client) and row.kind not in V1_KINDS)]
     family = await contacts_for(db, member)
+    for start in range(0, len(records), 1000):
+        await load_viewer_revisions(db, access, records[start:start + 1000])
     readable = await readable_journal_children(db, records, access)
     links = await readable_visit_events(db, records, access)
     hidden = await caregiver_labor_attachments(db, records, access)

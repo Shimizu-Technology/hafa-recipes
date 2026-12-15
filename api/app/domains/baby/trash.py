@@ -154,12 +154,12 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers):
     return True
 
 
-async def keep_files(db, access, generation, row, identifiers):
+async def keep_files(db, access, generation, row, identifiers, *, unchanged=None):
     """Files a save took off an entry, each kept on its own so each can go back. False when they aren't kept."""
     if not getattr(access, "enabled", False) or not await available(db):
         return False
     held, at = [], now()
-    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held)
+    await retire_unreferenced_attachments(db, access, generation, identifiers, held=held, unchanged=unchanged)
     for file in held:
         job = await hold(db, access.actor, [file], at)
         db.add(trash_row(access, row, "file", [file], file_snapshot(row), job, at))

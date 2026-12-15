@@ -412,8 +412,13 @@ class BabyAccess:
                 # The same reader's view as any other answer: a caregiver's visit without its private fields or a
                 # number's visit link, and a caregiver's diaper or unshown milestone without its photos.
                 hidden_attachments = await caregiver_labor_attachments(db, [row], self)
-                details["record"] = visit_response(row, details["record"], self, hidden_attachments)
                 from app.domains.baby.lifecycle import readable_visit_events
+                from app.domains.baby.viewer_revisions import load, translated
+
+                await load(db, self, [row])
+                visible = visit_response(row, details["record"], self, hidden_attachments)
+                details["record"] = jsonable_encoder(translated(visible, row, self))
+                details["revision"] = details["record"].get("revision")
 
                 if isinstance(details["record"].get("data"), dict) and "own_event_id" in details["record"]["data"] and row.id not in await readable_visit_events(db, [row], self):
                     details["record"]["data"] = {key: value for key, value in details["record"]["data"].items() if key != "own_event_id"}

@@ -258,3 +258,83 @@ async def test_migration_077_needs_076_is_idempotent_and_reverts(baby_api):
     async with baby_api.sessions() as db:
         assert not await db.scalar(text("SELECT to_regclass('public.baby_record_viewer_revisions') IS NOT NULL"))
         assert not await db.scalar(text("SELECT 1 FROM schema_migrations WHERE version=77"))
+
+
+@pytest.mark.parametrize("erase", [False, True])
+async def test_hidden_photo_removal_does_not_reset_or_send_an_id_to_caregiver(baby_api, family, upload, erase):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, photo = await photographed_diaper(baby_api, family, upload)
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    params = {field: json.dumps({page["id"]: page[field] for page in pages}) for field in ("cursor", "access_version")}
+    if erase:
+        assert (await c.delete(f"{API}/attachments/{photo}", headers=mine)).status_code == 204
+    else:
+        await parent_sets_photos(c, family, diaper, [])
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    page = next(item for item in changes["spaces"] if item["id"] == str(family))
+    assert not page["reset"]
+    assert not [item for item in page["items"] if item["id"] in (photo, diaper["id"])]
+
+
+async def test_explicit_erase_of_a_shared_moment_invalidates_caregiver_cache(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    photo, keep = await upload(), await upload()
+    await save(c, mine, "journal", {"moment": True, "caregivers": True, "attachment_ids": [photo, keep]}, "Park")
+    await make_caregiver(baby_api, family)
+    pages = (await c.get(f"{API}/changes", headers=theirs)).json()["spaces"]
+    page = next(p for p in pages if p["id"] == str(family))
+    assert any(item["id"] == photo for item in page["items"])
+    assert (await c.delete(f"{API}/attachments/{photo}", headers=mine)).status_code == 204
+    params = {field: json.dumps({page["id"]: page[field]}) for field in ("cursor", "access_version")}
+    changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
+    assert next(p for p in changes["spaces"] if p["id"] == str(family))["reset"]
+
+
+@pytest.mark.usefixtures("upload")
+async def test_explicit_erase_of_caregivers_own_milestone_photo_is_visible(baby_api, family):
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    await make_caregiver(baby_api, family)
+    own = await recheck.upload(baby_api, family, "other", mine["X-Baby-Generation"])
+    milestone = await save(c, theirs, "milestone", {"attachment_ids": [own]}, title="First tooth")
+    seen = await read(c, theirs, milestone)
+    assert (await c.delete(f"{API}/attachments/{own}", headers=mine)).status_code == 204
+    assert (await read(c, theirs, milestone))["revision"] == seen["revision"] + 1
+
+
+async def test_export_and_moved_reply_use_the_caregivers_visible_revision(baby_api, family, upload):  # noqa: F811
+    c, (_, theirs) = baby_api.client, mine_and_theirs(family)
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    await parent_sets_photos(c, family, diaper, [first, await upload()])
+    exported = await c.get(f"{API}/export", headers=theirs)
+    assert exported.status_code == 200, exported.text
+    record = next(row for row in exported.json()["records"] if row["id"] == diaper["id"])
+    assert record["revision"] == seen["revision"] and record["updated_at"] == seen["updated_at"]
+    personal = await recheck.invites.personal(baby_api, "other")
+    moved = await c.patch(f"{API}/records/{diaper['id']}", headers=records.headers(personal, "other", 1),
+                          json={"revision": seen["revision"], "title": "Earlier edit"})
+    assert moved.status_code == 409, moved.text
+    detail = moved.json()
+    assert detail["code"] == "moved"
+    assert detail["revision"] == detail["record"]["revision"] == seen["revision"]
+    assert "attachment_ids" not in detail["record"]["data"]
+
+
+async def test_hidden_update_does_not_reorder_the_first_page_or_consume_a_slot(baby_api, family, upload):  # noqa: F811
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    first, photo = await photographed_diaper(baby_api, family, upload)
+
+    async def page(cursor):
+        result = await c.get(f"{API}/changes", headers=theirs,
+                             params={"cursor": json.dumps({str(family): cursor}), "limit": 1})
+        return next(p for p in result.json()["spaces"] if p["id"] == str(family))
+
+    before = await page(0)
+    assert before["items"][0]["id"] == first["id"]
+    second = await save(c, mine, "diaper", {"type": "wet"}, "Later")
+    await parent_sets_photos(c, family, first, [photo, await upload()])
+    first_page = await page(0)
+    assert first_page["items"] == before["items"]
+    second_page = await page(first_page["cursor"])
+    assert [item["id"] for item in second_page["items"]] == [second["id"]]
+    assert not second_page["has_more"]

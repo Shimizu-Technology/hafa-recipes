@@ -24,7 +24,9 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    any_,
     delete,
+    func,
     select,
     text,
 )
@@ -37,7 +39,7 @@ from app.domains.baby.access import (
     labor_linked_ids,
     shown_to_caregivers,
 )
-from app.domains.baby.models import BabyAttachment, BabySpaceMember, Base
+from app.domains.baby.models import BabyAttachment, BabyRecord, BabySpaceMember, Base
 
 RECEIPT_KEYS = ("actions", "session_actions")
 
@@ -57,7 +59,6 @@ class BabyRecordViewerRevision(Base):
 class Seen:
     hidden: tuple[int, ...]
     updated_at: object
-    change_seq: int | None
 
     def offset(self, revision):
         return sum(1 for value in self.hidden if value <= revision)
@@ -95,15 +96,17 @@ async def load(db, access, rows):
     seen = ledger(access)
     if seen is None:
         return
-    ids = [row.id for row in rows if caregiver_of(row, access)]
+    ids = {row.id: row.space_id for row in rows if caregiver_of(row, access)}
     for identifier in ids:
         seen.pop(identifier, None)
     if not ids or not await available(db):
         return
     for item in await db.scalars(select(BabyRecordViewerRevision).where(
-            BabyRecordViewerRevision.record_id.in_(ids), BabyRecordViewerRevision.app_user_id == access.actor,
+            BabyRecordViewerRevision.record_id.in_(list(ids)), BabyRecordViewerRevision.app_user_id == access.actor,
             BabyRecordViewerRevision.epoch == epoch())):
-        seen[item.record_id] = Seen(tuple(item.hidden_revisions or ()), item.visible_updated_at, item.visible_change_seq)
+        if item.space_id != ids[item.record_id]:
+            continue
+        seen[item.record_id] = Seen(tuple(item.hidden_revisions or ()), item.visible_updated_at)
 
 
 def seen_by(row, access):
@@ -114,12 +117,6 @@ def seen_by(row, access):
 def viewer_revision(row, access):
     seen = seen_by(row, access)
     return row.revision - seen.offset(row.revision) if seen else row.revision
-
-
-def hidden_latest(row, access):
-    """Whether this reader's last news of the row is older than its last change, which only touched hidden photos."""
-    seen = seen_by(row, access)
-    return seen is not None and row.revision in seen.hidden
 
 
 def translated(result, row, access):
@@ -192,8 +189,10 @@ async def record_change(db, access, row, previous):
     touched = sorted(set(before_ids) | set(after_ids))
     labor = await labor_linked_ids(db, access, row.generation, touched)
     hidden_row = row.kind in HIDDEN_PHOTO_KINDS and not shown_to_caregivers(row)
+    # Explicit erasure has already retired the file. Its former uploader still saw it before this write.
     owners = dict((await db.execute(select(BabyAttachment.id, BabyAttachment.app_user_id).where(
-        BabyAttachment.id.in_(touched), BabyAttachment.state == "ready"))).all()) if hidden_row else {}
+        BabyAttachment.id.in_(touched), BabyAttachment.space_id == row.space_id,
+        BabyAttachment.generation == row.generation))).all()) if hidden_row else {}
     owners = {str(key): value for key, value in owners.items()}
 
     def view(ids, viewer):
@@ -201,9 +200,11 @@ async def record_change(db, access, row, previous):
         return [value for value in ids if value not in labor and (
             not hidden_row or (row.kind == "milestone" and owners.get(value) == viewer))]
 
+    unchanged = set()
     for viewer in sorted(caregivers):
         if view(before_ids, viewer) != view(after_ids, viewer):
             continue
+        unchanged.add(viewer)
         current = await db.scalar(select(BabyRecordViewerRevision).where(
             BabyRecordViewerRevision.record_id == row.id, BabyRecordViewerRevision.app_user_id == viewer,
         ).with_for_update())
@@ -216,6 +217,7 @@ async def record_change(db, access, row, previous):
                   "visible_updated_at": updated_at, "visible_change_seq": change_seq}
         await db.execute(insert(BabyRecordViewerRevision).values(record_id=row.id, app_user_id=viewer, **values)
                          .on_conflict_do_update(index_elements=["record_id", "app_user_id"], set_=values))
+    return unchanged
 
 
 async def forget_role(db, space_id, app_user_id):
@@ -225,9 +227,12 @@ async def forget_role(db, space_id, app_user_id):
             BabyRecordViewerRevision.space_id == space_id, BabyRecordViewerRevision.app_user_id == app_user_id))
 
 
-def skip_in_changes(row, access, start):
-    """A delta row whose only news since `start` is hidden from this caregiver stays out of their page."""
-    seen = seen_by(row, access)
-    return (seen is not None and row.deleted_at is None and row.revision in seen.hidden
-            and seen.change_seq is not None and seen.change_seq <= start)
-
+def visible_sequence(actor):
+    """Order and limit the page by the last visible edit. A deletion always uses its own sequence."""
+    view = BabyRecordViewerRevision
+    prior = select(view.visible_change_seq).where(
+        view.app_user_id == actor, view.epoch == epoch(), view.record_id == BabyRecord.id,
+        view.space_id == BabyRecord.space_id, BabyRecord.deleted_at.is_(None),
+        BabyRecord.revision == any_(view.hidden_revisions),
+    ).correlate(BabyRecord).scalar_subquery()
+    return func.coalesce(prior, BabyRecord.change_seq)
