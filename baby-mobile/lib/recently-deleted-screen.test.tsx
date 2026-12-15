@@ -3,8 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type DeviceState, type TrashItem } from "./models";
 
-const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn() }));
-vi.mock("react-native", () => ({ View: "View", Text: "Text", Alert: { alert: mock.alert } }));
+const mock = vi.hoisted(() => ({ baby: null as any, toast: vi.fn(), alert: vi.fn(), announce: vi.fn() }));
+vi.mock("react-native", () => ({ View: "View", Text: "Text", Alert: { alert: mock.alert }, AccessibilityInfo: { announceForAccessibility: mock.announce } }));
 vi.mock("expo-image", () => ({ Image: "Image" }));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -43,7 +43,7 @@ async function choose(index: number, title: string) {
   await act(async () => undefined);
 }
 
-beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); mock.toast.mockReset(); mock.alert.mockReset(); clearPhotoCaches(); });
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); mock.toast.mockReset(); mock.alert.mockReset(); mock.announce.mockReset(); clearPhotoCaches(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 describe("Recently Deleted", () => {
@@ -272,11 +272,43 @@ describe("Recently Deleted", () => {
         { id: "l2", name: "Lani", birth_date: "2026-03-01", revision: 1 }];
       return api;
     }
+    const changed = (revision: number, original_only = false) => new ApiError("changed", 409, false, undefined, "confirm_destination",
+        { original_only, reason: "subject", confirm: "token" + revision, removed: { child_id: "k", audience: "parents", child_revision: 1 },
+          restore_to: { child_id: "l", audience: "parents", child_revision: revision } });
+    it("keeps one pending preview through two profile updates and announces the result", async () => {
+      const api = withChildren();
+      mock.baby.refresh = vi.fn();
+      let finish!: () => void;
+      api.restoreTrash.mockRejectedValueOnce(changed(2)).mockImplementationOnce(() => new Promise((_, reject) => {
+        finish = () => reject(changed(3));
+      }));
+      await mount();
+      await choose(0, "Restore photo");
+      for (const revision of [2, 3]) {
+        mock.baby.state.bootstrap.children[1] = { id: "l", name: "Ana", revision };
+        await act(async () => renderer!.update(<RecentlyDeleted />));
+      }
+      await act(async () => finish());
+      expect(api.restoreTrash).toHaveBeenCalledTimes(2);
+      expect(question().props.message).toContain("Restore to: Ana · Parents");
+      expect(mock.announce).toHaveBeenLastCalledWith(question().props.message);
+      await pick("Restore to Ana · Parents");
+      expect(api.restoreTrash).toHaveBeenLastCalledWith(photo, expect.anything(), { confirm: "token3" });
+    });
+    it("replaces a stale video comparison when its original entry disappears", async () => {
+      const api = withChildren();
+      api.trash.mockResolvedValueOnce({ items: [{ ...photo, files: [{ id: "v", name: "clip.mp4", mime_type: "video/mp4" }] }], days: 30 });
+      mock.baby.refresh = vi.fn();
+      const message = "This file can only go back on its original entry.";
+      api.restoreTrash.mockRejectedValueOnce(changed(2, true)).mockRejectedValueOnce(new ApiError(message, 409, false, undefined, "stays_on_entry"));
+      await mount();
+      await choose(0, "Restore photo");
+      expect(question().props.message).toBe(message);
+      expect(question().props.actions).toEqual([]);
+      expect(mock.announce).toHaveBeenLastCalledWith(message);
+    });
     it.each([false, true])("refreshes an outdated comparison without restoring (cancel: %s)", async cancel => {
       const api = withChildren();
-      const changed = (revision: number) => new ApiError("changed", 409, false, undefined, "confirm_destination",
-        { reason: "subject", confirm: "token" + revision, removed: { child_id: "k", audience: "parents", child_revision: 1 },
-          restore_to: { child_id: "l", audience: "parents", child_revision: revision } });
       mock.baby.refresh = vi.fn(async () => {
         mock.baby.state.bootstrap.children[1] = { id: "l", name: "Ana", revision: 3 };
       });

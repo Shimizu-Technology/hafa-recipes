@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type DeviceState, type TrashItem } from "../lib/models";
@@ -21,6 +21,10 @@ function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state
       item.space_id === row.space_id && item.generation === row.generation);
 }
 
+function originalOnlyMessage(reason: string) {
+  return reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.";
+}
+
 /**
  * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
  * has left. In a family both parents see what either deleted there; a caregiver only their own milestones and photos.
@@ -30,7 +34,7 @@ export default function RecentlyDeleted() {
   const b = useBaby(), toast = useToast(), [loaded, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
     // Where a photo would go, asked before it goes back (#1239). `again` when a confirmed place changed meanwhile.
-    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean; rechecked?: boolean }>(),
+    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean; rechecked?: boolean; refusal?: string }>(),
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
@@ -50,9 +54,11 @@ export default function RecentlyDeleted() {
     const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
-  const stale = !!asked && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
+  const previewing = useRef<typeof asked>(undefined);
+  const stale = !!asked && !asked.refusal && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
   useEffect(() => {
-    if (!asked || !stale) return;
+    if (!asked) { previewing.current = undefined; return; }
+    if (!stale || previewing.current === asked) return;
     let active = true;
     // A second correction may put the refreshed profiles ahead of the prompt.
     // Request at most one new comparison per opening. Never replay a restore.
@@ -61,13 +67,20 @@ export default function RecentlyDeleted() {
       if (!active || current.rechecked || !needsProfileRefresh(current.question, b.latest().bootstrap?.children ?? [])) return;
       const fenced = fence(current.item);
       if (!fenced) return;
+      // Profile sync may toggle stale while this is in flight. Only closing or
+      // replacing the question should discard its answer.
+      previewing.current = current;
       try {
         await b.api.restoreTrash(current.item, fenced, { to: "preview" });
       } catch (error) {
-        if (!active || !(error instanceof ApiError)) return;
+        if (!(error instanceof ApiError)) return;
         const question = restoreQuestion(error.code, error.detail);
         if (question && (question.code === "confirm_destination" || canRecoverApart(current.item, question))) {
           setAsked(open => open === current ? { ...current, question, again: true, rechecked: true } : open);
+        } else if (error.status >= 400 && error.status < 500) {
+          const refusal = question?.code === "restricted_only"
+            ? originalOnlyMessage(question.reason) : messageFor(error);
+          setAsked(open => open === current ? { ...current, refusal } : open);
         }
       }
     }
@@ -96,7 +109,7 @@ export default function RecentlyDeleted() {
         question = error instanceof ApiError ? restoreQuestion(code, error.detail) : null;
       // Nothing changed: the photo stays here with its own days left until she chooses.
       if (question?.code === "restricted_only" && !canRecoverApart(item, question))
-        return toast(question.reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.");
+        return toast(originalOnlyMessage(question.reason));
       if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
       if (code === "erased" || code === "already_back") drop(item);
       if (code === "already_back") void b.sync();
@@ -150,8 +163,15 @@ export default function RecentlyDeleted() {
   ]);
   // The sheet closes on a choice; a further question opens it again with the new place.
   const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { setAsked(undefined); restore(item, choice); };
-  const sheet = asked && restoreSheet(asked.question, bootstrap?.children ?? [],
+  const sheet = asked?.refusal ? { title: "Can’t restore this item", message: asked.refusal, confirm: null, apart: "" }
+    : asked && restoreSheet(asked.question, bootstrap?.children ?? [],
     familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again, asked.item.kind === "entry");
+  const previousMessage = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (sheet?.message && previousMessage.current && sheet.message !== previousMessage.current)
+      AccessibilityInfo.announceForAccessibility(sheet.message);
+    previousMessage.current = sheet?.message;
+  }, [sheet?.message]);
   const who = parent ? " Both parents see what’s deleted from your family." : caregiver ? " You see only what you deleted." : "";
   return <Screen title="Recently Deleted" back>
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
@@ -171,7 +191,7 @@ export default function RecentlyDeleted() {
       ] : []} />
     <ActionSheet visible={!!asked} onClose={() => setAsked(undefined)} title={sheet?.title} message={sheet?.message}
       cancelTitle="Keep in Recently Deleted"
-      actions={asked && sheet ? [
+      actions={asked && !asked.refusal && sheet ? [
         ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
           disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
         ...(canRecoverApart(asked.item, asked.question) ? [
