@@ -145,7 +145,12 @@ since lost.
 
 ## Routes (client 3, family gate on, 404 otherwise)
 
-- `GET /trash`: `{items, days}`. Each item: `id, kind, space_id, record_id, deleted_at, purge_after`, the entry's
+- `GET /trash?limit=&before=`: `{items, days, next}`, newest first, `limit` (1 to 500, default 500) at a time. `next`
+  starts the following page (send it as `before`), or is null when there's no more. It's a mark just past the last item
+  this reader was shown, so a restore or Delete now between pages never skips or repeats anything, and an item that
+  expires between pages simply isn't listed. The query leaves out other generations and, for a caregiver, the parents'
+  deletions, so items the reader can't see never use up a page or hide older ones; a page is never empty unless there's
+  nothing to show. Builds without paging send neither and get the newest 500 they may see. Each item: `id, kind, space_id, record_id, deleted_at, purge_after`, the entry's
   `kind, title, body, occurred_at, child_id` and its `moment` and `concern` flags, and `files: [{id, name, mime_type}]`
   (only files the reader may see).
 - `GET /trash/{id}/files/{file_id}?size=thumb`: the file's bytes or 512px thumbnail, under the same media lock, while
@@ -162,7 +167,9 @@ since lost.
   no baby. Both open `app/recently-deleted.tsx`: a 3-across grid, newest first, of each item's first photo (or a words tile
   with the entry's title), with "N days left" under it. Tapping an item asks Restore or Delete now. Delete now is a
   destructive confirm: "Delete now? This can't be undone."
-- The list is read on open and kept in memory only. Thumbnails go through the album's photo cache (`trashPhotoSource`,
+- The list is read on open, 60 at a time, and kept in memory only. Show older (under the grid) reads the next page; if
+  it fails, what's shown stays and the same button says Try again. After a restore the list is read again as far as she'd
+  opened it. Thumbnails go through the album's photo cache (`trashPhotoSource`,
   scoped by account), so a sign-out or account switch clears them.
 - After a restore the list is read again, so a photo that went back with its entry leaves too.
 - Deleting a moment, note, concern, question or milestone from its editor says it moves to Recently Deleted for the

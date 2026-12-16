@@ -27,7 +27,7 @@ const item = (id: string, more: Partial<TrashItem> = {}): TrashItem => ({ id, ki
 function setup({ items = [item("a"), item("b", { files: [] })], role = "parent", days = 30 }: { items?: TrashItem[]; role?: string; days?: number } = {}) {
   const state = { ...emptyState(), bootstrap: { generation: 1, profile: { timezone: "Pacific/Guam" }, recently_deleted: { days },
     spaces: [{ id: "mine", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "fam", kind: "family", role, generation: 4, access_version: 1 }] } };
-  const api = { record: vi.fn(), lease: () => 1, assertLease: vi.fn(), trash: vi.fn(async () => ({ items, days })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
+  const api = { record: vi.fn(), lease: () => 1, assertLease: vi.fn(), trash: vi.fn(async (_page?: { limit?: number; before?: string }) => ({ items, days, next: null as string | null })), restoreTrash: vi.fn(async () => ({ record: {} })), deleteTrash: vi.fn(async () => undefined),
     trashFileUrl: (a: string, f: string) => `https://api/trash/${a}/files/${f}`, fileHeaders: () => ({}), attachment: vi.fn(), attachmentUrl: vi.fn() };
   mock.baby = { state, commit: async (fn: (s: DeviceState) => DeviceState) => { mock.baby.state = fn(mock.baby.state); }, latest: () => mock.baby.state, api, getToken: async () => "header.e30.sig", sync: vi.fn(async () => undefined) };
   return api;
@@ -245,5 +245,143 @@ describe("Recently Deleted", () => {
     await act(async () => undefined);
     expect(all("Notice")).toHaveLength(0);
     expect(words()).toContain("Nothing deleted in the last 30 days.");
+  });
+  describe("older items, a page at a time", () => {
+    const many = (from: number, count: number) => Array.from({ length: count }, (_, n) => item(`i${from + n}`, { files: [] }));
+    /** 130 items served 60 at a time, the way the API pages them: `next` names the last one shown. */
+    function paged(total = many(0, 130)) {
+      const api = setup({ items: total });
+      api.trash.mockImplementation(async ({ limit = 500, before } = {}) => {
+        const from = before ? total.findIndex((one) => one.id === before) + 1 : 0, page = total.slice(from, from + limit);
+        return { items: page, days: 30, next: from + limit < total.length ? page[page.length - 1].id : null };
+      });
+      return { api, total };
+    }
+    const older = () => all("Button").find((n) => /older/.test(n.props.accessibilityLabel));
+    const press = async (node = older()) => { await act(async () => { node!.props.onPress(); }); await act(async () => undefined); };
+
+    it("keeps Show older reachable after deleting the only loaded item", async () => {
+      const api = setup();
+      api.trash.mockResolvedValueOnce({ items: [item("one")], days: 30, next: "more" })
+        .mockResolvedValueOnce({ items: [item("two")], days: 30, next: null });
+      await mount();
+      await choose(0, "Delete now");
+      await act(async () => mock.alert.mock.calls[0][2][1].onPress());
+      expect(tiles()).toHaveLength(0);
+      await press();
+      expect(tiles()).toHaveLength(1);
+      expect(api.trash).toHaveBeenLastCalledWith({ before: "more", limit: 60 });
+    });
+    it("clears parent tiles and ignores an older page arriving after demotion", async () => {
+      const { api } = paged();
+      await mount();
+      let finish!: () => void;
+      api.trash.mockImplementationOnce(() => new Promise(resolve => {
+        finish = () => resolve({ items: [item("private")], days: 30, next: null });
+      })).mockResolvedValueOnce({ items: [], days: 30, next: null });
+      await press();
+      await act(async () => { tiles()[0].props.onPress(); });
+      const { state } = mock.baby;
+      mock.baby.state = { ...state, bootstrap: { ...state.bootstrap, spaces: state.bootstrap.spaces.map(
+        (space: { id: string }) => space.id === "fam" ? { ...space, role: "caregiver", access_version: 2 } : space) } };
+      await act(async () => renderer!.update(<RecentlyDeleted />));
+      await act(async () => finish());
+      expect(sheet().props.visible).toBe(false);
+      expect(tiles()).toHaveLength(0);
+      expect(older()).toBeUndefined();
+    });
+    it("shows the newest page, then older ones from Show older until there are no more", async () => {
+      const { api } = paged();
+      await mount();
+      expect(tiles()).toHaveLength(60);
+      expect(api.trash).toHaveBeenLastCalledWith({ limit: 60 });
+      expect(older()!.props.title).toBe("Show older");
+      await press();
+      expect(api.trash).toHaveBeenLastCalledWith({ limit: 60, before: "i59" });
+      await press();
+      expect(tiles().map((n) => n.props.accessibilityLabel.split(",")[0])).toEqual(many(0, 130).map((one) => one.entry.title));
+      expect(older()).toBeUndefined();
+    });
+    it("keeps what's shown when an older page fails, and Try again stays in the same place", async () => {
+      const { api } = paged();
+      await mount();
+      const before = all("Button").indexOf(older()!);
+      api.trash.mockRejectedValueOnce(new Error("offline"));
+      await press();
+      expect(tiles()).toHaveLength(60);
+      expect(older()!.props.title).toBe("Try again");
+      expect(all("Button").indexOf(older()!)).toBe(before);
+      expect(all("Notice")[0].props.children).toMatch(/^Older items need a connection to load\./);
+      await press();
+      expect(tiles()).toHaveLength(120);
+      expect(all("Notice")).toHaveLength(0);
+      expect(older()!.props.title).toBe("Show older");
+    });
+    it("is busy, not gone, while a page loads, and a second tap asks once", async () => {
+      const { api } = paged();
+      await mount();
+      let finish!: () => void;
+      const real = api.trash.getMockImplementation()!;
+      api.trash.mockImplementationOnce((page) => new Promise((done) => { finish = () => done(real(page)); }));
+      await act(async () => { older()!.props.onPress(); });
+      expect(older()!.props.busy).toBe(true);
+      await act(async () => { older()!.props.onPress(); });
+      expect(api.trash).toHaveBeenCalledTimes(2);
+      await act(async () => { finish(); });
+      await act(async () => undefined);
+      expect(tiles()).toHaveLength(120);
+    });
+    it("reads again as far as she'd opened after a restore, without losing or repeating anything", async () => {
+      const { api, total } = paged();
+      await mount();
+      await press();
+      api.restoreTrash.mockImplementationOnce(async () => { total.splice(1, 1); return { record: {} }; });
+      await choose(1, "Restore");
+      const labels = tiles().map((n) => n.props.accessibilityLabel.split(",")[0]);
+      expect(labels).toHaveLength(120);
+      expect(new Set(labels).size).toBe(120);
+      expect(labels).not.toContain("Moment i1");
+      expect(labels.at(-1)).toBe("Moment i120");
+      await press();
+      expect(tiles()).toHaveLength(129);
+      expect(older()).toBeUndefined();
+    });
+    it("waits for the new cursor when another parent deletes two items during a restore", async () => {
+      const { api, total } = paged();
+      await mount();
+      let finish!: () => void;
+      const real = api.trash.getMockImplementation()!;
+      api.trash.mockImplementationOnce(page => new Promise(done => { finish = () => done(real(page)); }));
+      api.restoreTrash.mockImplementationOnce(async () => {
+        total.splice(0, 1);
+        total.unshift(...many(130, 2));
+        return { record: {} };
+      });
+      await choose(0, "Restore");
+      await press();
+      expect(api.trash).toHaveBeenCalledTimes(2);
+      expect(older()!.props.busy).toBe(true);
+      await act(async () => finish());
+      await press();
+      expect(api.trash).toHaveBeenLastCalledWith({ limit: 60, before: "i58" });
+      await press();
+      expect(tiles().map(n => n.props.accessibilityLabel.split(",")[0])).toEqual(total.map(one => one.entry.title));
+    });
+    it("lets a restore's fresh read win over an older page still loading", async () => {
+      const { api, total } = paged();
+      await mount();
+      let finish!: () => void;
+      const real = api.trash.getMockImplementation()!;
+      api.trash.mockImplementationOnce((page) => new Promise((done) => { finish = () => done(real(page)); }));
+      await act(async () => { older()!.props.onPress(); });
+      api.restoreTrash.mockImplementationOnce(async () => { total.splice(0, 1); return { record: {} }; });
+      await choose(0, "Restore");
+      await act(async () => { finish(); });
+      await act(async () => undefined);
+      const labels = tiles().map((n) => n.props.accessibilityLabel.split(",")[0]);
+      expect(labels).toHaveLength(60);
+      expect(labels[0]).toBe("Moment i1");
+      expect(older()!.props.busy).toBe(false);
+    });
   });
 });

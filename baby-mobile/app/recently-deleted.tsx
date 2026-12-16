@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
@@ -21,27 +21,92 @@ function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state
       item.space_id === row.space_id && item.generation === row.generation);
 }
 
+/** How many it reads at a time. Older ones come a page at a time from Show older. */
+const PAGE = 60;
+
 /**
  * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
  * has left. In a family both parents see what either deleted there; a caregiver only their own milestones and photos.
  * Read when it opens and kept in memory only, like the album.
  */
+function audience(state: DeviceState) {
+  return JSON.stringify([state.bootstrap?.generation, readAccessKey(state.bootstrap),
+    state.changes?.access, state.changes?.memberships]);
+}
+
 export default function RecentlyDeleted() {
+  const b = useBaby();
+  // Clear the grid, selected item and cursor together when the reader's grant changes.
+  return <DeletedList key={JSON.stringify([b.owner, audience(b.state)])} />;
+}
+
+function DeletedList() {
   const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
+    [next, setNext] = useState<string | null>(null), [older, setOlder] = useState<"idle" | "busy" | "failed">("idle"),
+    shown = useRef(0), read = useRef(0),
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
+  function refresh() {
+    // Retire the old cursor immediately, including any append already in flight.
+    read.current += 1;
+    setOlder("busy");
+    setAttempt(read.current);
+  }
   useEffect(() => {
     let active = true;
+    const want = shown.current;
     setFailed(false);
-    b.api.trash().then((answer) => { if (active) setItems(answer.items); }).catch(() => { if (active) setFailed(true); });
+    // Read again as far as she'd scrolled, so a restore never takes the older items she'd opened away.
+    (async () => {
+      const found: TrashItem[] = [], seen = new Set<string>();
+      let before: string | null = null;
+      do {
+        const answer = await b.api.trash({ limit: PAGE, ...(before ? { before } : {}) });
+        if (!active) return;
+        for (const item of answer.items) if (!seen.has(item.id)) {
+          seen.add(item.id);
+          found.push(item);
+        }
+        before = answer.next ?? null;
+      } while (before && found.length < want);
+      return { found, before };
+    })().then(result => {
+      if (!active || !result || attempt !== read.current) return;
+      const { found, before } = result;
+      shown.current = found.length;
+      setItems(found);
+      setNext(before);
+      setOlder("idle");
+    }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [attempt]);
+  async function showOlder() {
+    if (!next || older === "busy" || attempt !== read.current) return;
+    const reading = read.current;
+    setOlder("busy");
+    try {
+      const answer = await b.api.trash({ limit: PAGE, before: next });
+      // A restore read the list again meanwhile: that read wins.
+      if (reading !== read.current) return;
+      setItems((now) => {
+        const all = [...(now ?? []), ...answer.items.filter((one) => !now?.some((seen) => seen.id === one.id))];
+        shown.current = all.length;
+        return all;
+      });
+      setNext(answer.next ?? null);
+      setOlder("idle");
+    } catch {
+      if (reading === read.current) setOlder("failed");
+    }
+  }
   const drop = (item: TrashItem) => setItems((now) => now?.filter((one) => one.id !== item.id));
   /** Its own space's fence, as this phone holds it now: a restore or Delete now goes only there, and nowhere it's left. */
   const fence = (item: TrashItem) => {
-    const space = (b.latest ? b.latest() : b.state).bootstrap?.spaces?.find((one) => one.id === item.space_id);
+    const current = b.latest ? b.latest() : b.state;
+    if (audience(current) !== audience(b.state)) return null;
+    const space = current.bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
   async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean) {
@@ -49,7 +114,7 @@ export default function RecentlyDeleted() {
     const fenced = fence(item);
     if (!fenced) {
       toast("You’re no longer in the space this was deleted from.");
-      setAttempt((n) => n + 1);
+      refresh();
       return;
     }
     setBusy(true);
@@ -58,7 +123,7 @@ export default function RecentlyDeleted() {
       drop(item);
       toast(done);
       // A restore can take others with it (a photo goes back with its moment), so the list is read again.
-      if (reread) setAttempt((n) => n + 1);
+      if (reread) refresh();
       void b.sync();
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
@@ -116,12 +181,19 @@ export default function RecentlyDeleted() {
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
     {failed ? <View style={{ gap: 8 }}>
       <Notice>Recently Deleted needs a connection to load.</Notice>
-      <Button secondary title="Try again" onPress={() => setAttempt((n) => n + 1)} />
+      <Button secondary title="Try again" onPress={refresh} />
     </View>
       : !items ? <Loading label="Looking for what was deleted…" />
-      : !items.length ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
-      : <View testID="recently-deleted" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
-        {items.map((item) => <DeletedTile key={item.id} item={item} timeZone={bootstrap?.profile.timezone} onPress={() => setChosen(item)} />)}
+      : !items.length && !next ? <Copy tone="muted">{`Nothing deleted in the last ${days} days.`}</Copy>
+      : <View style={{ gap: 12 }}>
+        <View testID="recently-deleted" style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -1 }}>
+          {items.map((item) => <DeletedTile key={item.id} item={item} timeZone={bootstrap?.profile.timezone} onPress={() => setChosen(item)} />)}
+        </View>
+        {/* Stays where it is while it loads and if it fails, so a second tap lands on the same button. */}
+        {next ? <Button secondary lines={1} icon={older === "failed" ? "refresh" : "chevron-down"} busy={older === "busy"}
+          title={older === "failed" ? "Try again" : "Show older"}
+          accessibilityLabel={older === "failed" ? "Try again to show older deleted items" : "Show older deleted items"} onPress={() => void showOlder()} /> : null}
+        {older === "failed" ? <Notice>Older items need a connection to load.</Notice> : null}
       </View>}
     <ActionSheet visible={!!chosen} onClose={() => setChosen(undefined)} title={chosen && trashCaption(chosen, bootstrap?.profile.timezone)}
       actions={chosen ? [

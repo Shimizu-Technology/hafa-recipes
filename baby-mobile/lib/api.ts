@@ -817,8 +817,12 @@ export function createBabyApi(
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),
-    /** What she deleted in the last 30 days, newest first. Only at an API that sends `recently_deleted`. */
-    trash: () => request<{ items: TrashItem[]; days: number }>("/trash"),
+    /** What she deleted in the last 30 days, newest first, a page at a time. Only at an API that sends `recently_deleted`.
+     * `next` starts the following page; an API without paging sends none and its one page is everything. */
+    trash: (page: { limit?: number; before?: string } = {}) => {
+      const query = [page.limit ? `limit=${page.limit}` : "", page.before ? `before=${encodeURIComponent(page.before)}` : ""].filter(Boolean).join("&");
+      return request<{ items: TrashItem[]; days: number; next?: string | null }>(query ? `/trash?${query}` : "/trash");
+    },
     trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
     /** Back where it was, in its own space: the entry as it reads now. */
     restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>

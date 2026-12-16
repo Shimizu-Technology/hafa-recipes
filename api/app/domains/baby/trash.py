@@ -10,13 +10,15 @@ own milestone deletions and their own photos. In a personal space, only its owne
 """
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import time
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import (
     Column,
     DateTime,
@@ -84,6 +86,9 @@ CAREGIVER_KEPT = KEPT_KINDS & CAREGIVER_KINDS
 MAX_FILES = {"source": 8}
 PURGE_EVERY = 600
 PURGE_BATCH = 500
+# A page of Recently Deleted, and how many rows it reads at a time to fill one.
+PAGE_MAX = 500
+PAGE_SCAN = 200
 router = APIRouter(tags=["baby"], route_class=BabyRoute)
 
 
@@ -475,22 +480,71 @@ def item_response(access, grant, item, files, children):
             "files": [{"id": str(file.id), "name": file.name, "mime_type": file.mime_type} for file in files]}
 
 
+def page_mark(item):
+    """Where the next page starts: just past this item, which the reader has already seen. Never a hidden item's."""
+    raw = json.dumps([item.deleted_at.isoformat(), str(item.id)]).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def read_mark(before):
+    try:
+        values = json.loads(base64.b64decode(before + "=" * (-len(before) % 4), altchars=b"-_", validate=True))
+        if not isinstance(values, list) or len(values) != 2 or not all(isinstance(v, str) for v in values):
+            raise ValueError
+        at, identifier = values
+        at = datetime.fromisoformat(at)
+        if at.tzinfo is None:
+            raise ValueError
+        return at, UUID(identifier)
+    except (ValueError, TypeError, binascii.Error):
+        raise HTTPException(422, "Start again from the newest") from None
+
+
+def seen_by(access):
+    """What `may_see` allows, as far as the database can tell, so hidden items never crowd out older ones. A space at
+    another generation shows nothing; a caregiver sees only their own milestone deletions without the parents' photos.
+    `may_see` still decides: it alone checks who uploaded a caregiver's photos."""
+    allowed = []
+    for grant in access.spaces:
+        here = and_(BabyTrash.space_id == grant.id, BabyTrash.generation == grant.generation)
+        if grant.space.kind == "family" and grant.role == "parent":
+            allowed.append(here)
+        elif grant.space.kind != "family":
+            allowed.append(and_(here, BabyTrash.deleted_by == access.actor))
+        else:
+            allowed.append(and_(here, BabyTrash.deleted_by == access.actor,
+                                BabyTrash.snapshot["kind"].astext.in_(sorted(CAREGIVER_KEPT)),
+                                BabyTrash.snapshot["parents"].astext.is_distinct_from("true")))
+    return or_(*allowed) if allowed else text("false")
+
+
 @router.get("/trash")
-async def recently_deleted(user: User, db: Database, access: Access = None):
+async def recently_deleted(user: User, db: Database, access: Access = None, limit: int = Query(PAGE_MAX, ge=1, le=PAGE_MAX),
+                           before: str | None = Query(None, max_length=200)):
+    """Newest first, `limit` at a time. `next` is where the following page starts, or null once there's no more. Builds
+    without paging send neither and read the first page, as before. A restore or Delete now between pages never skips
+    or repeats anything: a page starts just past the last item the reader saw, whatever has gone since."""
     if not getattr(access, "enabled", False) or access.client != "3" or not await available(db):
         raise HTTPException(404, "Not found")
-    grants, at = {grant.id: grant for grant in access.spaces}, now()
-    parent_of = [grant.id for grant in access.spaces if grant.space.kind == "family" and grant.role == "parent"]
-    items = list(await db.scalars(select(BabyTrash).where(
-        BabyTrash.space_id.in_(list(grants)), BabyTrash.purge_after > at,
-        or_(BabyTrash.deleted_by == access.actor, BabyTrash.space_id.in_(parent_of)),
-    ).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id).limit(500)))
-    # Every item's files and babies in two reads, not two per item.
-    files = await attachments_of(db, access, items)
-    items = [item for item in items if may_see(access, grants[item.space_id], item, files)]
-    children = await readable_children(db, access, [item.snapshot.get("child_id") for item in items])
-    return {"items": [item_response(access, grants[item.space_id], item, files, children) for item in items],
-            "days": TRASH_DAYS}
+    grants, at, mark = {grant.id: grant for grant in access.spaces}, now(), read_mark(before) if before else None
+    shown, files = [], {}
+    while len(shown) <= limit:
+        query = select(BabyTrash).where(seen_by(access), BabyTrash.purge_after > at)
+        if mark:
+            query = query.where(or_(BabyTrash.deleted_at < mark[0],
+                                    and_(BabyTrash.deleted_at == mark[0], BabyTrash.id < mark[1])))
+        batch = list(await db.scalars(query.order_by(BabyTrash.deleted_at.desc(), BabyTrash.id.desc()).limit(PAGE_SCAN)))
+        # Each batch's files in one read, however many items it has.
+        found = await attachments_of(db, access, batch)
+        files.update(found)
+        shown += [item for item in batch if may_see(access, grants[item.space_id], item, found)]
+        if len(batch) < PAGE_SCAN:
+            break
+        mark = batch[-1].deleted_at, batch[-1].id
+    more, shown = len(shown) > limit, shown[:limit]
+    children = await readable_children(db, access, [item.snapshot.get("child_id") for item in shown])
+    return {"items": [item_response(access, grants[item.space_id], item, files, children) for item in shown],
+            "days": TRASH_DAYS, "next": page_mark(shown[-1]) if more else None}
 
 
 def waiting(job, at):

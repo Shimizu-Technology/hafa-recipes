@@ -1132,3 +1132,114 @@ async def test_family_creation_copies_a_held_personal_photo_once_for_the_batch(f
     async with fam.api.sessions() as db:
         assert photo in (await db.get(BabyRecord, UUID(original["id"]))).data["attachment_ids"]
     assert await stored(fam, copied)
+
+
+async def copies(fam, item, count, *, newer=True, **changes):
+    """Synthetic rows like `item`, each a second apart, newer or older than every item kept so far."""
+    start = now() + timedelta(days=1) if newer else item.deleted_at - timedelta(days=1)
+    async with fam.api.sessions() as db:
+        db.add_all(BabyTrash(**{"space_id": item.space_id, "generation": item.generation, "deleted_by": item.deleted_by,
+                                "kind": item.kind, "record_id": item.record_id, "attachment_ids": item.attachment_ids,
+                                "snapshot": item.snapshot, "purge_after": item.purge_after,
+                                "deleted_at": start - timedelta(seconds=n), **changes}) for n in range(count))
+        await db.commit()
+
+
+async def pages(fam, headers, limit):
+    seen, before = [], None
+    while True:
+        page = await fam.c.get(API + "/trash", headers=headers, params={"limit": limit, **({"before": before} if before else {})})
+        assert page.status_code == 200, page.text
+        body = page.json()
+        assert body["items"] or not seen, "a page with nothing on it after the first"
+        seen.append([item["id"] for item in body["items"]])
+        before = body["next"]
+        if before is None:
+            return seen
+
+
+async def test_a_caregivers_older_milestone_is_still_listed_past_many_newer_hidden_items(fam):
+    await caregivers_milestone(fam)
+    own, parents = sorted(await held(fam), key=lambda item: bool(item.snapshot.get("parents")))
+    record, _ = await moment(fam)
+    await delete(fam, fam.h, record)
+    hidden = next(item for item in await held(fam) if item.id not in {own.id, parents.id})
+    # Newer than hers: the parents' own deletes, the parents' photos from her delete, and an older generation's.
+    await copies(fam, hidden, 450)
+    await copies(fam, parents, 150)
+    await copies(fam, own, 150, generation=own.generation + 1)
+    caregiver = reads(fam)["caregiver"]
+    assert [item["id"] for item in await listed(fam, caregiver)] == [str(own.id)]
+    # Paged, she gets the same one item and no hint of what she can't see.
+    assert await pages(fam, caregiver, 1) == [[str(own.id)]]
+    assert await pages(fam, caregiver, 50) == [[str(own.id)]]
+
+
+async def test_a_parent_pages_through_every_item_newest_first(fam):
+    record, _ = await moment(fam)
+    await delete(fam, fam.h, record)
+    oldest, = await held(fam)
+    await copies(fam, oldest, 620)
+    await copies(fam, oldest, 30, generation=oldest.generation + 1)
+    async with fam.api.sessions() as db:
+        ordered = [str(value) for value in await db.scalars(select(BabyTrash.id).where(
+            BabyTrash.generation == oldest.generation).order_by(BabyTrash.deleted_at.desc(), BabyTrash.id.desc()))]
+    assert len(ordered) == 621 and ordered[-1] == str(oldest.id)
+    for headers in (reads(fam)["owner"], reads(fam)["other"]):
+        seen = await pages(fam, headers, 200)
+        assert [len(page) for page in seen] == [200, 200, 200, 21]
+        assert sum(seen, []) == ordered
+    # A build without paging gets the newest 500, as before.
+    assert [item["id"] for item in await listed(fam, reads(fam)["owner"])] == ordered[:500]
+
+
+async def test_the_next_page_neither_skips_nor_repeats_after_a_restore_or_delete_now(fam):
+    for title in ("One", "Two", "Three", "Four", "Five", "Six"):
+        record, _ = await moment(fam, photos=1, title=title)
+        await delete(fam, fam.h, record)
+    newest = [str(item.id) for item in reversed(await held(fam))]
+    first = (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": 2})).json()
+    assert [item["id"] for item in first["items"]] == newest[:2]
+    # One from the page she has, one from the page she hasn't read yet, and one past its 30 days.
+    assert (await fam.c.post(f"{API}/trash/{newest[0]}/restore", headers=fam.h)).status_code == 200
+    assert (await fam.c.delete(f"{API}/trash/{newest[2]}", headers=fam.h)).status_code == 204
+    async with fam.api.sessions() as db:
+        await db.execute(text("UPDATE baby_trash SET purge_after = deleted_at + interval '1 microsecond' WHERE id = :id"),
+                         {"id": newest[4]})
+        await db.commit()
+    second = (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": 2, "before": first["next"]})).json()
+    assert [item["id"] for item in second["items"]] == [newest[3], newest[5]] and second["next"] is None
+    # From the top again, her restore and erase are gone and the expired one isn't shown.
+    assert await pages(fam, fam.h, 2) == [[newest[1], newest[3]], [newest[5]]]
+
+
+async def test_paging_when_theres_nothing_or_exactly_a_page(fam):
+    assert (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": 3})).json() == {"items": [], "days": 30, "next": None}
+    for title in ("One", "Two", "Three"):
+        record, _ = await moment(fam, photos=0, title=title)
+        await delete(fam, fam.h, record)
+    exact = (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": 3})).json()
+    assert len(exact["items"]) == 3 and exact["next"] is None
+    for bad in ("nonsense", "W10", trash.base64.urlsafe_b64encode(b'["2026-12-01T00:00:00+00:00", 12]').decode(),
+                trash.base64.urlsafe_b64encode(b'["2026-12-01T00:00:00", "x"]').decode()):
+        assert (await fam.c.get(API + "/trash", headers=fam.h, params={"before": bad})).status_code == 422
+    for limit in (0, 501):
+        assert (await fam.c.get(API + "/trash", headers=fam.h, params={"limit": limit})).status_code == 422
+
+
+async def test_a_page_mark_from_another_family_shows_only_her_own(fam):
+    personal = {**fam.h, "X-Baby-Space": str(fam.personal)}
+    note = await save(fam, personal, title="Private", body="Just mine", data={"moment": True})
+    await delete(fam, personal, note)
+    record, _ = await moment(fam, fam.ho, uploader="other")
+    await delete(fam, fam.ho, record)
+    mine, family = sorted(await held(fam), key=lambda item: item.space_id != fam.personal)
+    await copies(fam, mine, 5, newer=False)
+    first = (await fam.c.get(API + "/trash", headers=reads(fam)["owner"], params={"limit": 1})).json()
+    assert [item["id"] for item in first["items"]] == [str(family.id)] and first["next"]
+    assert [len(page) for page in await pages(fam, reads(fam)["owner"], 2)] == [2, 2, 2, 1]
+    # The other parent never sees her personal items or their count, even from her page mark.
+    other = reads(fam)["other"]
+    assert await pages(fam, other, 1) == [[str(family.id)]]
+    after = (await fam.c.get(API + "/trash", headers=other, params={"limit": 1, "before": first["next"]})).json()
+    assert after == {"items": [], "days": 30, "next": None}
