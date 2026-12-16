@@ -1650,6 +1650,141 @@ describe("Me visits (D3b)", () => {
     await mount(Edit);
     expect(found("QuestionVisit", () => true).props).toMatchObject({ restored: true, draft: { child_id: "baby" } });
   });
+  it("with siblings, says whose a new doctor question is before Save, for the baby the page opened it on (#1206)", async () => {
+    const whose = () => found("Chips", (p) => p.label === "Who is this for?");
+    const b = setup([]);
+    mock.params = { kind: "question" };
+    await mount(Edit);
+    // One baby: it's still an optional detail.
+    expect(whose()).toBeUndefined();
+    await act(async () => renderer!.unmount());
+    b.state.bootstrap = { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1 }] };
+    mock.params = { kind: "question", child: "kai" };
+    await mount(Edit);
+    expect(whose().props.value).toBe("kai");
+    expect(whose().props.options.map((o: { label: string }) => o.label)).toEqual(["For me / general", "Noa", "Kai"]);
+  });
+  it("Write from one baby's page starts a new entry for them, and never moves a kept draft, on reopen or reload (#1206)", async () => {
+    const whose = () => found("Chips", (p) => p.label === "Who is this for?");
+    const b = setup([]);
+    b.state.bootstrap = { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1 }] };
+    mock.params = { kind: "question", startFor: "kai" };
+    await mount(Edit);
+    expect(whose().props.value).toBe("kai");
+    expect(found("QuestionVisit", () => true).props.child).toBe("kai");
+    await act(async () => renderer!.unmount());
+    // She changed About to Noa and it autosaved, or a save from another editor landed as this one opened: the route's baby
+    // is only where a new one starts, so reopening the same route finds Noa's question as she left it.
+    b.state.drafts = { "new:question": { id: "q", kind: "question", title: "", body: "Is this rash normal?", child_id: "baby", occurred_at: "2026-11-08T00:00:00.000Z", files: [], data: {} } };
+    for (let reload = 0; reload < 2; reload++) {
+      await mount(Edit);
+      expect(whose().props.value).toBe("baby");
+      await act(async () => renderer!.unmount());
+    }
+    expect(b.state.drafts["new:question"].child_id).toBe("baby");
+  });
+  it("checks the roster after a queued write removes the requested child", async () => {
+    const b = setup([]);
+    const after = { ...b.state, bootstrap: { ...b.state.bootstrap, children: [{ id: "kai", name: "Kai", revision: 1 }] } };
+    const pending = Promise.resolve().then(() => { b.latest = () => after; });
+    Object.assign(b, { pendingWrites: () => pending });
+    mock.params = { kind: "question", startFor: "baby" };
+    await mount(Edit);
+    expect(found("Notice", (p) => p.error)?.props.children).toMatch(/no longer available/);
+    expect(b.state.outbox).toEqual([]);
+  });
+
+  it("Write for a baby this account no longer sees starts nothing for anyone else (#1206)", async () => {
+    const b = setup([]);
+    b.state.bootstrap = { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1 }] };
+    mock.params = { kind: "question", startFor: "gone" };
+    await mount(Edit);
+    expect(found("Notice", (p) => p.error)?.props.children).toMatch(/no longer available/);
+    expect(found("Chips", (p) => p.label === "Who is this for?")).toBeUndefined();
+    expect(b.state.outbox).toEqual([]);
+  });
+  /**
+   * Saves as the vault keeps them: one after another, each visible only once it's written. The first is held until `land`,
+   * as a slow vault write is, and a save's own check runs as its turn comes.
+   */
+  function slowVault(b: any) {
+    let chain: Promise<void> = Promise.resolve(), land!: () => void;
+    const held = new Promise<void>((done) => { land = done; });
+    let first = true;
+    b.pendingWrites = () => chain;
+    b.saveDraft = vi.fn((key: string, draft: EditorDraft | null, valid?: () => boolean) => {
+      const wait = first ? held : Promise.resolve();
+      first = false;
+      return chain = chain.then(() => wait).then(() => {
+        if (valid && !valid()) return;
+        const drafts = { ...b.state.drafts };
+        if (draft) drafts[key] = draft; else delete drafts[key];
+        b.state = { ...b.state, drafts };
+      });
+    });
+    return () => act(async () => { land(); await chain; });
+  }
+  it.each([["question", "What would you like to ask?", "body"], ["routine", "Title", "title"]])(
+    "a new %s typed for one baby, still being kept, survives Write from another opened and left untouched (#1206)", async (kind, label, field) => {
+      const b = setup([]);
+      b.state.bootstrap = { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1 }] };
+      const land = slowVault(b), slot = `new:${kind}`;
+      mock.params = { kind, startFor: "baby" };
+      await mount(Edit);
+      await act(async () => found("Field", (p) => p.label === label).props.onChange("Ask about the rash"));
+      // Back: the page keeps what she typed as it goes, and the vault hasn't finished writing it.
+      await act(async () => renderer!.unmount());
+      expect(b.state.drafts[slot]).toBeUndefined();
+      mock.params = { kind, startFor: "kai" };
+      await mount(Edit);
+      // Nothing opens on an empty slot while her words are on their way to it.
+      expect(found("Field", (p) => p.label === label)).toBeUndefined();
+      await land();
+      // Her draft opens, still Noa's, and leaving it as it was keeps it.
+      expect(found("Field", (p) => p.label === label).props.value).toBe("Ask about the rash");
+      expect(b.state.drafts[slot].child_id).toBe("baby");
+      await act(async () => renderer!.unmount());
+      await act(async () => { await b.pendingWrites(); });
+      expect(b.state.drafts[slot]).toMatchObject({ [field]: "Ask about the rash", child_id: "baby" });
+    });
+  it("leaving before it opens, or untouched over another editor's draft, never clears that draft (#1206)", async () => {
+    const b = setup([]);
+    b.state.bootstrap = { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1 }] };
+    const land = slowVault(b);
+    mock.params = { kind: "question", startFor: "baby" };
+    await mount(Edit);
+    await act(async () => found("Field", (p) => p.label === "What would you like to ask?").props.onChange("Ask about sleep"));
+    await act(async () => renderer!.unmount());
+    // Opened from Kai's page and left at once, before the slot could be read.
+    mock.params = { kind: "question", startFor: "kai" };
+    await mount(Edit);
+    await act(async () => renderer!.unmount());
+    await land();
+    expect(b.state.drafts["new:question"]).toMatchObject({ body: "Ask about sleep", child_id: "baby" });
+    // An empty one's let go only while the slot still holds that same draft: another kept there meanwhile stays.
+    mock.params = { kind: "question", startFor: "kai" };
+    b.state = { ...b.state, drafts: {} };
+    await mount(Edit);
+    b.state = { ...b.state, drafts: { "new:question": { id: "other", kind: "question", title: "Kept elsewhere", body: "", child_id: "baby", occurred_at: "2026-11-08T00:00:00.000Z", files: [], data: {} } } };
+    await act(async () => renderer!.unmount());
+    await act(async () => { await b.pendingWrites(); });
+    expect(b.state.drafts["new:question"]).toMatchObject({ id: "other", title: "Kept elsewhere" });
+  });
+  it("Write or Create with Everything chosen starts for no baby, never the one Today shows (#1206)", async () => {
+    const b = setup([]);
+    b.state = { ...b.state, selectedChild: "kai", bootstrap: { ...b.state.bootstrap, children: [...b.state.bootstrap.children, { id: "kai", name: "Kai", revision: 1, birth_date: "2026-01-01" }] } };
+    for (const kind of ["question", "routine"]) {
+      mock.params = { kind, startFor: "all" };
+      await mount(Edit);
+      expect(found("Chips", (p) => p.label === "Who is this for?").props.value).toBe("");
+      if (kind === "question") expect(found("QuestionVisit", () => true).props).toMatchObject({ child: undefined, restored: true });
+      await act(async () => renderer!.unmount());
+    }
+    // Unscoped, it starts as before, on the one selected.
+    mock.params = { kind: "routine" };
+    await mount(Edit);
+    expect(found("Chips", (p) => p.label === "Who is this for?").props.value).toBe("kai");
+  });
   it("names the other parent from what the phone holds, offline, on Edit and Book next as on Add → Visit", async () => {
     for (const params of [{ kind: "event", id: "class" }, { kind: "event", from: "class", at: "2026-11-02T00:00:00.000Z" }] as Record<string, string>[]) {
       const b = setup([{ ...visit(), child_id: "baby", space_id: "fam", created_by: "o" }], false);
@@ -1687,7 +1822,7 @@ describe("Me visits (D3b)", () => {
     mock.params = { kind: "event", category: "appointment" };
     await mount(Edit);
     await act(async () => renderer!.unmount());
-    expect(b.saveDraft).toHaveBeenLastCalledWith("new:visit", null);
+    expect(b.saveDraft).toHaveBeenLastCalledWith("new:visit", null, expect.any(Function));
     expect(b.state.drafts).toEqual({});
     await mount(Edit);
     await act(async () => found("Field", (p) => p.label === "Name").props.onChange("OB checkup"));

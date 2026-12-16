@@ -39,7 +39,7 @@ vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
 vi.mock("@/components/quick-log", () => import("../components/quick-log"));
 vi.mock("@/components/more-logs", () => import("../components/more-logs"));

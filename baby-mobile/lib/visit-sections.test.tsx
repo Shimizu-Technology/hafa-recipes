@@ -21,7 +21,7 @@ vi.mock("@/lib/visits", () => import("./visits"));
 vi.mock("@/lib/tracker", () => import("./tracker"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/use-visit", async () => ({ ...await vi.importActual<typeof import("./use-visit")>("./use-visit"), useVisitRecords: vi.fn() }));
-vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: () => ({ items: mock.upcoming }) }));
+vi.mock("@/lib/use-events", () => ({ useUpcomingEvents: (child?: string | null) => ({ items: mock.upcoming.filter((item) => !("for" in item) || item.for === (child ?? null)) }) }));
 const ui = vi.hoisted(() => ({ Button: "Button", Card: "Card", Choice: "Choice", Copy: "Copy", FilterChips: "FilterChips", Field: "Field", Grouped: "Grouped", Notice: "Notice", Row: "Row", tap: vi.fn(), useToast: () => mock.toast }));
 vi.mock("./ui", () => ui);
 vi.mock("./record-row", () => ({ kindIcon: { question: "q", journal: "j" } }));
@@ -189,18 +189,30 @@ it("shows nothing on Today when no appointment is coming", async () => {
 it("in Journal, links every saved question to the next appointment with one tap", async () => {
   const b = setup([]), loose = [record("a", "question"), record("b", "question")];
   mock.upcoming = [appointment("v", new Date(Date.now() + 86_400_000).toISOString())];
-  await mount(<LinkQuestions rows={[...loose, record("done", "question", { event_id: "other" })]} />);
+  await mount(<LinkQuestions rows={[...loose, record("done", "question", { event_id: "other" })]} child={null} />);
   await act(async () => { await row("Add these 2 questions to OB visit").props.onPress(); });
   expect(b.state.outbox.map((m: any) => [m.record.id, m.record.data.event_id])).toEqual([["a", "v"], ["b", "v"]]);
   expect(mock.toast).toHaveBeenCalledWith("Added to OB visit.");
 });
+it("in Journal, links to the next visit of the baby the page shows, not Today's, and follows a switch (#1206)", async () => {
+  const b = setup([]), soon = new Date(Date.now() + 86_400_000).toISOString();
+  b.state = { ...b.state, selectedChild: "kai" };
+  // Each baby's upcoming visits, as the API answers for that baby.
+  mock.upcoming = [{ ...appointment("ana-visit", soon, "Ana checkup"), child_id: "ana", for: "ana" }, { ...appointment("kai-visit", soon, "Kai checkup"), child_id: "kai", for: "kai" }];
+  const questions = [{ ...record("qa", "question"), child_id: "ana" }, { ...record("qk", "question"), child_id: "kai" }];
+  await mount(<LinkQuestions rows={questions} child="ana" />);
+  expect(row("Add this question to Ana checkup")).toBeTruthy();
+  await act(async () => renderer!.update(<LinkQuestions rows={questions} child="kai" />));
+  expect(row("Add this question to Kai checkup")).toBeTruthy();
+  mock.upcoming = [];
+});
 it("in Journal, offers nothing with no appointment or no loose question", async () => {
   setup([]);
-  await mount(<LinkQuestions rows={[record("a", "question")]} />);
+  await mount(<LinkQuestions rows={[record("a", "question")]} child={null} />);
   expect(renderer!.toJSON()).toBeNull();
   await act(async () => renderer!.unmount());
   mock.upcoming = [appointment("v", new Date(Date.now() + 86_400_000).toISOString())];
-  await mount(<LinkQuestions rows={[record("done", "question", { event_id: "v" })]} />);
+  await mount(<LinkQuestions rows={[record("done", "question", { event_id: "v" })]} child={null} />);
   expect(renderer!.toJSON()).toBeNull();
 });
 it("on a question: one tap onto the next visit, and once on one, the way back", async () => {
@@ -387,7 +399,7 @@ describe("which questions fit which visit", () => {
   it("in Journal, links only what fits the next appointment", async () => {
     const b = withChildren([]);
     mock.upcoming = [{ ...appointment("v", new Date(Date.now() + 86_400_000).toISOString()), child_id: "noa" }];
-    await mount(<LinkQuestions rows={[person("noas", "noa"), person("kais", "kai"), person("general", null)]} />);
+    await mount(<LinkQuestions rows={[person("noas", "noa"), person("kais", "kai"), person("general", null)]} child={null} />);
     await act(async () => { await row("Add this question to OB visit").props.onPress(); });
     expect(b.state.outbox.map((m: any) => m.record.id)).toEqual(["noas"]);
   });
@@ -685,7 +697,7 @@ describe("family visit capture", () => {
 it("does not offer a cross-space saved question on Today, in LinkQuestions, or in RecordVisit", async () => {
   const event = { ...record("family-v", "event"), space_id: "f" }, q = { ...record("private-q", "question"), space_id: "p" }, upcoming = appointment(event.id, new Date(Date.now() + 86400000).toISOString());
   setup([event, q]); mock.upcoming = [upcoming];
-  await mount(<LinkQuestions rows={[q]} />); expect(all("Row")).toHaveLength(0);
+  await mount(<LinkQuestions rows={[q]} child={null} />); expect(all("Row")).toHaveLength(0);
   await act(async () => renderer!.unmount());
   await mount(<RecordVisit record={q} />); expect(all("Row")).toHaveLength(0);
   await act(async () => renderer!.unmount());
@@ -709,7 +721,7 @@ it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(inter
   b.current = () => true; b.api = { record: read, lease: () => ({}), assertLease: vi.fn() };
   b.state.bootstrap = { ...b.state.bootstrap, personal_space_id: "p", spaces: [{ id: "p", kind: "personal", role: "parent", generation: 1, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 1, access_version: 1 }] };
   mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")];
-  await mount(screen === "today" ? <NextVisitQuestions items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} /> : <RecordVisit record={question} />);
+  await mount(screen === "today" ? <NextVisitQuestions items={mock.upcoming} /> : screen === "journal" ? <LinkQuestions rows={[question]} child={null} /> : <RecordVisit record={question} />);
   if (interrupted) {
     expect(b.api.record).toHaveBeenCalledTimes(2);
     const retry = all("Button").find(button => button.props.title === "Try again");
@@ -725,7 +737,7 @@ it.each(["today", "journal", "record"].flatMap(screen => [false, true].map(inter
 it("carries a queued local attachment when linking before its first upload", async () => {
   const question = record("q", "question"), b = setup([record("visit", "event")]), file = { id: "picked", uri: "file:///not-uploaded.jpg" };
   b.state.outbox = [{ id: "first", type: "save", generation: 1, record: question, files: [file] }];
-  mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")]; await mount(<LinkQuestions rows={[question]} />);
+  mock.upcoming = [appointment("visit", "2099-11-08T00:00:00Z")]; await mount(<LinkQuestions rows={[question]} child={null} />);
   await act(async () => { await row("Add this question to OB visit").props.onPress(); });
   expect(b.state.outbox.at(-1).files).toEqual([file]);
 });
@@ -842,7 +854,7 @@ describe("questions and the visits they're for (D3b review)", () => {
   it("in Journal, links her questions to the next visit they fit, though someone else's is sooner", async () => {
     const b = setup([leons, kamis, noas]); family(b);
     mock.upcoming = upcoming();
-    await mount(<LinkQuestions rows={[mine]} />);
+    await mount(<LinkQuestions rows={[mine]} child={null} />);
     expect(all("Row").map((n) => n.props.title)).toEqual(["Add this question to Kami's OB visit"]);
   });
   describe("Add → Question's visit row", () => {

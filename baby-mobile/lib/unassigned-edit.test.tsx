@@ -322,7 +322,8 @@ it.each([false, true])("waits for draft persistence when another write is ahead 
   b.pendingWrites = () => tail;
   b.api.record.mockResolvedValue(photo);
   await mount();
-  expect(b.api.record).toHaveBeenCalledWith(photo.id);
+  // Nothing is read, from the slot or the API, until every save ahead of it has landed (#1206).
+  expect(b.api.record).not.toHaveBeenCalled();
   expect(all("JournalComposer")).toHaveLength(0);
   if (queued) {
     tail = tail.then(() => writing);
@@ -330,9 +331,10 @@ it.each([false, true])("waits for draft persistence when another write is ahead 
     expect(all("JournalComposer")).toHaveLength(0);
   }
   await act(async () => { persist(); await tail; });
-  expect(all("Notice").find(n => n.props.error)?.props.children).toMatch(/draft changed.*open/i);
+  // It opens what the last editor kept, checked against its original, and leaving it keeps the newer words.
+  expect(b.api.record).toHaveBeenCalledWith(photo.id);
+  expect(all("JournalComposer")).toHaveLength(1);
   await act(async () => renderer!.unmount());
-  expect(b.saveDraft).not.toHaveBeenCalled();
   expect(b.state.drafts[slot].body).toBe("Newer");
 });
 

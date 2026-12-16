@@ -7,7 +7,7 @@ import { kindName, kindWord } from "@/lib/models";
 import { careSummary, friendlyTime, summaryHoldsTitle, timeBesideDate } from "@/lib/care-format";
 import { trackerFor, whoseLog } from "../lib/trackers";
 import { familyLine } from "../lib/logged-by";
-import { visibilityWord } from "../lib/spaces";
+import { assignmentLabel, visibilityWord } from "../lib/spaces";
 import { datedOnly } from "../lib/well-visits";
 import { contractionDetail } from "../lib/contractions";
 import { kickDetail } from "../lib/kicks";
@@ -82,7 +82,8 @@ export function RecordRow({ record, pending = false, now, onPress }: { record: B
     named = entryLabel(record),
     // A concern or moment with only a photo has no words of its own, and goes by what it is.
     title = dated ? record.title : summary || record.data.label || (record.kind === "journal" ? journalName(record) || named : label) || kindWord(record.kind),
-    child = children.length > 1 ? children.find((c) => c.id === record.child_id)?.name : undefined,
+    // Whose, told apart from a sibling with the same name, and said when that profile is no longer here (#1206).
+    child = children.length > 1 && record.child_id ? ((one) => one ? assignmentLabel(one, bootstrap!) : "Profile no longer available")(children.find((c) => c.id === record.child_id)) : undefined,
     preview = record.kind === "journal" ? journalPreview(record) : "",
     waiting = waitingFiles(baby.state, record),
     savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id)) : undefined,

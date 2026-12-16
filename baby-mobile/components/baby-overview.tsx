@@ -122,6 +122,11 @@ export function BabyOverview({ child }: { child: Child }) {
         open: () => router.push({ pathname: "/doctor-summary", params: { child: child.id } }) },
       { key: "care" as const, title: "Care logs", icon: "time-outline" as const, detail: older ? "Feeds, diapers and sleep from earlier, all kept" : "Every feed, diaper and sleep",
         open: () => router.push({ pathname: "/care-logs", params: { filter: "care", child: child.id } }) },
+      // On this child, with what's for no baby in particular too, as each page says (#1206).
+      { key: "journal" as const, title: "Journal", icon: "book-outline" as const, detail: `Notes and doctor questions for ${name}`,
+        open: () => router.push({ pathname: "/journal", params: { filter: "all", child: child.id } }) },
+      { key: "lists" as const, title: "Lists & routines", icon: "checkmark-circle-outline" as const, detail: `Checklists and routines for ${name}`,
+        open: () => router.push({ pathname: "/routines", params: { child: child.id } }) },
     ] : []),
   ];
   // Off, the cards keep the order they always had, and there's no second group.

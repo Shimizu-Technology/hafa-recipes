@@ -19,7 +19,7 @@ import { mutationRecordId } from "../lib/outbox";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
-import { accessKey, babyLabel, isCaregiver, visibilityWord } from "../lib/spaces";
+import { accessKey, assignmentLabel, isCaregiver, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { careLogs } from "../lib/use-open-journal";
@@ -145,6 +145,21 @@ function deniedRead(error: unknown) {
 
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
+  const { choose, child, visit } = useLocalSearchParams<{ choose?: string; child?: string; visit?: string }>();
+  const boot = useBaby().state.bootstrap!;
+  // From Everything, wait for an explicit choice before loading any report data.
+  if (choose !== "1" || child || visit) return <SummaryReport />;
+  const mine = canShowMine(boot);
+  return <Screen title="Doctor summary" back>
+    {boot.children.length || mine ? <Copy>Whose summary would you like to prepare?</Copy>
+      : <Notice>This summary is no longer available.</Notice>}
+    {boot.children.map((one) => <Button key={one.id} title={assignmentLabel(one, boot)}
+      onPress={() => router.setParams({ child: one.id })} />)}
+    {mine && <Button title="Me" onPress={() => router.setParams({ child: herOwn })} />}
+  </Screen>;
+}
+
+function SummaryReport() {
   const b = useBaby(), navigation = useNavigation(),
     route = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; visitOnly?: string; detached?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
@@ -721,9 +736,12 @@ export default function DoctorSummary() {
         <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
         <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
       </View>
-      {!visitOnly && (children.length > 1 || offerMine) && <Chips scroll label="Whose summary" value={mePage ? herOwn : childId ?? ""} onChange={(id) => setChild(id || null)}
-        options={[...children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id })), ...(offerMine ? [{ label: "Me", value: herOwn }] : [])]} />}
-      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
+      {!visitOnly && (children.length > 1 || offerMine) && <Chips scroll label="Whose summary" value={mePage ? herOwn : childId ?? ""} onChange={(id) => {
+        setChild(id || null);
+        if (!route.visit && id) router.setParams({ child: id });
+      }}
+        options={[...children.map((one) => ({ label: assignmentLabel(one, b.state.bootstrap!), value: one.id })), ...(offerMine ? [{ label: "Me", value: herOwn }] : [])]} />}
+      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${children.length > 1 ? assignmentLabel(child, b.state.bootstrap!) : child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
       {mePage && <Copy kind="small" tone="muted">Your own logs, questions and notes with no child. Each child’s totals are on their own page.</Copy>}
       <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
         if (value === "week" || value === "birth") setRange(value);
@@ -766,7 +784,7 @@ export default function DoctorSummary() {
       {!!rows && !clinicOnly && <>
         <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
           {!visitOnly && !!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
-          {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
+          {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${((one) => one ? assignmentLabel(one, b.state.bootstrap!) : "baby")(children.find((one) => one.id === row.child_id))}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
         </Section>
         {rows.concerns.length > 0 && <Section title="Health concerns">
           <Copy kind="small" tone="muted">Listed as words and dates. Photos and files stay in the app.</Copy>

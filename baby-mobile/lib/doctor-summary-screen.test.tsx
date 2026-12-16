@@ -11,7 +11,7 @@ const mock = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), opened: vi.fn
 vi.mock("react-native", () => ({ Linking: { openURL: async (url: string) => mock.opened(url) }, View: "View", Text: "Text", Pressable: "Pressable", Switch: "Switch", useWindowDimensions: () => ({ fontScale: 1 }) }));
 vi.mock("expo-router", () => ({
   Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null },
-  router: { push: mock.push },
+  router: { push: mock.push, setParams: (params: Record<string, string>) => Object.assign(mock.params, params) },
   useLocalSearchParams: () => mock.params,
   useNavigation: () => ({ dispatch: mock.dispatch, canGoBack: () => false }),
 }));
@@ -92,6 +92,26 @@ beforeEach(() => {
       careStats: vi.fn(async () => (typeof mock.stats === "function" ? mock.stats() : mock.stats)) } };
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("waits for a choice from Everything before reading a summary, even with another baby selected on Today", async () => {
+  mock.baby.state.selectedChild = "baby";
+  mock.baby.state.bootstrap.children.push(child("sister", "Ana"));
+  mock.params = { choose: "1" };
+  await mount();
+  expect(mock.baby.api.records).not.toHaveBeenCalled();
+  expect(button("Me")).toBeDefined();
+  await act(async () => { button("Ana")!.props.onPress(); });
+  await update();
+  expect(mock.params.child).toBe("sister");
+  const picker = () => renderer!.root.findAll((n) => String(n.type) === "Chips" && n.props.label === "Whose summary")[0];
+  expect(picker().props.value).toBe("sister");
+  await act(async () => picker().props.onChange("baby"));
+  expect(mock.params.child).toBe("baby");
+  await act(async () => renderer!.unmount());
+  await mount();
+  expect(picker().props.value).toBe("baby");
+  expect(mock.baby.state.selectedChild).toBe("baby");
+});
 
 it("has Help in its header, once", async () => {
   await mount();

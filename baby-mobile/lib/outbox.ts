@@ -545,6 +545,7 @@ export function withoutFamily(state: DeviceState, space: string, uuid: () => str
     ...(state.bootstrap ? { bootstrap: { ...state.bootstrap, children: state.bootstrap.children.filter((child) => child.space_id !== space),
       ...(state.bootstrap.spaces ? { spaces: state.bootstrap.spaces.filter((one) => one.id !== space) } : {}) } } : {}),
     ...filterCheckUnits(state, (_, scope) => scope.space_id !== space),
+    selectedChild: state.selectedChild && lost.has(state.selectedChild) ? null : state.selectedChild,
     records: state.records.filter((row) => row.space_id !== space),
     imports: state.imports.filter((job) => job.space_id !== space),
     ...(state.laborAlerts ? { laborAlerts: Object.fromEntries(Object.entries(state.laborAlerts).filter(([id, alert]) => alert.space_id ? alert.space_id !== space : !lost.has(id))) } : {}),

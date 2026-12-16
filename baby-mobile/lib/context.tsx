@@ -128,6 +128,7 @@ import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
 import { clearPhotoCaches, revokePhotoAccess } from "./photo-cache";
+import { clearSearches, pruneSearches } from "./journal-search";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
@@ -1298,8 +1299,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
-    return () => { alive.current = false; clearPhotoCaches(); };
+    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); };
   }, [binding]);
+  // What she typed in Journal's search goes with a baby or family this account no longer sees, open or not (#1206).
+  useEffect(() => { pruneSearches(api, owner, state.bootstrap, state.changes?.access); }, [api, owner, state.bootstrap, state.changes?.access]);
   useEffect(() => {
     let cancelled = false;
     const initialize = async () => {
@@ -1314,7 +1317,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           closing.current = true;
           setReady(false);
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
-          clearPhotoCaches();
+          clearPhotoCaches(); clearSearches();
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
@@ -1491,6 +1494,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setReady(false);
     // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
     clearPhotoCaches();
+    clearSearches();
     const key = storageKey(binding) + ".cleanup";
     try {
       await secret.setItemAsync(key, ownerRef.current || unknownOwner);
@@ -1620,7 +1624,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await api.erase(g);
             removed = true;
             // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does.
-            clearPhotoCaches();
+            clearPhotoCaches(); clearSearches();
             clearPendingShares();
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();
@@ -1634,7 +1638,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             throw e;
           } finally {
             // Again, for anything a request already on its way put back while it was erased.
-            if (removed) clearPhotoCaches();
+            if (removed) { clearPhotoCaches(); clearSearches(); }
             deleting.current = false;
             setReady(!removed || cleaned);
           }

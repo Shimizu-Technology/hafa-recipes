@@ -48,7 +48,7 @@ import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit
 import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { canChangeBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spaceOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { canChangeBaby, everyBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spaceOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
 import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
@@ -88,7 +88,7 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -98,6 +98,8 @@ export default function Edit() {
     openedSlot = door.slot;
   // A Photo or a Note reopened from Journal's drafts comes with only its slot, and opens as the mode it was kept in.
   const entryMode = door.mode;
+  // Write or Create from a page showing every baby (#1206): a new entry is for no baby in particular until she chooses one.
+  const startsForAll = !params.child && params.startFor === everyBaby;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
     [readOnlyDraft, setReadOnlyDraft] = useState<"private" | "unverified" | "changed">(),
@@ -191,9 +193,27 @@ export default function Edit() {
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
   const keeps = (d: EditorDraft) => (keepDraft(d, changed.current) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
+  /**
+   * Keeps what she has on the page, or lets its slot go when there's nothing worth keeping. Letting go only ever takes this
+   * page's own draft: another, kept there by an editor before this one, stays for her to come back to (#1206).
+   */
+  const keepOrLet = (d: EditorDraft) => keeps(d) ? b.saveDraft(slotRef.current, d)
+    : b.saveDraft(slotRef.current, null, () => { const held = (b.latest?.() ?? b.state).drafts[slotRef.current]; return !held || held.id === d.id; });
   useEffect(() => {
     let active = true, stopObserving: (() => void) | undefined;
     setFetched(undefined);
+    /** Waits for every save queued so far, those queued meanwhile too. True: this page closed, or the account changed, first. */
+    const caughtUp = async () => {
+      let tail = b.pendingWrites?.();
+      while (tail) {
+        await tail.catch(() => undefined);
+        if (!active || !b.current()) return true;
+        const next = b.pendingWrites();
+        if (next === tail) break;
+        tail = next;
+      }
+      return !active || !b.current();
+    };
     void (async () => {
       try {
         // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
@@ -202,10 +222,14 @@ export default function Edit() {
         // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
         if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
+        // An editor just left can still be keeping what she typed, in this very slot: Write from one baby's page, Back, then
+        // Write from another's opens the same new draft (#1206). What's here is read once every earlier save has landed, so
+        // it opens with her words, and leaving it untouched never clears them.
+        if (await caughtUp()) return;
         setReadOnlyDraft(undefined);
         staleAssignment.current = undefined;
         slotRef.current = openedSlot;
-        const openingDraft = b.state.drafts[openedSlot];
+        const openingDraft = (b.latest?.() ?? b.state).drafts[openedSlot];
         // A previous editor can finish saving while we verify the original.
         // Never start autosave with a superseded or discarded draft.
         const draftChanged = () => {
@@ -219,7 +243,7 @@ export default function Edit() {
         const recordId = params.id ?? (d?.existing ? d.id : undefined);
         const cached = recordId ? b.records.find(r => r.id === recordId) : undefined;
         if (d?.data.private_recovery || cached?.data.private_recovery) {
-          staleAssignment.current = b.state.drafts[openedSlot];
+          staleAssignment.current = openingDraft;
           setReadOnlyDraft("private");
           return;
         }
@@ -229,7 +253,7 @@ export default function Edit() {
           const original = b.online === false ? undefined : await b.api.record(d.id).catch(() => undefined);
           if (!active || !b.current() || draftChanged()) return;
           if (!original || original.id !== d.id || original.data.private_recovery) {
-            staleAssignment.current = b.state.drafts[openedSlot];
+            staleAssignment.current = openingDraft;
             setReadOnlyDraft(original?.data.private_recovery ? "private" : "unverified");
             return;
           }
@@ -247,7 +271,7 @@ export default function Edit() {
             const fresh = await b.api.record(params.id);
             if (!active || !b.current() || draftChanged()) return;
             if (fresh.data.private_recovery) {
-              staleAssignment.current = b.state.drafts[openedSlot];
+              staleAssignment.current = openingDraft;
               setReadOnlyDraft("private");
               return;
             }
@@ -275,7 +299,7 @@ export default function Edit() {
             row = fresh;
           }
           if (params.assign && d && d.id === row.id && d.revision !== row.revision) {
-            staleAssignment.current = b.state.drafts[openedSlot];
+            staleAssignment.current = openingDraft;
             retired.current = true;
             setError("This entry changed since the draft was saved. Discard the draft and reopen the entry to use the latest version.");
             return;
@@ -290,13 +314,25 @@ export default function Edit() {
         // Add from a day means that day, even over a draft left from another.
         if (d && params.kind === "event" && params.day && !d.existing) d = onNewDay(d, params.day);
         // Add from a day that shows one baby means that baby, whichever is selected everywhere else.
-        const linkedBaby = params.child && b.state.bootstrap!.children.some((known) => known.id === params.child) ? params.child : undefined;
+        const liveState = b.latest?.() ?? b.state;
+        if (!liveState.bootstrap) throw Error("Your account changed. Reopen this entry.");
+        const linkedBaby = params.child && liveState.bootstrap.children.some((known) => known.id === params.child) ? params.child : undefined;
+        // Write from a page that shows one baby starts a new entry for them, and never moves a draft already kept, whoever it
+        // was changed to, even on reload or when a save lands as this opens (#1206).
+        // Everything, chosen there, starts it for no baby in particular, never for the one Today shows.
+        const startBaby = startsForAll ? null : params.startFor && liveState.bootstrap.children.some((known) => known.id === params.startFor) ? params.startFor : undefined;
+        // A baby gone before anything was kept isn't swapped for whoever else is selected.
+        if (!d && params.startFor && startBaby === undefined) {
+          retired.current = true;
+          if (active) setError("That baby’s profile is no longer available. Go back and choose who this is for.");
+          return;
+        }
         // A test is logged for the parent's own baby, the one its draft was kept for, and never moves to another.
         const target = door.test ? testTarget(b.state.bootstrap, openedSlot) : undefined;
         if (door.test && (!target || params.from || (params.child && params.child !== target.child_id) || (d && !matchesTest(d, target)))) {
           retired.current = true;
           if (target && d && !params.from && !params.id && (!params.child || params.child === target.child_id) && !matchesTest(d, target)) {
-            staleTest.current = b.state.drafts[openedSlot];
+            staleTest.current = openingDraft;
             if (active) setError("This draft no longer matches this calendar. Discard it to start a new test from Add.");
           } else if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
           return;
@@ -312,7 +348,7 @@ export default function Edit() {
           d = { ...moved, shared: keptPrivate ? false : choiceFor(boot, { ...moved, shared: undefined })?.shared };
         }
         const kind = door.test ? "event" : entryMode ? "journal" : params.kind ?? "journal",
-          child = linkedBaby ?? defaultChild(kind, b.state.selectedChild, b.state.bootstrap!.children, dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))),
+          child = linkedBaby ?? (startBaby !== undefined ? startBaby : defaultChild(kind, liveState.selectedChild, liveState.bootstrap.children, dayKey(profileToday(new Date(), liveState.bootstrap.profile.timezone)))),
           lastFeed = b.records
             .filter((r) => r.kind === "feeding" && r.child_id === child)
             .sort((x, y) => y.occurred_at.localeCompare(x.occurred_at))[0];
@@ -338,7 +374,7 @@ export default function Edit() {
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
           // A Photo or a Note says who it's About from the start, and a Photo goes on Today unless she says not.
           // Add a first starts with First on, and a link to the old Health concern with Worried on.
-          : entryMode ? { ...fresh(kind, startingAbout(entryMode, b.state.bootstrap!.children, linkedBaby ?? b.state.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
+          : entryMode ? { ...fresh(kind, (linkedBaby ?? startBaby) === null ? null : startingAbout(entryMode, liveState.bootstrap.children, linkedBaby ?? startBaby ?? liveState.selectedChild), entryMode === "photo" ? { moment: true } : door.concern ? { concern: true } : {}),
             ...(entryMode === "photo" ? { on_today: true } : {}), ...(door.first ? { first: true } : {}) }
           : fresh(kind, child, kind === "feeding" ? nextFeed(lastFeed) : params.concern ? { concern: true } : params.moment ? { moment: true } : {});
         // Add → Visit is the event form as a doctor's appointment, as its suggestion makes one.
@@ -359,15 +395,7 @@ export default function Edit() {
         if (active && d.existing && d.kind === "journal") {
           // A previous editor can enqueue its final save while an unrelated write
           // is still running. Check the slot only once the queue has caught up.
-          let tail = b.pendingWrites?.();
-          while (tail) {
-            await tail.catch(() => undefined);
-            if (!active || !b.current()) return;
-            const next = b.pendingWrites();
-            if (next === tail) break;
-            tail = next;
-          }
-          if (!active || !b.current() || draftChanged()) return;
+          if (await caughtUp() || draftChanged()) return;
         }
         if (active) {
           d = settledChoice(d);
@@ -387,7 +415,7 @@ export default function Edit() {
     return () => {
       active = false;
       stopObserving?.();
-      if (!retired.current && latest.current) void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
+      if (!retired.current && latest.current) void keepOrLet(latest.current).catch(() => undefined);
     };
   }, [openedSlot]);
   useEffect(() => {
@@ -395,8 +423,7 @@ export default function Edit() {
     setSaved(false);
     const timer = setTimeout(() => {
       if (retired.current) return;
-      void b
-        .saveDraft(slotRef.current, keeps(draft) ? draft : null)
+      void keepOrLet(draft)
         .then(() => setSaved(keeps(draft)))
         .catch((e) => fail(messageFor(e)));
     }, 400);
@@ -404,12 +431,12 @@ export default function Edit() {
   }, [draft]);
   // Clerk reloading under an offline account closes this page: what's inside the pause above is saved first.
   useSaveBeforeReload(async () => {
-    if (!retired.current && latest.current) await b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null);
+    if (!retired.current && latest.current) await keepOrLet(latest.current);
   });
   useEffect(() => {
     const app = AppState.addEventListener("change", (s) => {
       if (s !== "active" && !retired.current && latest.current)
-        void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
+        void keepOrLet(latest.current).catch(() => undefined);
     });
     return () => app.remove();
   }, [openedSlot]);
@@ -1300,7 +1327,8 @@ export default function Edit() {
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
-  const detailsOnly = ["question", "collection", "source"].includes(draft.kind),
+  // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
+  const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
     whoShown = <>
       {log?.about !== "her" && b.state.bootstrap!.children.length > 0 && whoFor}
       {!!babyNotice && <Notice error>{babyNotice}</Notice>}
@@ -1388,7 +1416,7 @@ export default function Edit() {
         onChange={(url) => data({ url })} placeholder="https://…" />}
       {writing && notesField}
       {sharing}
-      {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child} restored={restored.current} />}
+      {draft.kind === "question" && !draft.existing && <QuestionVisit draft={draft} change={change} child={params.child ?? (startsForAll ? undefined : params.startFor)} restored={restored.current || startsForAll} />}
       {writing && <Button variant="ghost" title={showDetails ? "Hide optional details" : "Add photo, title or details"} onPress={() => setShowDetails(!showDetails)} />}
       {detailsOnly && showDetails && whoShown}
       {isLog && log!.id !== "note" && <LogFields id={log!.id} start={draft.log_form ?? formFrom(log!.id, draft.data, draft.title)} onChange={(form) => logForm(form, draft.data)} />}

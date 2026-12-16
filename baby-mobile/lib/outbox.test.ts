@@ -811,6 +811,14 @@ describe("a photo added and taken off again offline (#977)", () => {
   });
 });
 
+it("clears only the selection belonging to the family that was removed", () => {
+  const state = emptyState();
+  state.bootstrap = { generation: 1, children: [{ id: "mia", name: "Mia", space_id: "f", revision: 1 }] } as DeviceState["bootstrap"];
+  state.selectedChild = "mia";
+  expect(withoutFamily(state, "other", () => "id").selectedChild).toBe("mia");
+  expect(withoutFamily(state, "f", () => "id").selectedChild).toBeNull();
+});
+
 describe("a labor alert goes with the family it was raised for (#991)", () => {
   const alert = (space?: string) => ({ at: "2026-12-08T01:00:00.000Z", anchorId: "c", rule: { apart_min: 5, long_min: 1, hours: 1 }, ...(space ? { space_id: space, generation: 1 } : {}) });
   const space = (id: string, generation = 1) => ({ id, kind: (id === "p" ? "personal" : "family") as "personal" | "family", role: "parent" as const, generation, access_version: 1 });

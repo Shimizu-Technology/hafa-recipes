@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bootstrap, EditorDraft } from "./models";
-import { doorFor, firstHeld, firstProblem, firstsWhere, oldSlot, placedAtSave, savedShape, settleKind, slotMode, startingAbout } from "./entry-shape";
+import { doorFor, firstHeld, firstProblem, firstsWhere, oldSlot, placedAtSave, savedShape, settleKind, slotMode, startingAbout, writeFor } from "./entry-shape";
 import { stampedDraft } from "./spaces";
 
 const born = { id: "mia", name: "Mia", revision: 1, space_id: "fam", birth_date: "2026-12-01" },
@@ -166,5 +166,21 @@ describe("doorFor (D2)", () => {
     expect(doorFor({ id: "r", kind: "journal", moment: "1" }, none)).toEqual({ slot: "record:r" });
     expect(doorFor({ from: "v" }, none)).toEqual({ slot: "book:v" });
     expect(doorFor({ id: "e", scope: "one", at: "x" }, none)).toEqual({ slot: "event:e:one:x" });
+  });
+});
+
+describe("writing from a page that shows one baby (#1206)", () => {
+  it("starts a new entry for that baby and never names it as the baby a kept draft moves to", () => {
+    expect(writeFor({ kind: "journal", mode: "note" }, "ana")).toEqual({ kind: "journal", mode: "note", startFor: "ana" });
+    expect(writeFor({ kind: "routine" }, "ana")).toEqual({ kind: "routine", startFor: "ana" });
+    // Everything chosen on the page says so, so Edit starts it for no baby rather than Today's (#1206). A page that says
+    // nothing about whose it is says nothing here either.
+    expect(writeFor({ kind: "question" }, null)).toEqual({ kind: "question", startFor: "all" });
+    expect(writeFor({ kind: "question" }, undefined)).toEqual({ kind: "question" });
+    // Everything never names a baby a kept draft moves to, either.
+    expect(doorFor(writeFor({ kind: "question" }, null), { "new:question": { child_id: "kai" } })).toEqual({ slot: "new:question" });
+    // `child` alone moves a kept draft in Edit; this never sets it, and the draft opens where it was kept either way.
+    expect(writeFor({ kind: "journal", mode: "note" }, "ana")).not.toHaveProperty("child");
+    expect(doorFor(writeFor({ kind: "journal", mode: "note" }, "ana"), { "new:note": { child_id: "kai" } })).toEqual({ slot: "new:note", mode: "note" });
   });
 });

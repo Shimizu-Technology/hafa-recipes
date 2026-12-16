@@ -1,5 +1,5 @@
 import type { Fence } from "./api";
-import type { Bootstrap, BabySpace, DeviceState, EditorDraft, Kind, RecordData, RecordWrite } from "./models";
+import type { Bootstrap, BabySpace, Child, DeviceState, EditorDraft, Kind, RecordData, RecordWrite } from "./models";
 import { trackerFor, trackersFor, type Stage } from "./trackers";
 
 /** The API listed this account's spaces, which it only does with the family stack on. */
@@ -165,6 +165,30 @@ export function babyLabel(child: { name: string; space_id?: string }, bootstrap?
   const personal = bootstrap?.personal_space_id, spaces = (bootstrap?.children ?? []).map((one) => one.space_id);
   if (!personal || !spaces.includes(personal) || !spaces.some((space) => space && space !== personal)) return child.name;
   return `${child.name} · ${child.space_id === personal ? "Just me" : "Family"}`;
+}
+/** A route's `child` on a page that shows every baby's too (Journal, Lists, Care logs): Everything, chosen there (#1206). */
+export const everyBaby = "all";
+type Named = Pick<Child, "name" | "space_id" | "birth_date" | "due_date">;
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/**
+ * A baby's name as `babyLabel` says it, with their date when a sibling in the same place has the same name. Two with the
+ * same name and date too can't be told apart by what's on their profiles (#1231): Assign refuses them until one is renamed.
+ */
+export function datedLabel(child: Named, boot: Pick<Bootstrap, "children" | "personal_space_id">) {
+  const label = babyLabel(child, boot);
+  if (boot.children.filter(one => one.space_id === child.space_id && sameName(one.name, child.name)).length < 2) return label;
+  const date = child.birth_date ? `Born ${child.birth_date}` : child.due_date ? `Due ${child.due_date}` : "No date";
+  return `${label} · ${date}`;
+}
+/**
+ * The label wherever one baby is chosen or named, so twins or two babies both called Bo are told apart (#1231, #1206). Two
+ * still alike by name and date are numbered by their stable ID, so no two chips or VoiceOver labels are the same.
+ */
+export function assignmentLabel(child: Named & { id?: string }, boot: Pick<Bootstrap, "children" | "personal_space_id">) {
+  const label = datedLabel(child, boot),
+    alike = boot.children.filter(one => one.space_id === child.space_id && sameName(datedLabel(one, boot), label));
+  if (alike.length < 2 || !child.id) return label;
+  return `${label} · Profile ${[...alike].sort((x, y) => x.id.localeCompare(y.id)).findIndex(one => one.id === child.id) + 1}`;
 }
 /**
  * Family or Just me, on a journal entry or doctor question. Only a family's parents have both to tell apart, so nobody else

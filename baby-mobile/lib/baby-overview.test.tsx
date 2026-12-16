@@ -251,14 +251,16 @@ describe("each child's home (#1205)", () => {
   it("a newborn's page leads with growth and firsts, then every other place, each for this baby", async () => {
     setup(mia()); filled();
     await mount(mia());
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary"]);
-    for (const title of ["Visits & results", "Care logs", "Doctor summary"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    for (const title of ["Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+    // Journal and lists open on this child too (#1206), so nothing she writes from them starts for a sibling.
     expect(m.push.mock.calls.map(([to]) => to)).toEqual([
       { pathname: "/well-visits", params: { child: "mia" } }, { pathname: "/care-logs", params: { filter: "care", child: "mia" } },
-      { pathname: "/doctor-summary", params: { child: "mia" } }]);
+      { pathname: "/doctor-summary", params: { child: "mia" } }, { pathname: "/journal", params: { filter: "all", child: "mia" } },
+      { pathname: "/routines", params: { child: "mia" } }]);
     expect(line("Doctor summary")).toBe("Mia’s page to bring to an appointment");
-    expect(titles()).not.toContain("Journal");
-    expect(titles()).not.toContain("Lists & routines");
+    expect(line("Journal")).toBe("Notes and doctor questions for Mia");
+    expect(line("Lists & routines")).toBe("Checklists and routines for Mia");
     expect(m.baby.commit).not.toHaveBeenCalled();
   });
 
@@ -272,7 +274,7 @@ describe("each child's home (#1205)", () => {
       milestone: [hers(brother, "bike", "milestone", "2026-11-20T02:00:00Z", { custom: true }, "Rode a bike")],
     };
     await mount(brother);
-    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Last growth", "Firsts & memories", "Birth record", "Care logs"]);
+    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Last growth", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
     expect(line("Shots")).toBe("1 shot · latest DTaP, Aug 10, 2020");
     // His last measurement is from when he was a baby: shown as that, never carried forward.
     expect(line("Last growth")).toBe("11 lb 0 oz · Aug 10, 2020");
@@ -289,7 +291,7 @@ describe("each child's home (#1205)", () => {
     await mount(theirs);
     expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
     expect(chips()).toHaveLength(1);
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary"]);
+    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
   });
 
   it("an expecting sibling has the cards that start at birth, and only the family's places below", async () => {

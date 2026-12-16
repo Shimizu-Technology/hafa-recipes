@@ -3,7 +3,7 @@ import { Alert } from "react-native";
 import type { BabyRecord, Bootstrap, Child, DeviceState } from "./models";
 import { isLaborRecord } from "./labor-media";
 import { pendingRecords } from "./outbox";
-import { babyLabel, canChangeBaby, familySpaces, isCaregiver, spacesLive } from "./spaces";
+import { assignmentLabel, canChangeBaby, datedLabel, familySpaces, isCaregiver, spacesLive } from "./spaces";
 import { trackerFor } from "./trackers";
 
 /**
@@ -92,14 +92,7 @@ export const unassignedLine = (count: number) => !count ? "Older photos and care
 export const assigning = (saved: Pick<BabyRecord, "child_id"> | undefined, child: string | null | undefined) => !!saved && !saved.child_id && !!child;
 
 /** Show the same identifying details on the picker and the final confirmation. */
-export function assignmentLabel(child: Child, boot: Bootstrap) {
-  const label = babyLabel(child, boot);
-  const matches = boot.children.filter(one => one.space_id === child.space_id &&
-    one.name.trim().toLowerCase() === child.name.trim().toLowerCase());
-  if (matches.length < 2) return label;
-  const date = child.birth_date ? `Born ${child.birth_date}` : child.due_date ? `Due ${child.due_date}` : "No date";
-  return `${label} · ${date}`;
-}
+export { assignmentLabel };
 
 /**
  * Asked before an entry on no baby is saved to one. The entry keeps its ID, its place and who can see it; only whose it is
@@ -108,8 +101,9 @@ export function assignmentLabel(child: Child, boot: Bootstrap) {
 export function confirmAssign(bootstrap: Bootstrap, row: Pick<BabyRecord, "space_id">, child: string): Promise<boolean> {
   const baby = bootstrap.children.find((one) => one.id === child), name = baby ? assignmentLabel(baby, bootstrap) : "this baby",
     family = familySpaces(bootstrap).some((space) => space.id === row.space_id);
+  // Alike by name and date, only a number tells them apart, which isn't enough to move an entry onto one.
   if (baby && bootstrap.children.some(other => other.id !== child && other.space_id === baby.space_id &&
-      assignmentLabel(other, bootstrap).trim().toLowerCase() === name.trim().toLowerCase())) {
+      datedLabel(other, bootstrap).trim().toLowerCase() === datedLabel(baby, bootstrap).trim().toLowerCase())) {
     Alert.alert("Which child?", "Give one profile a different nickname in Settings before assigning this entry.");
     return Promise.resolve(false);
   }

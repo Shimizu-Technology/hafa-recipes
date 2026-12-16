@@ -255,9 +255,12 @@ export function NextVisitQuestions({ items, separate, drafts }: { items: readonl
     <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} drafts={drafts ?? own} />
   </View>;
 }
-/** In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. */
-export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
-  const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(b.state.selectedChild, today),
+/**
+ * In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. `child` is the baby the
+ * page shows, or null for everyone's, never Today's selection when Journal shows someone else (#1206).
+ */
+export function LinkQuestions({ rows, child }: { rows: readonly BabyRecord[]; child: string | null }) {
+  const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(child, today),
     // The next visit any of these fit, not just the soonest of anyone's.
     visit = nextFitting(items, b.records, new Date(), timeZone, (one) => looseQuestions(rows, b.owner, one).length > 0),
     resolution = useVisitEvent(visit?.event_id), event = resolution.event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);

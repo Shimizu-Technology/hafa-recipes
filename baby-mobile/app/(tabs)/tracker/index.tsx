@@ -42,13 +42,21 @@ export default function Tracker() { return <TrackerContent />; }
 
 /** `pushed` is Tracker on top of another page, from a link that names its baby, which stays its own and isn't the one selected everywhere else. */
 export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
+  const b = useBaby(), params = useLocalSearchParams<{ child?: string }>();
+  const linkedChild = pushed ? params.child : undefined;
+  if (linkedChild && !b.state.bootstrap!.children.some((one) => one.id === linkedChild)) {
+    return <Screen title="Tracker" back><Notice>That baby’s profile is no longer available. Go back to choose another baby.</Notice></Screen>;
+  }
+  return <TrackerDay pushed={pushed} linkedChild={linkedChild} />;
+}
+
+function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: string }) {
   const b = useBaby(), c = useColors(), now = useMinuteClock(), params = useLocalSearchParams<{ day?: string; at?: string; child?: string }>(),
     timezone = b.state.bootstrap!.profile.timezone,
     today = dayKey(profileToday(now, timezone)),
     [picked, setPicked] = useState<string | null>(dayLink(params.day) === today ? null : dayLink(params.day)),
     [newest, setNewest] = useState(true),
     [chosenView, setView] = useState<string | null>(dayLink(params.day) ? "day" : null),
-    [linkedChild, setLinkedChild] = useState(pushed ? params.child : undefined),
     scroller = useRef<ScrollView>(null),
     // Kept here, so opening a day from a bar and coming back finds the same range.
     [statsChoice, setStatsChoice] = useState<StatsChoice>({ range: "7d" }),
@@ -95,9 +103,9 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     // A link to one day, from Today or the calendar.
     const linked = dayLink(params.day);
     if (linked) { setPicked(linked === today ? null : linked); setView("day"); }
-    if (pushed && params.child) setLinkedChild(params.child);
-  }, [params.day, params.child, params.at]);
-  const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push("/search")} />;
+  }, [params.day, params.at]);
+  // Search opens its places on the baby this Tracker shows, which can be another than Today's (#1206).
+  const searchButton = <HeaderIconButton icon="search" label="Search everything" onPress={() => router.push(scope ? { pathname: "/search", params: { child: scope } } : "/search")} />;
   const addEvent = (key: string) => router.push({ pathname: "/edit", params: { kind: "event", day: key, ...(pushed && scope ? { child: scope } : {}) } }),
     pick = (key: string) => setPicked(key === today ? null : key),
     logRow = (entry: (typeof rows)[number]) => <TimelineRow key={entry.id} record={entry} rows={care.all} day={day} timeZone={timezone} now={now} logged={familyLine(entry, care.all, b.state.bootstrap, b.owner)} pending={b.state.outbox.some((m) => m.type === "save" && m.record.id === entry.id)} waiting={waitingFiles(b.state, entry)} />,
@@ -114,7 +122,7 @@ export function TrackerContent({ pushed = false }: { pushed?: boolean }) {
     <Screen title="Tracker" back={pushed} scrollRef={scroller} onRefresh={() => Promise.all([care.refresh(), recent.refresh(), stats.refresh()])} footer={fontScale < dockBelow && view === "day" ? quickLog : undefined}>
       {/* One search across notes, questions, visits and logs (D6). Saved keeps its own. */}
       <Stack.Screen options={{ title: "Tracker", ...headerActions(pushed ? <CareActions action={searchButton} /> : <TabActions action={searchButton} />) }} />
-      {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? setLinkedChild : undefined} />}
+      {children.length > 1 && <ChildFilter only={scope ?? undefined} onChoose={pushed ? (child) => router.setParams({ child }) : undefined} />}
       {/* The sync line's room is kept, tight over the views, so a log's "syncing" never moves the day below. */}
       <View style={{ gap: 4 }}>
         <SyncStatus reserve />
