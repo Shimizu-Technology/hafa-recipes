@@ -5,13 +5,17 @@ other Ask read, and only that child's own rows: never a sibling's, and never a f
 here is a schedule or a chart. What isn't saved is reported as not saved, never as missing, due or zero.
 """
 
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+
 from sqlalchemy import select
 
 from app.domains.baby.access import medical_visit, visit_for_reader
-from app.domains.baby.ask_care import LOGGED, NONE_LOGGED, zone_name
+from app.domains.baby.ask_care import LOGGED, NONE_LOGGED, observe, zone_name
 from app.domains.baby.lifecycle import now
 from app.domains.baby.models import BabyRecord
 from app.domains.baby.queries import records_query, row_scope
+from app.domains.baby.today import as_uuids
 
 SHOT_LABEL = "Shot"  # baby-mobile/lib/trackers.ts `shotLabel`: a custom entry labelled "Shot" is all a shot is.
 RECORD_LIMIT = 40
@@ -56,16 +60,41 @@ def header(tools, child, coverage, items, rows, cited):
 
 async def shots(tools, db, owner, child, first, end, cite):
     """Shots saved for this child, newest first. The same name twice on one day is one shot, as the app shows it."""
+    # Match mobile shotTimeZone. A completed test can use a different calendar day across the date line.
+    margin = timedelta(days=2)
     rows = await newest(db, child_rows(owner, tools.generation, child, BabyRecord.kind == "custom",
-                                       BabyRecord.data["label"].astext == SHOT_LABEL), first, end)
-    found, seen, items = await cite(rows[:RECORD_LIMIT]), set(), []
+                                       BabyRecord.data["label"].astext == SHOT_LABEL),
+                        first - margin if first else None, end + margin if end else None)
+    ids = as_uuids(row.data.get("event_id") for row in rows if not row.data.get("visit_time_edited"))
+    visits = {}
+    if ids:
+        query = child_rows(owner, tools.generation, child, BabyRecord.kind == "event", BabyRecord.id.in_(ids))
+        visits = {str(row.id): row for row in await db.scalars(query)}
+    dates, selected = {}, []
+    for row in rows:
+        zone = tools.zone
+        visit = visits.get(str(row.data.get("event_id")))
+        if visit and visit.space_id == row.space_id and not row.data.get("visit_time_edited"):
+            observe(tools, visit)
+            if visit.data.get("completed_test") and visit.data.get("timezone"):
+                clinic = ZoneInfo(visit.data["timezone"])
+                if row.occurred_at.astimezone(clinic).date() == visit.occurred_at.astimezone(clinic).date():
+                    zone = clinic
+        day = row.occurred_at.astimezone(zone).date()
+        if (first and day < first.astimezone(tools.zone).date()) or (end and day >= end.astimezone(tools.zone).date()):
+            continue
+        dates[str(row.id)] = day.isoformat(), zone_name(zone)
+        selected.append(row)
+    found, seen, items = await cite(selected[:RECORD_LIMIT]), set(), []
     for item in found:
-        key = (" ".join(item["title"].split()).casefold(), item["occurred_at"][:10])
+        day, zone = dates[item["id"]]
+        key = (" ".join(item["title"].split()).casefold(), day)
         if key in seen:
             continue
         seen.add(key)
-        items.append({"record_id": item["id"], "name": item["title"], "date": item["occurred_at"][:10]})
-    return {**header(tools, child, SHOT_COVERAGE, items, rows, found), "shots": items}
+        items.append({"record_id": item["id"], "name": item["title"], "date": day, "time_zone": zone})
+    result = header(tools, child, SHOT_COVERAGE, items, selected, found)
+    return {**result, "all_shown": result["all_shown"] and len(rows) <= RECORD_LIMIT, "shots": items}
 
 
 def measure(data, name):

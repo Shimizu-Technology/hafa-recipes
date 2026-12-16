@@ -84,12 +84,14 @@ MILESTONE_QUESTION = re.compile(
     re.I,
 )
 # Shots, growth, visits and checklists, read as saved for one child. Never the day's logs or totals on their own.
-RECORDS_QUESTION = re.compile(
-    r"\b(shots?|vaccin\w*|immuni[sz]\w*|jabs?|hep(?:atitis)? b|mmr|rotavirus|growth|grow\w*|weigh\w*|height|length|"
-    r"tall\w*|head|measure\w*|appointment\w*|visit\w*|check-?ups?|doctor|pediatrician|paediatrician|clinic|"
-    r"tests?|results?|lab|labs|checklists?|lists?|to-?dos?|packing|pack|bag)\b",
-    re.I,
-)
+RECORD_TOPICS = {
+    "shots": re.compile(r"\b(shots?|vaccin\w*|immuni[sz]\w*|jabs?|hep(?:atitis)? b|mmr|rotavirus|dtap|tdap|ipv|hib)\b", re.I),
+    "growth": re.compile(r"\b(grow\w*|weigh\w*|height|length|tall\w*|head (?:size|circumference|measurement)|"
+                         r"measurements?|how long (?:is|was) (?:she|he|my baby))\b", re.I),
+    "appointments": re.compile(r"\b(appointments?|visits?|check-?ups?|doctor|pediatrician|paediatrician|clinic|"
+                               r"tests?|results?|labs?)\b", re.I),
+    "lists": re.compile(r"\b(checklists?|lists?|to-?dos?|packing|pack)\b", re.I),
+}
 JOURNAL_QUESTION = re.compile(
     r"\b(journal\w*|diary|wrote|written|write|my notes?|i noted|did i note|note down|jot\w*|i said|did i say|feeling\w*|felt|mood|emotion\w*)\b",
     re.I,
@@ -165,11 +167,20 @@ def permissions_for(question):
     """What this question may read. Saved posts are what Ask is for, so any question can reach those."""
     text = (question or "").replace("\u2019", "'")
     milestone = bool(MILESTONE_QUESTION.search(text))
+    topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(text)}
+    # A parent's own calendar still uses day_log. A child's visit or measurement alone needs no care totals.
+    if re.search(r"\bmy (?:next |last )?(?:appointment|visit|check-?up)\b", text, re.I):
+        topics.discard("appointments")
+    explicit_log = LOG_QUESTION.search(text)
+    if topics:
+        explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
+                                                "doctor", "given", "gave", "due", "schedule"}
+                           for word in LOG_QUESTION.findall(text))
     return {
         "saved",
         *(("milestones",) if milestone else ()),
-        *(("records",) if RECORDS_QUESTION.search(text) else ()),
-        *(("logs",) if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
+        *topics,
+        *(("logs",) if explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
 
@@ -705,7 +716,7 @@ def bounds(tools, arguments):
     "Optionally between two of the parent's calendar days. Not a schedule.",
     MilestoneArguments,
     {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
-    permission="records",
+    permission="shots",
 )
 async def shots_tool(tools, db, owner, arguments):
     first, end = bounds(tools, arguments)
@@ -719,7 +730,7 @@ async def shots_tool(tools, db, owner, arguments):
     "the unit it was recorded in. Optionally between two of the parent's calendar days.",
     MilestoneArguments,
     {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
-    permission="records",
+    permission="growth",
 )
 async def growth_tool(tools, db, owner, arguments):
     first, end = bounds(tools, arguments)
@@ -740,7 +751,7 @@ class AppointmentArguments(DomainModel):
     AppointmentArguments,
     {"from_date": {"type": "string", "description": "YYYY-MM-DD"},
      "to_date": {"type": "string", "description": "YYYY-MM-DD"}, "child_id": CHILD_PROPERTY},
-    permission="records",
+    permission="appointments",
 )
 async def appointments_tool(tools, db, owner, arguments):
     from app.domains.baby.events import check_range, window_for
@@ -761,11 +772,18 @@ async def appointments_tool(tools, db, owner, arguments):
     "Checklists saved for one child, newest first, each with its record id, title, and which items are ticked.",
     ChildArguments,
     {"child_id": CHILD_PROPERTY},
-    permission="records",
+    permission="lists",
 )
 async def lists_tool(tools, db, owner, arguments):
     child = await chosen_child(tools, db, owner, arguments.child_id)
-    return await ask_records.checklists(tools, db, owner, child, lambda rows: cited(tools, db, owner, rows))
+    result = await ask_records.checklists(tools, db, owner, child, lambda rows: cited(tools, db, owner, rows))
+    # Keep counts and citations even if the combined item labels exceed the response budget.
+    for saved in reversed(result["lists"]):
+        if output_chars(result) <= RESULT_CHARS:
+            break
+        if saved["items"]:
+            saved.update(items=[], all_items_shown=False)
+    return result
 
 
 class EventArguments(DomainModel):

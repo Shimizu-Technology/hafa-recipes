@@ -9,6 +9,7 @@ import pytest
 
 from app.domains.baby import ask_records, events
 from app.domains.baby.ask_care import LOGGED, NONE_LOGGED
+from app.domains.baby.ask_child import needs_child
 from app.domains.baby.ask_tools import NOT_AVAILABLE, NOT_THIS_CHILD, TOOL_GUIDE, permissions_for
 from app.domains.baby.events import window_for
 from tests import test_baby_access as foundation
@@ -30,22 +31,24 @@ def offered(question):
 
 
 @pytest.mark.parametrize(("question", "records", "logs"), [
-    ("When did Ana get her MMR?", True, True),
-    ("Which vaccines has she had?", True, False),
-    ("How tall is she now?", True, False),
-    ("What was her head measurement?", True, False),
-    ("When is her next checkup?", True, True),
-    ("Did her lab results come back?", True, False),
-    ("What's left on her checklist?", True, False),
-    ("How much did she drink today?", False, True),
-    ("How long did she nap?", False, True),
-    ("Her first smile?", False, False),
-    ("Summarize my tea post", False, False),
+    ("When did Ana get her MMR?", "shots", False),
+    ("Which vaccines has she had?", "shots", False),
+    ("How tall is she now?", "growth", False),
+    ("What was her head measurement?", "growth", False),
+    ("When is her next checkup?", "appointments", False),
+    ("Did her lab results come back?", "appointments", False),
+    ("What's left on her checklist?", "lists", False),
+    ("How much did she drink today?", None, True),
+    ("How long did she nap?", None, True),
+    ("Her first smile?", None, False),
+    ("Summarize my tea post", None, False),
 ])
 def test_only_record_words_offer_the_child_record_reads(question, records, logs):
-    assert ("records" in permissions_for(question)) is records
+    expected = {records} if records else set()
     assert ("logs" in permissions_for(question)) is logs
-    assert (RECORD_TOOLS & offered(question)) == (RECORD_TOOLS if records else set())
+    assert (RECORD_TOOLS & offered(question)) == expected
+    if expected:
+        assert needs_child(question, [])
 
 
 @pytest.mark.parametrize(("name", "arguments"), [
@@ -54,7 +57,7 @@ def test_only_record_words_offer_the_child_record_reads(question, records, logs)
 ])
 async def test_record_reads_are_refused_for_another_question_and_never_read_unassigned(name, arguments):
     # Refused before anything is read: no database is touched.
-    other = make_tools(question="How much did she drink today?")
+    other = make_tools(question="When did she get MMR?" if name != "shots" else "How tall is she?")
     assert await other.call(None, "owner", {"name": name, "arguments": json.dumps({"child_id": None, **arguments})}) == {
         "error": NOT_AVAILABLE}
     tools = make_tools(question=QUESTION)
@@ -283,3 +286,21 @@ async def test_record_reads_through_ask_send_only_the_chosen_childs_records(baby
     growth, lists = tool_outputs(stub)[-2:]
     assert growth["measurements"][0]["length"] == {"value": 61, "unit": "cm"} and growth["child_id"] == home.ana
     assert [item["title"] for item in lists["lists"]] == ["ANA_LIST"]
+
+
+@needs_database
+async def test_shot_matches_the_clinic_day_until_its_time_is_edited(baby_api, family):
+    mine, shared, ana, _ = await siblings(baby_api, family)
+    baby_api.settings.baby_new_kinds_enabled = True
+    at = "2026-10-02T09:00:00-10:00"
+    visit = await add(baby_api, shared, kind="event", title="Clinic", child_id=ana, occurred_at=at,
+                      data={"category": "appointment", "timezone": "Pacific/Honolulu", "completed_test": True, "all_day": False})
+    for edited in (False, True):
+        await add(baby_api, shared, kind="custom", title="MMR", child_id=ana, occurred_at=at,
+                  data={"label": "Shot", "event_id": visit, "visit_time_edited": edited})
+    tools = chosen(make_tools(personal=mine, family_on=True, question="When did she get MMR?"), ana, mine)
+    for day, zone in (("2026-10-02", "Pacific/Honolulu"), ("2026-10-03", "Pacific/Guam")):
+        result = await run(baby_api, tools, "shots", child_id=None, from_date=day, to_date=day)
+        assert [(item["date"], item["time_zone"]) for item in result["shots"]] == [(day, zone)]
+        assert result["all_shown"]
+    assert UUID(visit) in tools.tracked["records"]

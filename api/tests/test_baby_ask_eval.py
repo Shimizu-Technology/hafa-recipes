@@ -423,7 +423,7 @@ async def test_a_missing_key_is_refused_by_name(tmp_path, monkeypatch):
 
 # Haiku's adapter.
 def test_haiku_gets_the_same_tools_and_instructions():
-    question = "What did I write in my journal, how was today, and what's left on her checklist?"
+    question = "What did I write in my journal, how were feeds, shots, growth, visits and checklists?"
     fields = evaluation.WorldTools(DATASET["actors"][A], question=question).request_fields(True)
     body = {"instructions": "Prompt", "input": [{"role": "user", "content": "Hi"}], "max_output_tokens": 100,
             "reasoning": {"effort": "low"}, "text": {"format": {"type": "json_object"}}, **fields}
@@ -432,7 +432,8 @@ def test_haiku_gets_the_same_tools_and_instructions():
     assert request["max_tokens"] == 100 and request["output_config"] == {"effort": "low"}
     assert {tool["name"] for tool in request["tools"]} == set(ask_tools.TOOLS)
     assert all(tool["input_schema"]["additionalProperties"] is False for tool in request["tools"])
-    assert "tool_choice" not in request
+    assert request["tool_choice"] == {"type": "tool", "name": "research_trusted"}
+    assert "tool_choice" not in haiku.request_for("claude-haiku-5-5", {**body, "tool_choice": "auto"})
     assert haiku.request_for("claude-haiku-5-5", {**body, "tool_choice": "none"})["tool_choice"] == {"type": "none"}
 
 
