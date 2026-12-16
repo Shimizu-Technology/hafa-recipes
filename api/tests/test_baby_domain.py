@@ -137,6 +137,7 @@ def test_feeding_citations_are_readable(data, expected):
         ({"end_at": None}, "Sleep in progress"),
         ({}, "Sleep in progress"),
         ({"end_at": (STARTED - timedelta(minutes=5)).isoformat()}, "Sleep"),
+        ({"end_at": STARTED.isoformat()}, "Sleep"),  # No length to show, as the totals count none.
         ({"end_at": "not a time"}, "Sleep"),
         ({"end_at": "2026-10-20T03:00:00"}, "Sleep"),  # Naive timestamps are not guessed.
     ],

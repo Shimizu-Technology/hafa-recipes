@@ -46,6 +46,20 @@ def ago(**delta):
     return (datetime.now(GUAM) - timedelta(**delta)).isoformat()
 
 
+def packs(stub):  # noqa: F811
+    """Each context_pack the model was sent, on either path, in order."""
+    found = []
+    for body in stub.sent:
+        for item in body.get("input") or body.get("messages") or []:
+            try:
+                content = json.loads(item.get("content") or "")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(content, dict) and "context_pack" in content:
+                found.append(content["context_pack"])
+    return found
+
+
 def chosen(tools, child, personal):
     tools.focus = Focus(UUID(child) if child else None, True, personal_space=personal)
     return tools
@@ -190,6 +204,19 @@ async def test_a_log_read_twice_keeps_the_revision_first_read_in_either_order(mo
     tools, result = await totals_from(monkeypatch, [bottle])
     observe(tools, corrected)
     assert result["feeding"]["bottle_oz"] == 3 and tools.tracked["records"][bottle.id][2] == 1
+
+
+async def test_a_sleep_with_no_usable_end_is_cited_without_a_made_up_length(monkeypatch):
+    zero = row("sleep", local(14, 3), end_at=local(14, 3).isoformat())
+    tools, result = await totals_from(monkeypatch, [zero])
+    assert result["coverage"]["sleep"]["status"] == END_NOT_USABLE and result["sleep"]["total_minutes"] == 0
+    assert result["sources"]["records"][0]["summary"] == "Sleep"
+    assert tools.citable[str(zero.id)]["excerpt"] == tools.displays[str(zero.id)] == "Sleep"
+    # latest_care says the same: logged, with an end it can't count, and no minutes.
+    assert care_details("sleep", zero.data, zero.occurred_at, GUAM) == (LOGGED, {"end": "not_usable"})
+    # A sleep with a usable end still shows its length.
+    tools, result = await totals_from(monkeypatch, [row("sleep", local(14, 3), end_at=local(14, 4).isoformat())])
+    assert result["coverage"]["sleep"]["status"] == LOGGED and result["sources"]["records"][0]["summary"] == "Sleep · 1 h"
 
 
 def test_daily_detail_label_counts_toward_the_transport_limit(monkeypatch):
@@ -473,8 +500,65 @@ async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_a
     assert outputs[3]["totals"] is None and outputs[3]["entries"] == []
     seen = provider_saw(stub)
     assert "UNASSIGNED_SECRET" not in seen and not any(identifier in seen for identifier in loose)
+    # Nor before the first tool call: the 4 oz bottle nobody was given is not in what the model starts with.
+    pack = packs(stub)[0]
+    assert pack["children"] == [] and "care_with_no_child" not in pack and "oz" not in json.dumps(pack)
     tools = make_tools(personal=mine, family_on=True, question=QUESTION)
     assert (await run(baby_api, tools, "search_saved", query="firsts"))["entries"] == []
     for identifier in loose:
         assert await run(baby_api, tools, "open_entry", record_id=identifier) == {"error": "not_found"}
     assert not tools.citable
+
+
+@needs_database
+@pytest.mark.parametrize(("question", "v2", "care"), [
+    ("Her first smile?", True, False),
+    ("How much did she drink today?", True, True),
+    # The old path has no tools to match, so its care stays as it was.
+    ("Her first smile?", False, True),
+], ids=["v2_milestone", "v2_care", "old_path"])
+async def test_the_first_context_has_only_the_care_the_question_may_read(baby_api, family, stub, question, v2, care):  # noqa: F811
+    home = await a_family(baby_api, family)
+    await add(baby_api, records.headers(family), kind="feeding", title="Feed", child_id=home.ana, occurred_at=ago(hours=1),
+              data={"method": "bottle", "amount": 4, "unit": "oz"})
+    response = await ask(baby_api.client, home.headers, question, ask_v2=v2, child_id=home.ana)
+    assert response.status_code == 200, response.text
+    pack = packs(stub)[0]
+    [ana] = pack["children"]
+    assert ana["name"] == "Ana" and "care_with_no_child" not in pack
+    if care:
+        assert ana["last_feed"]["amount"] == 4 and ana["today_totals"]["feeding"]["bottle_oz"] == 4
+    else:
+        assert "last_feed" not in ana and "today_totals" not in ana
+
+
+@needs_database
+@pytest.mark.parametrize(("v2", "second_read"), [(True, "totals"), (False, "totals"), (False, "retrieve")])
+async def test_a_bottle_corrected_while_the_first_context_is_read_discards_that_answer(
+        baby_api, family, stub, monkeypatch, v2, second_read):  # noqa: F811
+    from app.domains.baby import chat
+
+    home = await a_family(baby_api, family)
+    shared = records.headers(family)
+    bottle = await add(baby_api, shared, kind="feeding", title="Bottle", child_id=home.ana, occurred_at=ago(hours=1),
+                       data={"method": "bottle", "amount": 3, "unit": "oz"})
+    name = {"totals": "care_stats", "retrieve": "retrieve"}[second_read]
+    real, corrections = getattr(chat, name), []
+
+    async def corrected_first(*args, **kwargs):
+        # last_feed has read revision 1. Another phone saves "actually 4 oz" before this read, once.
+        if not corrections:
+            response = await baby_api.client.patch(f"{API}/records/{bottle}", headers=shared, json={
+                "revision": 1, "data": {"method": "bottle", "amount": 4, "unit": "oz"}})
+            assert response.status_code == 200, response.text
+            corrections.append(True)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(chat, name, corrected_first)
+    response = await ask(baby_api.client, home.headers, "How much did she drink today?", ask_v2=v2, child_id=home.ana)
+    assert response.status_code == 200, response.text
+    first, second = packs(stub)
+    # The first answer was built on 3 oz, so the save-time check refused it; the retry read 4 oz throughout.
+    assert first["children"][0]["last_feed"]["amount"] == 3
+    assert second["children"][0]["last_feed"]["amount"] == 4
+    assert second["children"][0]["today_totals"]["feeding"]["bottle_oz"] == 4

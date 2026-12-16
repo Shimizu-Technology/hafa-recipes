@@ -118,7 +118,10 @@ async def test_uncited_care_aggregate_inputs_are_rechecked(baby_api, family, mon
         other_personal = (await db.get(BabyMembership, "other")).personal_space_id
     h = records.headers(personal, generation=1)
     await c.patch("/api/v1/baby/profile", headers=h, json={"ai_consent": True})
-    feed = shared.payload("feeding", occurred_at=datetime.now(UTC).isoformat(),
+    # A child's log: in a family, a log nobody was given is never sent at all, so it can't show the recheck.
+    child = {"id": str(uuid4()), "name": "Family child"}
+    assert (await c.post("/api/v1/baby/children", headers=records.headers(family), json=child)).status_code == 200
+    feed = shared.payload("feeding", occurred_at=datetime.now(UTC).isoformat(), child_id=child["id"],
                           data={"method": "bottle", "amount": 30, "unit": "ml"})
     assert (await c.post("/api/v1/baby/records", headers=records.headers(family), json=feed)).status_code == 200
 
@@ -132,8 +135,9 @@ async def test_uncited_care_aggregate_inputs_are_rechecked(baby_api, family, mon
         enabled = True
         async def answer(self, **kwargs):
             calls.append(kwargs["context_pack"])
+            assert "care_with_no_child" not in calls[-1]
             if len(calls) == 1:
-                assert calls[0]["care_with_no_child"]["today_totals"]["feeding"]["count"] == 1
+                assert calls[0]["children"][0]["today_totals"]["feeding"]["count"] == 1
                 async with baby_api.sessions() as db:
                     access = await access_for(db, "other", client="3", space_id=family, write=True)
                     row = await db.get(BabyRecord, feed["id"])
@@ -141,7 +145,7 @@ async def test_uncited_care_aggregate_inputs_are_rechecked(baby_api, family, mon
                     await touch(row, next(g for g in access.spaces if g.id == other_personal))
                     await db.commit()
                 return AnswerOutput(message="Stale totals", citation_ids=[])
-            assert "care_with_no_child" not in calls[1]
+            assert "last_feed" not in calls[1]["children"][0]
             return AnswerOutput(message="Fresh totals", citation_ids=[])
 
     monkeypatch.setattr("app.domains.baby.chat.BabyProvider", Provider)
