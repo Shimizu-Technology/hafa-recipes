@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
+from app.domains.baby import ask_records
 from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
@@ -82,6 +83,13 @@ MILESTONE_QUESTION = re.compile(
     r"walk(?:ed|ing)|sat up|sitting up|smil\w*|teeth|tooth|teething)\b",
     re.I,
 )
+# Shots, growth, visits and checklists, read as saved for one child. Never the day's logs or totals on their own.
+RECORDS_QUESTION = re.compile(
+    r"\b(shots?|vaccin\w*|immuni[sz]\w*|jabs?|hep(?:atitis)? b|mmr|rotavirus|growth|grow\w*|weigh\w*|height|length|"
+    r"tall\w*|head|measure\w*|appointment\w*|visit\w*|check-?ups?|doctor|pediatrician|paediatrician|clinic|"
+    r"tests?|results?|lab|labs|checklists?|lists?|to-?dos?|packing|pack|bag)\b",
+    re.I,
+)
 JOURNAL_QUESTION = re.compile(
     r"\b(journal\w*|diary|wrote|written|write|my notes?|i noted|did i note|note down|jot\w*|i said|did i say|feeling\w*|felt|mood|emotion\w*)\b",
     re.I,
@@ -102,6 +110,10 @@ TOOL_GUIDE = (
     "together. A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
     "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
     "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
+    "For a child's shots use shots, for weight, length and head use growth, for doctor visits and tests use "
+    "appointments and for the child's checklists use lists. They hold only what was saved for that child: never say a "
+    "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
+    "never say what a visit or test found. A result_status of pending means the result hasn't come back. "
 )
 
 
@@ -156,6 +168,7 @@ def permissions_for(question):
     return {
         "saved",
         *(("milestones",) if milestone else ()),
+        *(("records",) if RECORDS_QUESTION.search(text) else ()),
         *(("logs",) if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
@@ -672,12 +685,87 @@ class MilestoneArguments(DomainModel):
     permission="milestones",
 )
 async def milestones_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await milestones(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+def bounds(tools, arguments):
+    """Optional calendar days as instants on the parent's clock, the last day included."""
     if arguments.from_date and arguments.to_date and arguments.from_date > arguments.to_date:
         raise ValueError("Choose a start before the end")
-    child = await chosen_child(tools, db, owner, arguments.child_id)
     first = day_start(arguments.from_date, tools.zone) if arguments.from_date else None
     end = day_start(arguments.to_date + timedelta(days=1), tools.zone) if arguments.to_date else None
-    return await milestones(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+    return first, end
+
+
+@tool(
+    "shots",
+    "Shots saved for one child, newest first, each with its record id, name and the local date it was given. "
+    "Optionally between two of the parent's calendar days. Not a schedule.",
+    MilestoneArguments,
+    {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
+    permission="records",
+)
+async def shots_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await ask_records.shots(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+@tool(
+    "growth",
+    "Weight, length and head measurements saved for one child, newest first, each with its record id, local date and "
+    "the unit it was recorded in. Optionally between two of the parent's calendar days.",
+    MilestoneArguments,
+    {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
+    permission="records",
+)
+async def growth_tool(tools, db, owner, arguments):
+    first, end = bounds(tools, arguments)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await ask_records.growth(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
+
+
+class AppointmentArguments(DomainModel):
+    from_date: date
+    to_date: date
+    child_id: str | None = Field(default=None, max_length=40)
+
+
+@tool(
+    "appointments",
+    "One child's doctor visits and tests on the parent's calendar days, inclusive, each on the date it actually "
+    "falls with its record id, whether it is upcoming or its date has passed, and a test's result status.",
+    AppointmentArguments,
+    {"from_date": {"type": "string", "description": "YYYY-MM-DD"},
+     "to_date": {"type": "string", "description": "YYYY-MM-DD"}, "child_id": CHILD_PROPERTY},
+    permission="records",
+)
+async def appointments_tool(tools, db, owner, arguments):
+    from app.domains.baby.events import check_range, window_for
+
+    try:
+        check_range(arguments.from_date, arguments.to_date)
+    except HTTPException:
+        raise ValueError("Unusable date range") from None
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    window = window_for(arguments.from_date, arguments.to_date, tools.zone)
+    result = await ask_records.appointments(tools, db, owner, child, window, lambda rows: cited(tools, db, owner, rows))
+    # A visit changed while it was read can't be cited at the revision it was shown at.
+    return result if result is not None else unavailable(NOT_AVAILABLE)
+
+
+@tool(
+    "lists",
+    "Checklists saved for one child, newest first, each with its record id, title, and which items are ticked.",
+    ChildArguments,
+    {"child_id": CHILD_PROPERTY},
+    permission="records",
+)
+async def lists_tool(tools, db, owner, arguments):
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await ask_records.checklists(tools, db, owner, child, lambda rows: cited(tools, db, owner, rows))
 
 
 class EventArguments(DomainModel):
