@@ -58,12 +58,10 @@ def header(tools, child, coverage, items, rows, cited):
     }
 
 
-async def shots(tools, db, owner, child, first, end, cite):
-    """Shots saved for this child, newest first. The same name twice on one day is one shot, as the app shows it."""
+async def clinic_rows(tools, db, owner, child, first, end, *conditions):
     # Match mobile shotTimeZone. A completed test can use a different calendar day across the date line.
     margin = timedelta(days=2)
-    rows = await newest(db, child_rows(owner, tools.generation, child, BabyRecord.kind == "custom",
-                                       BabyRecord.data["label"].astext == SHOT_LABEL),
+    rows = await newest(db, child_rows(owner, tools.generation, child, *conditions),
                         first - margin if first else None, end + margin if end else None)
     ids = as_uuids(row.data.get("event_id") for row in rows if not row.data.get("visit_time_edited"))
     visits = {}
@@ -83,18 +81,26 @@ async def shots(tools, db, owner, child, first, end, cite):
         day = row.occurred_at.astimezone(zone).date()
         if (first and day < first.astimezone(tools.zone).date()) or (end and day >= end.astimezone(tools.zone).date()):
             continue
-        dates[str(row.id)] = day.isoformat(), zone_name(zone)
+        dates[str(row.id)] = row.occurred_at.astimezone(zone)
         selected.append(row)
+    return selected, dates, len(rows) <= RECORD_LIMIT
+
+
+async def shots(tools, db, owner, child, first, end, cite):
+    """Shots saved for this child, newest first. The same name twice on one day is one shot, as the app shows it."""
+    selected, dates, complete = await clinic_rows(tools, db, owner, child, first, end, BabyRecord.kind == "custom",
+                                                  BabyRecord.data["label"].astext == SHOT_LABEL)
     found, seen, items = await cite(selected[:RECORD_LIMIT]), set(), []
     for item in found:
-        day, zone = dates[item["id"]]
+        local = dates[item["id"]]
+        day, zone = local.date().isoformat(), zone_name(local.tzinfo)
         key = (" ".join(item["title"].split()).casefold(), day)
         if key in seen:
             continue
         seen.add(key)
         items.append({"record_id": item["id"], "name": item["title"], "date": day, "time_zone": zone})
     result = header(tools, child, SHOT_COVERAGE, items, selected, found)
-    return {**result, "all_shown": result["all_shown"] and len(rows) <= RECORD_LIMIT, "shots": items}
+    return {**result, "all_shown": result["all_shown"] and complete, "shots": items}
 
 
 def measure(data, name):
@@ -106,15 +112,18 @@ def measure(data, name):
 
 async def growth(tools, db, owner, child, first, end, cite):
     """Weight, length and head saved for this child, newest first, each as recorded."""
-    rows = await newest(db, child_rows(owner, tools.generation, child, BabyRecord.kind == "growth"), first, end)
+    rows, dates, complete = await clinic_rows(tools, db, owner, child, first, end, BabyRecord.kind == "growth")
     found = await cite(rows[:RECORD_LIMIT])
     by_id = {str(row.id): row for row in rows}
     items = []
     for item in found:
         data = by_id[item["id"]].data if isinstance(by_id[item["id"]].data, dict) else {}
-        items.append({"record_id": item["id"], "date": item["occurred_at"][:10], "at": item["occurred_at"],
+        local = dates[item["id"]]
+        items.append({"record_id": item["id"], "date": local.date().isoformat(), "at": local.isoformat(),
+                      "time_zone": zone_name(local.tzinfo),
                       **{name: measure(data, name) for name in MEASURES}})
-    return {**header(tools, child, GROWTH_COVERAGE, items, rows, found), "measurements": items}
+    result = header(tools, child, GROWTH_COVERAGE, items, rows, found)
+    return {**result, "all_shown": result["all_shown"] and complete, "measurements": items}
 
 
 def a_visit(item):
@@ -126,9 +135,10 @@ def a_visit(item):
 
 async def appointments(tools, db, owner, child, window, cite):
     """This child's visits and tests on the parent's calendar days, each occurrence on the date it actually falls."""
-    from app.domains.baby.events import occurrences
+    from app.domains.baby.events import MAX_OCCURRENCES, occurrences
 
     found, complete = await occurrences(db, owner, tools.generation, child, window)
+    complete = complete and len(found) <= MAX_OCCURRENCES
     # Family-wide events, and visits a deleted profile left with no child, are not this child's.
     mine = [item for item in found if item.row.child_id == child and a_visit(item)]
     shown = mine[:APPOINTMENT_LIMIT]
@@ -142,7 +152,9 @@ async def appointments(tools, db, owner, child, window, cite):
     revisions = {row.id: row.revision for row in rows}
     if any(revisions.get(item.row.id) != item.row.revision for item in shown):
         return None
-    cited = {item["id"] for item in await cite(rows)}
+    by_id = {row.id: row for row in rows}
+    ordered = [by_id[key] for key in dict.fromkeys(item.row.id for item in shown)]
+    cited = {item["id"] for item in await cite(ordered)}
     readers = {row.id: visit_for_reader(row, owner) for row in rows}
     at, items = now(), []
     for item in shown:
@@ -150,17 +162,23 @@ async def appointments(tools, db, owner, child, window, cite):
             continue
         data = readers[item.row.id].data if isinstance(readers[item.row.id].data, dict) else {}
         shaped = item.item()
+        today = at.astimezone(item.zone).date()
+        status = "upcoming" if item.start > at else "date_passed"
+        if item.all_day and item.start <= at and today <= item.day_span(item.zone)[1]:
+            status = "today"
         entry = {"record_id": shaped["event_id"], "title": shaped["title"], "start": shaped["occurrence_start"],
                  "end": shaped["occurrence_end"], "all_day": shaped["all_day"], "event_time_zone": shaped["timezone"],
-                 "moved": shaped["changed"], "status": "upcoming" if item.start > at else "date_passed"}
-        if data.get("completed_test"):
+                 "moved": shaped["changed"], "status": status}
+        if data.get("completed_test") or data.get("result_status"):
             status = data.get("result_status")
             entry["result_status"] = status if status in RESULT_STATUSES else "not_recorded"
         items.append(entry)
+    complete = complete and len(mine) <= APPOINTMENT_LIMIT and len(items) == len(shown)
     return {
         "child_id": str(child), "time_zone": zone_name(tools.zone), "from_date": window.dates[0].isoformat(),
-        "to_date": window.dates[1].isoformat(), "status": LOGGED if items else NONE_LOGGED, "appointments": items,
-        "all_shown": complete and len(mine) <= APPOINTMENT_LIMIT and len(items) == len(shown),
+        "to_date": window.dates[1].isoformat(),
+        "status": LOGGED if items else NONE_LOGGED if complete else "incomplete", "appointments": items,
+        "all_shown": complete,
         "coverage": APPOINTMENT_COVERAGE,
     }
 

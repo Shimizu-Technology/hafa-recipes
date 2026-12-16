@@ -109,7 +109,8 @@ TOOL_GUIDE = (
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "For the newest feed, diaper or sleep use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
-    "together. A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
+    "together. If all_shown is false or status is incomplete, say coverage is partial and never infer absence. "
+    "A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
     "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
     "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
     "For a child's shots use shots, for weight, length and head use growth, for doctor visits and tests use "
@@ -168,9 +169,12 @@ def permissions_for(question):
     text = (question or "").replace("\u2019", "'")
     milestone = bool(MILESTONE_QUESTION.search(text))
     topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(text)}
-    # A parent's own calendar still uses day_log. A child's visit or measurement alone needs no care totals.
-    if re.search(r"\bmy (?:next |last )?(?:appointment|visit|check-?up)\b", text, re.I):
-        topics.discard("appointments")
+    # Personal records use the existing calendar and log tools.
+    personal = False
+    for topic, pattern in (("appointments", r"appointments?|visits?|check-?ups?"), ("growth", r"weight|measurements?")):
+        if re.search(r"\bmy (?:own |next |last |previous )?(?:doctor'?s? |ob |prenatal )?(?:" + pattern + r")\b", text, re.I):
+            topics.discard(topic)
+            personal = True
     explicit_log = LOG_QUESTION.search(text)
     if topics:
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
@@ -180,7 +184,7 @@ def permissions_for(question):
         "saved",
         *(("milestones",) if milestone else ()),
         *topics,
-        *(("logs",) if explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
+        *(("logs",) if personal or explicit_log or (GENERAL_QUESTION.search(text) and not milestone and not topics) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
 
@@ -370,10 +374,11 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
         from app.domains.baby.access import visit_for_reader
 
         row = visit_for_reader(row, owner, links)
-        if total <= 0:
+        if total is not None and total <= 0:
             break
-        excerpt = excerpt_for(row, list(terms), limit=min(limit, total), zone=tools.zone)
-        total -= len(excerpt)
+        excerpt = excerpt_for(row, list(terms), limit=limit if total is None else min(limit, total), zone=tools.zone)
+        if total is not None:
+            total -= len(excerpt)
         item = {
             "id": str(row.id),
             "title": row.title,
@@ -665,7 +670,8 @@ async def chosen_child(tools, db, owner, raw):
 
 
 async def cited(tools, db, owner, rows):
-    return await entries(tools, db, owner, rows, limit=300, total=max(len(rows), 1) * 300)
+    # Callers bound row counts and return projections. An omission marker must not consume the next row's budget.
+    return await entries(tools, db, owner, rows, limit=300, total=None)
 
 
 @tool(

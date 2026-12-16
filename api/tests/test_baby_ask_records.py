@@ -10,7 +10,13 @@ import pytest
 from app.domains.baby import ask_records, events
 from app.domains.baby.ask_care import LOGGED, NONE_LOGGED
 from app.domains.baby.ask_child import needs_child
-from app.domains.baby.ask_tools import NOT_AVAILABLE, NOT_THIS_CHILD, TOOL_GUIDE, permissions_for
+from app.domains.baby.ask_tools import (
+    NOT_AVAILABLE,
+    NOT_THIS_CHILD,
+    TOOL_GUIDE,
+    cited,
+    permissions_for,
+)
 from app.domains.baby.events import window_for
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
@@ -289,7 +295,7 @@ async def test_record_reads_through_ask_send_only_the_chosen_childs_records(baby
 
 
 @needs_database
-async def test_shot_matches_the_clinic_day_until_its_time_is_edited(baby_api, family):
+async def test_shot_and_growth_match_the_clinic_day_until_their_time_is_edited(baby_api, family):
     mine, shared, ana, _ = await siblings(baby_api, family)
     baby_api.settings.baby_new_kinds_enabled = True
     at = "2026-10-02T09:00:00-10:00"
@@ -298,9 +304,60 @@ async def test_shot_matches_the_clinic_day_until_its_time_is_edited(baby_api, fa
     for edited in (False, True):
         await add(baby_api, shared, kind="custom", title="MMR", child_id=ana, occurred_at=at,
                   data={"label": "Shot", "event_id": visit, "visit_time_edited": edited})
-    tools = chosen(make_tools(personal=mine, family_on=True, question="When did she get MMR?"), ana, mine)
+        await add(baby_api, shared, kind="growth", title="Growth", child_id=ana, occurred_at=at,
+                  data={"length": 60, "length_unit": "cm", "event_id": visit, "visit_time_edited": edited})
+    tools = chosen(make_tools(personal=mine, family_on=True, question="When did she get MMR and have growth measured?"), ana, mine)
     for day, zone in (("2026-10-02", "Pacific/Honolulu"), ("2026-10-03", "Pacific/Guam")):
         result = await run(baby_api, tools, "shots", child_id=None, from_date=day, to_date=day)
         assert [(item["date"], item["time_zone"]) for item in result["shots"]] == [(day, zone)]
         assert result["all_shown"]
+        growth = await run(baby_api, tools, "growth", child_id=None, from_date=day, to_date=day)
+        assert [(item["date"], item["time_zone"], item["at"][:10]) for item in growth["measurements"]] == [(day, zone, day)]
     assert UUID(visit) in tools.tracked["records"]
+
+
+@pytest.mark.parametrize("question", [
+    "What was my weight today?", "When is my next doctor appointment?", "When are my appointments?",
+    "When was my OB visit?", "My last check-up?",
+])
+def test_personal_weight_and_calendar_keep_the_existing_log_tools(question):
+    assert permissions_for(question) == {"saved", "logs"}
+
+
+async def test_full_calendar_cannot_prove_there_were_no_visits(monkeypatch):
+    start = datetime(2026, 12, 15, 14, tzinfo=UTC)
+    reminder = occurrence(saved("event", "Reminder", start, None, category="reminder"), start)
+
+    async def crowded(*_):
+        return [reminder] * (events.MAX_OCCURRENCES + 1), True
+
+    monkeypatch.setattr(events, "occurrences", crowded)
+    window = window_for(date(2026, 12, 1), date(2026, 12, 31), GUAM)
+    result = await ask_records.appointments(make_tools(), Rows([]), "owner", uuid4(), window, cite_all)
+    assert result["status"] == "incomplete" and not result["all_shown"]
+
+
+async def test_all_day_visit_is_today_until_clinic_midnight_and_can_have_pending_results(monkeypatch):
+    start, child = datetime(2026, 12, 15, 14, tzinfo=UTC), uuid4()
+    row = saved("event", "Visit", start, child, category="appointment", result_status="pending", all_day=True)
+    end = start + timedelta(days=1)
+
+    async def visits(*_):
+        return [occurrence(row, start)._replace(all_day=True, end=end)], True
+
+    monkeypatch.setattr(events, "occurrences", visits)
+    window = window_for(date(2026, 12, 1), date(2026, 12, 31), GUAM)
+    for at, expected in ((start - timedelta(seconds=1), "upcoming"), (start + timedelta(hours=9), "today"), (end, "date_passed")):
+        monkeypatch.setattr(ask_records, "now", lambda at=at: at)
+        result = await ask_records.appointments(make_tools(), Rows([row]), "owner", child, window, cite_all)
+        assert result["appointments"][0]["status"] == expected
+        assert result["appointments"][0]["result_status"] == "pending"
+
+
+async def test_excerpt_omission_markers_never_consume_another_lists_citation():
+    child, tools = uuid4(), make_tools()
+    rows = [saved("routine", f"List {i}", datetime(2026, 10, 1, tzinfo=UTC), child,
+                  routine_type="checklist", items=[{"label": "x" * 100}] * 6) for i in range(40)]
+    result = await cited(tools, None, "owner", rows)
+    assert [entry["id"] for entry in result] == [str(row.id) for row in rows]
+    assert all(entry["id"] in tools.citable for entry in result)
