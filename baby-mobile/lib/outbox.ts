@@ -346,6 +346,26 @@ export const visitLinkWords = (kind: string) => (kind === "growth" ? measureLink
 const visitLinkStop = (error?: string) => error === visitLinkMessage || error === measureLinkMessage || error === shotLinkMessage;
 /** A stop Sync asks her to review: a baby or visit link that can't follow. Retrying alone never clears it. */
 export const reviewStop = (error?: string) => visitLinkStop(error) || !!error?.startsWith(privateBabyPrefix);
+/** A parent's offline diaper may still be waiting when they become a caregiver.
+ * Never remove the photos or send a different payload without an explicit choice. */
+export function blockedDiaperPhotos(state: DeviceState, m: Mutation): boolean {
+  return m.type === "save" && m.record.kind === "diaper" && !m.record.revision && !m.gone && !m.left_space &&
+    !m.conflict && !m.localOnly && !m.draft_only && !!(m.files.length || m.record.data.attachment_ids?.length) &&
+    !!m.space_id && familySpaces(state.bootstrap).some(space => space.id === m.space_id &&
+      space.role === "caregiver" && space.generation === m.generation);
+}
+
+export function diaperWithoutPhotos(state: DeviceState, reviewed: Mutation): DeviceState {
+  const m = state.outbox.find(row => row.id === reviewed.id);
+  if (m?.type !== "save" || !same(m, reviewed) || !blockedDiaperPhotos(state, m) || !m.error ||
+      !state.bootstrap?.children.some(child => child.id === m.record.child_id && child.space_id === m.space_id) ||
+      state.records.some(row => row.id === m.record.id))
+    throw Error("This entry or your access changed. Check Sync again.");
+  const { attachment_ids: _, ...data } = m.record.data;
+  const details = { ...retryMutation(m), files: [], record: { ...m.record, data } };
+  return queueRemovedUploads(state, { ...state, outbox: state.outbox.map(row => row === m ? details : row) });
+}
+
 /** Measurements or a shot stopped by their visit link go on without it, and every queued change to them with them. */
 export function measuresWithoutVisit(state: DeviceState, change: Mutation): DeviceState {
   // Only while it's still stopped by its link: a link that resolved, or a family she left, is decided elsewhere.

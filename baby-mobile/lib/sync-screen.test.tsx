@@ -578,3 +578,36 @@ it("hides a recovered Birth day note until membership catches up to a link refre
   await act(async () => renderer!.update(<Sync />));
   expect(JSON.stringify(renderer!.toJSON())).toContain("Unsynced words");
 });
+
+it.each(["missing", "already saved", "offline", "role changed", "edited"])("checks a caregiver's queued diaper before sending details alone: %s", async situation => {
+  const record = { id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00Z", data: { type: "dirty", color: "yellow", attachment_ids: ["upload"] } };
+  const queued = save("queued", "d", { record, space_id: "family", error: "Only parents can add photos", files: [{ id: "local", uploaded_id: "upload" }] });
+  const b = setup([queued]);
+  b.state.bootstrap.spaces = [{ kind: "family", id: "family", generation: 1, role: "caregiver" }];
+  b.state.bootstrap.children = [{ id: "baby", space_id: "family" }];
+  b.commit = vi.fn(async (update: (s: DeviceState) => DeviceState) => { b.state = update(b.state); });
+  b.api.record = vi.fn(async () => {
+    if (situation === "already saved") return record;
+    if (situation === "offline") throw new ApiError("Offline", 0);
+    if (situation === "role changed") b.state.bootstrap.spaces[0].role = "parent";
+    if (situation === "edited") b.state.outbox = [{ ...queued, files: [] }];
+    throw new ApiError("Missing", 404);
+  });
+  await act(async () => { renderer = create(<Sync />); });
+  await act(async () => renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Send without photos")[0].props.onPress());
+  expect(b.api.record).not.toHaveBeenCalled();
+  await act(async () => { scope.alerts.at(-1)!.buttons[1].onPress!(); });
+  expect(b.api.record).toHaveBeenCalledWith("d");
+  if (situation === "missing") {
+    expect(b.state.outbox).toHaveLength(1);
+    expect(b.state.outbox[0]).toMatchObject({ id: "queued", files: [], record: { ...record, data: { type: "dirty", color: "yellow" } } });
+    expect(b.state.outbox[0].record.data.attachment_ids).toBeUndefined();
+    expect(b.state.outbox[0].error).toBeUndefined();
+    expect(b.state.fileReleases).toContain("upload");
+    expect(b.sync).toHaveBeenCalledOnce();
+  } else {
+    expect(b.sync).not.toHaveBeenCalled();
+    expect(b.state.outbox[0].error).toBeTruthy();
+    expect(b.state.fileReleases ?? []).toEqual([]);
+  }
+});

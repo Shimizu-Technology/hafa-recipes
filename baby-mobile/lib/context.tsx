@@ -37,6 +37,7 @@ import {
 } from "./models";
 import {
   addMutation,
+  blockedDiaperPhotos,
   visitWriteProblem,
   visitLinkMessage,
   visitLinkWords,
@@ -769,6 +770,11 @@ export function BabyProvider({ children }: PropsWithChildren) {
           continue;
         }
         tried.add(next.id);
+        if (blockedDiaperPhotos(ref.current, next)) {
+          await commit(s => ({ ...s, outbox: s.outbox.map(m => m.id === next.id && blockedDiaperPhotos(s, m)
+            ? { ...m, error: "Only parents can add diaper photos. You can send the details without photos." } : m) }));
+          continue;
+        }
         if (visitWriteProblem(ref.current, next)) {
           await commit((s) => ({ ...s, outbox: s.outbox.map((m) => m.id === next.id ? { ...m, error: next.type === "save" ? visitLinkWords(next.record.kind) : visitLinkMessage, conflict: false } : m) }));
           continue;

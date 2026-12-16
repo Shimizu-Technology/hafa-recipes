@@ -3152,6 +3152,16 @@ describe("a family's protocol, through the sync loop", () => {
     expect(saveCall).toHaveBeenCalledTimes(1);
     expect(baby.state.outbox).toEqual([]);
   });
+  it("stops a new diaper before uploading photos when the parent is now a caregiver", async () => {
+    const save = vi.fn(), queued = { id: "q", generation: 1, space_id: family, type: "save", files: [{ id: "pic", uri: "file:///photo.jpg", mime_type: "image/jpeg" }],
+      record: { id: "d", kind: "diaper", title: "Poo", body: "note", child_id: "baby", occurred_at: "2026-11-05T00:00:00.000Z", data: { type: "dirty" } } };
+    vi.mocked(uploadFile).mockClear();
+    setup({ ...live, spaces: [spaces[0], { ...spaces[1], role: "caregiver", access_version: 2 }] }, { bootstrap: live, outbox: [queued] } as never, { save });
+    await mount(); await flush();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(baby.state.outbox[0]).toMatchObject({ id: "q", files: queued.files, error: expect.stringContaining("without photos") });
+  });
   it("on removal purges the family's rows and queue, and leaves the rest working", async () => {
     const shared = feed(3, family), save = vi.fn(async (value: any) => ({ ...optimisticRecord(value), revision: 1 })), mine = { id: "mine", generation: 1, space_id: personal, type: "save" as const, files: [], record: { id: "mine", kind: "diaper" as const, title: "", body: "", child_id: null, occurred_at: "2026-11-05T00:00:00.000Z", data: {} } };
     const queued = { ...tap, space_id: family };
