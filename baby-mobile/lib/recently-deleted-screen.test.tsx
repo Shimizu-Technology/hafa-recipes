@@ -79,6 +79,14 @@ describe("Recently Deleted", () => {
     expect(all("Image")).toHaveLength(0);
     expect(words()).toContain("Moment a");
   });
+  it("explains why a protected photo cannot come back as a private entry", async () => {
+    setup({ items: [item("d", { kind: "file", files: [{ id: "p1", name: "a.webp", mime_type: "image/webp" }],
+      entry: { kind: "diaper", occurred_at: null, child_id: null, deleted: true, original_only: true } })] });
+    await mount();
+    await act(async () => { tiles()[0].props.onPress(); });
+    expect(sheet().props.message).toContain("Protected photos can only return to their original entry");
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Delete now"]);
+  });
   it("offers a deleted diaper's photos back only as a private entry, with its date and no deleter (#1241)", async () => {
     const diaper = item("d", { kind: "file", files: [{ id: "p1", name: "a.webp", mime_type: "image/webp" }, { id: "p2", name: "b.webp", mime_type: "image/webp" }],
       entry: { kind: "diaper", occurred_at: "2026-12-09T00:00:00Z", child_id: null, deleted: true } });

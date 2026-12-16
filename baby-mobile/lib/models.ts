@@ -1179,6 +1179,6 @@ export interface TrashItem {
   deleted_at: string;
   purge_after: string;
   /** `deleted` marks photos whose entry was deleted (#1241); nothing ever says who deleted it. */
-  entry: { kind: Kind; occurred_at: string | null; child_id: string | null; title?: string; body?: string; moment?: boolean; concern?: boolean; deleted?: boolean };
+  entry: { kind: Kind; occurred_at: string | null; child_id: string | null; title?: string; body?: string; moment?: boolean; concern?: boolean; deleted?: boolean; original_only?: boolean };
   files: { id: string; name: string; mime_type: string }[];
 }

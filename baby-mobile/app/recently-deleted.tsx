@@ -282,11 +282,11 @@ function DeletedList() {
       message={chosen && trashNote(chosen, Date.now(), bootstrap?.profile.timezone)}
       actions={chosen ? [
         // Its entry is gone for good (#1241): the photos come back only as a private entry, never as the diaper or visit.
-        chosen.kind === "file" && chosen.entry.deleted && canRecoverApart(chosen, { code: "restricted_only", reason: "deleted" })
+        ...(chosen.entry.original_only ? [] : [chosen.kind === "file" && chosen.entry.deleted && canRecoverApart(chosen, { code: "restricted_only", reason: "deleted" })
           ? { title: chosen.files.length === 1 ? "Recover as a private photo" : "Recover as private photos", icon: "lock-closed-outline" as const,
             detail: familySpaces(bootstrap).some((space) => space.id === chosen.space_id) ? "Seen only by parents, with no child assigned." : "Seen only by you, with no child assigned.",
             disabled: busy, onPress: () => restore(chosen, { to: "restricted" }) }
-          : { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline" as const, disabled: busy, onPress: () => restore(chosen) },
+          : { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline" as const, disabled: busy, onPress: () => restore(chosen) }]),
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
       ] : []} />
     <ActionSheet visible={!!asked} onClose={closeQuestion} title={sheet?.title} message={sheet?.message}

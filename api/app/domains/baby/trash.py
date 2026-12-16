@@ -751,6 +751,8 @@ def item_response(access, grant, item, files, children):
     elif snapshot.get("deleted_entry"):
         # Never who deleted it: only that the entry is gone and these photos aren't.
         entry["deleted"] = True
+        if original_only(item, files):
+            entry["original_only"] = True
     return {"id": str(item.id), "kind": item.kind, "space_id": str(item.space_id), "record_id": str(item.record_id),
             "deleted_at": item.deleted_at, "purge_after": item.purge_after, "entry": entry,
             "files": [{"id": str(file.id), "name": file.name, "mime_type": file.mime_type} for file in files]}

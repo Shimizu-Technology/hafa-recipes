@@ -41,6 +41,7 @@ export function trashWhen(item: TrashItem, now: number, timeZone?: string | null
 export function trashNote(item: TrashItem, now: number, timeZone?: string | null) {
   const when = trashWhen(item, now, timeZone);
   if (item.kind !== "file" || !item.entry.deleted) return when;
+  if (item.entry.original_only) return `The ${entryNoun(item.entry.kind)} was deleted. Protected photos can only return to their original entry.\n${when}`;
   const these = item.files.length === 1 ? "this photo" : "these photos";
   return `The ${entryNoun(item.entry.kind)} was deleted. You can still recover ${these} as a private entry.\n${when}`;
 }
@@ -105,7 +106,7 @@ export function placeLine(where: RestorePlace, children: readonly Pick<Child, "i
 }
 
 export const canRecoverApart = (item: TrashItem, question: RestoreQuestion) =>
-  item.kind === "file" && item.files.length > 0 &&
+  item.kind === "file" && !item.entry.original_only && item.files.length > 0 &&
   item.files.every(file => file.mime_type.startsWith("image/") || file.mime_type === "application/pdf") &&
   !(question.code === "confirm_destination" && question.original_only);
 

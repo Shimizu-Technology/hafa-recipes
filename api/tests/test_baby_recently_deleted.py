@@ -273,6 +273,21 @@ async def test_a_deleted_diaper_keeps_only_its_photos_for_the_parents(fam):
     assert await held(fam) == []
 
 
+async def test_deleted_diaper_marks_birth_day_photos_as_original_only(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    diaper = await save(fam, fam.h, "diaper", child_id=child["id"], data={"type": "wet", "attachment_ids": [photo]})
+    await save(fam, fam.h, child_id=child["id"], data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    await delete(fam, fam.h, diaper)
+    shown, = await listed(fam, reads(fam)["owner"])
+    assert shown["entry"]["original_only"] is True
+    item, = await held(fam)
+    refused = await restore_photo(fam, item, to="restricted")
+    assert refused.json()["detail"]["code"] == "stays_on_entry"
+    assert await stored(fam, photo)
+
+
 async def test_a_deleted_visit_keeps_its_photos_and_its_papers_go_as_before(fam):
     photo, paper = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(2)]
     async with fam.api.sessions() as db:
