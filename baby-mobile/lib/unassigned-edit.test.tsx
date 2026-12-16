@@ -247,6 +247,7 @@ it.each(["journal", "direct"])("lets a parent read and discard an older recovery
   expect(all("JournalComposer")).toHaveLength(0);
   expect(all("Copy").filter(n => n.props.selectable).map(n => n.props.children)).toEqual(["My title", "My notes"]);
   const discard = all("Button").find(n => n.props.title === "Discard this draft")!;
+  expect(discard.props).toMatchObject({ variant: "discard", icon: "arrow-undo-outline" });
   vi.mocked(Alert.alert).mockImplementationOnce((_title, _body, buttons) => buttons![0].onPress?.());
   await act(async () => discard.props.onPress());
   expect(b.state.drafts[slot].body).toBe("My notes");
@@ -279,6 +280,8 @@ it("keeps text available offline until an uncached original can be checked", asy
   expect(all("JournalComposer")).toHaveLength(0);
   expect(all("Copy").some(n => n.props.selectable && n.props.children === "Offline notes")).toBe(true);
   expect(all("Notice")[0].props.children).toContain("Reopen");
+  expect(all("Button").find(n => n.props.title === "Discard this draft")?.props)
+    .toMatchObject({ variant: "discard", icon: "arrow-undo-outline" });
   await act(async () => renderer!.unmount());
   expect(b.state.drafts[slot].body).toBe("Offline notes");
   b.online = true;

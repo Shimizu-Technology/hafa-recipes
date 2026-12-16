@@ -297,7 +297,7 @@ describe("Recently Deleted", () => {
     });
     it("replaces a stale video comparison when its original entry disappears", async () => {
       const api = withChildren();
-      api.trash.mockResolvedValueOnce({ items: [{ ...photo, files: [{ id: "v", name: "clip.mp4", mime_type: "video/mp4" }] }], days: 30 });
+      api.trash.mockResolvedValueOnce({ items: [{ ...photo, files: [{ id: "v", name: "clip.mp4", mime_type: "video/mp4" }] }], days: 30, next: null });
       mock.baby.refresh = vi.fn();
       const message = "This file can only go back on its original entry.";
       api.restoreTrash.mockRejectedValueOnce(changed(2, true)).mockRejectedValueOnce(new ApiError(message, 409, false, undefined, "stays_on_entry"));
