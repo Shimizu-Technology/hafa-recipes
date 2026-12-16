@@ -101,7 +101,8 @@ async def test_latest_care_reads_only_the_chosen_child_before_and_after_an_assig
     assert {running, earlier} <= set(tools.citable) and bottle not in tools.citable
     # A sibling, or logs nobody was given, are not this question's to read.
     assert await run(baby_api, tools, "latest_care", child_id=ana) == {"error": NOT_THIS_CHILD}
-    assert (await run(baby_api, tools, "latest_care", child_id="none"))["diaper"] == {"status": NONE_LOGGED}
+    assert await run(baby_api, tools, "latest_care", child_id="none") == {"error": NOT_THIS_CHILD}
+    assert loose not in tools.citable
 
     assigned = await baby_api.client.patch(f"{API}/records/{loose}", headers=shared, json={"revision": 1, "child_id": bea})
     assert assigned.status_code == 200, assigned.text

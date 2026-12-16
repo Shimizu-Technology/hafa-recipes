@@ -185,4 +185,3 @@ async def milestones(tools, db, owner, child, first, end, cite):
         "all_shown": len(rows) <= MILESTONE_LIMIT and len(items) == len(rows),
         "coverage": MILESTONE_COVERAGE,
     }
-
