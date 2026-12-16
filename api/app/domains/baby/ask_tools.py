@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
+from app.domains.baby.ask_care import latest_care, milestones, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
     UNSCOPED,
@@ -56,7 +57,8 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
-    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|milestone\w*|log|logs|logged|"
+    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
+    r"walk(?:ed|ing)|sat up|sitting up|smil\w*|teeth|tooth|teething|log|logs|logged|"
     r"stats?|totals?|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
     r"evening|week|weeks|month|months|day|days|date|dates|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|"
     r"baptism|due|next|upcoming|doctor|happen\w*|going on|doing|update\w*|recap|overview|everything|lately|recent\w*|"
@@ -78,6 +80,10 @@ TOOL_GUIDE = (
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
     "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
+    "For the newest feed, diaper or sleep use latest_care; for milestones and firsts use milestones. Give the date, the "
+    "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
+    "together. A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
+    "in_progress is still going; not_logged means that detail wasn't entered. Say what coverage says is missing. "
 )
 
 
@@ -561,14 +567,63 @@ async def care_stats_tool(tools, db, owner, arguments):
     child = await which_child(tools, db, owner, arguments.child_id)
     if tools.focus.scoped and child is None:
         return unavailable(NOT_THIS_CHILD)
-    stats = await care_stats(
-        db, owner, tools.generation, child, tools.zone,
-        stats_range_for(arguments, tools.zone, now()), tracked=tools.tracked, checkup=True,
-    )
+    stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, now()))
     # Totals only: nothing here is a record the model could quote or cite.
     sleep = {key: value for key, value in stats["sleep"].items() if key != "open"}
     sleep["in_progress_since"] = [item["started_at"] for item in stats["sleep"]["open"]]
     return {**stats, "child_id": str(child) if child else None, "sleep": sleep}
+
+
+class ChildArguments(DomainModel):
+    child_id: str | None = Field(default=None, max_length=40)
+
+
+async def chosen_child(tools, db, owner, raw):
+    """The child a care read is about. A chosen child's question never falls back to logs nobody was given."""
+    child = await which_child(tools, db, owner, raw)
+    if tools.focus.scoped and child is None:
+        raise NotThisChild()
+    return child
+
+
+async def cited(tools, db, owner, rows):
+    return await entries(tools, db, owner, rows, limit=300, total=max(len(rows), 1) * 300)
+
+
+@tool(
+    "latest_care",
+    "The newest feed, diaper and sleep logged for one child, each with its record id, local time, how long ago, "
+    "amount or duration and unit as logged, and whether it is still in progress.",
+    ChildArguments,
+    {"child_id": CHILD_PROPERTY},
+    permission="logs",
+)
+async def latest_care_tool(tools, db, owner, arguments):
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    return await latest_care(tools, db, owner, child, now(), lambda rows: cited(tools, db, owner, rows))
+
+
+class MilestoneArguments(DomainModel):
+    from_date: date | None = None
+    to_date: date | None = None
+    child_id: str | None = Field(default=None, max_length=40)
+
+
+@tool(
+    "milestones",
+    "Milestones and named firsts saved for one child, newest first, each with its record id and the local date it "
+    "happened. Optionally between two of the parent's calendar days.",
+    MilestoneArguments,
+    {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
+    permission="logs",
+)
+async def milestones_tool(tools, db, owner, arguments):
+    if arguments.from_date and arguments.to_date and arguments.from_date > arguments.to_date:
+        raise ValueError("Choose a start before the end")
+    child = await chosen_child(tools, db, owner, arguments.child_id)
+    first = day_start(arguments.from_date, tools.zone) if arguments.from_date else None
+    end = day_start(arguments.to_date + timedelta(days=1), tools.zone) if arguments.to_date else None
+    return await milestones(tools, db, owner, child, first, end, lambda rows: cited(tools, db, owner, rows))
 
 
 class EventArguments(DomainModel):

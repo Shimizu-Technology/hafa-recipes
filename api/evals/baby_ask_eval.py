@@ -124,6 +124,8 @@ class WorldTools:
             return {"events": shown, "all_events_shown": True}
         if name == "journal":
             return {"entries": self._entries(actor["journal"])}
+        if name in {"latest_care", "milestones"}:
+            return actor.get(name, {"error": "not_found"})
         return {"error": "unknown_tool"}
 
     async def run(self, calls, count):

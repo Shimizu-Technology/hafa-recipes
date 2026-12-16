@@ -583,7 +583,7 @@ def test_logs_and_the_journal_are_each_offered_only_when_asked_about():
         return {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
 
     always = {"search_saved", "open_entry", "baby_profile", "research_trusted"}
-    with_logs = always | {"day_log", "care_stats", "events"}
+    with_logs = always | {"day_log", "care_stats", "events", "latest_care", "milestones"}
     assert offered("Summarize my tea post") == always
     assert offered("What colors appear?") == always
     assert offered("How many poos this week?") == with_logs
@@ -648,6 +648,7 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     assert ("FAMILY_CHILD_WORD" in json.dumps(await run(baby_api, tools, "baby_profile"))) == readable
     assert (await run(baby_api, tools, "day_log", date=today, child_id=None))["totals"]["diapers"]["poo"] == (1 if readable else 0)
     assert (await run(baby_api, tools, "care_stats", range="24h", from_date=None, to_date=None, child_id=None))["diapers"]["poo"] == (1 if readable else 0)
+    assert ((await run(baby_api, tools, "latest_care", child_id=None))["diaper"]["status"] == "logged") == readable
     assert ("FAMILY_EVENT_WORD" in json.dumps(await run(baby_api, tools, "events", from_date=today, to_date=today, child_id=None))) == readable
     journal = json.dumps(await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None))
     assert ("SHARED_JOURNAL_WORD" in journal) == readable and ("OWNER_PRIVATE_WORD" in journal) == (actor == "owner")
