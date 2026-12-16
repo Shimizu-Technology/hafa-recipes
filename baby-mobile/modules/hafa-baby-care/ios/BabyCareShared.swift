@@ -365,6 +365,8 @@ struct BabyCarePendingTap: Codable, Hashable, Identifiable {
   var body: BabyCareJSON
   var createdAt: String
   var attempts: Int
+  /// Local only. Avoid starting the same failed send on the snapshot's immediate redraw.
+  var lastFailedAt: Date? = nil
   var lastError: String?
   var spaceId: String
   var childId: String
@@ -653,6 +655,11 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   func state() throws -> BabyCareState { try withFileLock { try readState() } }
+
+  /// The widget must draw a snapshot and its local actions from the same instant.
+  func timelineInput() throws -> (state: BabyCareState, pending: [BabyCarePendingTap]) {
+    try withFileLock { (try readState(), try readPending()) }
+  }
   /// The session and its own token, read together.
   /// The state and whether its own token is here, read under one lock, for the app's session check.
   func status() throws -> (BabyCareState, Bool) {
@@ -880,6 +887,9 @@ final class BabyCareStore: @unchecked Sendable {
       if queued.contains(where: { $0.action == "finish" }) { return nil }
       // Already stopped from here, and the API has it: a Switch or a second Stop would only be refused.
       if Self.sent(state, session, now: now).contains(where: { $0.recordId == recordId && $0.action == "finish" }) { return nil }
+      // ActivityKit may still show the old side after the repeat window. The queue
+      // already holds the requested change, even across processes.
+      if action == "switch", let side, queued.last?.side == side { return nil }
       let repeated = queued.contains { tap in
         tap.action == action && BabyCareShared.instant(tap.at).map { abs($0.timeIntervalSince(now)) < BabyTimerRequests.repeatWindow } == true
       }
@@ -1136,7 +1146,7 @@ final class BabyCareStore: @unchecked Sendable {
   }
 
   /// Not sent this time. It stays, unheld, for the next intent, timeline refresh or app foreground.
-  func release(_ id: String, claim: String, error: String?) throws {
+  func release(_ id: String, claim: String, error: String?, at now: Date = Date()) throws {
     try withFileLock {
       var released: BabyCarePendingTap?
       try writePending(try readPending().map { tap in
@@ -1146,6 +1156,7 @@ final class BabyCareStore: @unchecked Sendable {
         tap.claimBoot = nil
         tap.claimUptime = nil
         tap.attempts += 1
+        tap.lastFailedAt = now
         tap.lastError = error
         released = tap
         return tap
@@ -1392,7 +1403,7 @@ actor BabyCareSyncClient {
       afterClaim?(tap)
       #endif
       guard let request = request(session.apiBaseUrl, tap.path, method: "POST", token: token, body: try? encoder.encode(tap.body)) else {
-        try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.")
+        try? store.release(tap.id, claim: claim, error: "Open Håfa Baby to reconnect.", at: now().date)
         result.reconnect = true
         break
       }
@@ -1401,7 +1412,7 @@ actor BabyCareSyncClient {
         let (_, response) = try await transport(request)
         status = (response as? HTTPURLResponse)?.statusCode ?? 0
       } catch {
-        try? store.release(tap.id, claim: claim, error: "Waiting to sync")
+        try? store.release(tap.id, claim: claim, error: "Waiting to sync", at: now().date)
         break
       }
       #if HAFA_BABY_CARE_TESTS
@@ -1420,7 +1431,7 @@ actor BabyCareSyncClient {
         result.dropped += 1
         continue
       default:
-        try? store.release(tap.id, claim: claim, error: "Waiting to sync")
+        try? store.release(tap.id, claim: claim, error: "Waiting to sync", at: now().date)
       }
       if !(200..<300).contains(status) { break }
     }

@@ -147,6 +147,83 @@ it("saves Both finished, with no duration and no running card", async () => {
 
 const feedActions = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "feed_action") as Extract<Mutation, { type: "feed_action" }>[];
 
+it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", "finish"]])(
+  "acknowledges %s before the reader check and ignores repeat taps", async (button, pending, kind) => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 60_000);
+    const at = new Date().toISOString();
+    let release!: (on: boolean) => void;
+    scope.readerAnswer = new Promise(resolve => { release = resolve; });
+    const pressOnce = target(button)!.props.onPress;
+    await act(async () => { pressOnce(); pressOnce(); });
+    expect(texts()).toContain(pending);
+    expect(target(pending)?.props.accessibilityState.busy).toBe(true);
+    expect(feedActions()).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(6000); release(true); });
+    await refresh();
+    expect(texts()).not.toContain(pending);
+    expect(feedActions()).toHaveLength(1);
+    expect(feedActions()[0].action).toMatchObject({ action: kind, at });
+  }
+);
+
+it("makes other save controls visibly unavailable while a feed ends, then enables them", async () => {
+  const b = setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("Done")!.props.onPress(); });
+  expect(target("End")?.props.disabled).toBe(true);
+  await press("Diaper");
+  expect(target("Pee")?.props.accessibilityState.disabled).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(6000); release(false); });
+  await refresh();
+  expect(target("End")?.props.disabled).toBe(false);
+  expect(target("Pee")?.props.disabled).toBe(false);
+  await press("End");
+  expect(pendingRecords(b.state).find(row => row.kind === "sleep")?.data.end_at).toBeDefined();
+  expect(feedActions()).toHaveLength(1);
+});
+
+it("releases the pending button on a failed Stop and lets the parent retry", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  b.queue.mockRejectedValueOnce(Error("Could not save"));
+  await press("Done");
+  expect(scope.toast).toHaveBeenCalled();
+  expect(feedActions()).toHaveLength(0);
+  expect(target("Done")?.props.accessibilityState.disabled).toBe(false);
+  await press("Done");
+  expect(feedActions()).toHaveLength(1);
+});
+
+it("shows a pending sleep end before the device answers", async () => {
+  setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Sleeping");
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("End")!.props.onPress(); });
+  expect(target("Ending…")?.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+  await act(async () => release(false));
+  await refresh();
+  expect(target("Ending…")).toBeUndefined();
+  expect(pendingRecords(scope.account.state)[0].data.end_at).toBeDefined();
+});
+
 it("switches and finishes through durable actions behind the record: both sides, a duration only once finished", async () => {
   const b = setup();
   await mount();

@@ -75,6 +75,7 @@ enum BabyCareTimeline {
   static let staleAfter: TimeInterval = 30 * 60
   /// How often the timeline asks for a fresh snapshot, budget permitting.
   static let reloadAfter: TimeInterval = 15 * 60
+  private static let retryAfter: TimeInterval = 30
   /// The extension fetches its own snapshot when the one on disk is older than this, or taps are waiting.
   static let fetchAfter: TimeInterval = 10 * 60
 
@@ -263,8 +264,20 @@ enum BabyCareTimeline {
   static func reloadDate(from now: BabyCareInstant, state: BabyCareState?, pending: [BabyCarePendingTap]) -> Date {
     let later = now.date.addingTimeInterval(reloadAfter)
     guard let state, let session = state.session, !state.requiresReconnect else { return later }
-    let left = pending.filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap { $0.holdRemaining(at: now) }
-    return left.min().map { min(later, now.date.addingTimeInterval($0 + 1)) } ?? later
+    let queue = pending.filter { $0.identity == session.identity && $0.binding == session.binding }
+    guard let head = queue.first else { return later }
+    let left = queue.compactMap { $0.holdRemaining(at: now) }.min()
+    let next = left.map { min(later, now.date.addingTimeInterval($0 + 1)) } ?? later
+    // The server accepts diaper Undo for only 15 minutes. Request an early timeline
+    // even when the first send is still in flight, or another tap precedes the Undo.
+    // Back off on repeated failures so a long outage doesn't exhaust WidgetKit's budget.
+    guard head.lastFailedAt != nil || queue.contains(where: { $0.kind == .undo }) else { return next }
+    let delay = min(reloadAfter, retryAfter * pow(2, Double(min(5, max(0, head.attempts - 1)))))
+    let retry = head.lastFailedAt?.addingTimeInterval(delay) ?? now.date.addingTimeInterval(delay)
+    // An elapsed deadline means this timeline already started the send. Reserve
+    // another chance in case the extension is suspended before the result arrives.
+    let remaining = retry.timeIntervalSince(now.date)
+    return min(next, remaining > 0 && remaining <= delay ? retry : now.date.addingTimeInterval(delay))
   }
 
   /// Only this session's taps for its baby count, and only while its token hasn't been refused: a refused or foreign tap
@@ -277,21 +290,34 @@ enum BabyCareTimeline {
     // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
     // so a fetch would send nothing and reload the timeline for nothing (M4). On the phone's own clock, as the sender's.
     if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
-      !head.heldForUndo(at: clock) { return true }
+      !head.heldForUndo(at: clock) {
+      // A failed POST followed by a successful GET redraws us with the same queue.
+      // Suppress that immediate retry, even for an old snapshot. App sync is independent.
+      if let failed = head.lastFailedAt, abs(now.timeIntervalSince(failed)) < retryAfter { return false }
+      return true
+    }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }
 
   static func instant(_ text: String) -> Date? { BabyCareShared.instant(text) }
 
-  /// How long a redraw waits for the network after a tap (#938): long enough for a quick send, short enough to feel instant.
-  static let redrawWait: TimeInterval = 1
+  /// A local change already has everything needed to draw the new state and Undo.
+  /// Give older retries a chance to send before WidgetKit suspends the extension.
+  static func redrawWait(pending: [BabyCarePendingTap], now: Date = Date()) -> TimeInterval {
+    guard let latest = pending.last, let created = instant(latest.createdAt) else { return 1 }
+    return abs(now.timeIntervalSince(created)) <= BabyCareShared.undoShown ? 0 : 1
+  }
 
   /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes, only if it
   /// says something changed (the widget redraws then): a slow failure doesn't reload the timeline. True if it finished
   /// in time.
   static func settle(within limit: TimeInterval, _ work: @escaping @Sendable () async -> Bool,
                      later: @escaping @Sendable () -> Void) async -> Bool {
+    if limit <= 0 {
+      Task { if await work() { later() } }
+      return false
+    }
     final class Once: @unchecked Sendable {
       private let lock = NSLock()
       private var done = false

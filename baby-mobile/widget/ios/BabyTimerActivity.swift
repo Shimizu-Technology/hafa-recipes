@@ -40,14 +40,24 @@ struct BabyTimerActivity: Widget {
               .lineLimit(1)
               .minimumScaleFactor(0.7)
           } else {
-            TimerControls(context: context, ink: ink)
+            VStack(spacing: 2) {
+              if let note = context.state.note {
+                Text(note)
+                  .font(.caption)
+                  .foregroundStyle(ink.muted)
+                  .lineLimit(2)
+                  .minimumScaleFactor(0.8)
+                  .accessibilityHidden(true) // The heading already speaks the note.
+              }
+              TimerControls(context: context, ink: ink).careActionFeedback(ink.text)
+            }
           }
         }
       } compactLeading: {
-        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+        TimerMark(state: context.state)
           .font(.headline)
           .foregroundStyle(ink.accentText)
-          .accessibilityLabel("\(BabyTimerWords.side(context.state.side)) side")
+          .accessibilityLabel(BabyTimerWords.islandHeading(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context)))
       } compactTrailing: {
         TimerText(state: context.state, ink: ink)
           .font(.subheadline.weight(.semibold))
@@ -55,12 +65,25 @@ struct BabyTimerActivity: Widget {
           .minimumScaleFactor(0.7)
           .frame(maxWidth: 52)
       } minimal: {
-        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+        TimerMark(state: context.state)
           .font(.headline)
           .foregroundStyle(ink.accentText)
           .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
       }
       .widgetURL(timerTodayURL)
+    }
+  }
+}
+
+// Keep the side while running. A frozen clock alone is easy to mistake for a running feed.
+private struct TimerMark: View {
+  let state: BabyTimerAttributes.ContentState
+
+  var body: some View {
+    if state.endedAt != nil {
+      Image(systemName: "stop.fill")
+    } else {
+      Text(String(BabyTimerWords.side(state.side).prefix(1)))
     }
   }
 }
@@ -125,7 +148,7 @@ private struct BabyTimerLockScreen: View {
         Spacer(minLength: 8)
         TimerText(state: state, ink: ink).font(.title.weight(.semibold))
       }
-      TimerControls(context: context, ink: ink)
+      TimerControls(context: context, ink: ink).careActionFeedback(ink.text)
     }
     .padding(16)
     .activityBackgroundTint(ink.background)
@@ -154,7 +177,7 @@ private struct TimerControls: View {
       }
     } else if context.state.endedAt == nil && !stillFeeding(context) {
       HStack(spacing: 10) {
-        Button(intent: SwitchFeedSideIntent(recordId: context.attributes.recordId)) {
+        Button(intent: SwitchFeedSideIntent(recordId: context.attributes.recordId, from: context.state.side)) {
           TimerButtonFace(title: BabyTimerWords.switchTitle(context.state), strong: false, ink: ink)
         }
         .buttonStyle(.plain)

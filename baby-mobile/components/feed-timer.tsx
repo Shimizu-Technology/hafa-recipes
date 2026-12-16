@@ -55,6 +55,7 @@ export function FeedTimerCard({
   childName: string;
   onDone: (timer: FeedTimer) => Promise<void>;
 }) {
+  type Action = "stop" | "switch" | "pause" | "discard";
   const b = useBaby(),
     c = useColors(),
     { fontScale } = useWindowDimensions(),
@@ -62,28 +63,30 @@ export function FeedTimerCard({
     paused = isPaused(timer),
     now = useSecondClock(!paused),
     side = currentSide(timer),
-    [busy, setBusy] = useState(false),
+    [busy, setBusy] = useState<Action | null>(null),
     // A ref, not state, so two taps in the same frame cannot both start a write.
     working = useRef(false);
-  async function run(action: () => Promise<void>) {
+  async function run(kind: Action, action: () => Promise<void>) {
     if (working.current) return;
     working.current = true;
-    setBusy(true);
+    setBusy(kind);
     try {
       await action();
     } catch (e) {
       toast(messageFor(e));
     } finally {
       working.current = false;
-      setBusy(false);
+      setBusy(null);
     }
   }
-  const change = (next: (current: FeedTimer) => FeedTimer | undefined) =>
-    run(() => b.commit((state) => changeTimer(state, timer.started_at, next)));
+  const change = (kind: Action, next: (current: FeedTimer, at: Date) => FeedTimer | undefined) => {
+    const at = new Date();
+    return run(kind, () => b.commit((state) => changeTimer(state, timer.started_at, current => next(current, at))));
+  };
   function cancel() {
     Alert.alert("Discard this feeding timer?", "The time so far will not be saved.", [
       { text: "Keep timing", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: () => void change(() => undefined) },
+      { text: "Discard", style: "destructive", onPress: () => void change("discard", () => undefined) },
     ]);
   }
   return (
@@ -102,7 +105,7 @@ export function FeedTimerCard({
         </Text>
         <Copy kind="small" tone="muted">{sideTitle[side]}</Copy>
       </View>
-      <Button icon="stop" title="Stop" busy={busy} onPress={() => void run(() => onDone(timer))} />
+      <Button icon="stop" title="Stop" busy={busy === "stop"} disabled={!!busy} onPress={() => void run("stop", () => onDone(timer))} />
       <View style={{ flexDirection: fontScale >= 1.3 ? "column" : "row", gap: 12 }}>
         <View style={{ flexGrow: fontScale >= 1.3 ? 0 : 1, flexBasis: fontScale >= 1.3 ? undefined : 0, minWidth: 0 }}>
           <Button
@@ -110,8 +113,9 @@ export function FeedTimerCard({
             icon="swap-horizontal"
             title="Switch"
             accessibilityLabel={`Switch to ${side === "left" ? "right" : "left"}`}
-            disabled={busy}
-            onPress={() => void change((current) => switchSide(current, new Date()))}
+            disabled={!!busy}
+            busy={busy === "switch"}
+            onPress={() => void change("switch", switchSide)}
           />
         </View>
         <View style={{ flexGrow: fontScale >= 1.3 ? 0 : 1, flexBasis: fontScale >= 1.3 ? undefined : 0, minWidth: 0 }}>
@@ -119,16 +123,17 @@ export function FeedTimerCard({
             secondary
             icon={paused ? "play" : "pause"}
             title={paused ? "Resume" : "Pause"}
-            disabled={busy}
+            disabled={!!busy}
+            busy={busy === "pause"}
             onPress={() =>
-              void change((current) =>
-                isPaused(current) ? resumeTimer(current, new Date()) : pauseTimer(current, new Date())
+              void change("pause", (current, at) =>
+                isPaused(current) ? resumeTimer(current, at) : pauseTimer(current, at)
               )
             }
           />
         </View>
       </View>
-      <Button variant="ghost" title="Cancel timer" disabled={busy} onPress={cancel} />
+      <Button variant="ghost" title="Cancel timer" busy={busy === "discard"} disabled={!!busy} onPress={cancel} />
     </Card>
   );
 }

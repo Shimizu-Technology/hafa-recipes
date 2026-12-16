@@ -209,6 +209,17 @@ describe("Håfa Baby care widget target", () => {
     },
     240_000
   );
+  it("marks the action panels pending across the widget, Lock Screen and expanded Island", () => {
+    const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8");
+    const widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
+    expect(widget).toContain("modifier(CareActionFeedback(ink: ink)).invalidatableContent()");
+    expect(widget).toContain(".careActionFeedback(BabyCarePalette.text)");
+    expect(widget).not.toContain(".unredacted()");
+    expect(activity.match(/TimerControls\(context: context, ink: ink\).careActionFeedback/g)).toHaveLength(2);
+    expect(activity).toContain("from: context.state.side");
+    expect(activity).toContain("if let note = context.state.note");
+    expect(activity.match(/TimerMark\(state: context.state\)/g)).toHaveLength(2);
+  });
   it("never puts Undo under the finger that just tapped, and lets VoiceOver read the running timer", () => {
     const activity = readFileSync(join(widgetRoot, "BabyTimerActivity.swift"), "utf8"), widget = readFileSync(join(widgetRoot, "BabyCareWidget.swift"), "utf8");
     const section = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
