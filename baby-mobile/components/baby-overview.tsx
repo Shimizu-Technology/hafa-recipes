@@ -17,9 +17,12 @@ import { recordedShots } from "../lib/well-visits";
 import { checkedMilestones, customFirsts, keepsakes } from "../lib/milestones";
 import { isPaper, type GalleryItem } from "../lib/gallery";
 import { canChangeBaby } from "../lib/spaces";
+import { configuration } from "../lib/config";
+import { homeOrder, olderChild, type HomeLine } from "../lib/child-home";
 import type { BabyRecord, Child, EventOccurrence } from "../lib/models";
 import { openEvent } from "./event-row";
 import { SavedThumb } from "./saved-thumb";
+import { ChildFilter } from "./child-filter";
 import { Copy, Grouped, HeaderAction, Icon, PressTarget, Row, Screen, radii, typeScale, useColors, type IconName } from "./ui";
 
 /** The photo's frame: the same height empty, loading or drawn, so nothing under it moves (UI-07). */
@@ -71,13 +74,16 @@ const counted = (rows: readonly BabyRecord[], one: string, many: string, today: 
  * `lines` is how many the detail always has, so a row is one height from the first draw. A visit's name and its time each
  * get one. At large text the rows stack and the words wrap instead, since a cut-off line there says nothing.
  */
-interface Line { key: string; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
+interface Line { key: HomeLine; title: string; detail: string; lines?: number; icon: IconName; open: () => void }
 
 /**
  * A baby's page (D7): the newest photo, the next visit, the last growth, shots and firsts so far, and the Birth record,
  * each opening its list. Read only, from what the lists already read, so with no signal it shows what's on this phone.
  * Every card is there from the first draw at its height, with an empty line until it has something (UI-07). A caregiver
  * sees what they can open already: no Edit details, no Birth record, and only the photos a parent showed them.
+ *
+ * With child homes on (#1205), siblings switch here in place, the route keeping whose page it is through back and reload,
+ * and every place for this child is a row away: an older child's visits and results lead, and their baby years stay.
  */
 export function BabyOverview({ child }: { child: Child }) {
   const b = useBaby(), c = useColors(), { fontScale } = useWindowDimensions(), bootstrap = b.state.bootstrap!, timeZone = bootstrap.profile.timezone, now = new Date(),
@@ -94,7 +100,7 @@ export function BabyOverview({ child }: { child: Child }) {
     [, setKnown] = useState(0),
     photo = latestPhoto(gallery), visit = nextVisit(upcoming, child, now, timeZone),
     firsts = keepsakes(checkedMilestones(milestone.all, child.id), customFirsts(milestone.all, child.id)),
-    later = `Starts once ${name} is here`;
+    later = `Starts once ${name} is here`, homes = configuration.childHomes, older = homes && born && olderChild(child, today);
   const lines: Line[] = [
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
@@ -103,16 +109,30 @@ export function BabyOverview({ child }: { child: Child }) {
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
       open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
-    { key: "firsts", title: "Firsts", icon: "ribbon-outline", detail: born ? counted(firsts, "first", "firsts", todayKey, timeZone) ?? "None yet" : later,
+    { key: "firsts", title: older ? "Firsts & memories" : "Firsts", icon: "ribbon-outline", detail: born ? counted(firsts, "first", "firsts", todayKey, timeZone) ?? "None yet" : later,
       open: () => router.push({ pathname: "/milestones", params: { child: child.id } }) },
     // Parents only: the hospital's papers aren't a caregiver's to open.
-    ...(parent && born && child.birth_date ? [{ key: "birth", title: "Birth record", icon: "document-text-outline" as const,
+    ...(parent && born && child.birth_date ? [{ key: "birth" as const, title: "Birth record", icon: "document-text-outline" as const,
       detail: [`Born ${shortDay(child.birth_date, todayKey)}`, ...atBirthWords(growth.all, child, timeZone)].join(" · "),
       open: () => router.push({ pathname: "/birth-record", params: { id: child.id } }) }] : []),
+    ...(homes && born ? [
+      { key: "results" as const, title: "Visits & results", icon: "clipboard-outline" as const, detail: "Checkups, completed tests and their results",
+        open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
+      { key: "summary" as const, title: "Doctor summary", icon: "document-outline" as const, detail: `${name}’s page to bring to an appointment`,
+        open: () => router.push({ pathname: "/doctor-summary", params: { child: child.id } }) },
+      { key: "care" as const, title: "Care logs", icon: "time-outline" as const, detail: older ? "Feeds, diapers and sleep from earlier, all kept" : "Every feed, diaper and sleep",
+        open: () => router.push({ pathname: "/care-logs", params: { filter: "care", child: child.id } }) },
+    ] : []),
   ];
+  // Off, the cards keep the order they always had, and there's no second group.
+  const [lead, rest] = homes ? homeOrder(born, older) : [lines.map((line) => line.key), []],
+    group = (keys: HomeLine[]) => keys.flatMap((key) => lines.filter((line) => line.key === key)),
+    row = (line: Line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />;
   const photoDay = photo && shortDay(recordDay(photo.record.occurred_at, timeZone), todayKey);
   return <Screen title={child.name.trim() || "Baby"} subtitle={born ? babyAge(child, today) : undefined} numericSubtitle back
     action={parent ? <HeaderAction title="Edit details" onPress={() => router.push({ pathname: "/child", params: { id: child.id, edit: "1" } })} /> : undefined}>
+    {/* Siblings, by name: the route changes, so back and reload stay on this child, and Today's choice stays as it was. One child shows none. */}
+    {homes && <ChildFilter scroll only={child.id} onChoose={(id) => router.setParams({ id })} />}
     <PressTarget accessibilityRole="button" accessibilityLabel={photo ? `Latest photo, ${photoDay}` : "No photos yet"} accessibilityHint="Opens Photos & papers"
       onPress={() => router.push({ pathname: "/photos", params: { child: child.id } })}
       style={{ height: photoHeight, borderRadius: radii.card, overflow: "hidden", backgroundColor: c.surface }}>
@@ -128,8 +148,7 @@ export function BabyOverview({ child }: { child: Child }) {
         <Copy kind="small" tone="muted" align="center" limit={1.5}>Photos & papers</Copy>
       </View>}
     </PressTarget>
-    <Grouped>
-      {lines.map((line) => <Row key={line.key} title={line.title} detail={line.detail} detailLines={fontScale >= 1.3 ? undefined : line.lines ?? 1} numericDetail icon={line.icon} onPress={line.open} />)}
-    </Grouped>
+    <Grouped>{group(lead).map(row)}</Grouped>
+    {rest.length > 0 && <Grouped>{group(rest).map(row)}</Grouped>}
   </Screen>;
 }
