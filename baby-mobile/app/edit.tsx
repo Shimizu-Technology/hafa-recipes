@@ -88,7 +88,7 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string; details?: string; when?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -98,6 +98,8 @@ export default function Edit() {
     openedSlot = door.slot;
   // A Photo or a Note reopened from Journal's drafts comes with only its slot, and opens as the mode it was kept in.
   const entryMode = door.mode;
+  // A diaper from a quick log's Add photo & details: for the baby and time she chose there, saved once from here.
+  const diaperDetails = !!door.details;
   // Write or Create from a page showing every baby (#1206): a new entry is for no baby in particular until she chooses one.
   const startsForAll = !params.child && params.startFor === everyBaby;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
@@ -110,7 +112,9 @@ export default function Edit() {
     [busy, setBusy] = useState(false),
     [saved, setSaved] = useState(false),
     [item, setItem] = useState(""),
-    [showDetails, setShowDetails] = useState(!!params.id),
+    [showDetails, setShowDetails] = useState(!!params.id || diaperDetails),
+    // One she left unfinished opens as she left it, its own time and all, and says so.
+    [keptNotice, setKeptNotice] = useState(""),
     // Photos being made ready from one big pick: how many are done, of how many.
     [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
   const latest = useRef<EditorDraft | null>(null),
@@ -327,6 +331,12 @@ export default function Edit() {
           if (active) setError("That baby’s profile is no longer available. Go back and choose who this is for.");
           return;
         }
+        // Add photo & details is for the baby she logged for. One gone since isn't swapped for whoever else is selected.
+        if (diaperDetails && !linkedBaby) {
+          retired.current = true;
+          if (active) setError("That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed.");
+          return;
+        }
         // A test is logged for the parent's own baby, the one its draft was kept for, and never moves to another.
         const target = door.test ? testTarget(b.state.bootstrap, openedSlot) : undefined;
         if (door.test && (!target || params.from || (params.child && params.child !== target.child_id) || (d && !matchesTest(d, target)))) {
@@ -335,6 +345,13 @@ export default function Edit() {
             staleTest.current = openingDraft;
             if (active) setError("This draft no longer matches this calendar. Discard it to start a new test from Add.");
           } else if (active) setError("Only a parent can log a test for this baby. Choose your baby in Add and try again.");
+          return;
+        }
+        // A diaper's details draft is kept per baby, so one for anyone else stays where it is, for her to save or discard.
+        if (diaperDetails && d && (d.existing || d.kind !== "diaper" || d.child_id !== linkedBaby)) {
+          staleAssignment.current = openingDraft;
+          retired.current = true;
+          if (active) setError("This unfinished diaper isn’t for this baby. Discard it to start a new one.");
           return;
         }
         if (d && linkedBaby && !d.existing && d.child_id !== linkedBaby && !door.test) {
@@ -370,6 +387,12 @@ export default function Edit() {
         }
         // A first is kept by its day, so a new one starts at noon today on the family's clock, as a checked CDC line does.
         if (!d && kind === "milestone") d = { ...fresh(kind, child), occurred_at: milestoneInstant(dayKey(profileToday(new Date(), timezone)), timezone).toISOString() };
+        // At the time she chose on the quick log, or now. Never later than now.
+        if (!d && diaperDetails) {
+          const chosen = Date.parse(params.when ?? "");
+          d = { ...fresh("diaper", child), data: {}, occurred_at: new Date(Number.isFinite(chosen) ? Math.min(chosen, Date.now()) : Date.now()).toISOString() };
+        } else if (active && d && diaperDetails && params.when && Date.parse(params.when) !== Date.parse(d.occurred_at))
+          setKeptNotice(`Your unfinished diaper from ${friendlyTime(d.occurred_at, undefined, timezone)} is open as you left it. Save it, or discard it to start a new one.`);
         const made = !d;
         d ??= kind === "event" ? newEvent(Crypto.randomUUID(), child, params.day ?? dayKey(profileToday(new Date(), timezone)), timezone)
           // A Photo or a Note says who it's About from the start, and a Photo goes on Today unless she says not.
@@ -798,6 +821,8 @@ export default function Edit() {
     }
     if (logFormProblem.current) throw Error(logFormProblem.current);
     if (trackerFor(d)?.opens === "panel" && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
+    if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
+    if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)
       throw Error("Choose which baby this is for.");
     if (d.kind === "feeding" && d.data.amount != null && (!Number.isFinite(d.data.amount) || d.data.amount <= 0))
@@ -1092,7 +1117,9 @@ export default function Edit() {
           },
         });
         void b.sync();
-        router.dismissTo("/(tabs)/(today)");
+        // From a quick log's Add photo & details she goes back where she tapped it: Today, Tracker's day, or under Add.
+        if (diaperDetails) router.back();
+        else router.dismissTo("/(tabs)/(today)");
         return;
       }
       if (ended) {
@@ -1234,8 +1261,8 @@ export default function Edit() {
   }
   const log = draft ? openedAs.current?.tracker : undefined, isLog = log?.opens === "panel";
   // A diaper's photos go where it does: a saved one stays in its space, and a new one follows its baby.
-  const diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap,
-    draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
+  const diaperSpace = draft?.kind === "diaper" ? draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft) : undefined,
+    diaperPhotos = draft?.kind === "diaper" && addsDiaperPhotos(b.state.bootstrap, diaperSpace);
   // A milestone's photos are a parent's to add, as a diaper's are.
   const milestonePhotos = draft?.kind === "milestone" && addsDiaperPhotos(b.state.bootstrap, draft.existing ? b.records.find((row) => row.id === draft.id)?.space_id ?? draft.space_id : draft.space_id ?? spaceForNew(b.state, draft));
   // Off unless she ticks it, one entry at a time. Unticked is sent as false, so taking it back is said out loud.
@@ -1329,8 +1356,11 @@ export default function Edit() {
   />;
   // A doctor question with several babies says whose it is before Save, not under a toggle (#1206).
   const detailsOnly = ["collection", "source"].includes(draft.kind) || (draft.kind === "question" && b.state.bootstrap!.children.length < 2),
+    detailsBaby = diaperDetails ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
-      {log?.about !== "her" && b.state.bootstrap!.children.length > 0 && whoFor}
+      {/* Add photo & details stays with the baby she logged for: to log for another, she goes back and chooses them there. */}
+      {detailsBaby ? <Copy kind="small">{`For ${babyLabel(detailsBaby, b.state.bootstrap)}`}</Copy>
+        : log?.about !== "her" && b.state.bootstrap!.children.length > 0 && whoFor}
       {!!babyNotice && <Notice error>{babyNotice}</Notice>}
     </>;
   const sharing = (() => { const choice = choiceFor(b.state.bootstrap, draft);
@@ -1409,6 +1439,7 @@ export default function Edit() {
     >
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {!detailsOnly && whoShown}
+      {!!keptNotice && <Notice>{keptNotice}</Notice>}
       {!!params.assign && draft.existing && !b.records.find((one) => one.id === draft.id)?.child_id && <Copy kind="small" tone="muted">Choose who this is for, then save. You’ll confirm before anything changes.</Copy>}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
       {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
@@ -1508,7 +1539,8 @@ export default function Edit() {
       )}
       {draft.kind === "diaper" && (
         <Chips
-          value={draft.data.type ?? "wet"}
+          // Add photo & details starts with none chosen, so nothing she didn't pick is saved.
+          value={draft.data.type ?? (diaperDetails ? "" : "wet")}
           label="Diaper"
           options={["wet", "dirty", "both", "dry"].map((value) => ({
             value,
@@ -1720,7 +1752,7 @@ export default function Edit() {
           onChange={(record_ids) => data({ record_ids })}
         />
       )}
-      {["feeding", "sleep", "diaper"].includes(draft.kind) && (
+      {["feeding", "sleep", "diaper"].includes(draft.kind) && !diaperDetails && (
         <Button
           secondary
           title={showDetails ? "Hide optional notes" : diaperPhotos ? "Add a photo, label or note" : "Add a label or note"}
@@ -1731,10 +1763,18 @@ export default function Edit() {
       {(["source", "question"].includes(draft.kind) || diaperPhotos || milestonePhotos) && (!writing || showDetails) && (draft.kind !== "diaper" || showDetails) && (
         <Section title={draft.kind === "diaper" || draft.kind === "milestone" ? "Photos" : "Photos & documents"}>
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-            <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
-            <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
+            {draft.kind === "diaper" ? <>
+              <Button secondary title="Take photo" icon="camera-outline" disabled={busy} onPress={() => void choose("camera")} />
+              <Button secondary title="Choose photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
+            </> : <>
+              <Button secondary title="Photos" icon="images-outline" busy={busy} onPress={() => void choose("photo")} />
+              <Button secondary title="Camera" icon="camera-outline" onPress={() => void choose("camera")} />
+            </>}
             {draft.kind !== "diaper" && draft.kind !== "milestone" && <Button secondary title="Files" icon="document-outline" onPress={() => void choose("document")} />}
           </View>
+          {/* Who sees a diaper's photos, before they're saved: a family's parents, never its caregivers, or only her. */}
+          {draft.kind === "diaper" && <Copy kind="small" tone="muted">{familySpaces(b.state.bootstrap).some((space) => space.id === diaperSpace)
+            ? "Both parents see these photos. Caregivers don’t." : "Only you see these photos."}</Copy>}
           {/* The parents see a milestone's photos. Who else does is said here, beside them. */}
           {draft.kind === "milestone" && caregiverBox}
           {draft.files.map((f) => (
