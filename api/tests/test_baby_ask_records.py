@@ -421,3 +421,25 @@ def test_child_references_without_apostrophes_keep_the_child_lookup(question, to
 ])
 def test_parent_visit_does_not_remove_the_childs_doctor_question(question):
     assert permissions_for(question) == {"saved", "logs", "appointments"}
+
+
+@pytest.mark.parametrize("question", [
+    "Did my glucose labs come back today?", "When is my follow-up with the doctor?",
+    "When is my postpartum follow-up with the doctor?", "When is my OB's appointment?",
+    "When is my OB/GYN visit?", "When is my clinic visit?", "Did my ultrasound results come back?",
+    "Are my lab results available?", "When is my OB/GYN’s follow-up?",
+])
+def test_parent_labs_and_follow_ups_use_only_the_personal_log_tools(question):
+    assert permissions_for(question) == {"saved", "logs"}
+
+
+@pytest.mark.parametrize(("question", "topic"), [
+    ("What was my weight and when does Ana see the doctor?", "appointments"),
+    ("What did I weigh today, and when is Ana seeing the doctor?", "appointments"),
+    ("When is my 36-week follow-up and Ana's next checkup?", "appointments"),
+    ("When is my next postpartum follow-up and what's on her checklist?", "lists"),
+    ("When is my OB's appointment and what's on her checklist?", "lists"),
+    ("When is my follow-up with the doctor and when does she see the doctor?", "appointments"),
+])
+def test_personal_phrases_preserve_the_other_subjects_lookup(question, topic):
+    assert permissions_for(question) == {"saved", "logs", topic}

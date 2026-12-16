@@ -94,14 +94,16 @@ RECORD_TOPICS = {
 }
 # Remove only the personal reference before matching child topics. A second reference to the
 # same kind of record ("my weight and her weight") must still offer both reads.
+PARENT_PROVIDER = r"(?:doctor|midwife|ob(?:[-/ ]?gyn)?)(?:'?s)?"
 PERSONAL_RECORD = re.compile(
     r"\b(?:i (?:weigh|weighed)|(?:the doctor (?:say|said) (?:at|during|about) )?my\s+"
     # Only known descriptions can qualify a parent's record. "My daughters next appointment"
     # is still a child's visit even when the parent skips the apostrophe.
-    r"(?:(?:own|next|last|previous|first|latest|upcoming|recent|ob|ob-?gyn|prenatal|postpartum|"
-    r"follow[ -]?up|glucose|blood|lab|anatomy|ultrasound|doctor(?:'?s)?|midwife|clinic|\d+[- ]weeks?)\s+){0,4}"
-    r"(?:weight|measurements?|appointments?|visits?|check-?ups?|tests?(?: results?)?|results?|"
-    r"doctor(?:'?s)?|midwife|clinic|ultrasound))\b",
+    r"(?:(?:own|next|last|previous|first|latest|upcoming|recent|prenatal|postpartum|"
+    rf"follow[ -]?up|glucose|blood|lab|anatomy|ultrasound|{PARENT_PROVIDER}|clinic|\d+[- ]weeks?)\s+){{0,4}}"
+    r"(?:weight|measurements?|appointments?|visits?|check-?ups?|follow[ -]?ups?|"
+    rf"(?:tests?|labs?)(?: results?)?|results?|{PARENT_PROVIDER}|clinic|ultrasound)"
+    rf"(?: with (?:the |my )?{PARENT_PROVIDER})?)\b",
     re.I,
 )
 JOURNAL_QUESTION = re.compile(
