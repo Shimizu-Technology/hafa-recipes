@@ -1109,12 +1109,12 @@ export function Row({
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
-    chevron = thumb ? <View style={{ marginLeft: stacked ? "auto" : 0, marginTop: iconTop }}>{thumb}</View>
+    chevron = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
       : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
         ...(thumb === null ? { width: 44, alignItems: "flex-end" } : {}) }}>
         {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
       </View>;
-  return (
+  const main = (
     <PressTarget
       accessibilityRole="button"
       accessibilityLabel={[title, detail].filter(Boolean).join(". ")}
@@ -1157,6 +1157,8 @@ export function Row({
       {!stacked && chevron}
     </PressTarget>
   );
+  // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
+  return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;
 }
 /** Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. */
 export const undoSettle = 350;

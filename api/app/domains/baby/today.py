@@ -125,6 +125,7 @@ def usable_query(wanted):
             & (BabyRecord.generation == BabyAttachment.generation)
             & BabyRecord.deleted_at.is_(None)
             & ~labor_record_condition(BabyRecord)
+            & BabyRecord.data["private_recovery"].astext.is_distinct_from("true")
             & BabyRecord.data["attachment_ids"].contains(
                 func.jsonb_build_array(cast(BabyAttachment.id, String))
             ),

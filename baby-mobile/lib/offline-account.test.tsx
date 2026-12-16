@@ -31,7 +31,7 @@ vi.mock("./config", () => ({
   configuration: { apiBase: "https://baby.test", clerkEnvironment: "development", clerkKey: "pk_test_instance" },
 }));
 vi.mock("expo-image", () => ({ Image: {} }));
-vi.mock("./photo-cache", () => ({ clearPhotoCaches: vi.fn() }));
+vi.mock("./photo-cache", () => ({ clearPhotoCaches: vi.fn(), revokePhotoAccess: vi.fn() }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: (_event: string, changed: (status: string) => void) => {
     mobile.appState = changed;

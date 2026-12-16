@@ -164,6 +164,7 @@ export async function openAttachment(
   if (Platform.OS === "web") throw Error("Open private attachments in the iPhone or Android app.");
   const lease = api.lease();
   const metadata = await api.attachment(id);
+  if (metadata.private_recovery && metadata.mime_type !== "application/pdf") throw Error("This recovered photo can only be viewed in Journal.");
   const token = await getToken();
   api.assertLease(lease);
   if (!token || !current()) throw Error("Sign in again to open this attachment.");

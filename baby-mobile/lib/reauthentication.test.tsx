@@ -20,6 +20,7 @@ const mobile = vi.hoisted(() => ({
   revokeShareSession: vi.fn(),
   push: vi.fn(),
   clearPhotos: vi.fn(),
+  revokePhotos: vi.fn(),
 }));
 vi.mock("@clerk/expo", () => ({
   useAuth: () => ({ userId: mobile.user, sessionId: `session-${mobile.user}`, getToken: mobile.getToken }),
@@ -33,7 +34,7 @@ vi.mock("./config", () => ({
 }));
 // The account clears its photo caches when it closes (lib/photo-cache.ts).
 vi.mock("expo-image", () => ({ Image: {} }));
-vi.mock("./photo-cache", () => ({ clearPhotoCaches: mobile.clearPhotos }));
+vi.mock("./photo-cache", () => ({ clearPhotoCaches: mobile.clearPhotos, revokePhotoAccess: mobile.revokePhotos }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: {}, ScrollView: "ScrollView", View: "View",
@@ -234,6 +235,7 @@ it("recovers an in-session 401 from Sync status and sends the queued log once", 
   refused = { path: recordsPath, method: "POST" };
   await setNetwork(true);
   expect(mobile.user).toBe("first");
+  expect(mobile.revokePhotos).toHaveBeenCalledWith(account.api);
   expect(mobile.getToken).toHaveBeenCalledWith({ skipCache: true });
   expect(account.state.outbox).toMatchObject([{ id: "in-session-log" }]);
   expect(account.state.outbox[0].error).toBeUndefined();

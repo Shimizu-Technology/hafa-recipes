@@ -127,7 +127,7 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { clearPhotoCaches } from "./photo-cache";
+import { clearPhotoCaches, revokePhotoAccess } from "./photo-cache";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
@@ -163,7 +163,7 @@ interface BabyContext {
   discardQueued: (id: string, server?: BabyRecord | null, child?: Child) => Promise<void>;
   discardHeld: (id: string) => Promise<void>;
   saveDraft: (key: string, draft: EditorDraft | null, valid?: () => boolean) => Promise<void>;
-  getToken: () => Promise<string | null>;
+  getToken: (options?: { skipCache: boolean }) => Promise<string | null>;
   current: () => boolean;
   /** Still this account's, and not signing out or erasing: whether what it reads may be kept in memory (lib/photo-cache.ts). */
   keeps: () => boolean;
@@ -216,13 +216,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     (offlineRef.current || (clerk.session?.id === sessionId && clerk.session.user.id === userId));
   // Read when called: `closing` and `deleting` are set up below.
   const keeps = () => current() && !closing.current && !deleting.current;
-  const api = useMemo(() => createBabyApi(
+  const api: BabyApi = useMemo(() => createBabyApi(
     configuration.apiBase,
     (options) => token.current(options ?? {}),
     () => current() && !reauthenticating.current,
     fetch,
     () => ref.current.bootstrap,
-    (required) => setNeedsSignIn(required)
+    (required) => {
+      if (required) revokePhotoAccess(api);
+      setNeedsSignIn(required);
+    }
   ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);
@@ -1548,9 +1551,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
         current,
         keeps,
         // None while she signs out or erases, so nothing read then can be kept for a picture.
-        getToken: async () => {
+        getToken: async (options) => {
           if (!keeps() || reauthenticating.current) return null;
-          const result = await token.current({});
+          const result = await token.current(options ?? {});
           return keeps() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {

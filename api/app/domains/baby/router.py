@@ -181,7 +181,7 @@ from app.domains.baby.today import (
     shared,
     today_lists,
 )
-from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, file_snapshot, keep_entry, keep_files
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 from app.domains.baby.viewer_revisions import before as before_change
@@ -577,7 +577,8 @@ def with_files(access):
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
+    return [ids[0].isnot(None), readable, ~BabyRecord.data.contains({"private_recovery": True}),
+            ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
 
 
 def revision_matches(row, revision):
@@ -1816,6 +1817,8 @@ async def patch_record(
 async def edit_record(db, access, generation, client, identifier, body, relocked=False):
     access.check_generation(generation)
     row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
+    if row.data.get("private_recovery"):
+        raise HTTPException(403, "Recovered photos stay private")
     # Before the revision, so a caregiver's queued edit from an older build is refused for good, not sent to refresh.
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)
@@ -1987,6 +1990,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
     previous = before_change(row)
+
+    # Where a removed photo was, taken before this save can give the entry another baby or audience (#1239).
+    before = file_snapshot(access, row) if removed_attachments and access.enabled else None
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
@@ -2001,7 +2007,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     # Files taken off an entry go to Recently Deleted, each on its own.
-    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, unchanged=unchanged):
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:

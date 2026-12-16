@@ -59,10 +59,10 @@ content lives on in `baby_trash` alone.
 This is the main privacy choice. Every existing read path (lists, search, `/changes`, export, Ask context and tools,
 Today, widgets, caregiver views, stats, reminders) already treats a deleted row and a `deleted` file as gone, and
 builds 61 to 75 see exactly what they see today. Nothing has to be re-audited, because no read path ever sees the kept
-content. The only code that reads `baby_trash` is the four Recently Deleted routes below.
+content. The recovery routes, moves, sweep and cleanup worker consult these holds.
 
-Code deployed before 072 runs keeps today's behavior (`to_regclass('public.baby_trash')` decides). A rollback of the
-code leaves the table unread, and the delayed jobs still erase the files on time.
+Code deployed before 072 runs keeps today's behavior (`to_regclass('public.baby_trash')` decides). After 072,
+keep the compatible sweep and cleanup worker running until all holds and cleanup work have drained.
 
 As a second guard, the seven-day reclaim of unused uploads (`reconcile_attachment_quota`) never takes a file that an
 unexpired `baby_trash` row holds, whatever its state.
@@ -104,15 +104,72 @@ since lost.
   entry's baby (`check_visit_link`); a question's `from_visit` only if that visit is still live. Each file comes back
   only if its row is still there in the same space: a file held by this delete returns to `ready`; one another entry
   kept is already `ready`; anything else is dropped from the list. Every file that goes back is stamped again. The
-  parents' photos a caregiver's delete took off come back with the entry, whoever restores it. The delayed cleanup jobs
+  parents' photos a caregiver's delete took off come back with the entry only if the destination still matches.
+  If the profile is gone, the screen says “Previous profile unavailable”. A parent must confirm detaching the entry
+  before restoring it with photos. Separate parent holds then keep their own expiry. The delayed cleanup jobs
   are cancelled under their row locks, so the worker can't claim one mid-restore.
-- **A file:** it goes back on its entry if the entry is live in the same space at the same generation and the restorer
-  may change it (a caregiver only on a milestone). If the entry is in Recently Deleted and the restorer sees it, the
-  entry comes back with it. If the entry is full (8 files on a saved post, 20 on anything else), or gone, a kind that
-  isn't kept, or in another space or generation, a parent gets the file back as a new moment in the file's space, dated
-  as the entry was, with the entry's baby if that baby is still there, and with "Also show to caregivers" off. In a
-  personal space that moment is `just_me`, so Create family never takes it along. A caregiver gets 409 `entry_gone` or
-  `entry_full` instead.
+- **A file (#1239):** each removal records where the photo was: its entry's baby (`child_id`), who saw the entry's photos
+  (`audience`: `owner` in a personal space, `parents`, or `caregivers` for a kind or entry shown to them) and whether it
+  was a birth-day entry (`labor`). A save that removes a photo and changes the baby in one go records the baby from
+  before the save. A restore puts the photo back on its entry only when the entry is live in the same space and
+  generation, the restorer may change it (a caregiver only on a milestone), it has room (8 files on a saved post, 20 on
+  anything else), and the baby is the same and no more people would see it. A narrower audience goes back without
+  asking. Otherwise nothing changes and the answer says why:
+  - Clients send confirmations and private recovery to `POST /trash/{id}/restore-choice` so a server rollback refuses the choice safely. Empty requests still use `/restore`.
+  - The baby changed (assigned, moved to a sibling or taken off) or more people would see it: 409
+    `confirm_destination` with `removed` and `restore_to` (`child_id`, `audience`; a baby the reader can't read is
+    null) and a `confirm` token. Each visible child includes `child_revision`. The app refreshes mismatched
+    profiles and withholds confirmation until both match. If they still differ after refresh, the app
+    requests one new comparison with `{"to":"preview"}` on `/restore-choice`. This returns a question
+    or refusal without restoring or consuming the item, even when the destination has changed back.
+    Closing the sheet discards a late reply. The token binds the item, entry revision, space,
+    generation, audience and both displayed profile revisions. Correcting a profile or changing the entry,
+    even back to the same values, requires a fresh comparison. Sending the token back as
+    `{"confirm": token}` reattaches the photo; a stale token gets a fresh `confirm_destination`.
+  - The entry was deleted, moved to another space or generation, is full, or the hold lacks reliable removal
+    information: 409 `restricted_only` with `reason` (`deleted`, `moved`, `full`, `uncertain`). Where it moved is
+    never named. An unavailable child profile uses `uncertain` with `child_unavailable: true` so older
+    readers can still offer separate recovery. Audio and video can return only to the original entry.
+    Their confirmation includes `original_only: true`. If the entry cannot accept them, the API returns
+    `stays_on_entry` and keeps the existing expiry.
+  - A photo never brings its deleted entry back. The entry has its own item and comes back only from it.
+  - `{"to": "restricted"}` recovers the photo apart, as a new journal entry in the hold's own space titled "Recovered
+    photo", with no baby, not a moment and not shown to caregivers; `just_me` in a personal space, so Create family never
+    takes it along. It never recreates the entry, a timer, a reminder or a visit. A birth-day photo is refused with 409
+    `stays_on_entry`: it only goes back on its own entry, so it stays out of Photos & papers.
+  - Older journal holds without a Birth day marker stay in Recently Deleted until expiry (`unverified_origin`).
+    Their saved child may reflect a later assignment. Neither an empty request nor private recovery can bypass this.
+  - Every private recovery uses a new file ID and a read-only journal item marked `private_recovery`.
+    Today, Ask, ordinary sharing and child galleries exclude it. It can still be opened and deleted from Journal.
+    The original cleanup must still be waiting before staging and again at commit. A Birth day link recorded at
+    removal stays protected even if the Birth day entry is later deleted. When a caregiver deletes a
+    milestone, a shared Birth day photo goes into a separate parent-only item even if the caregiver
+    uploaded it. Deleting the milestone permanently leaves that item intact. A caregiver cannot erase
+    the held photo through its attachment ID. This includes photos named only in a deleted Birth day
+    entry while another entry still uses them. For older Journal file removals without a Birth day
+    marker, only a parent can permanently erase the file in a family space.
+    Direct deletion checks every affected recovery item against the uploader’s current role.
+    When Birth day is deleted first and the last milestone link disappears later, the Birth day
+    entry keeps its original recovery deadline. Its photos cannot be recovered into a plain Journal entry.
+    Restoring a milestone returns its text and ordinary photos. Protected links stay separate until their
+    original expiry. A caregiver restoring an entry after its child was deleted sees the same result with
+    or without a hidden parent photo. Separate parent photos stay in Recently Deleted for the parents.
+    A dismissed parent photo cannot return through another record that uses the same file.
+    Journal uses `size=journal-thumb` for its list and `size=journal` for detail and full screen.
+    All three require current access. A thumbnail opens separately from its entry.
+    Older builds cannot open that image through their share action. The gallery query excludes private
+    recoveries before counting and paging. PDFs keep the system document action.
+    Audio and video can return to their original entry only.
+    A parent who later becomes a caregiver loses access to the copy even if they made it.
+    Private copies use the object name `private-recovery` inside the usual per-attachment directory.
+    That distinction survives the expiry of the trash item, keeping even the deletion out of caregiver sync.
+    Keep support for both object names in cleanup and access checks when rolling back.
+    The original upload URL gains no access. The deleted milestone loses that link even when another entry uses the original.
+  - Only a parent of the family or the personal owner confirms or recovers apart. A caregiver gets 409 `entry_gone`
+    or `entry_full` as before, and 403 `needs_parent` when the baby or audience changed.
+  - Cancelling sends nothing: the item keeps its expiry and its cleanup job.
+  - Every check runs under the item's and the entry's row locks, at commit, so a request from an older build that sends
+    `{}` is checked the same way and only restores when nothing changed.
 - Everything is checked before anything is saved: a refusal never leaves half a restore behind.
 - **Storage:** what's in Recently Deleted doesn't count toward the 250 MB file allowance (it's already `deleted`). A
   restore that would take the space past the allowance answers 429 `no_room`, and the app says to delete something
@@ -125,6 +182,10 @@ since lost.
 | 409 | `already_back` | the entry is already live; its held files' cleanup is made due now and the item goes | "This is already back." Removes the tile and syncs |
 | 409 | `entry_gone` | a caregiver's photo whose milestone they can't restore | "Its milestone was deleted, so this photo can't go back." |
 | 409 | `entry_full` | a caregiver's photo for a milestone with 20 photos | "That milestone is full. Remove a photo from it first." |
+| 409 | `confirm_destination` | a photo whose entry has another baby or a wider audience now | Compares "When removed" with "Restore to"; Restore to that place, Recover as a private photo, or Keep in Recently Deleted |
+| 409 | `restricted_only` | a photo whose entry was deleted, moved, is full or can't be checked | Offers Recover as a private photo, or Keep in Recently Deleted |
+| 409 | `stays_on_entry` | a birth-day photo asked to come back apart | "This photo can only go back on its own entry." |
+| 403 | `needs_parent` | a caregiver's photo whose milestone has another baby or audience | "Its entry changed. A parent needs to restore this photo." |
 | 410 | `erased` | past its cleanup's start: the job is claimed, has been tried, or is due; or nothing is left to restore | "This was already erased." Removes the tile |
 | 429 | `no_room` | the restore would pass the 250 MB allowance | "Not enough room to restore this. Delete something first." |
 | 403 | `not_yours` | a caregiver's Delete now on an item holding someone else's file | "Only a parent can erase this." |
@@ -192,19 +253,58 @@ since lost.
 
 ## Rollback
 
-1. A code rollback is enough on its own: older code never reads the table, and every held file is still erased on time
-   by its own cleanup job. Deletes made after the rollback go at once, as before.
-2. To drop the table as well, decide first what happens to what it holds, since nothing can be restored once it's gone.
-   To keep the 30-day promise, leave the jobs alone. To erase the held files now instead, run this before the drop; it
-   touches only jobs the worker hasn't started:
+For an application rollback, set `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` and keep the compatible recovery,
+move, sweep and cleanup code running. The flag stops new shared holds. Existing holds and ordinary deletes
+still need that code. A protected Birth day photo can have a `snapshot.shared` entry with no
+`cleanup_job_id`. Updating only the jobs referenced by the table would miss it.
 
-   ```sql
-   UPDATE deletion_cleanup_jobs SET next_attempt_at = now(), updated_at = now()
-   WHERE status = 'queued' AND id IN (SELECT cleanup_job_id FROM baby_trash WHERE cleanup_job_id IS NOT NULL);
-   ```
+Removing migration 072 is a separate operation. Before the first inventory, pause all Baby hold writers
+and removers, including the sweep, and let in-flight transactions finish. The feature flag alone
+cannot do this. While paused, durably record each held attachment ID, deadline and exact validated
+`stored_prefix` in the restricted maintenance environment. Include `snapshot.shared` files with no job.
+Stop if any prefix cannot be verified.
 
-3. Then `DROP TABLE baby_trash; DELETE FROM schema_migrations WHERE version=72;` (what `revert_migration` does). No
-   other table refers to it.
+Keep new hold creation fenced through the rollback. Resume only the selected recovery, release and
+cleanup operations below. If any allowed operation can create or change holds, require durable capture
+of every new attachment and prefix in the same transaction before allowing it. Periodic scans miss
+items created and released between scans. If these controls are unavailable, leave 072 in place and
+continue normal recovery and cleanup with compatible code.
+
+Choose one of the following approaches.
+
+- **Preserve the original deadlines.** Keep recovery available and leave each `purge_after` and delayed job
+  intact. Keep running `purge_due` through the last deadline. It calls `settle` in the same transaction
+  that removes expired rows. For retired files in each snapshot’s shared list, this queues a cleanup check
+  even when the hold had no job. Retry skipped rows after busy locks clear. A pass that returns zero
+  can still leave locked holds.
+- **Erase now, only with explicit authorization to end recovery early.** Pause other writes and drain
+  in-flight requests. Use the current Delete now path for each unexpired item under the appropriate owner or parent.
+  It preserves protections on surviving holds, then `release` advances queued jobs and calls `settle`
+  for shared files. Run the normal sweep for expired rows. If any item cannot be released, retain the
+  table and compatible workers until it expires. Never erase storage prefixes directly.
+
+For either approach, stop new writes and drain outstanding transactions before the final check.
+Verify `SELECT count(*) FROM baby_trash` returns zero. Investigate failed or unfinished cleanup work.
+A completed job clears `storage_prefixes` and can have skipped a file still in use. Its status alone
+cannot establish that the bytes are gone.
+
+Reconcile every inventoried prefix while writes remain paused. Confirm any surviving live record or
+active import using the same space and generation checks as `retained`. Leave those files intact.
+For every other prefix, verify originals and derivatives with read-only storage calls, even if the job
+has cleared its prefixes. Use the configured Baby bucket and the exact prefix with its trailing slash.
+Check `GetBucketVersioning` before listing and keep the bucket configuration stable through verification.
+
+- For `Enabled` or `Suspended`, use `ListObjectVersions`. Follow both the next key marker and next version
+  ID marker through the final page. Require zero versions (including null versions) and zero delete
+  markers across all pages. A delete marker can hide older bytes from a current-object listing.
+- For a confirmed never-versioned bucket, use `ListObjectsV2` through the final continuation token.
+  Require zero objects across all pages.
+
+If any object, version or marker remains, a call fails, versioning is uncertain, pagination is incomplete
+or the inventory has gaps, retain 072 and compatible cleanup, investigate and repeat verification.
+
+Only after cleanup completes and writers can no longer create holds may you stop the sweep and run
+migration 072’s `revert_migration`. Dropping the table ends recovery permanently.
 
 Tests: `api/tests/test_baby_recently_deleted.py`. The four routes are also in `test_baby_privacy_matrix.py` (every role
 and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and off), each against a real kept item.

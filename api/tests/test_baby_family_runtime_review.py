@@ -119,9 +119,18 @@ async def test_invite_rejection_never_stages_copies(privacy_api, monkeypatch, re
 @pytest.mark.parametrize("status", ["processing", "completed", "failed", "missing", "retried"])
 async def test_move_rejects_unavailable_staged_cleanup_receipt(fam, monkeypatch, status):
     _, moving, _ = await recheck.setup_shared_asset(fam)
-    async def consume_receipt():
+    stage = moves.stage_copies
+    done = []
+
+    async def stage_then_consume(session, actor, snapshots):
+        # Cleanup cannot claim the receipt during put_payload. Race the move
+        # after that lock is released but before it publishes the staged copy.
+        await stage(session, actor, snapshots)
+        (_, _, key, receipt_id), = session.info["baby_move_files"].values()
+        done.append(key)
         async with fam.api.sessions() as db:
-            receipt = await db.scalar(select(DeletionCleanupJob).where(DeletionCleanupJob.status == "queued"))
+            receipt = await db.get(DeletionCleanupJob, receipt_id, with_for_update={"nowait": True})
+            assert receipt.status == "queued"
             if status == "missing":
                 await db.delete(receipt)
             else:
@@ -132,7 +141,8 @@ async def test_move_rejects_unavailable_staged_cleanup_receipt(fam, monkeypatch,
                     await storage.delete_private_prefix(receipt.storage_prefixes[0])
                     receipt.storage_prefixes = []
             await db.commit()
-    done = recheck.during_copy(monkeypatch, consume_receipt)
+
+    monkeypatch.setattr(moves, "stage_copies", stage_then_consume)
     result = await fam.c.post(f"{API}/records/{moving['id']}/move", headers=fam.h,
         json={"space_id": str(fam.personal), "revision": moving["revision"]})
     assert result.status_code == 409, result.text
@@ -143,6 +153,13 @@ async def test_move_rejects_unavailable_staged_cleanup_receipt(fam, monkeypatch,
 
 async def test_move_locks_receipt_against_cleanup_claim(fam, monkeypatch):
     _, moving, _ = await recheck.setup_shared_asset(fam)
+    async def check_upload_lock():
+        async with fam.api.sessions() as db:
+            queued = select(DeletionCleanupJob.id).where(DeletionCleanupJob.status == "queued")
+            assert await db.scalar(queued) is not None
+            assert await db.scalar(queued.with_for_update(skip_locked=True)) is None
+
+    uploads = recheck.during_copy(monkeypatch, check_upload_lock)
     original = moves.touch
     attempted = []
     async def inspect_lock(row, grant):
@@ -157,6 +174,7 @@ async def test_move_locks_receipt_against_cleanup_claim(fam, monkeypatch):
     result = await fam.c.post(f"{API}/records/{moving['id']}/move", headers=fam.h,
         json={"space_id": str(fam.personal), "revision": moving["revision"]})
     assert result.status_code == 200, result.text
+    assert len(uploads) == 1
     assert attempted == [None]
 
 

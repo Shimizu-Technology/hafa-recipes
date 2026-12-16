@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import ARRAY, Text, cast, delete, select, text
 
 from app.domains.baby.models import (
     BabyAttachment,
@@ -194,6 +194,12 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         from app.domains.baby.access import touch
 
         await touch(row, access.grant(row))
+    if data.get("attachment_ids") and await db.scalar(select(BabyRecord.id).where(
+            BabyRecord.space_id == target.id, BabyRecord.generation == target.generation,
+            BabyRecord.deleted_at.is_(None), BabyRecord.data.contains({"private_recovery": True}),
+            BabyRecord.data["attachment_ids"].op("?|")(cast(list(map(str, data["attachment_ids"])), ARRAY(Text)))
+    ).limit(1)):
+        raise HTTPException(403, "Recovered photos stay private")
     for identifier in data.get("record_ids", []):
         if str(identifier) == str(record_id):
             raise HTTPException(422, "A collection cannot contain itself")

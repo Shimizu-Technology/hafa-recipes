@@ -154,7 +154,7 @@ function entriesIn(all: BabyRecord[], childId: string | null, first: string, las
     // worry about herself (no baby) is for her own visit's page, or one opened with no baby, never the baby's.
     concerns: all.filter((row) => isConcern(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || (row.child_id ?? null) === childId && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // A good moment is the family's keepsake (#988); birth/labor entries stay out of Your journal in every summary mode (#1112).
-    journal: all.filter((row) => row.kind === "journal" && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
+    journal: all.filter((row) => row.kind === "journal" && !row.data.private_recovery && !isConcern(row) && !isMoment(row) && !isBirthEntry(row) && ownEntry(row) && (visitId && row.data.event_id === visitId || forBaby(row) && (inRange(row) || !!visitDay && recordDay(row.occurred_at, checkupZone ?? timezone) === visitDay))).sort(newest),
     // Only this baby's: a log with no baby is hers, or a removed baby's, and neither belongs on this page.
     logs: logs.filter(ownEntry).sort(newest),
     her: childPage ? [] : all.filter((row) => !row.child_id && trackerFor(row)?.about === "her" && inRange(row)).sort(newest),

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Alert, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { useBaby } from "@/lib/context";
 import { messageFor, type BabyRecord, type DeviceState, type TrashItem } from "../lib/models";
@@ -7,7 +7,7 @@ import { startCalendarRead } from "../lib/record-read";
 import { confirmedBirthRestore, isBirthEntry, readAccessKey, readStillFits } from "../lib/changes";
 import { ApiError } from "../lib/api";
 import { fileToken, peekFileToken, trashPhotoSource } from "../lib/photo-cache";
-import { daysLeft, trashCaption } from "../lib/recently-deleted";
+import { canRecoverApart, daysLeft, needsProfileRefresh, restoreQuestion, restoreSheet, trashCaption, type RestoreQuestion } from "../lib/recently-deleted";
 import { familySpaces } from "../lib/spaces";
 import { tileCell } from "../components/album-tile";
 import { ActionSheet } from "../components/detail-chrome";
@@ -23,6 +23,9 @@ function calendarLostEvent(calendar: ReturnType<typeof startCalendarRead>, state
 
 /** How many it reads at a time. Older ones come a page at a time from Show older. */
 const PAGE = 60;
+function originalOnlyMessage(reason: string) {
+  return reason === "full" ? "That entry is full. Remove a file from it first." : "This file can only go back on its original entry.";
+}
 
 /**
  * Recently Deleted, as in Photos on the iPhone: what was deleted in the last 30 days, newest first, each with the days it
@@ -41,10 +44,13 @@ export default function RecentlyDeleted() {
 }
 
 function DeletedList() {
-  const b = useBaby(), toast = useToast(), [items, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
+  const b = useBaby(), toast = useToast(), [loaded, setItems] = useState<TrashItem[]>(), [failed, setFailed] = useState(false),
     [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<TrashItem>(), [busy, setBusy] = useState(false),
     [next, setNext] = useState<string | null>(null), [older, setOlder] = useState<"idle" | "busy" | "failed">("idle"),
     shown = useRef(0), read = useRef(0),
+
+    // Where a photo would go, asked before it goes back (#1239). `again` when a confirmed place changed meanwhile.
+    [asked, setAsked] = useState<{ item: TrashItem; question: RestoreQuestion; again: boolean; rechecked?: boolean; refusal?: string }>(),
     bootstrap = b.state.bootstrap, days = bootstrap?.recently_deleted?.days ?? 30,
     parent = familySpaces(bootstrap).some((space) => space.role === "parent"),
     caregiver = familySpaces(bootstrap).some((space) => space.role === "caregiver");
@@ -101,7 +107,11 @@ function DeletedList() {
       if (reading === read.current) setOlder("failed");
     }
   }
-  const drop = (item: TrashItem) => setItems((now) => now?.filter((one) => one.id !== item.id));
+  // A refresh started before a deletion can finish after it. Trash IDs identify
+  // one deletion, so a later deletion of the same entry gets a different ID.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const drop = (item: TrashItem) => setRemoved(previous => new Set(previous).add(item.id));
+  const items = removed.size ? loaded?.filter(item => !removed.has(item.id)) : loaded;
   /** Its own space's fence, as this phone holds it now: a restore or Delete now goes only there, and nowhere it's left. */
   const fence = (item: TrashItem) => {
     const current = b.latest ? b.latest() : b.state;
@@ -109,7 +119,64 @@ function DeletedList() {
     const space = current.bootstrap?.spaces?.find((one) => one.id === item.space_id);
     return space ? { generation: space.generation, space_id: item.space_id } : null;
   };
-  async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean) {
+  function removeUnavailable(item: TrashItem, code?: string) {
+    if (code !== "erased" && code !== "already_back") return false;
+    drop(item);
+    if (code === "already_back") void b.sync();
+    return true;
+  }
+  // Closing must retire both pending steps immediately, before React commits
+  // the dismissal. Profile changes alone do not replace the open question.
+  const preview = useRef<{ started: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (asked) preview.current = { started: false };
+    return () => { preview.current = null; };
+  }, [asked]);
+  function closeQuestion() {
+    preview.current = null;
+    setAsked(undefined);
+  }
+  const stale = !!asked && !asked.refusal && needsProfileRefresh(asked.question, bootstrap?.children ?? []);
+  useEffect(() => {
+    const opening = preview.current;
+    if (!asked || !stale || !opening || opening.started) return;
+    let active = true;
+    // A second correction may put the refreshed profiles ahead of the prompt.
+    // Request at most one new comparison per opening. Never replay a restore.
+    async function update(current: NonNullable<typeof asked>) {
+      await b.refresh();
+      if (!active || !opening || preview.current !== opening || current.rechecked || !needsProfileRefresh(current.question, b.latest().bootstrap?.children ?? [])) return;
+      const fenced = fence(current.item);
+      if (!fenced) return;
+      // Profile sync may toggle stale while this is in flight. Only closing or
+      // replacing the question should discard its answer.
+      opening.started = true;
+      try {
+        await b.api.restoreTrash(current.item, fenced, { to: "preview" });
+      } catch (error) {
+        if (!(error instanceof ApiError) || preview.current !== opening) return;
+        if (removeUnavailable(current.item, error.code)) {
+          closeQuestion();
+          toast(messageFor(error));
+          return;
+        }
+        // A bare 409 can mean membership changed during the read. Leave the
+        // comparison available for profile sync, without replaying the request.
+        const question = restoreQuestion(error.code, error.detail);
+        if (question && (question.code === "confirm_destination" || canRecoverApart(current.item, question))) {
+          setAsked(open => open === current ? { ...current, question, again: true, rechecked: true } : open);
+        } else if (error.code || [401, 403, 404, 410].includes(error.status)) {
+          const refusal = question?.code === "restricted_only"
+            ? originalOnlyMessage(question.reason) : messageFor(error);
+          setAsked(open => open === current ? { ...current, refusal } : open);
+        }
+      }
+    }
+    void update(asked).catch(() => undefined);
+    return () => { active = false; };
+  }, [asked, stale]);
+  async function act(item: TrashItem, go: (fenced: NonNullable<ReturnType<typeof fence>>) => Promise<unknown>, done: string, reread: boolean,
+    confirming = false) {
     if (busy) return;
     const fenced = fence(item);
     if (!fenced) {
@@ -126,17 +193,21 @@ function DeletedList() {
       if (reread) refresh();
       void b.sync();
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : undefined;
-      if (code === "erased" || code === "already_back") drop(item);
-      if (code === "already_back") void b.sync();
+      const code = error instanceof ApiError ? error.code : undefined,
+        question = error instanceof ApiError ? restoreQuestion(code, error.detail) : null;
+      // Nothing changed: the photo stays here with its own days left until she chooses.
+      if (question?.code === "restricted_only" && !canRecoverApart(item, question))
+        return toast(originalOnlyMessage(question.reason));
+      if (question) return setAsked({ item, question, again: confirming && question.code === "confirm_destination" });
+      removeUnavailable(item, code);
       toast(messageFor(error));
     } finally {
       setBusy(false);
     }
   }
-  const restore = (item: TrashItem) => void act(item, async fenced => {
+  const restore = (item: TrashItem, choice: Parameters<typeof b.api.restoreTrash>[2] = {}) => void act(item, async fenced => {
     const start = b.latest(), lease = b.api.lease(), calendar = startCalendarRead(b.api);
-    const { record } = await b.api.restoreTrash(item, fenced);
+    const { record } = await b.api.restoreTrash(item, fenced, choice);
     if (record.id !== item.record_id || record.space_id !== fenced.space_id || record.generation !== fenced.generation || !isBirthEntry(record)) return;
     // The server already restored it. Sync still runs if local storage is unavailable.
     try {
@@ -171,11 +242,23 @@ function DeletedList() {
     } catch {
       // Leave the marker for ordered sync if confirmation failed.
     }
-  }, "Restored.", true);
+  }, choice.to === "restricted" ? "Recovered as a private photo." : "Restored.", true, !!choice.confirm);
+  // Deleting a separate photo can also change a milestone’s thumbnail.
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", false) },
+    { text: "Delete now", style: "destructive", onPress: () => void act(item, (fenced) => b.api.deleteTrash(item, fenced), "Deleted.", item.kind === "file") },
   ]);
+  // The sheet closes on a choice; a further question opens it again with the new place.
+  const answer = (item: TrashItem, choice: Parameters<typeof restore>[1]) => { closeQuestion(); restore(item, choice); };
+  const sheet = asked?.refusal ? { title: "Can’t restore this item", message: asked.refusal, confirm: null, apart: "" }
+    : asked && restoreSheet(asked.question, bootstrap?.children ?? [],
+    familySpaces(bootstrap).some((space) => space.id === asked.item.space_id), asked.again, asked.item.kind === "entry");
+  const previousMessage = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (sheet?.message && previousMessage.current && sheet.message !== previousMessage.current)
+      AccessibilityInfo.announceForAccessibility(sheet.message);
+    previousMessage.current = sheet?.message;
+  }, [sheet?.message]);
   const who = parent ? " Both parents see what’s deleted from your family." : caregiver ? " You see only what you deleted." : "";
   return <Screen title="Recently Deleted" back>
     <Copy tone="muted">{`Moments, notes and photos deleted in the last ${days} days stay here, then they’re erased.${who}`}</Copy>
@@ -199,6 +282,15 @@ function DeletedList() {
       actions={chosen ? [
         { title: chosen.kind === "file" ? "Restore photo" : "Restore", icon: "arrow-undo-outline", disabled: busy, onPress: () => restore(chosen) },
         { title: "Delete now", icon: "trash-outline", destructive: true, disabled: busy, onPress: () => deleteNow(chosen) },
+      ] : []} />
+    <ActionSheet visible={!!asked} onClose={closeQuestion} title={sheet?.title} message={sheet?.message}
+      cancelTitle="Keep in Recently Deleted"
+      actions={asked && !asked.refusal && sheet ? [
+        ...(sheet.confirm && asked.question.code === "confirm_destination" ? [{ title: sheet.confirm, icon: "arrow-undo-outline" as const,
+          disabled: busy, onPress: () => answer(asked.item, { confirm: (asked.question as { confirm: string }).confirm }) }] : []),
+        ...(canRecoverApart(asked.item, asked.question) ? [
+          { title: "Recover as a private photo", detail: sheet.apart, icon: "lock-closed-outline" as const, disabled: busy,
+          onPress: () => answer(asked.item, { to: "restricted" }) }] : []),
       ] : []} />
   </Screen>;
 }

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { eventKindName } from "../lib/events";
 import { router } from "expo-router";
-import type { BabyRecord, Kind } from "@/lib/models";
+import { PhotoPreview } from "./photo-preview";
+import type { BabyRecord, Kind, LocalFile } from "@/lib/models";
 import { kindName, kindWord } from "@/lib/models";
 import { careSummary, friendlyTime, summaryHoldsTitle, timeBesideDate } from "@/lib/care-format";
 import { trackerFor, whoseLog } from "../lib/trackers";
@@ -53,14 +54,16 @@ export function DateBlock({ iso }: { iso: string }) {
     <Text allowFontScaling={false} style={{ fontFamily: fonts.display, fontSize: 20, lineHeight: 24, color: c.text, fontVariant: ["tabular-nums"] }}>{date.getDate()}</Text>
   </View>;
 }
-/**
- * A journal entry's first photo, at the end of its row (#989): a saved one, or else one still waiting on this phone. A
- * caregiver's copy of a row has no photos they can't see, so none shows. Decorative: the row says "1 photo".
- */
-function JournalThumb({ saved, waiting, onKnown }: { saved?: string; waiting?: string; onKnown: () => void }) {
+/** The photo opens separately from the entry, including while its upload is waiting. */
+function JournalThumb({ saved, waiting, onKnown, journalOnly, label }: {
+  saved?: string; waiting?: LocalFile; onKnown: () => void; journalOnly?: boolean; label: string;
+}) {
   const c = useColors();
-  return <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: 44, height: 44, borderRadius: 14, overflow: "hidden", backgroundColor: c.placeholder }}>
-    {saved ? <SavedThumb id={saved} onKnown={onKnown} /> : <Image source={{ uri: waiting }} cachePolicy="none" contentFit="cover" style={{ flex: 1 }} />}
+  return <View style={{ width: 44, height: 44, borderRadius: 14, overflow: "hidden", backgroundColor: c.placeholder }}>
+    {saved ? <SavedThumb id={saved} previewLabel={label} journalOnly={journalOnly} onKnown={onKnown} /> : waiting &&
+      <PhotoPreview tile photo={{ key: waiting.id, caption: label, file: waiting }}>
+        <Image source={{ uri: waiting.uri }} cachePolicy="none" contentFit="cover" style={{ flex: 1 }} />
+      </PhotoPreview>}
   </View>;
 }
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
@@ -83,7 +86,7 @@ export function RecordRow({ record, pending = false, now, onPress }: { record: B
     preview = record.kind === "journal" ? journalPreview(record) : "",
     waiting = waitingFiles(baby.state, record),
     savedPhoto = record.kind === "journal" ? record.data.attachment_ids?.find((id) => !knownNotPhoto(id)) : undefined,
-    waitingPhoto = record.kind === "journal" ? waiting.find((file) => file.mime_type.startsWith("image/"))?.uri : undefined;
+    waitingPhoto = record.kind === "journal" ? waiting.find((file) => file.mime_type.startsWith("image/")) : undefined;
   if (record.kind === "event") return <Row title={record.title} icon="calendar-outline" numericDetail
     detail={[eventKindName(record.data), keyDate(recordDay(record.occurred_at, record.data.timezone)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), record.data.all_day ? "All day" : friendlyTime(record.occurred_at, now, record.data.timezone), pending ? "Saved on this device" : ""].filter(Boolean).join(" · ")}
     onPress={() => router.push({ pathname: "/event/[id]", params: { id: record.id } })} />;
@@ -116,7 +119,7 @@ export function RecordRow({ record, pending = false, now, onPress }: { record: B
       icon={recordIcon(record)}
       leading={record.kind === "journal" || record.kind === "question" ? <DateBlock iso={record.occurred_at} /> : undefined}
       // Every journal row keeps the photo's width, with or without one (UI-07).
-      thumb={savedPhoto || waitingPhoto ? <JournalThumb saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
+      thumb={savedPhoto || waitingPhoto ? <JournalThumb label={title} journalOnly={record.data.private_recovery} saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
       onPress={onPress ?? (() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } }))}
     />
   );
