@@ -12,10 +12,11 @@ from app.config import get_settings
 from app.domains.baby.access import VISIT_SIGNAL_FIELDS, an_appointment, medical_visit
 from app.domains.baby.models import BabyChild, BabyRecord
 from app.domains.baby.queries import not_labor_condition, records_query, row_scope
-from app.domains.baby.stats import HER_LOG_LABELS
+from app.domains.baby.stats import CARE_KINDS, HER_LOG_LABELS
 
 # With no child on it, these are about nobody in particular: saved reading,
 # checklists and family-wide events. Deleted profiles can leave unassigned care logs.
+CHILD_LOGS = (*CARE_KINDS, "milestone")
 READING = ("source", "collection")
 CATEGORY_LIMIT = 40
 GENERAL_KINDS = (*READING, "routine")
@@ -120,6 +121,19 @@ def record_condition(focus):
     if focus.child_id:
         return or_(BabyRecord.child_id == focus.child_id, general_condition(focus))
     return general_condition(focus)
+
+
+def scoped_records(query, focus, family):
+    """Both Ask paths exclude family logs without a child, even before the first profile exists."""
+    if focus.scoped:
+        return query.where(record_condition(focus))
+    if family:
+        return query.where(or_(BabyRecord.child_id.is_not(None), BabyRecord.kind.not_in(CHILD_LOGS)))
+    return query
+
+
+def unassigned_log(row):
+    return row.child_id is None and row.kind in CHILD_LOGS
 
 
 def allows(focus, row):

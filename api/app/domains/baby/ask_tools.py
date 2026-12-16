@@ -18,6 +18,8 @@ from app.domains.baby.ask_child import (
     category_posts,
     general_event,
     record_condition,
+    scoped_records,
+    unassigned_log,
 )
 from app.domains.baby.ask_research import (
     TOOL_RULES,
@@ -38,7 +40,6 @@ from app.domains.baby.queries import (
 )
 from app.domains.baby.schemas import DomainModel
 from app.domains.baby.stats import (
-    CARE_KINDS,
     care_stats,
     custom_days,
     day_start,
@@ -55,7 +56,6 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
-CHILD_LOGS = (*CARE_KINDS, "milestone")
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Saved posts and journal entries have their own tools; a day's log is what was recorded that day.
 NOT_IN_DAY_LOG = ("source", "collection", "journal")
@@ -385,12 +385,7 @@ async def child_list(tools, db, owner, *, scoped=False):
 
 def in_focus(tools, query):
     """A chosen child's question reads that child and general entries: never a sibling or an unassigned log."""
-    if tools.focus.scoped:
-        return query.where(record_condition(tools.focus))
-    # With no readable profiles, saved search and category expansion must not surface orphaned milestones.
-    if tools.family:
-        return query.where(or_(BabyRecord.child_id.is_not(None), BabyRecord.kind.not_in(CHILD_LOGS)))
-    return query
+    return scoped_records(query, tools.focus, tools.family)
 
 
 def child_item(tools, child):
@@ -492,7 +487,7 @@ async def open_entry(tools, db, owner, arguments):
         return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)
-    if tools.family and row.child_id is None and row.kind in CHILD_LOGS:
+    if tools.family and unassigned_log(row):
         return unavailable("not_found")
     item = (await entries(tools, db, owner, [row], limit=FULL_EXCERPT))[0]
     if row.kind == "collection":

@@ -23,9 +23,10 @@ from app.domains.baby.ask_child import (
     category_version,
     history_provenance,
     history_versions,
-    record_condition,
     scoped_history,
+    scoped_records,
     settle,
+    unassigned_log,
 )
 from app.domains.baby.ask_dates import date_window, without_dates
 from app.domains.baby.ask_gate import ask_v2_allowed, ask_v2_flag_on
@@ -326,10 +327,11 @@ def care_summary(record):
         ]
         return " · ".join(filter(None, parts))
     if record.kind == "sleep":
-        if not data.get("end_at"):
+        end = sleep_end(data)
+        if end is None:
             return "Sleep in progress"
         # An end the totals can't count, at or before the start included, shows no length: never a made-up 0 min.
-        start, end = parsed_time(record.occurred_at), sleep_end(data)
+        start = parsed_time(record.occurred_at)
         try:
             label = duration_label((end - start).total_seconds() / 60) if end and end > start else None
         except TypeError:
@@ -489,8 +491,8 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
                 and_(BabyRecord.kind == "custom", BabyRecord.data["label"].astext.in_(HER_LOG_LABELS)),
             )),
         ))
-    if focus.scoped:
-        query = query.where(record_condition(focus))
+    family = getattr(owner, "enabled", False)
+    query = scoped_records(query, focus, family)
     if recap:
         # "Know" or "partner" in a saved source must not crowd out the rest of a recap.
         terms = []
@@ -515,7 +517,7 @@ async def retrieve(db, owner, generation, request, zone=UTC, *, child_names=(), 
             raise HTTPException(404, "Item unavailable")
         if request.child_id and focus.child_id is not None and focus.child_id != request.child_id:
             raise HTTPException(422, "The selected entry belongs to a different child")
-        if not allows(child_scope, focus):
+        if not allows(child_scope, focus) or (family and unassigned_log(focus)):
             raise HTTPException(404, "Item unavailable")
         if request.scope in SCOPE_KINDS and focus.kind not in SCOPE_KINDS[request.scope]:
             raise HTTPException(422, "The selected entry is outside this conversation scope")
@@ -1169,7 +1171,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
     context, displays, requested_range = [], {}, None
     if use_v2 and body.record_id:
         focus = await owned(db, BabyRecord, readable, generation, body.record_id)
-        if excluded_from_ask(focus) or not allows(child_focus, focus):
+        if excluded_from_ask(focus) or not allows(child_focus, focus) or (access.enabled and unassigned_log(focus)):
             raise HTTPException(404, "Item unavailable")
     if not use_v2:
         context, displays, requested_range = await retrieve(

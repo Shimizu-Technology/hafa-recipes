@@ -484,6 +484,19 @@ async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_a
         await add(baby_api, shared, kind="sleep", title="Sleep", occurred_at=ago(hours=3), data={}),
         await add(baby_api, shared, kind="milestone", title="UNASSIGNED_SECRET", occurred_at=ago(days=2), data={}),
     ]
+    # Direct links must stop before even the question check sends a record ID.
+    for v2 in (False, True):
+        for identifier in loose:
+            direct = await ask(c, personal, "Explain this", ask_v2=v2, record_id=identifier)
+            assert direct.status_code == 404, direct.text
+    assert not stub.sent and not stub.checks
+    # The old path sends retrieved_records independently of the aggregate context pack.
+    old = await ask(c, personal, "What do we know?", ask_v2=False)
+    assert old.status_code == 200, old.text
+    assert "chat/completions" in stub.urls[-1]
+    assert "care_with_no_child" not in packs(stub)[0]
+    assert "UNASSIGNED_SECRET" not in provider_saw(stub) and not any(key in provider_saw(stub) for key in loose)
+    stub.sent.clear()
     today = datetime.now(GUAM).date().isoformat()
     stub.replies = [
         tool_call("latest_care", json.dumps({"child_id": None})),
