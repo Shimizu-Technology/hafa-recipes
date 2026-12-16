@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   state: null as DeviceState | null,
   user: "user-synth-1",
   lease: 1,
+  holdWrite: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("expo-image", () => ({ Image: {} }));
@@ -55,6 +56,7 @@ vi.mock("./device-vault", () => ({
   createDeviceVault: () => ({
     read: async () => mock.saved,
     write: async (s: DeviceState) => {
+      if (mock.holdWrite) await mock.holdWrite;
       mock.state = s;
     },
     clear: async () => {},
@@ -188,14 +190,35 @@ describe("consent's order across sync (#1214)", () => {
 
   it("doesn't merge a bootstrap a consent change answered over while it was merging, and reads again", async () => {
     const bootstrap = vi.fn(async () => boot("1.1.2", true));
-    let ordered = true;
-    mock.api = api({ bootstrap, consentOrdered: () => ordered });
+    const ordered = vi.fn(() => true);
+    mock.api = api({ bootstrap, consentOrdered: ordered });
     await mount();
-    // The grant's answer lands while this read is merging: its "granted" from before is no longer known to be newer.
-    bootstrap.mockImplementationOnce(async () => { ordered = false; return boot("1.1.1", true); })
-      .mockImplementationOnce(async () => { ordered = true; return boot("1.1.4", false); });
+    ordered.mockClear();
+    const stale = boot("1.1.1", true);
     const before = bootstrap.mock.calls.length;
-    await pass();
+    let release!: () => void;
+    mock.holdWrite = new Promise<void>(resolve => { release = resolve; });
+    let blocker!: Promise<void>;
+    bootstrap.mockImplementationOnce(async () => {
+      blocker = baby.commit(s => s);
+      return stale;
+    }).mockResolvedValueOnce(boot("1.1.4", false));
+    await act(async () => {
+      void baby.sync();
+      try {
+        await settle();
+        // The response has arrived, but its merge is behind the vault write.
+        expect(blocker).toBeDefined();
+        expect(baby.pendingWrites()).not.toBe(blocker);
+        expect(ordered).not.toHaveBeenCalled();
+        ordered.mockReturnValueOnce(false);
+      } finally {
+        mock.holdWrite = undefined;
+        release();
+      }
+      for (let i = 0; i < 8; i++) await settle();
+    });
+    expect(ordered).toHaveBeenNthCalledWith(1, stale);
     expect(bootstrap.mock.calls.length - before).toBe(2);
     expect(baby.latest().bootstrap!.ask_actions).toMatchObject({ granted: false, state: "1.1.4" });
   });
