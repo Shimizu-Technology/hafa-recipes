@@ -313,3 +313,27 @@ it.each(["removed", "caregiver"])("blocks a pending photo save after access chan
   expect(all("Image")).toHaveLength(0);
   expect(scope.back).not.toHaveBeenCalled();
 });
+
+it("removes a prepared image if the baby disappears while the picker is open", async () => {
+  const account = setup();
+  await open(route());
+  files.preserveFile.mockImplementationOnce(async () => {
+    account.state.bootstrap = { ...account.state.bootstrap, children: [twins[1]] };
+    return photo;
+  });
+  await act(async () => button("Choose photos")!.props.onPress());
+  expect(files.removeLocal).toHaveBeenCalledWith("parent", photo.uri);
+  expect(account.state.drafts[diaperDetailsSlot("a")]?.files ?? []).toEqual([]);
+  expect(saves()).toHaveLength(0);
+});
+
+it("rejects an oversized image before it can hold up a diaper offline", async () => {
+  const account = setup();
+  await open(route());
+  await act(async () => chips("Diaper")!.props.onChange("wet"));
+  files.preserveFile.mockResolvedValueOnce({ ...photo, size: 9 * 1024 * 1024 });
+  await act(async () => button("Choose photos")!.props.onPress());
+  expect(scope.toast).toHaveBeenCalledWith(expect.stringContaining("over 8 MB"));
+  await settle();
+  expect(account.state.drafts[diaperDetailsSlot("a")]).toMatchObject({ data: { type: "wet" }, files: [] });
+});

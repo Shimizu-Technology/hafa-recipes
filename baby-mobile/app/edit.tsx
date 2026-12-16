@@ -686,7 +686,11 @@ export default function Edit() {
         return;
       }
       // A photo the API would refuse is refused here, before it waits to sync and holds up this entry (#988, as #987).
-      const tooBig = (latest.current?.kind === "milestone" || latest.current?.kind === "journal") && files.map(paperTooBig).find(Boolean);
+      if (diaperDetails && files.length && !diaperStillFits((b.latest?.() ?? b.state).bootstrap, { ...latest.current, files }, params.child)) {
+        await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
+        throw Error("Your access changed. Go back and reopen the diaper.");
+      }
+      const tooBig = (latest.current.kind === "diaper" || latest.current.kind === "milestone" || latest.current.kind === "journal") && files.map(paperTooBig).find(Boolean);
       if (tooBig) {
         await Promise.all(files.map((file) => removeLocal(b.owner, file.uri)));
         throw Error(tooBig);
