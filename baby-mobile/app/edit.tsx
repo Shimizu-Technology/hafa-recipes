@@ -1,3 +1,4 @@
+import { PhotoPreview } from "../components/photo-preview";
 import { snapshotVisit, pregnancyForVisit, visitHasWeeks } from "../lib/prenatal";
 import { useSaveBeforeReload } from "../lib/offline-account";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +9,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
 import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { currentListRows, readAccessKey, readStillFits, removedFrom } from "../lib/changes";
+import { currentListRows, readAccessKey, readStillFits, observeRemovals, removedFrom } from "../lib/changes";
 import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
@@ -29,7 +30,7 @@ import { holdLonger, releaseEnd, undoSaved, undoSetEnd, withNewEnd } from "@/lib
 import { releaseRemoval } from "../lib/album";
 import { undoGrace, undoShown, undoWindow } from "../lib/running-feed";
 import { CollectionSources } from "@/components/collection-sources";
-import { keepDraft } from "../lib/draft-content";
+import { discardable, keepDraft } from "../lib/draft-content";
 import { sharedDetail, writingWhere } from "../lib/writing-places";
 import { ensureAiConsent } from "../lib/ai-consent";
 import { staysWithBaby } from "../lib/well-visits";
@@ -118,6 +119,7 @@ export default function Edit() {
     // Which tracker this entry is stays as it opened, so typing someone else's label can't swap the fields mid-word.
     openedAs = useRef<{ id: string; tracker?: Tracker } | null>(null),
     // A saved entry as it opened: read, or kept as a draft. What she changes on the page never changes whose it is (Dec 10).
+    [fetched, setFetched] = useState<BabyRecord>(),
     openedEntry = useRef<(EditorDraft & Partial<Pick<BabyRecord, "created_by" | "parents_visit">>) | BabyRecord | undefined>(undefined),
     retired = useRef(false),
     restored = useRef(false),
@@ -183,14 +185,15 @@ export default function Edit() {
   const deleteEntry = useDeleteEntry(draft?.existing ? draft.id : !draft && error ? params.id : undefined,
       params.at ?? draft?.event_edit?.original_start, () => void leaveDeleted(), { run, busy: () => working.current }),
     deleteButton = deleteEntry && <>
-      <Button variant="destructive" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
+      <Button variant="delete" icon="trash-outline" title={deleteEntry.title} disabled={busy} onPress={deleteEntry.ask} />
       {deleteEntry.sheet}
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
   const keeps = (d: EditorDraft) => (keepDraft(d, changed.current) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
   useEffect(() => {
-    let active = true;
+    let active = true, stopObserving: (() => void) | undefined;
+    setFetched(undefined);
     void (async () => {
       try {
         // A new end still held for this entry goes now, and its Undo with it: what she edits here builds on that end. If it
@@ -234,7 +237,14 @@ export default function Edit() {
         if ((!d || params.assign) && params.id) {
           let row = cached;
           if (!row || row.cache_partial) {
-            const start = b.state, fresh = await b.api.record(params.id);
+            const start = b.state, removed = new Set<string>(), personal = start.bootstrap?.personal_space_id;
+            if (!row && !params.assign) {
+              stopObserving = observeRemovals(b.api, params.id, space => {
+                removed.add(space);
+                setFetched(known => known && (known.space_id ?? personal) === space ? undefined : known);
+              });
+            }
+            const fresh = await b.api.record(params.id);
             if (!active || !b.current() || draftChanged()) return;
             if (fresh.data.private_recovery) {
               staleAssignment.current = b.state.drafts[openedSlot];
@@ -261,6 +271,7 @@ export default function Edit() {
               });
               if (!active || !b.current() || draftChanged()) return;
             }
+            if (!row && !params.assign && !removed.has(fresh.space_id ?? personal ?? "")) setFetched(fresh);
             row = fresh;
           }
           if (params.assign && d && d.id === row.id && d.revision !== row.revision) {
@@ -375,6 +386,7 @@ export default function Edit() {
     })();
     return () => {
       active = false;
+      stopObserving?.();
       if (!retired.current && latest.current) void b.saveDraft(slotRef.current, keeps(latest.current) ? latest.current : null).catch(() => undefined);
     };
   }, [openedSlot]);
@@ -401,6 +413,10 @@ export default function Edit() {
     });
     return () => app.remove();
   }, [openedSlot]);
+  // A direct read stops being the baseline once sync supplies or removes this particular entry.
+  useEffect(() => {
+    if (fetched && b.records.some(row => row.id === fetched.id)) setFetched(undefined);
+  }, [b.records, fetched]);
   // Only the revision moves while a change this draft was built on lands or goes away behind it. What she's typing stays.
   useEffect(() => {
     const open = latest.current;
@@ -1136,10 +1152,12 @@ export default function Edit() {
       else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
   }
   function discard() {
-    Alert.alert("Discard this draft?", "This removes the unfinished draft from this device.", [
+    // A saved entry's changes go, and the entry stays as it was saved: this never deletes it.
+    const saved = !!latest.current?.existing;
+    Alert.alert(saved ? "Discard your changes?" : "Discard this draft?", saved ? "The saved entry stays as it was." : "This removes the unfinished draft from this device.", [
       { text: "Keep writing", style: "cancel" },
       {
-        text: "Discard draft",
+        text: saved ? "Discard changes" : "Discard draft",
         style: "destructive",
         onPress: () =>
           void run(async () => {
@@ -1227,7 +1245,7 @@ export default function Edit() {
           <Copy>You can copy your text before discarding this draft. The saved entry stays unchanged.</Copy>
           {!!savedDraft.title && <Copy selectable>{savedDraft.title}</Copy>}
           {!!savedDraft.body && <Copy selectable>{savedDraft.body}</Copy>}
-          <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+          <Button variant="discard" icon="arrow-undo-outline" title="Discard this draft" disabled={busy} onPress={discard} />
         </>}
         {!!error && <Notice error>{error}</Notice>}
       </Screen>
@@ -1238,12 +1256,13 @@ export default function Edit() {
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
-        {(staleAssignment.current || (staleTest.current && testTarget(b.state.bootstrap, openedSlot))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+        {(staleAssignment.current || (staleTest.current && testTarget(b.state.bootstrap, openedSlot))) && <Button variant="discard" icon="arrow-undo-outline" title="Discard this draft" disabled={busy} onPress={discard} />}
         {!staleAssignment.current && deleteButton}
       </Screen>
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
-  const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  const live = draft.existing ? b.records.find((row) => row.id === draft.id) : undefined;
+  const stored = draft.existing ? live ?? openedEntry.current : undefined;
   /** From No child assigned, an entry on no baby is offered only its own space's babies, and only to a parent there (#1207). */
   const choicesFor = (boot: Bootstrap, d: EditorDraft) =>
     params.assign ? (d.existing && stored && !stored.child_id ? assignChoices(boot, stored) : []) : babiesFor(boot, d, stored);
@@ -1252,13 +1271,20 @@ export default function Edit() {
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
     <Screen title="Edit event" back><Notice>{parentsVisitLine(b.state.bootstrap, stored.space_id)}</Notice></Screen>
   );
+  // Compare a recurring edit with the selected date, including its exceptions, rather than the series start.
+  const original = live ?? (fetched?.id === draft.id ? fetched : undefined);
+  const comparison = original && draft.event_edit
+    ? { ...original, ...occurrenceDraft(original, draft.event_edit.original_start, draft.event_edit.scope) }
+    : original;
+  const hasEdits = !!draft.existing && discardable(draft, comparison, inheritedFiles(b.state, draft.id), b.state.fileUploads);
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
       {/* Nothing typed yet is nothing to throw away, and back already leaves. */}
-      {(draft.existing || !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+      {(draft.existing ? hasEdits : !!params.from || !!draft.title.trim() || (door.test && testWords(draft))) &&
+        <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );
@@ -1322,7 +1348,7 @@ export default function Edit() {
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} photoMax={photoCap(draft)} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={!mode && sharingChips}
       status={mode ? undefined : [forBaby ? assignmentLabel(forBaby, boot) : params.assign && !draft.child_id ? "No child assigned" : "", !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
-      canDiscard={keepDraft(draft, changed.current)}
+      canDiscard={draft.existing ? hasEdits : keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
       onRemoveSaved={(id) => change({ data: { ...latest.current!.data, attachment_ids: latest.current!.data.attachment_ids?.filter((value) => value !== id) } })}
@@ -1686,7 +1712,9 @@ export default function Edit() {
           {draft.files.map((f) => (
             <Card key={f.id} tone="soft">
               {f.mime_type.startsWith("image/") && (
-                <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
+                <PhotoPreview photo={{ key: f.id, file: f, caption: f.name }}>
+                  <Image source={{ uri: f.uri }} style={{ height: 150, borderRadius: 14 }} accessibilityLabel={f.name} />
+                </PhotoPreview>
               )}
               <Copy>{f.name}</Copy>
               <Button variant="ghost" title="Remove attachment" onPress={() => removeFile(f.id)} />
@@ -1718,7 +1746,9 @@ export default function Edit() {
           </Copy>
         </>
       )}
-      <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+      {/* Only when there's something to lose, a staged photo included. A saved entry's own Delete is apart, under it. */}
+      {(draft.existing ? hasEdits || !!logFormProblem.current : keeps(draft)) &&
+        <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={discard} />}
       {deleteButton}
     </Screen>
   );

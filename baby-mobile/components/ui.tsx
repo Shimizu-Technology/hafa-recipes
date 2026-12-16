@@ -600,8 +600,11 @@ export function Button({
   busy?: boolean;
   disabled?: boolean;
   secondary?: boolean;
-  /** ghost: text-only; destructive: text-only in the error colour for permanent actions. */
-  variant?: "ghost" | "destructive";
+  /**
+   * ghost: text-only; destructive: text-only in the error colour for permanent actions. A record's editor has its own:
+   * discard, outlined beside its filled Save; delete, outlined and tinted in the error colour under a divider of its own.
+   */
+  variant?: "ghost" | "destructive" | "discard" | "delete";
   icon?: IconName;
   size?: "lg";
   numeric?: boolean;
@@ -612,9 +615,10 @@ export function Button({
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     plain = variant === "ghost" || variant === "destructive",
-    quiet = secondary || plain,
-    ink = variant === "destructive" ? c.error : plain ? c.action : quiet ? c.text : c.onAction;
-  return (
+    outlined = variant === "discard" || variant === "delete",
+    quiet = secondary || plain || outlined,
+    ink = variant === "destructive" || variant === "delete" ? c.error : plain || outlined ? c.action : quiet ? c.text : c.onAction;
+  const button = (
     <PressTarget
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
@@ -631,9 +635,9 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 9,
-        backgroundColor: plain ? "transparent" : quiet ? c.soft : c.action,
-
-
+        backgroundColor: plain ? "transparent" : variant === "delete" ? c.errorBg : variant === "discard" ? on ? c.soft : "transparent" : quiet ? c.soft : c.action,
+        // The border is inside the same height, so an outlined button lines up with a filled one.
+        ...outlined && { borderWidth: 1.5, borderColor: ink },
       })}
     >
       {busy ? <ActivityIndicator color={ink} /> : icon && <Icon name={icon} size={19} color={ink} />}
@@ -647,6 +651,10 @@ export function Button({
       </Text>
     </PressTarget>
   );
+  // A saved entry's Delete sits apart, so a thumb going for Save or Discard never lands on it.
+  return variant === "delete"
+    ? <View style={{ marginTop: 8, paddingTop: 20, borderTopWidth: 1, borderColor: c.border }}>{button}</View>
+    : button;
 }
 /** A scalable text action for a screen header. */
 const headerTextLimit = 1.6;

@@ -67,6 +67,7 @@ import { doctorNote, doctorNoteTitle } from "./contractions";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import { stripHeight } from "../components/journal-composer";
 import { oldSlot, type EditRoute } from "./entry-shape";
+import { applyChanges, reportRemovals } from "./changes";
 import { forgetUploadDigests, rememberUploadDigest } from "./upload-digests";
 import { BannerShown, OfflineAccount } from "./offline-account";
 
@@ -111,6 +112,21 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); });
+
+it("keeps Back available while a direct journal read is pending and after it fails", async () => {
+  const account = setup();
+  scope.params = { id: "old", kind: "journal" };
+  let fail!: (reason: Error) => void;
+  account.api.record.mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  await open();
+  const props = (type: unknown) => renderer!.root.find(node => node.type === type).props;
+  expect(props(ui.TopBar).back).toBe(true);
+  expect(props(ui.Loading).label).toBe("Opening your journal entry…");
+  await act(async () => fail(new Error("Offline")));
+  expect(props(ui.Screen).back).toBe(true);
+  expect(props(ui.Notice).error).toBe(true);
+  expect(account.saveDraft).not.toHaveBeenCalled();
+});
 
 it("opens a new entry as a page: title first, then the body with the keyboard already there", async () => {
   setup();
@@ -349,10 +365,10 @@ it("tucks the rest away, and only offers Discard once there's something to throw
   expect(renderer!.root.findAll((node) => String(node.type) === "Choice").map((node) => node.props.label)).toContain("My clinician told me this");
   expect(renderer!.root.findAll((node) => String(node.type) === "Chips")).toHaveLength(1);
   const buttons = () => renderer!.root.findAll((node) => String(node.type) === "Button").map((node) => node.props.title);
-  expect(buttons()).not.toContain("Discard this draft");
+  expect(buttons()).not.toContain("Discard draft");
   await type("Your entry", "Something");
-  expect(buttons()).toContain("Discard this draft");
-  await act(async () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Discard this draft")[0].props.onPress());
+  expect(buttons()).toContain("Discard draft");
+  await act(async () => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === "Discard draft")[0].props.onPress());
   // It asks once the sheet has gone, as iOS says when it has: an alert over a sheet still closing would be dropped (#1056).
   const modal = renderer!.root.findAll((node) => String(node.type) === "Modal")[0];
   expect(modal.props.visible).toBe(false);
@@ -699,8 +715,8 @@ describe("#996: a photo taken off a milestone edit that kept no list", () => {
   });
   it("stays in the earlier save if she discards the edit", async () => {
     const account = await takeOff();
-    await act(async () => button("Discard this draft").props.onPress());
-    await act(async () => scope.alerts.at(-1)!.buttons.find((one) => one.text === "Discard draft")!.onPress!());
+    await act(async () => button("Discard changes").props.onPress());
+    await act(async () => scope.alerts.at(-1)!.buttons.find((one) => one.text === "Discard changes")!.onPress!());
     await act(async () => { await account.drain(); });
     untouched(account);
   });
@@ -2463,5 +2479,164 @@ describe("D1: one Photo editor and one Note editor", () => {
         .toContain("A first holds up to 10 photos. Take some off, or turn off First to keep them all.");
       expect(draftIds(account)).toHaveLength(12);
     });
+  });
+});
+describe("Save, Discard and Delete on a saved record (#1236)", () => {
+  const baby = [{ id: "baby", name: "Mia", revision: 1 }];
+  const feed = entry({ id: "f", kind: "feeding", title: "Bottle", body: "", child_id: "baby", data: { method: "bottle", amount_ml: 90 } });
+  const diaper = entry({ id: "d", kind: "diaper", title: "Diaper", body: "", child_id: "baby", data: { type: "wet" } });
+  const photo = { id: "p", uri: "file:///p.jpg", name: "p.jpg", mime_type: "image/jpeg" };
+  /** The page's Discard and Delete, in order, with how each looks. */
+  const actions = () => renderer!.root.findAll((node) => String(node.type) === "Button" && /^(Discard|Delete)/.test(node.props.title))
+    .map((node) => [node.props.title, node.props.variant]);
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const footer = () => renderer!.root.findAll((node) => String(node.type) === "Screen")[0].props.footer;
+  const notes = () => renderer!.root.findAll((node) => String(node.type) === "Field" && node.props.label === "Notes")[0];
+  const deleting = (title: string) => (scope.deleting = { title, ask: vi.fn(), sheet: null });
+
+  it("gives a saved feed one filled Save and a named, outlined Delete, and Discard only while something differs", async () => {
+    setup([feed], {}, baby);
+    const remove = deleting("Delete feed");
+    scope.params = { id: "f", kind: "feeding" };
+    await open();
+    expect(footer().props).toMatchObject({ title: "Save changes", icon: "checkmark" });
+    expect(footer().props.variant).toBeUndefined();
+    expect(footer().props.secondary).toBeFalsy();
+    expect(actions()).toEqual([["Delete feed", "delete"]]);
+    expect(button("Delete feed").props.icon).toBe("trash-outline");
+    await act(async () => notes().props.onChange("Changed formula"));
+    expect(actions()).toEqual([["Discard changes", "discard"], ["Delete feed", "delete"]]);
+    // Back to how it was saved: nothing to lose, so nothing to discard.
+    await act(async () => notes().props.onChange(""));
+    expect(actions()).toEqual([["Delete feed", "delete"]]);
+    await act(async () => button("Delete feed").props.onPress());
+    expect(remove.ask).toHaveBeenCalledOnce();
+  });
+  it("does not offer Discard when a saved diaper photo finishes uploading while open", async () => {
+    const logged = { ...diaper, data: { ...diaper.data, source: "widget" as const } };
+    const account = setup([logged], {}, baby);
+    account.state.outbox = [{ id: "save", type: "save", record: logged, files: [photo] }];
+    scope.params = { id: "d", kind: "diaper" };
+    await open();
+    expect(button("Discard changes")).toBeUndefined();
+    const landed = { ...diaper, data: { ...diaper.data, attachment_ids: ["server-p"] } };
+    account.records = [landed];
+    account.state = { ...account.state, records: [landed], outbox: [], fileUploads: { p: "server-p" } };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeUndefined();
+    await act(async () => notes().props.onChange("Changed"));
+    expect(button("Discard changes")).toBeDefined();
+  });
+  it("counts a staged photo as the only change; Cancel keeps it, and Discard drops it without deleting the diaper", async () => {
+    const account = setup([diaper], { "record:d": { ...diaper, existing: true, files: [photo] } }, baby);
+    const remove = deleting("Delete diaper");
+    scope.params = { id: "d", kind: "diaper" };
+    await open();
+    expect(actions()).toEqual([["Discard changes", "discard"], ["Delete diaper", "delete"]]);
+    await act(async () => button("Discard changes").props.onPress());
+    expect(scope.alerts.at(-1)!.title).toBe("Discard your changes?");
+    expect(scope.alerts.at(-1)!.buttons.map((one) => one.text)).toEqual(["Keep writing", "Discard changes"]);
+    // Cancel is the alert's own: nothing runs, and the photo stays staged.
+    expect(scope.alerts.at(-1)!.buttons[0].onPress).toBeUndefined();
+    expect(account.state.drafts["record:d"].files).toEqual([photo]);
+    await act(async () => button("Discard changes").props.onPress());
+    await act(async () => scope.alerts.at(-1)!.buttons[1].onPress!());
+    await act(async () => { await account.drain(); });
+    expect(account.state.drafts["record:d"]).toBeUndefined();
+    expect(account.state.outbox).toEqual([]);
+    expect(remove.ask).not.toHaveBeenCalled();
+    expect(scope.back).toHaveBeenCalledOnce();
+  });
+  it("never offers a saved entry's Delete on a new log, even once it has a draft to discard", async () => {
+    setup([], {}, baby);
+    deleting("Delete diaper");
+    scope.params = { kind: "diaper" };
+    await open();
+    expect(actions()).toEqual([]);
+    await act(async () => button("Add a photo, label or note").props.onPress());
+    await act(async () => notes().props.onChange("Rash cream"));
+    expect(actions()).toEqual([["Discard draft", "discard"]]);
+  });
+  it("rests Discard and Delete while Save is on its way, and keeps them where they were", async () => {
+    const account = setup([diaper], { "record:d": { ...diaper, existing: true, files: [photo] } }, baby);
+    deleting("Delete diaper");
+    scope.params = { id: "d", kind: "diaper" };
+    await open();
+    const before = actions();
+    account.commit = vi.fn(() => new Promise(() => {}));
+    await act(async () => { void footer().props.onPress(); });
+    expect(footer().props.busy).toBe(true);
+    expect(actions()).toEqual(before);
+    expect([button("Discard changes").props.disabled, button("Delete diaper").props.disabled]).toEqual([true, true]);
+  });
+  it.each([0, 299])("detects a new removal after restoring a journal with %i intervening markers", async (count) => {
+    const account = setup([], {}, baby);
+    account.api.record.mockResolvedValue(entry({ space_id: "personal" }));
+    const pull = (id: string, seq: number, reset = false) => {
+      const answer: Parameters<typeof applyChanges>[1] = {
+        spaces: [{ id, generation: 1, access_version: 1, cursor: seq, reset, has_more: false,
+          items: reset ? [] : [{ id: "old", seq, removed: true }] }],
+        cursor: { [id]: seq }, has_more: false, removed_space_ids: [],
+      };
+      account.state = applyChanges(account.state, answer, () => "unused").state;
+      reportRemovals(account.api, answer);
+    };
+    pull("personal", 1);
+    account.state = { ...account.state, removed: [...account.state.removed, ...Array.from({ length: count }, (_, i) => `personal:${i}`)] };
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await act(async () => control("Details").props.onPress());
+    expect(button("Discard changes")).toBeUndefined();
+    pull("family", 2, true);
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeUndefined();
+    await act(async () => pull("personal", 301));
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeDefined();
+  });
+  it("remembers removal during a slow direct read even after 300 other deletions", async () => {
+    const account = setup([], {}, baby);
+    let deliver!: (row: BabyRecord) => void;
+    account.api.record.mockImplementation(() => new Promise(resolve => { deliver = resolve; }));
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await act(async () => {
+      const answer: Parameters<typeof applyChanges>[1] = {
+        spaces: [{ id: "personal", generation: 1, access_version: 1, cursor: 301, reset: false, has_more: false,
+          items: Array.from({ length: 301 }, (_, i) => ({ id: i ? String(i) : "old", seq: i + 1, removed: true as const })) }],
+        cursor: { personal: 301 }, has_more: false, removed_space_ids: [],
+      };
+      account.state = applyChanges(account.state, answer, () => "unused").state;
+      expect(account.state.removed).not.toContain("personal:old");
+      reportRemovals(account.api, answer);
+      deliver(entry({ space_id: "personal" }));
+    });
+    await type("Your entry", "Temporary edit");
+    await type("Your entry", entry().body);
+    await act(async () => control("Details").props.onPress());
+    expect(button("Discard changes")).toBeDefined();
+  });
+  it("keeps Discard available when a reverted journal draft loses its original during sync", async () => {
+    const account = setup([entry()], {}, baby);
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await type("Your entry", "Temporary edit");
+    await type("Your entry", entry().body);
+    await act(async () => control("Details").props.onPress());
+    expect(button("Discard changes")).toBeUndefined();
+    account.records = [];
+    account.state = { ...account.state, records: [] };
+    await act(async () => renderer!.update(<Edit />));
+    expect(button("Discard changes")).toBeDefined();
+  });
+  it("in a saved journal entry's details, offers Discard changes only once it differs, above its outlined Delete", async () => {
+    setup([entry()], {}, baby);
+    deleting("Delete journal entry");
+    scope.params = { id: "old", kind: "journal" };
+    await open();
+    await act(async () => control("Details").props.onPress());
+    expect(actions()).toEqual([["Delete journal entry", "delete"]]);
+    await type("Your entry", "First day felt good, and we napped");
+    expect(actions()).toEqual([["Discard changes", "discard"], ["Delete journal entry", "delete"]]);
   });
 });

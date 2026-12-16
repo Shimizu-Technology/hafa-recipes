@@ -14,7 +14,7 @@ import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
-import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
+import { Button, Copy, Icon, Loading, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
@@ -34,10 +34,14 @@ export const rowRoom = (fontScale: number) => Math.ceil(8 + 2 * 24 * Math.min(Ma
 /** The Photo editor's strip: this tall from the first draw, so photos arriving never push the rows under it. */
 export const stripHeight = 116;
 
-/** The page before the draft has loaded. A header here would only be there for a moment and then go. */
+/** Keep Back in the same place while opening a journal entry over a slow connection. */
 export function ComposerOpening() {
-  const c = useColors();
-  return <View style={{ flex: 1, backgroundColor: c.background }}><Stack.Screen options={{ headerShown: false }} /></View>;
+  const c = useColors(), underBanner = useContext(BannerShown);
+  return <SafeAreaView edges={underBanner ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
+    <Stack.Screen options={{ headerShown: false }} />
+    <TopBar back close={false} />
+    <Loading label="Opening your journal entry…" />
+  </SafeAreaView>;
 }
 function Tile({ label, onRemove, children }: { label: string; onRemove: () => void; children: React.ReactNode }) {
   const c = useColors();
@@ -117,7 +121,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   status?: string;
   details: React.ReactNode;
   canDiscard: boolean;
-  /** A saved entry's Delete, last in the details sheet, under Discard (#1054). */
+  /** A saved entry's Delete, last in the details sheet, under Discard and apart from it (#1054). */
   deleting?: { title: string; onPress: () => void };
   onAttach: (kind: AttachKind) => void;
   onRemoveFile: (id: string) => void;
@@ -314,8 +318,10 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
             {/* Each asks first, so each waits for the sheet to go. */}
-            {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
-            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
+            {/* A saved entry reopened as it was has nothing to discard; a staged photo alone is something. */}
+            {canDiscard &&
+              <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
+            {!!deleting && <Button variant="delete" icon="trash-outline" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
             <Button secondary title="Done" onPress={() => closeSheet()} />

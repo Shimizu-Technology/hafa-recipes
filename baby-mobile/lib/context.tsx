@@ -110,7 +110,7 @@ import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileR
 import { medicineRemindersFor } from "./medicine-checks";
 import { isLaborArrivalStep } from "./labor-association";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, reportRemovals, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -548,13 +548,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
+        let kept: Set<string> | undefined;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
           if (s.laborArrivalVersion !== arrivalVersion) {
             // A restore must never suppress revocation. Apply access losses
             // now, leaving ordinary pages at their previous cursors.
             const resets = answer.spaces.filter(page => page.reset);
-            const safe = keepBirthRemovals(start, s, answer);
+            kept = new Set();
+            const safe = keepBirthRemovals(start, s, answer, kept);
             if (!answer.removed_space_ids.length && !resets.length) {
               removedDuringRestore = safe !== s;
               return safe;
@@ -568,6 +570,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
+        if (!result?.unknown && current()) reportRemovals(api, answer, kept);
         if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
