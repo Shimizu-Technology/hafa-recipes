@@ -26,6 +26,7 @@ export function nudgeWorks(iso: string, minutes: number, bounds: NudgeBounds = {
 export function DateField({
   label,
   value,
+  initialValue,
   onChange,
   dateOnly = false,
   optional = false,
@@ -37,6 +38,7 @@ export function DateField({
 }: {
   label: string;
   value?: string | null;
+  initialValue?: string | null;
   onChange: (iso: string) => void;
   dateOnly?: boolean;
   optional?: boolean;
@@ -56,7 +58,7 @@ export function DateField({
     c = useColors(),
     scheme = useColorScheme(),
     zone = !dateOnly && timeZone ? { timeZoneName: timeZone } : {};
-  const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : new Date(),
+  const parsed = value ? new Date(dateOnly ? value + "T12:00:00" : value) : initialValue ? new Date(initialValue) : new Date(),
     valid = Number.isFinite(parsed.getTime()) ? parsed : new Date();
   function change(date: Date, picked: "date" | "time") {
     if (dateOnly) return onChange(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`);
@@ -87,7 +89,7 @@ export function DateField({
           <Button
             secondary
             numeric
-            title={clockIn(valid, timeZone)}
+            title={initialValue && !value ? "Choose time" : clockIn(valid, timeZone)}
             disabled={disabled}
             onPress={() => open("time")}
           />

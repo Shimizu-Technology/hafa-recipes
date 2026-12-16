@@ -658,6 +658,7 @@ export interface HeldDraft {
  */
 export type HeldLaborAlert = import("./labor-rule").LaborAlert & { space_id?: string; generation?: number; through?: string };
 export interface EditorDraft {
+  feed_timing?: import("./feed-timing").FeedTimingInput;
   id: string;
   /** An existing entry's space, copied with it into the draft. */
   space_id?: string;

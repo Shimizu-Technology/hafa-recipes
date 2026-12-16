@@ -6,7 +6,7 @@ import { emptyState, type BabyRecord, type DeviceState, type EditorDraft, type M
 import { pendingRecords } from "./outbox";
 
 const mock = vi.hoisted(() => ({ baby: null as any, params: {} as Record<string, string>, dismissTo: vi.fn(), back: vi.fn(), toast: vi.fn(), ids: 0 }));
-vi.mock("react-native", () => ({ View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
+vi.mock("react-native", () => ({ View: "View", TextInput: "TextInput", Image: "Image", Text: "Text", Pressable: "Pressable", useWindowDimensions: () => ({ fontScale: 1 }), Alert: { alert: vi.fn() }, AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, Modal: "Modal", useColorScheme: () => "light", AccessibilityInfo: { isScreenReaderEnabled: async () => false } }));
 vi.mock("@react-native-community/datetimepicker", () => ({ default: "DateTimePicker" }));
 vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string, arrive: () => void) => { queueMicrotask(arrive); return () => {}; } }), useNavigationContainerRef: () => ({ getRootState: () => undefined }), useLocalSearchParams: () => mock.params, router: { push: vi.fn(), back: mock.back, dismissTo: mock.dismissTo, canGoBack: () => true } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `uuid-${++mock.ids}` }));
@@ -31,7 +31,7 @@ vi.mock("@/components/visit-sections", () => ({ QuestionVisit: "QuestionVisit" }
 vi.mock("@/components/log-fields", () => ({ LogFields: "LogFields", formFrom: () => ({}), formData: () => ({}) }));
 vi.mock("../components/journal-composer", () => ({ JournalComposer: "JournalComposer", ComposerOpening: "ComposerOpening", Row: "Row", RowLine: "RowLine", SwitchRow: "SwitchRow" }));
 vi.mock("@/components/date-field", () => import("../components/date-field"));
-const ui = vi.hoisted(() => ({ fonts: {}, typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", FilterChips: "FilterChips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
+const ui = vi.hoisted(() => ({ fonts: {}, KeyboardDone: "KeyboardDone", typeScale: {}, radii: {}, tap: () => undefined, Icon: "Icon", PressTarget: "PressTarget", Button: "Button", Card: "Card", Chips: "Chips", FilterChips: "FilterChips", Choice: "Choice", Copy: "Copy", Field: "Field", Loading: "Loading", Notice: "Notice", Section: "Section",
   Screen: ({ children, footer }: { children: unknown; footer?: unknown }) => [children, footer], useToast: () => mock.toast, useColors: () => ({}) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
@@ -441,4 +441,25 @@ it.each([false, true])("only accepts an unstamped uncached record without family
   await act(async () => who().props.onChange("older"));
   await save(1);
   expect(b.state.outbox[0]).toMatchObject({ generation: 1, record: { id: older.id, revision: 4, child_id: "older" } });
+});
+
+it("edits the saved breastfeed by start and end on the same record without sending form state", async () => {
+  const b = setup();
+  mock.params = { kind: "feeding", id: "feed-1" };
+  b.state.records = [{ ...older, id: "feed-1", kind: "feeding", title: "Feeding", child_id: "newborn",
+    data: { method: "breast", side: "left", duration_minutes: 5 } }];
+  await mount();
+  expect(words()).toContain("Started");
+  expect(words()).not.toContain("Date and time");
+  await act(async () => all("PressTarget").find(n => n.props.accessibilityLabel === "End time")!.props.onPress());
+  const end = () => renderer!.root.findByProps({ label: "Ended" });
+  expect(end().props.value).toBe("2026-12-01T01:05:00.000Z");
+  await act(async () => end().props.onChange("2026-12-01T01:18:00.000Z"));
+  expect(words()).toContain("18 min");
+  await save();
+  expect(b.state.outbox).toHaveLength(1);
+  const record = b.state.outbox[0].record;
+  expect(record).toMatchObject({ id: "feed-1", revision: 4, occurred_at: older.occurred_at,
+    child_id: "newborn", data: { method: "breast", side: "left", duration_minutes: 18 } });
+  expect(record).not.toHaveProperty("feed_timing");
 });

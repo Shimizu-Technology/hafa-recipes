@@ -2323,20 +2323,47 @@ describe("a finished breastfeed", () => {
     expect(lastSave()).toMatchObject({ occurred_at: minutes(12), data: { side: "left", duration_minutes: 11 } });
   });
 
-  it("starts from the earlier time she already chose, and the timer sides say they'd time from then", async () => {
+  it("an earlier side opens a finished feed without starting a timer", async () => {
     setup();
     await mount();
     await press("Breastfeed");
     await press("Change time");
     await press("30 min ago");
-    expect(target("Left")?.props.accessibilityLabel).toBe("Left, Timer from 2:30 AM");
-    expect(target("Both")?.props.accessibilityLabel).toBe("Both");
-    await press("Log a finished feed");
+    await press("Left");
+    expect(saves()).toHaveLength(0);
     expect(picker().props.value).toBe(minutes(30));
     await press("Right");
     await press("20 minutes");
     await tapButton("Save feed");
     expect(lastSave()).toMatchObject({ occurred_at: minutes(30), data: { side: "right", duration_minutes: 20 } });
+  });
+
+  it("can explicitly start a live timer from an earlier time", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Change time");
+    await press("30 min ago");
+    await press("Start left timer");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(30), data: { state: "running", side: "left" } });
+  });
+
+  it("calculates a completed feed from two times, keeping the chosen end as the start changes", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    await pick(minutes(35));
+    await press("End time");
+    expect(button("Save feed").props.disabled).toBe(true);
+    const end = () => renderer!.root.findAll(n => String(n.type) === "DateField" && n.props.label === "Ended")[0];
+    await act(async () => end().props.onChange(minutes(30)));
+    expect(words("Copy")).toContain("Left · 2:25 AM to 2:30 AM · 5 min");
+    await pick(minutes(40));
+    expect(words("Copy")).toContain("Left · 2:20 AM to 2:30 AM · 10 min");
+    await tapButton("Save feed");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(40), data: { side: "left", duration_minutes: 10 } });
+    expect(lastSave().data.actions).toBeUndefined();
   });
 
   it("Both is one total", async () => {
