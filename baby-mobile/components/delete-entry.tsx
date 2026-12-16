@@ -58,6 +58,12 @@ export function deleteQuestion(row: BabyRecord, waiting: readonly Pick<LocalFile
   return going ? `Delete this ${isMoment(row) ? "moment" : "entry"} and its ${going}?` : "Delete this entry?";
 }
 
+function deletionFiles(row: BabyRecord, bootstrap: Parameters<typeof photosNote>[1], waiting: readonly Pick<LocalFile, "mime_type">[]) {
+  const saved = photosNote(row, bootstrap);
+  if (!waiting.length || !keepsPhotosApart(bootstrap, row.kind)) return saved;
+  return [saved, "Files that haven’t finished uploading may be lost."].filter(Boolean).join(" ");
+}
+
 /**
  * What a log's or visit's delete adds about its saved photos (#1241): the entry goes for good, they stay in Recently
  * Deleted. Only the files this phone may see count, so a caregiver reads the same words whatever a parent added.
@@ -81,7 +87,7 @@ export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recent
     const going = filesGoing(row, waiting), days = bootstrap!.recently_deleted!.days;
     return `${going ? `It and its ${going} move` : "It moves"} to Recently Deleted for ${days} days. You can undo this right after.`;
   }
-  const photos = photosNote(row, bootstrap);
+  const photos = deletionFiles(row, bootstrap, waiting);
   if (photos) return undoableDelete(row) ? `${photos} You can undo this right after.` : photos;
   return undoableDelete(row) ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.";
 }
@@ -143,7 +149,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
   const save = (record: BabyRecord) => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) }),
     deleteAll = () => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record: stored });
-  const kept = photosNote(stored, b.state.bootstrap), also = kept ? ` ${kept}` : "";
+  const kept = deletionFiles(stored, b.state.bootstrap, waiting), also = kept ? ` ${kept}` : "";
   const fromStart = Date.parse(original) <= Date.parse(stored.occurred_at);
   const scopes: MenuAction[] = [
     { title: "Just this one", icon: "calendar-number-outline", detail: `Removes ${inSentence} only. The other dates stay as they are.`,

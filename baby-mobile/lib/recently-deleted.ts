@@ -27,7 +27,7 @@ export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(
 export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
   if (!saved) return "";
   const who = family ? "a parent" : "you", them = photos === 1 && saved === 1 ? "it" : "them",
-    what = photos === saved ? (saved === 1 ? "Its photo stays" : `Its ${saved} photos stay`) : "Its photos stay";
+    what = photos === saved ? (saved === 1 ? "Its photo stays" : `Its ${saved} photos stay`) : "Any saved photos stay";
   return `The ${entryNoun(kind)} is deleted for good. ${what} in Recently Deleted for ${days} days, so ${who} can recover ${them}.` +
     (photos === saved ? "" : " Other files are deleted with it.");
 }
