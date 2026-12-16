@@ -206,3 +206,78 @@ it("on a date of a series moved to today, saves on the day shown, not the one it
   await act(async () => { await button("Save measurements")!.props.onPress(); });
   expect(b.state.outbox[0].record.occurred_at).toBe(visitAt);
 });
+it("keeps what was typed for one date of a series off the others, and gives it back on its own date", async () => {
+  const visit = { id: "series", child_id: "isla", data: { recurrence: { frequency: "weekly" } } as never };
+  setup([isla]);
+  await mount(visit, "2026-12-02T23:00:00.000Z");
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  await act(async () => renderer!.unmount());
+  await mount(visit, visitAt);
+  expect(field("Pounds").props.value).toBe("");
+  await act(async () => renderer!.unmount());
+  await mount(visit, "2026-12-02T23:00:00.000Z");
+  expect(field("Pounds").props.value).toBe("11");
+});
+
+it("shows the other baby's numbers, not these, when the visit changes babies while the sheet is open", async () => {
+  const noa = { ...isla, id: "noa", name: "Noa" } as Child;
+  setup([isla, noa]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  await act(async () => { renderer!.update(<VisitMeasurements visit={{ id: "visit", child_id: "noa" }} at={visitAt} adding onSaved={m.saved} />); });
+  expect(field("Pounds").props.value).toBe("");
+  await act(async () => { renderer!.update(<VisitMeasurements visit={{ id: "visit", child_id: "isla" }} at={visitAt} adding onSaved={m.saved} />); });
+  expect(field("Pounds").props.value).toBe("11");
+});
+
+it("checks who the visit is for as it saves: moved to another baby or gone since, it sends nothing and keeps what she typed", async () => {
+  const noa = { ...isla, id: "noa", name: "Noa" } as Child;
+  const event = (child_id: string) => ({ ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id, occurred_at: visitAt, data: { category: "appointment" } }), revision: 1 });
+  const b = setup([isla, noa], [event("isla")]);
+  await mount({ id: "visit", child_id: "isla", occurred_at: visitAt });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  // Another phone moved it to Noa; this render hasn't caught up.
+  b.state = { ...b.state, records: [event("noa")] };
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox).toHaveLength(0);
+  expect(all("Notice")[0].props.children).toBe("This visit changed while the sheet was open, so nothing was saved. What you typed is kept.");
+  expect(field("Pounds").props.value).toBe("11");
+  // Deleted since.
+  b.state = { ...b.state, records: [] };
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox).toHaveLength(0);
+  // Still hers and still for Isla, it saves.
+  b.state = { ...b.state, records: [event("isla")] };
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox[0]).toMatchObject({ record: { child_id: "isla", data: { weight: 11, event_id: "visit" } } });
+});
+
+it("sends nothing once the account or the baby's access has changed, and never shows one session's numbers in another", async () => {
+  const b = setup([isla]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { field("Pounds").props.onChange("11"); });
+  b.current = () => false;
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox).toHaveLength(0);
+  b.current = () => true;
+  b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, generation: 2 } };
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox).toHaveLength(0);
+  // Opened again after the reset, it starts clean.
+  await act(async () => renderer!.unmount());
+  await mount({ id: "visit", child_id: "isla" });
+  expect(field("Pounds").props.value).toBe("");
+});
+
+it("gives length and head circumference a unit each, converting what's typed", async () => {
+  const b = setup([isla]);
+  await mount({ id: "visit", child_id: "isla" });
+  await act(async () => { field("Length in in").props.onChange("20"); });
+  await act(async () => { field("Head circumference in in").props.onChange("13.5"); });
+  const chips = (label: string) => all("Chips").find((n) => n.props.label === label)!;
+  await act(async () => { chips("Head circumference unit").props.onChange("cm"); });
+  expect(field("Head circumference in cm").props.value).toBe("34.29");
+  expect(field("Length in in").props.value).toBe("20");
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox[0].record.data).toMatchObject({ length: 20, length_unit: "in", head: 34.29, head_unit: "cm" });
+});

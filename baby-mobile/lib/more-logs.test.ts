@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({ randomUUID: () => "id" }));
 import type { BabyRecord } from "./models";
 import { careSummary, weightText } from "./care-format";
-import { changeWeightUnit, dataFrom, formFrom, lastDose, lastLog, logTitle, moreKinds, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm } from "./more-logs";
+import { changeLengthUnit, changeWeightUnit, dataFrom, formFrom, lastDose, lastLog, logTitle, moreKinds, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm } from "./more-logs";
 import { retriedSave } from "./outbox";
 import { inAdd, keepItems, listedWhileOn, moreKinds as panelKinds, panelTrackers, shotLabel, trackedKinds, trackerById, trackerFor, trackerOn, trackerRoute, trackers, trackersFor, whoseLog } from "./trackers";
 import { historyKinds } from "./history";
@@ -234,6 +234,43 @@ describe("from the review of #543", () => {
     const switched = changeWeightUnit(form("growth", { lb: "7", oz: "8", length: "20" }), "kg");
     expect(dataFrom("growth", switched)).toMatchObject({ weight: 3.4, weight_unit: "kg", length: 20 });
     expect(changeWeightUnit(form("growth"), "kg")).toMatchObject({ weightUnit: "kg", kg: "" });
+  });
+  it("converts length and head circumference on a unit change, never relabelling a typed number", () => {
+    const inches = form("growth", { length: "20.25", head: "13.5" });
+    const metric = changeLengthUnit(inches, "length", "cm");
+    expect(metric).toMatchObject({ length: "51.44", lengthUnit: "cm", head: "13.5", headUnit: "in" });
+    expect(dataFrom("growth", metric)).toEqual({ length: 51.44, length_unit: "cm", head: 13.5, head_unit: "in" });
+    // Changing back, untouched, gives back exactly what she typed: no drift from rounding twice.
+    expect(changeLengthUnit(metric, "length", "in")).toMatchObject({ length: "20.25", lengthUnit: "in" });
+    expect(changeLengthUnit(changeLengthUnit(changeLengthUnit(metric, "length", "in"), "length", "cm"), "length", "in").length).toBe("20.25");
+    // Typed over after the change, the new number is hers and is what converts.
+    expect(changeLengthUnit({ ...metric, length: "52" }, "length", "in")).toMatchObject({ length: "20.47", lengthUnit: "in" });
+    expect(changeLengthUnit(form("growth", { headUnit: "cm", head: "35" }), "head", "in")).toMatchObject({ head: "13.78", headUnit: "in" });
+  });
+  it("keeps a half-typed or unreadable length in its own unit, and moves an empty one", () => {
+    const unreadable = form("growth", { length: "1,000" });
+    expect(changeLengthUnit(unreadable, "length", "cm")).toBe(unreadable);
+    expect(changeLengthUnit(form("growth", { head: "0" }), "head", "cm")).toMatchObject({ head: "0", headUnit: "in" });
+    expect(changeLengthUnit(form("growth"), "head", "cm")).toMatchObject({ head: "", headUnit: "cm", lengthUnit: "in" });
+    expect(changeLengthUnit(form("growth", { length: "20." }), "length", "cm")).toMatchObject({ length: "50.8", lengthUnit: "cm" });
+  });
+  it("edits an entry saved in mixed units without touching the measure she didn't change", () => {
+    const saved = formFrom("growth", { weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 13.5, head_unit: "in" } as never);
+    expect(saved).toMatchObject({ length: "50", lengthUnit: "cm", head: "13.5", headUnit: "in" });
+    expect(dataFrom("growth", saved)).toEqual({ weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 13.5, head_unit: "in" });
+    const head = changeLengthUnit(saved, "head", "cm");
+    expect(dataFrom("growth", head)).toEqual({ weight: 7.5, weight_unit: "lb", length: 50, length_unit: "cm", head: 34.29, head_unit: "cm" });
+    // Back again, it's the saved number, not 13.5 rounded through centimetres.
+    expect(dataFrom("growth", changeLengthUnit(head, "head", "in"))).toMatchObject({ head: 13.5, head_unit: "in" });
+  });
+  it("gives back the pounds and ounces she typed after a trip through kg, and a saved weight exactly", () => {
+    const typed = form("growth", { lb: "7", oz: "8.5" });
+    expect(changeWeightUnit(changeWeightUnit(typed, "kg"), "lb")).toMatchObject({ weightUnit: "lb", lb: "7", oz: "8.5", kg: "" });
+    const saved = formFrom("growth", { weight: 7.53125, weight_unit: "lb" } as never);
+    expect(dataFrom("growth", changeWeightUnit(changeWeightUnit(saved, "kg"), "lb"))).toMatchObject({ weight: 7.53125, weight_unit: "lb" });
+    // A pound figure it can't read stays where it is rather than being lost to the kg field.
+    const unreadable = form("growth", { lb: "seven" });
+    expect(changeWeightUnit(unreadable, "kg")).toBe(unreadable);
   });
   it("17: refuses 1,000 rather than saving 1, and still reads 37,5", () => {
     expect(() => dataFrom("pumping", form("pumping", { amount: "1,000" }))).toThrow("Check");

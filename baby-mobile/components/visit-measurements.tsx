@@ -37,7 +37,9 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
     // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
     occurrence = series ? at ?? when ?? "" : "",
-    key = child ? [b.owner, generationOf(b.state.bootstrap, child.space_id) ?? "", visit.id, occurrence, child.id].join(":") : "", held = heldForms.get(key),
+    // What this sheet drew with, for Save to check against what the phone holds by then.
+    generation = child ? generationOf(b.state.bootstrap ?? undefined, child.space_id) : undefined, listed = b.records.some((row) => row.id === visit.id),
+    key = child ? [b.owner, generation ?? "", visit.id, occurrence, child.id].join(":") : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
@@ -51,9 +53,9 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     // Who it's for, checked against what this phone holds now: the visit may have moved to another baby or gone since
     // this sheet drew. Nothing is sent then, and what she typed stays with the baby it was typed for.
     const now = b.latest(), latest = pendingRecords(now).find((row) => row.id === visit.id),
-      gone = !latest && b.records.some((row) => row.id === visit.id),
+      gone = !latest && listed,
       baby = gone ? undefined : measuredBaby(now.bootstrap?.children ?? [], latest ? { ...visit, child_id: latest.child_id, space_id: latest.space_id } : visit, visitDay, today);
-    if (!b.current() || !baby || baby.id !== child.id || generationOf(now.bootstrap ?? undefined, baby.space_id) !== generationOf(b.state.bootstrap, child.space_id))
+    if (!b.current() || !baby || baby.id !== child.id || generationOf(now.bootstrap ?? undefined, baby.space_id) !== generation)
       return setProblem("This visit changed while the sheet was open, so nothing was saved. What you typed is kept.");
     let data;
     try { data = dataFrom("growth", form); } catch (e) { return setProblem(messageFor(e)); }
