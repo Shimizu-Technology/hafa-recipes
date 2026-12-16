@@ -125,7 +125,15 @@ class WorldTools:
         if name == "journal":
             return {"entries": self._entries(actor["journal"])}
         if name in {"latest_care", "milestones"}:
-            return actor.get(name, {"error": "not_found"})
+            result = actor.get(name, {"error": "not_found"})
+            if name == "milestones":
+                records = [("milestone", row) for row in result.get("milestones", [])]
+            else:
+                records = [(kind, result.get(kind) or {}) for kind in ("feeding", "diaper", "sleep")]
+                records.append(("feeding", (result.get("feeding") or {}).get("previous") or {}))
+            self._entries([{"id": row["record_id"], "kind": kind, "title": row.get("title") or kind}
+                           for kind, row in records if row.get("record_id")])
+            return result
         return {"error": "unknown_tool"}
 
     async def run(self, calls, count):
