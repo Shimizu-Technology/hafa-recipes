@@ -327,10 +327,11 @@ it("names the baby and explains a refused unit change without losing the origina
 
 it("keeps the numbers and note after an unrelated access update but refuses the stale save", async () => {
   const b = setup([isla]), visit = { id: "visit", child_id: isla.id, space_id: "fam" };
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", generation: 1, access_version: 1, membership_key: "same", role: "parent" }];
   await mount(visit);
   await act(async () => field("Pounds").props.onChange("11"));
   await act(async () => field("Note (optional)").props.onChange("With clothes"));
-  b.state = { ...b.state, changes: { ...b.state.changes, access: { fam: 2 } } };
+  b.state = { ...b.state, changes: { cursor: {}, access: { fam: 2 }, memberships: { fam: "same" } } };
   await act(async () => button("Save measurements")!.props.onPress());
   expect(b.state.outbox).toHaveLength(0);
   expect(field("Pounds").props.value).toBe("11");
@@ -352,4 +353,15 @@ it("offers each unit before its field so a clinic reading can be entered directl
   }
   await act(async () => button("Save measurements")!.props.onPress());
   expect(b.state.outbox[0].record.data).toMatchObject({ length: 50, length_unit: "cm", head: 35, head_unit: "cm" });
+});
+
+it("hides the draft if sync reports a new family membership before the next bootstrap", async () => {
+  const b = setup([isla]), visit = { id: "visit", child_id: isla.id, space_id: "fam" };
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", generation: 1, access_version: 1, membership_key: "old", role: "parent" }];
+  await mount(visit);
+  await act(async () => field("Pounds").props.onChange("11"));
+  await act(async () => renderer!.unmount());
+  b.state = { ...b.state, changes: { cursor: {}, access: { fam: 3 }, memberships: { fam: "new" } } };
+  await mount(visit);
+  expect(field("Pounds").props.value).toBe("");
 });

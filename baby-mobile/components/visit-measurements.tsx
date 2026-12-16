@@ -6,6 +6,7 @@ import { growthWords } from "@/lib/care-format";
 import { messageFor, type DeviceState } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
 import { occurrenceAt } from "../lib/events";
+import { birthGrant } from "../lib/family-access";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
@@ -34,7 +35,7 @@ function formsFor(session: object) {
 // Sharing changes elsewhere advance the access version without changing who owns this draft.
 function draftScope(state: DeviceState, id?: string) {
   const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
-  return [boot?.generation, id, generationOf(boot, id), space?.role, space?.membership_key];
+  return [boot?.generation, id, generationOf(boot, id), space?.role, space?.kind === "family" ? birthGrant(state, id) : undefined];
 }
 
 function accessStamp(state: DeviceState, id?: string) {
