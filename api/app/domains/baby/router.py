@@ -2239,6 +2239,10 @@ async def delete_record(
         await db.rollback()
         access = await access_for(db, access.actor, client=client, space_id=target_id,
                                   write=True, extra_space_ids=missing)
+    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove a completed test")
+    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
+        raise HTTPException(403, "Only a parent can remove the birth record")
     if not await photos_kept(db, access, row):
         # Never erase a photo for good when Recently Deleted can't keep it (#1241). Nothing has changed yet.
         raise HTTPException(409, {"code": "recovery_unavailable"})
@@ -2267,10 +2271,6 @@ async def delete_record(
             }
             collection.revision, collection.updated_at = collection.revision + 1, now()
             await touch(collection, access.grant(collection) if access.enabled else None)
-    if row.kind == "event" and row.data.get("completed_test") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove a completed test")
-    if row.kind == "event" and row.data.get("birth_record") and access.enabled and access.grant(row).role == "caregiver":
-        raise HTTPException(403, "Only a parent can remove the birth record")
     if row.kind == "event":
         await let_go_of_visit(db, access, row, generation, keys=("event_id", "from_visit"))
     # Build 85's old mapping goes with the entry, in this transaction, so its retries can't bring it back (#1114).

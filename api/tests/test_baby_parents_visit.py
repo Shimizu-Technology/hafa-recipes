@@ -2,6 +2,8 @@
 an event one or stop it being one. A baby's visit and every other family event keep the caregiver's edit."""
 from uuid import uuid4
 
+import pytest
+
 from app.domains.baby.models import BabyRecord
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
@@ -75,6 +77,7 @@ async def test_a_caregiver_cannot_change_a_parents_visit_series(baby_api, family
     assert (await c.post(path + "/split", headers=parent, json=split)).status_code == 200
 
 
+@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_a_caregiver_cannot_make_an_event_a_parents_own_visit(baby_api, family):
     baby_api.settings.baby_new_kinds_enabled = True
     c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
@@ -98,6 +101,7 @@ async def test_a_caregiver_cannot_make_an_event_a_parents_own_visit(baby_api, fa
     assert (await c.delete(f"{API}/records/{checkup['id']}?revision=2", headers=carer)).status_code == 204
 
 
+@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_a_caregivers_own_visit_and_logs(baby_api, family):
     baby_api.settings.baby_new_kinds_enabled = True
     c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")

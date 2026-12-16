@@ -46,6 +46,7 @@ from app.domains.baby import security
 from app.domains.baby.access import (
     CAREGIVER_KINDS,
     CAREGIVER_PHOTO_KINDS,
+    HIDDEN_PHOTO_KINDS,
     access_for,
     family_enabled,
     is_labor_linked_attachment,
@@ -361,7 +362,9 @@ async def photos_kept(db, access, row):
     if getattr(access, "enabled", False) and await available(db):
         return True
     caregiver = getattr(access, "enabled", False) and access.grant(row, kinds=False).role == "caregiver"
-    return not caregiver and not await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
+    if caregiver and row.kind in HIDDEN_PHOTO_KINDS:
+        return False
+    return not await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
 
 
 async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
@@ -395,8 +398,8 @@ async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unc
         group = sorted((file for file in retired + shared_files if (str(file.id) in linked) == protected),
                        key=lambda file: order[str(file.id)])
         if group:
-            snapshot = {**origin, "protected_files": [str(file.id) for file in group]} if protected else origin
-            db.add(trash_row(access, row, "file", group, shared(snapshot, group), await hold(db, access.actor, group, at), at))
+            group_snapshot = {**origin, "protected_files": [str(file.id) for file in group]} if protected else origin
+            db.add(trash_row(access, row, "file", group, shared(group_snapshot, group), await hold(db, access.actor, group, at), at))
     return True
 
 

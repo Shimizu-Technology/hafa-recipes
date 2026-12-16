@@ -121,6 +121,7 @@ async def owner_deletes(api, space, png):
 
 @pytest.mark.parametrize("actor", ROLES)
 @pytest.mark.parametrize("destination", ["family", "personal"])
+@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_every_endpoint_role_and_space(matrix, actor, destination):
     api, owner, family, personal, seeded, png, at, invitation = matrix
     c, sample = api.client, seeded[destination]

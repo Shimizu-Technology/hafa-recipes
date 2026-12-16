@@ -26,7 +26,8 @@ the worker erased the files within seconds, and S3 versioning is off.
   `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
   as the log or visit. Papers (non-image files) still go at once, as before. When Recently Deleted isn't available
   (spaces off or 072 missing), deleting one of these with photos is refused with `409 recovery_unavailable` and nothing
-  changes; a family caregiver gets that refusal for every such delete, photos or not.
+  changes; a family caregiver gets that refusal for every diaper or event that can hide photos, with or without them.
+  Parent-only actions still return 403. Logs that cannot hide photos can still be deleted.
 - **Unchanged (deleted at once, as today):** categories, babies, chats.
 - **A photo another entry still uses (#1237):** taking it off one entry (or deleting a kept entry that has it) still
   makes its own item with its own 30 days, even though the file stays `ready` for the other entry. That item has no

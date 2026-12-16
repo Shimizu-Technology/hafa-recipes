@@ -82,6 +82,7 @@ async def test_removed_creator_cannot_read_or_mutate_family_series(baby_api, fam
         assert row.revision == 1 and row.data["exceptions"] == []
 
 
+@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_series_cap_counts_target_space_and_event_delete_detaches_hidden_kinds(baby_api, family, series, monkeypatch):
     from app.domains.baby import events
 
