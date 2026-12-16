@@ -3,8 +3,8 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyState, optimisticRecord, type BabyRecord, type Child, type DeviceState, type Mutation } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), saved: vi.fn(), ids: 0, fontScale: 1 }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), toast: vi.fn(), saved: vi.fn(), ids: 0, announce: vi.fn(), fontScale: 1 }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, AccessibilityInfo: { announceForAccessibility: m.announce }, View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `id-${++m.ids}` }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
@@ -67,7 +67,7 @@ it("saves what was measured, with a note about it, as a Growth entry linked to t
   // The sheet closes, and the visit lists what was measured.
   expect(m.saved).toHaveBeenCalledTimes(1);
   await act(async () => { renderer!.update(<VisitMeasurements visit={{ id: "visit", child_id: "isla", space_id: "fam" }} at={visitAt} />); });
-  expect(all("Row").map((row) => [row.props.title, row.props.detail])).toEqual([["11 lb 8 oz · 23 in · Head 15.5 in", "Right on track"]]);
+  expect(all("Row").map((row) => [row.props.title, row.props.detail])).toEqual([["Weight 11 lb 8 oz · Length 23 in · Head circumference 15.5 in", "Right on track"]]);
   await act(async () => { all("Row")[0].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: b.state.outbox[0].record.id, fromVisit: "visit", visitAt } });
   // Undo removes it like any entry.
@@ -113,7 +113,7 @@ it("on a series, each date shows only what was measured that day", async () => {
     growth("dec", visitAt, { weight: 11.5, weight_unit: "lb", event_id: "series" }),
   ]);
   await mount({ id: "series", child_id: "isla", data: { recurrence: { frequency: "monthly" } } as never }, visitAt, false);
-  expect(all("Row").map((row) => row.props.title)).toEqual(["11 lb 8 oz"]);
+  expect(all("Row").map((row) => row.props.title)).toEqual(["Weight 11 lb 8 oz"]);
 });
 
 it("dates an all-day visit's measurements at midday on the family's clock, on the visit's own day", async () => {
@@ -129,7 +129,7 @@ it("dates an all-day visit's measurements at midday on the family's clock, on th
 it("lists what's on an event that's no longer an appointment, without offering to add more", async () => {
   setup([isla], [growth("m", visitAt, { weight: 11.5, weight_unit: "lb", event_id: "visit" })]);
   await mount({ id: "visit", child_id: "isla" }, visitAt, false);
-  expect(all("Row").map((row) => row.props.title)).toEqual(["11 lb 8 oz"]);
+  expect(all("Row").map((row) => row.props.title)).toEqual(["Weight 11 lb 8 oz"]);
   expect(button("Save measurements")).toBeUndefined();
   // With nothing measured, the page shows nothing.
   await act(async () => renderer!.unmount());
@@ -318,6 +318,9 @@ it("names the baby and explains a refused unit change without losing the origina
   const change = () => all("Chips").find(n => n.props.label === "Weight unit")!.props.onChange("kg");
   await act(async () => { change(); });
   expect(field("Ounces").props.value).toBe("17");
+  expect(m.announce).toHaveBeenCalledWith("Check the weight or clear it before changing units.");
+  const controls = renderer!.root.findAll(n => ["Chips", "Notice", "Field"].includes(String(n.type)));
+  expect(controls[1]).toBe(all("Notice")[0]);
   expect(all("Notice").some(n => n.props.children.includes("Check the weight"))).toBe(true);
   await act(async () => { field("Ounces").props.onChange("7"); });
   await act(async () => { change(); });

@@ -135,7 +135,7 @@ it.each([1, 1.5])("on a baby's checkup still to come, shows Measurements and Sho
 it("says what the grid is for by the visit's day, never anything a doctor would say", async () => {
   // A week after: add what was missed, and change what's saved from its row.
   await mount();
-  expect(all("Copy").map((n) => n.props.children)).toEqual(["Add anything you missed. Tap anything saved below to check or change it."]);
+  expect(all("Copy").map((n) => n.props.children)).toEqual(["Add anything you missed. You can also review or edit saved details."]);
   expect(all("Button").every((n) => !n.props.disabled)).toBe(true);
   await act(async () => renderer!.unmount());
   // A parent's own visit on its day: nothing waits for the day, and no baby's numbers are named.

@@ -2,7 +2,7 @@ import { useReducer, useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
-import { growthWords } from "@/lib/care-format";
+import { measurementLabels } from "@/lib/care-format";
 import { messageFor, type DeviceState } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
 import { occurrenceAt } from "../lib/events";
@@ -124,7 +124,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   </View>;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Measurements</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={growthWords(row.data as Record<string, unknown>)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
+    <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={measurementLabels(row.data as Record<string, unknown>)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
 }
