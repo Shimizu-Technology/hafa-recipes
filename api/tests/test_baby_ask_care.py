@@ -548,9 +548,13 @@ async def test_a_bottle_corrected_while_the_first_context_is_read_discards_that_
     async def corrected_first(*args, **kwargs):
         # last_feed has read revision 1. Another phone saves "actually 4 oz" before this read, once.
         if not corrections:
-            response = await baby_api.client.patch(f"{API}/records/{bottle}", headers=shared, json={
-                "revision": 1, "data": {"method": "bottle", "amount": 4, "unit": "oz"}})
-            assert response.status_code == 200, response.text
+            # A nested request by the same user would wait on Ask's own account lock.
+            async with baby_api.sessions() as other:
+                row = await other.get(BabyRecord, UUID(bottle), with_for_update={"nowait": True})
+                assert row.revision == 1
+                row.data = {**row.data, "amount": 4}
+                row.revision += 1
+                await other.commit()
             corrections.append(True)
         result = await real(*args, **kwargs)
         if second_read == "retrieve":
