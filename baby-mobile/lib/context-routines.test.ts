@@ -3960,14 +3960,32 @@ describe("the care widgets' hooks", () => {
     await act(async () => { await baby.signOut(); await settle(); });
     expect(care.activities).not.toHaveBeenCalled();
   });
-  it("tells the widgets when another phone erased the account", async () => {
+  it.each(["refresh", "refreshProfiles"] as const)("tells the widgets when %s detects erasure on another phone", async (method) => {
     await mount();
     care.publish.mockClear();
     const read = mock.api.bootstrap;
     mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), active: false, spaces: [] }));
-    await act(async () => { await baby.refresh(); await settle(); });
+    await act(async () => {
+      const merged = await baby[method]();
+      if (method === "refreshProfiles") expect(merged).toBe(true);
+      await settle();
+    });
     expect(care.publish).toHaveBeenCalled();
     expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+  });
+  it("publishes erasure even if reminder cleanup fails after merging a new generation", async () => {
+    await mount();
+    care.publish.mockClear();
+    const read = mock.api.bootstrap;
+    mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), generation: 2, active: false, spaces: [] }));
+    mock.clear.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Reminder cleanup failed"));
+    await act(async () => {
+      await expect(baby.refreshProfiles()).rejects.toThrow("Reminder cleanup failed");
+      await settle();
+    });
+    expect(baby.state.bootstrap).toMatchObject({ active: false, generation: 2 });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false, generation: 2 });
   });
   it("publishes nothing from the cache when the sync's bootstrap fails", async () => {
     await mount();

@@ -121,7 +121,12 @@ from app.domains.baby.queries import (
     timing_bounds,
     timing_filter,
 )
-from app.domains.baby.roster import ROSTER_CHANGED, check_roster, roster_snapshot
+from app.domains.baby.roster import (
+    ROSTER_CHANGED,
+    check_roster,
+    roster_create_enabled,
+    roster_snapshot,
+)
 from app.domains.baby.schemas import (
     END_SET_EARLIER,
     LEGACY_TODAY_PHOTOS,
@@ -1009,7 +1014,7 @@ async def child_roster(user: User, db: Database, access: Access = None):
         raise HTTPException(403, "Only a parent can create a child profile")
     rows, proof = await roster_snapshot(db, access)
     return {"space_id": access.target.id, "generation": access.target.generation, "roster": proof,
-            "items": [child_response(row, access) for row in rows]}
+            "items": [child_response(row, access) for row in rows], "create_enabled": roster_create_enabled()}
 
 
 @router.post("/children")

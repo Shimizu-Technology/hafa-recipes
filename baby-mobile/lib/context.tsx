@@ -150,6 +150,8 @@ interface BabyContext {
   /** Moves on when another phone's changes arrive, so a screen showing what the API worked out reads again. */
   changeTick: number;
   refresh: () => Promise<void>;
+  /** Explicit profile navigation needs to distinguish a failed read from a missing child. */
+  refreshProfiles: () => Promise<boolean>;
   sync: () => Promise<void>;
   commit: (change: (s: DeviceState) => DeviceState) => Promise<void>;
   /** What this phone holds now. A screen's render can be a step behind, after a write it awaited or one that landed meanwhile. */
@@ -416,6 +418,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setUnreachable(e instanceof ApiError && e.status === 0);
     setError(e instanceof ApiError && e.status === 401 ? "" : messageFor(e));
   }
+  async function refreshBootstrap() {
+    const fresh = await api.bootstrap();
+    if (!current() || closing.current || deleting.current) return null;
+    const old = ref.current.bootstrap?.generation;
+    if (!(await mergeBootstrap(fresh))) return null;
+    setError("");
+    if (fresh.active === false) {
+      // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
+      if (storageReady.current && !reauthenticating.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+          () => current() && !closing.current && !deleting.current, new Date());
+    }
+    if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
+    return fresh;
+  }
   async function refresh(opening = false) {
     try {
       if (deleting.current || reauthenticating.current) return;
@@ -441,19 +458,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         setReady(true);
         if (ref.current.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
       }
-      const fresh = await api.bootstrap();
-      if (!current() || closing.current || deleting.current) return;
-      const old = ref.current.bootstrap?.generation;
-      if (!(await mergeBootstrap(fresh))) return;
-      setError("");
-      if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
-      if (fresh.active === false) {
-        // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
-        if (storageReady.current && !reauthenticating.current)
-          void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-            () => current() && !closing.current && !deleting.current, new Date());
-        return;
-      }
+      const fresh = await refreshBootstrap();
+      if (!fresh || fresh.active === false || !current() || closing.current || deleting.current) return;
       const lease = api.lease(), access = readAccessKey(fresh);
       const arrivalVersion = ref.current.laborArrivalVersion;
       const page = await api.records({ limit: 100 });
@@ -1522,6 +1528,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
         signInUnreachable: offline,
         changeTick,
         refresh,
+        refreshProfiles: async () => (await refreshBootstrap()) !== null,
         sync,
         commit,
         latest: () => ref.current,
