@@ -51,8 +51,8 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
     {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => set(changeWeightUnit(form, next as LogForm["weightUnit"])), "Weight unit")}
     {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
     <Field numeric label={`Length (${form.lengthUnit})`} value={form.length} onChange={(length) => set({ length })} />
-    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "length", next as "in")), "Length unit")}
+    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "length", next as LogForm["lengthUnit"])), "Length unit")}
     <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => set({ head })} />
-    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "head", next as "in")), "Head circumference unit")}
+    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "head", next as LogForm["lengthUnit"])), "Head circumference unit")}
   </>;
 }

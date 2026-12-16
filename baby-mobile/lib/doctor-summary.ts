@@ -466,7 +466,11 @@ const logLine = (row: BabyRecord, timezone: string, letters: number, what: strin
   return `<li><b>${escape(loggedAt(row, timezone))}${timezone !== profileZone ? " " + escape(timezone) : ""}.</b> ${escape(what)}${note ? `. ${escape(note)}` : ""}</li>`;
 };
 type LogData = Record<string, any>;
-const measures = (d: LogData) => [typeof d.weight === "number" && weightText(d.weight, d.weight_unit), typeof d.length === "number" && `${d.length} ${d.length_unit}`, typeof d.head === "number" && `head ${d.head} ${d.head_unit}`].filter(Boolean).join(", ");
+const measures = (d: LogData) => [
+  typeof d.weight === "number" && `Weight ${weightText(d.weight, d.weight_unit)}`,
+  typeof d.length === "number" && `Length ${d.length} ${d.length_unit}`,
+  typeof d.head === "number" && `Head circumference ${d.head} ${d.head_unit}`,
+].filter(Boolean).join(" · ");
 /** One line a day for pumping. An amount in oz and one in mL stay apart, as they do for bottles. */
 function pumpingDays(rows: BabyRecord[], timezone: string) {
   const days = new Map<string, { sessions: number; oz: number; ml: number }>();
