@@ -367,10 +367,18 @@ async def test_race_other_reference_removed_during_copy(fam, monkeypatch, erase_
     assert bool(await assert_staged_object_collectable(fam, done)) == (not erase_hold)
     async with fam.api.sessions() as db:
         row = await db.get(BabyAttachment, asset)
-        assert row.state == "ready" and row.space_id == (fam.personal if erase_hold else fam.family)
+        assert row.state == ("ready" if erase_hold else "deleted")
+        assert row.space_id == (fam.personal if erase_hold else fam.family)
+        if not erase_hold:
+            held = (await db.scalars(select(BabyTrash).where(BabyTrash.record_id == other["id"]))).one()
         assert (await db.get(BabyAttachment, moved)).space_id == fam.personal
     from app.domains.baby import storage
     assert storage.local_path(row.object_key).exists(), "cleanup hit the real object"
+    if not erase_hold:
+        result = await fam.c.post(f"{API}/trash/{held.id}/restore-choice", headers=fam.h, json={"to": "restricted"})
+        assert result.status_code == 200, result.text
+        data = result.json()["record"]["data"]
+        assert data["private_recovery"] and data["attachment_ids"] == [asset]
 
 
 async def test_race_new_reference_added_during_inplace_prepare(fam, monkeypatch):
