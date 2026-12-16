@@ -23,7 +23,7 @@ export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(
 export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
   if (!saved) return "";
   const who = family ? "A parent" : "You";
-  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. ` +
+  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. Birth day photos can only return to their original entry. ` +
     `${who} can recover photos saved only here from Recently Deleted for ${days} days.` +
     (photos === saved ? "" : " Other files are deleted with it.");
 }

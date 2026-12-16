@@ -20,10 +20,11 @@ the worker erased the files within seconds, and S3 versioning is off.
 - **Deleted at once, photos kept apart (#1241):** care logs (feeds, sleep, diapers, contractions, kicks, pumping,
   medicine, temperature, growth, custom), events and visits, saved posts, lists and routines still go for good, since
   restoring them has side effects that a photo doesn't: running feeds, visit links let go on delete, a series and its
-  reminders, imports and categories. Photos saved only on this entry go into a 30-day `file` item marked `deleted_entry`
-  (and `parents` in a family). Protected photos stay separate. Photos still used by another entry or import
+  reminders, imports and categories. Each photo saved only on this entry gets a 30-day `file` item marked `deleted_entry`
+  (and `parents` in a family). Restoring another entry can revive a photo under the same ID. Separate items
+  keep any later Birth day protection limited to that photo. Photos still used by another entry or import
   stay there. With shared holds enabled, each also gets its own recovery item so a later Birth day link
-  cannot block recovery of other photos. With shared holds disabled, those links get no recovery item.
+  cannot block recovery of other photos. With shared holds disabled, those photos get no recovery item.
   Only the family's parents or the personal owner see these items. A caregiver's delete returns the same
   response with or without hidden photos. The list marks each item
   `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
