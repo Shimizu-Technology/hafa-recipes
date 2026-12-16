@@ -342,7 +342,8 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
   const slot = diaperDetailsSlot("a"), other = diaperDetailsSlot("b");
   const kept: EditorDraft = { id: "left", kind: "diaper", child_id: "a", title: "", body: "Private", occurred_at: earlier,
     generation: 1, data: { type: "dirty" }, files: [photo] };
-  const sibling = { ...kept, id: "other", child_id: "b", files: [] };
+  const sibling = { ...kept, id: "other", child_id: "b", files: [], body: "Sibling",
+    generation: reason === "new generation" ? 2 : 1, space_id: reason === "changed space" ? "me" : undefined };
   const account = setup({ [slot]: kept, [other]: sibling }, reason === "removed baby" ? [twins[1]] : twins);
   if (reason === "new generation") account.state.bootstrap.generation = 2;
   if (reason === "changed space") Object.assign(account.state.bootstrap, {
@@ -364,5 +365,12 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
   await act(async () => renderer!.unmount());
   renderer = undefined;
   await open(route("b"));
-  expect(field("Notes")!.props.value).toBe("Private");
+  expect(field("Notes")!.props.value).toBe("Sibling");
+  if (reason !== "removed baby") {
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+    await open(route());
+    expect(chips("Diaper")!.props.value).toBe("");
+    expect(all("Image")).toHaveLength(0);
+  }
 });

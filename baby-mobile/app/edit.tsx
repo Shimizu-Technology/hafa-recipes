@@ -1242,10 +1242,12 @@ export default function Edit() {
             retired.current = true;
             try {
               const stale = expected;
-              if (stale) {
+              if (stale || diaperDetails) {
                 await b.commit(s => {
                   const slot = slotRef.current;
-                  if ((staleTest.current && !testTarget(s.bootstrap, slot)) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(stale))
+                  if ((staleTest.current && !testTarget(s.bootstrap, slot)) ||
+                      (diaperDetails && latest.current && stale && stale.id !== latest.current.id) ||
+                      JSON.stringify(s.drafts[slot]) !== JSON.stringify(stale))
                     throw new Error("The draft changed. Open it again.");
                   const drafts = { ...s.drafts };
                   delete drafts[slot];
