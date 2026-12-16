@@ -6,7 +6,9 @@ import { Button, Card, Copy, useColors } from "./ui";
 
 /** Small fixes for "that was a few minutes earlier", in minutes. Two taps cover 20 minutes. */
 export const nudgeSteps = [-30, -15, -5, 5] as const;
-export type NudgeBounds = { earliest?: Date; latest?: Date };
+export type NudgeBounds = { earliest?: Date; latest?: Date;
+  /** Offer a fix only where it moves the time by exactly what it says: none stops short at a bound. */
+  exact?: boolean };
 /** `iso` moved by `minutes`, never outside its bounds: not before what it must follow, not after what it must precede or now. */
 export function nudged(iso: string, minutes: number, { earliest, latest }: NudgeBounds = {}) {
   let time = new Date(iso).getTime() + minutes * 60_000;
@@ -18,6 +20,7 @@ export function nudged(iso: string, minutes: number, { earliest, latest }: Nudge
 /** Whether a fix does something she can save: it moves the time, and not to before what it must follow. */
 export function nudgeWorks(iso: string, minutes: number, bounds: NudgeBounds = {}) {
   const to = nudged(iso, minutes, bounds);
+  if (bounds.exact && Date.parse(to) !== Date.parse(iso) + minutes * 60_000) return false;
   return Date.parse(to) !== Date.parse(iso) && (!bounds.earliest || Date.parse(to) >= bounds.earliest.getTime());
 }
 export function DateField({
@@ -97,9 +100,9 @@ export function DateField({
           const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
           // One that can't move the time, or would make it one she can't save, isn't offered.
           return <View key={minutes} style={{ flexGrow: 1, minWidth: "46%", maxWidth: "100%" }}>
-            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={!nudgeWorks(value, minutes, bounds())}
+            <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={disabled || !nudgeWorks(value, minutes, bounds())}
               accessibilityLabel={`${Math.abs(minutes)} minutes ${minutes < 0 ? "earlier" : "later"}`}
-              onPress={() => { const now = bounds(); if (nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
+              onPress={() => { const now = bounds(); if (!disabled && nudgeWorks(value, minutes, now)) onChange(nudged(value, minutes, now)); }} />
           </View>;
         })}
       </View>}

@@ -254,6 +254,6 @@ export default function Today() {
       {stage === "baby" && child && <BabyAgeCard child={child} now={today} tips={tipsNow.rows} onOpen={() => router.push({ pathname: "/child", params: { id: child.id } })} />}
     </Screen>
   );
-  return child && showCare ? <QuickLog child={child} rows={latestCare.all} now={now} tiles={tiles}
+  return child && showCare ? <QuickLog child={child} rows={latestCare.all} absentFeeds={latestCare.absentFeeds} now={now} tiles={tiles}
     who={children.length > 1 ? child.name : undefined} renderDock={screen} /> : screen();
 }

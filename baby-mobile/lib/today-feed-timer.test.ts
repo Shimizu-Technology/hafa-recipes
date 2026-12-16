@@ -22,6 +22,7 @@ const scope = vi.hoisted(() => ({
   albumRow: false,
   haptic: vi.fn(async () => undefined),
 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }), Platform: { OS: "ios" }, View: "View", Pressable: "Pressable", Text: "Text",
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },

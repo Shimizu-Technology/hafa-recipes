@@ -1,4 +1,5 @@
 import { FeedEnded } from "./feed-ended";
+import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect } from "expo-router";
 import { AccessibilityInfo, Animated, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
@@ -566,10 +567,13 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     finger.current = null;
     return left;
   }
-  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, details: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> = {},
+  async function save(label: string, action: () => Promise<(() => Promise<unknown>) | null>, { onError, ...details }: Pick<Saved, "recordId" | "at" | "follow" | "until" | "temperature" | "undoLeft"> & { onError?: (message: string) => void } = {},
     /** What's only known once the write is done, such as when Undo's time ends. */
     after?: () => Pick<Saved, "until" | "held">) {
-    if (writing.current) return;
+    if (writing.current) {
+      onError?.("Another log is saving. Try again in a moment.");
+      return;
+    }
     writing.current = true;
     const view = views.current, undoLeft = details.undoLeft ?? side();
     try {
@@ -584,7 +588,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       const done = { key: ++keys.current, label, undo, ...details, ...after?.(), undoLeft };
       if (current && done.temperature) setNotice(done);
       if (afterSave) afterSave(done, current); else setSaved(done);
-    } catch (e) { toast(messageFor(e)); }
+    } catch (e) { (onError ?? toast)(messageFor(e)); }
     finally { writing.current = false; }
   }
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
@@ -622,6 +626,10 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
 type QuickProps = {
   child: Child;
   rows: BabyRecord[];
+  /** Cached feeds missing from the current read, including older timers awaiting confirmation. */
+  absentFeeds?: WeakSet<BabyRecord>;
+  /** Tracker can see older feeds outside the recent timer window. */
+  dayRows?: BabyRecord[];
   now: Date;
   /** Logging a day that isn't today: entries get that day's time, and nothing runs. */
   pastDay?: PastDay;
@@ -632,7 +640,7 @@ type QuickProps = {
 type QuickPanelName = "breast" | "bottle" | "diaper" | "sleep";
 
 /** What the breast, bottle, diaper and sleep panels know and do, so anywhere that shows `QuickPanels` logs the same way. */
-export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: QuickProps) {
+export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, who, afterSave }: QuickProps) {
   const b = useBaby(), toast = useToast(),
     flow = useLogFlow<QuickPanelName>(pastDay, afterSave),
     { when } = flow,
@@ -644,9 +652,12 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
     next = running ? undefined : nextSide(rows, child.id),
     openSleeps = pastDay ? [] : careGlance(rows, child.id, now, timeZone).openSleeps, openSleep = openSleeps[0],
     last = rows.find((row) => row.kind === "feeding" && row.child_id === child.id && row.data.method === "breast"),
-    savedRow = flow.saved?.recordId ? b.records.find((row) => row.id === flow.saved!.recordId) : undefined;
+    savedRow = flow.saved?.recordId ? b.records.find((row) => row.id === flow.saved!.recordId) : undefined,
+    /** A feed that's already over, being set up to save whole: what it starts from. Closing the panel lets it go. */
+    [finishing, setFinishing] = useState<{ side?: FeedSide | "both"; start: string | null } | null>(null);
   // A tap meant for one baby can't land on the other.
   useEffect(() => flow.close, [child.id]);
+  useEffect(() => setFinishing(null), [flow.panel, child.id]);
   function toggle(name: QuickPanelName) {
     if (name === "breast" && legacyTimer && !pastDay) return toast("A feeding timer is running. Finish it from the timer above.");
     flow.toggle(name);
@@ -654,16 +665,32 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
   function side(choice: FeedSide | "both") {
     const time = when();
     if (!time) return;
+    // On another day nothing runs, and how long it was is hers to say: the side opens the finished feed, ready to save.
+    if (pastDay) return setFinishing({ side: choice, start: time.toISOString() });
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
-      return save("Both sides", () => (pastDay ? logCare(b, record, undefined, undefined, flow.hold()) : startFeed(b, record, flow.hold())), { recordId: record.id, at: record.occurred_at });
-    }
-    if (pastDay) {
-      const plain = careWrite("feeding", child.id, { method: "breast", side: choice }, time);
-      return save(word[choice], () => logCare(b, plain, undefined, undefined, flow.hold()), { recordId: plain.id, at: plain.occurred_at });
+      return save("Both sides", () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
     }
     const record = feedWrite(child.id, choice, time);
     return save(word[choice], () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
+  }
+  /** Opens a feed that's already over, from the time she chose. With none it ended just now, and its length says when it began. */
+  function finish() {
+    tap();
+    setFinishing({ start: flow.at });
+  }
+  /** A finished feed in one write: no timer, and a length only when she gave one. It can't end the feed that's running. */
+  function finished(choice: FinishedChoice, onError: (message: string) => void) {
+    const record = careWrite("feeding", child.id, { method: "breast", side: choice.side, ...(choice.minutes ? { duration_minutes: choice.minutes } : {}) }, new Date(choice.start));
+    record.preserve_running_feed = true;
+    return save(careSummary("feeding", record.data, record.occurred_at), () => logCare(b, record, (state) => {
+      // Checked in the write, with what this phone holds then: another phone may have started one since she opened this. Newer
+      // than it, this would be the newest feed and end it.
+      const feed = runningFeed(pendingRecords(state).filter(row => !absentFeeds?.has(row)), child.id);
+      if (feed && Date.parse(choice.start) >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
+        throw Error("A feed is running for this baby. Log this one before it started, or end that one first.");
+      return state;
+    }, undefined, flow.hold()), { recordId: record.id, onError });
   }
   function bottle(choice: Pick<BottleChoice, "amount" | "unit" | "contents">) {
     const time = when();
@@ -721,7 +748,7 @@ export function useQuickLog({ child, rows, now, pastDay, who, afterSave }: Quick
       return undo;
     }, { recordId, undoLeft }, () => ({ until, held }));
   }
-  return { child, rows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, toggle, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
+  return { child, rows, dayRows, now, pastDay, who, flow, timeZone, legacyTimer, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, toggle, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap };
 }
 type Quick = ReturnType<typeof useQuickLog>;
 
@@ -739,7 +766,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
   section?: "all" | "status" | "panel";
   twoColumns?: boolean;
 }) {
-  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, side, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
+  const b = useBaby(), toast = useToast(), { child, rows, now, pastDay, who, flow, timeZone, running, next, openSleep, openSleeps, last, savedRow, finishing, setFinishing, side, finish, finished, bottle, diaper, sleepFor, sleep, endSleeps, heldTap } = quick,
     { at, saved, setSaved, needTime, change, amend, undo } = flow, whose = who ? `For ${who}` : undefined,
     panel = section === "status" ? null : flow.panel,
     showStatus = section !== "panel";
@@ -777,11 +804,19 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     {showStatus && openSleep && <SleepCard sleeps={openSleeps} timeZone={timeZone} onEnd={() => void endSleeps(new Date())}
       onStart={(occurred_at) => void amendCare(b, openSleep.id, () => ({ occurred_at })).catch((e) => toast(messageFor(e)))} />}
     {topDown && justSaved}
-    {panel === "breast" && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
+    {panel === "breast" && finishing && <FinishedFeed side={finishing.side} start={finishing.start} now={now} timeZone={timeZone} next={next} running={running ?? runningFeed(rows, child.id, now)} pastDay={!!pastDay}
+      childId={child.id} rows={rows} dayRows={quick.dayRows} detail={whose} onCancel={() => { tap(); setFinishing(null); }} onSave={finished} />}
+    {panel === "breast" && !finishing && <Panel title="Which side?" detail={[whose, last?.data.side ? `Last: ${word[last.data.side]}, ${friendlyTime(last.occurred_at, now, timeZone)}` : ""].filter(Boolean).join(" · ") || undefined} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        {(["left", "right", "both"] as const).map((choice) => <Option key={choice} label={word[choice]} strong={choice === next} detail={choice === next ? "Next" : undefined} twoColumns={twoColumns}
-          onPress={() => void side(choice)} />)}
+        {(["left", "right", "both"] as const).map((choice) => {
+          // An earlier time today still starts the timer, from then: said on the button, so it's never a surprise.
+          const from = !pastDay && at && choice !== "both" ? `Timer from ${friendlyTime(at, now, timeZone)}` : "",
+            detail = [choice === next ? "Next" : "", from].filter(Boolean).join(" · ");
+          return <Option key={choice} label={word[choice]} strong={choice === next} detail={detail || undefined} twoColumns={twoColumns}
+            onPress={() => void side(choice)} />;
+        })}
       </View>
+      {!pastDay && <Option label="Log a finished feed" detail="Already over: side and how long, no timer" height={quickTarget} onPress={finish} />}
     </Panel>}
     {panel === "bottle" && <BottlePanel start={bottleStart(rows, child.id, lastAmountUnit(pendingRecords(b.state)))} detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change} onSave={(choice) => void bottle(choice)} twoColumns={twoColumns} />}
     {panel === "diaper" && <Panel title="Diaper" detail={whose} at={at} now={now} day={pastDay} timeZone={timeZone} needTime={needTime} onTime={change}>
