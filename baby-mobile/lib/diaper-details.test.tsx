@@ -347,7 +347,7 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
   const account = setup({ [slot]: kept, [other]: sibling }, reason === "removed baby" ? [twins[1]] : twins);
   if (reason === "new generation") account.state.bootstrap.generation = 2;
   if (reason === "changed space") Object.assign(account.state.bootstrap, {
-    children: [{ ...twins[0], space_id: "fam" }, twins[1]], personal_space_id: "me",
+    children: [{ ...twins[0], space_id: "fam" }, { ...twins[1], space_id: "me" }], personal_space_id: "me",
     spaces: [{ id: "me", kind: "personal", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }],
   });
   await open(route());

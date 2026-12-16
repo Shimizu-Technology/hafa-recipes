@@ -1228,8 +1228,9 @@ export default function Edit() {
       else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
   }
   function discard() {
-    const expected = staleTest.current ?? staleAssignment.current ??
-      (diaperDetails ? (b.latest?.() ?? b.state).drafts[slotRef.current] : undefined);
+    const state = b.latest?.() ?? b.state;
+    const blocked = diaperDetails && latest.current && !diaperStillFits(state.bootstrap, latest.current, params.child);
+    const expected = staleTest.current ?? staleAssignment.current ?? (blocked ? state.drafts[slotRef.current] : undefined);
     // A saved entry's changes go, and the entry stays as it was saved: this never deletes it.
     const saved = !!latest.current?.existing;
     Alert.alert(saved ? "Discard your changes?" : "Discard this draft?", saved ? "The saved entry stays as it was." : "This removes the unfinished draft from this device.", [
@@ -1242,7 +1243,7 @@ export default function Edit() {
             retired.current = true;
             try {
               const stale = expected;
-              if (stale || diaperDetails) {
+              if (stale || blocked) {
                 await b.commit(s => {
                   const slot = slotRef.current;
                   if ((staleTest.current && !testTarget(s.bootstrap, slot)) ||
