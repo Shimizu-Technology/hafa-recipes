@@ -7,13 +7,13 @@ import { diaperDetailsSlot, doorFor } from "./entry-shape";
 // A diaper with its photo and details, from a quick log's Add photo & details: one page, one Save.
 const scope = vi.hoisted(() => ({
   account: null as any, params: {} as Record<string, string>, dismiss: vi.fn(), back: vi.fn(), push: vi.fn(), toast: vi.fn(),
-  pickPhotos: vi.fn(), camera: vi.fn(), permission: vi.fn(),
+  alert: vi.fn(), pickPhotos: vi.fn(), camera: vi.fn(), permission: vi.fn(),
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" }, View: "View", Image: "Image", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", FlatList: "FlatList", TextInput: "TextInput", Modal: "Modal",
   ActivityIndicator: "ActivityIndicator", KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => ({ fontScale: 1 }), useColorScheme: () => "dark",
-  Alert: { alert() {} },
+  Alert: { alert: scope.alert },
   AppState: { addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: { isScreenReaderEnabled: async () => false },
   Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove() {} }) },
@@ -336,4 +336,33 @@ it("rejects an oversized image before it can hold up a diaper offline", async ()
   expect(scope.toast).toHaveBeenCalledWith(expect.stringContaining("over 8 MB"));
   await settle();
   expect(account.state.drafts[diaperDetailsSlot("a")]).toMatchObject({ data: { type: "wet" }, files: [] });
+});
+
+it.each(["new generation", "removed baby", "changed space"])("lets a parent discard only the blocked draft after %s", async reason => {
+  const slot = diaperDetailsSlot("a"), other = diaperDetailsSlot("b");
+  const kept: EditorDraft = { id: "left", kind: "diaper", child_id: "a", title: "", body: "Private", occurred_at: earlier,
+    generation: 1, data: { type: "dirty" }, files: [photo] };
+  const sibling = { ...kept, id: "other", child_id: "b", files: [] };
+  const account = setup({ [slot]: kept, [other]: sibling }, reason === "removed baby" ? [twins[1]] : twins);
+  if (reason === "new generation") account.state.bootstrap.generation = 2;
+  if (reason === "changed space") Object.assign(account.state.bootstrap, {
+    children: [{ ...twins[0], space_id: "fam" }, twins[1]], personal_space_id: "me",
+    spaces: [{ id: "me", kind: "personal", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }],
+  });
+  await open(route());
+  await settle();
+  expect(all("Image")).toHaveLength(0);
+  expect(account.state.drafts[slot]).toEqual(kept);
+  await act(async () => button("Discard this draft")!.props.onPress());
+  const actions = scope.alert.mock.calls.at(-1)![2];
+  expect(actions[0].style).toBe("cancel");
+  expect(account.state.drafts[slot]).toEqual(kept);
+  await act(async () => { actions[1].onPress(); await account.drain(); });
+  expect(account.state.drafts).toEqual({ [other]: sibling });
+  expect(scope.back).toHaveBeenCalledOnce();
+  expect(saves()).toHaveLength(0);
+  await act(async () => renderer!.unmount());
+  renderer = undefined;
+  await open(route("b"));
+  expect(field("Notes")!.props.value).toBe("Private");
 });

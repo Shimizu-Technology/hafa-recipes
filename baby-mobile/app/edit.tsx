@@ -208,7 +208,8 @@ export default function Edit() {
    * Keeps what she has on the page, or lets its slot go when there's nothing worth keeping. Letting go only ever takes this
    * page's own draft: another, kept there by an editor before this one, stays for her to come back to (#1206).
    */
-  const keepOrLet = (d: EditorDraft) => keeps(d) ? b.saveDraft(slotRef.current, d)
+  const keepOrLet = (d: EditorDraft) => diaperDetails && !diaperStillFits((b.latest?.() ?? b.state).bootstrap, d, params.child)
+    ? Promise.resolve() : keeps(d) ? b.saveDraft(slotRef.current, d)
     : b.saveDraft(slotRef.current, null, () => { const held = (b.latest?.() ?? b.state).drafts[slotRef.current]; return !held || held.id === d.id; });
   useEffect(() => {
     let active = true, stopObserving: (() => void) | undefined;
@@ -340,6 +341,7 @@ export default function Edit() {
         }
         // Add photo & details is for the baby she logged for. One gone since isn't swapped for whoever else is selected.
         if (diaperDetails && !linkedBaby) {
+          staleAssignment.current = openingDraft;
           retired.current = true;
           if (active) setError("That baby’s profile isn’t on this account now, so nothing can be logged for them here. Nothing has changed.");
           return;
@@ -359,6 +361,12 @@ export default function Edit() {
           staleAssignment.current = openingDraft;
           retired.current = true;
           if (active) setError("This unfinished diaper isn’t for this baby. Discard it to start a new one.");
+          return;
+        }
+        if (diaperDetails && d && !diaperStillFits(liveState.bootstrap, d, params.child)) {
+          staleAssignment.current = openingDraft;
+          retired.current = true;
+          if (active) setError("Your access changed. Discard this draft to start a new diaper.");
           return;
         }
         if (d && linkedBaby && !d.existing && d.child_id !== linkedBaby && !door.test) {
@@ -1220,6 +1228,8 @@ export default function Edit() {
       else router.dismissTo(shouldProcess ? "/(tabs)/library" : { pathname: "/record/[id]", params: { id: d.id } });
   }
   function discard() {
+    const expected = staleTest.current ?? staleAssignment.current ??
+      (diaperDetails ? (b.latest?.() ?? b.state).drafts[slotRef.current] : undefined);
     // A saved entry's changes go, and the entry stays as it was saved: this never deletes it.
     const saved = !!latest.current?.existing;
     Alert.alert(saved ? "Discard your changes?" : "Discard this draft?", saved ? "The saved entry stays as it was." : "This removes the unfinished draft from this device.", [
@@ -1231,7 +1241,7 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              const stale = staleTest.current ?? staleAssignment.current;
+              const stale = expected;
               if (stale) {
                 await b.commit(s => {
                   const slot = slotRef.current;
@@ -1239,7 +1249,7 @@ export default function Edit() {
                     throw new Error("The draft changed. Open it again.");
                   const drafts = { ...s.drafts };
                   delete drafts[slot];
-                  return { ...s, drafts };
+                  return queueRemovedUploads(s, { ...s, drafts });
                 });
               } else await b.saveDraft(slotRef.current, null);
             } catch (error) {
@@ -1329,7 +1339,11 @@ export default function Edit() {
       </Screen>
     );
   if (diaperDetails && !diaperStillFits(b.state.bootstrap, draft, params.child))
-    return <Screen title="Diaper" back><Notice>Your access changed. Go back and reopen the diaper.</Notice></Screen>;
+    return <Screen title="Diaper" back>
+      <Notice>Your access changed. This diaper can’t be saved here.</Notice>
+      {b.state.drafts[openedSlot]?.id === draft.id &&
+        <Button variant="discard" icon="arrow-undo-outline" title="Discard this draft" disabled={busy} onPress={discard} />}
+    </Screen>;
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const live = draft.existing ? b.records.find((row) => row.id === draft.id) : undefined;
   const stored = draft.existing ? live ?? openedEntry.current : undefined;
