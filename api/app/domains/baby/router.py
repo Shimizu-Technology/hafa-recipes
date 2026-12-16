@@ -1840,7 +1840,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         or not body.data or body.data.get("method") != "breast" or "duration_minutes" not in body.data
         or not body.occurred_at
         or (body.feed_end_at is None) != (body.data["duration_minutes"] is None)
-        or (body.feed_end_at and not body.occurred_at < body.feed_end_at <= now())
+        or (body.feed_end_at and not body.occurred_at < body.feed_end_at <= now() + timedelta(minutes=1))
     ):
         raise HTTPException(422, "Check the finished feed times")
     if row.kind == "source" and isinstance(body.data, dict):

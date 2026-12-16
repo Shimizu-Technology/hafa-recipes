@@ -46,13 +46,16 @@ export function feedInterval(input: FeedTimingInput, now: Date, running?: { star
   let length = input.typed?.trim() ? typed.minutes : input.minutes;
   const start = input.start === "" ? undefined : finishedStart(input.start, length, input.endedNow ? new Date(input.endedNow) : now);
   let problem = typed.problem;
+  // An immediate stop can round to zero. Only a saved timer can retain that interval.
   let end = input.end;
+  const immediate = data?.duration_minutes === 0 && data.actions?.length && end === data.end_at;
+  if (length === 0) length = undefined;
   if (end !== undefined) {
     length = undefined;
     if (!end || !start) problem = "Choose when the feed ended.";
     else {
       length = roundMinutes((Date.parse(end) - Date.parse(start)) / minute);
-      if (!(length > 0)) problem = "Choose an end after the start. For an overnight feed, check the date.";
+      if (!(length > 0) && !(immediate && Date.parse(end) >= Date.parse(start))) problem = "Choose an end after the start. For an overnight feed, check the date.";
       else if (length > longestFeed) problem = "A feed can last up to 24 hours. Check both dates.";
       else if (Date.parse(end) > now.getTime()) problem = "Choose an end no later than now.";
       else if (data?.actions?.length && end === data.end_at) {
@@ -71,7 +74,7 @@ export function timingForEdit(d: EditorDraft): FeedTimingInput {
   if (d.feed_timing) return d.feed_timing;
   const { end_at, actions, duration_minutes } = d.data;
   // Older manual corrections kept the timer end even when active minutes differed.
-  const useEnd = end_at && duration_minutes !== 0 && (actions?.length || duration_minutes == null ||
+  const useEnd = end_at && (actions?.length || duration_minutes == null || duration_minutes !== 0 &&
     Date.parse(end_at) - Date.parse(d.occurred_at) === duration_minutes * minute);
   return { start: d.occurred_at, ...(useEnd ? { end: end_at } : { minutes: duration_minutes ?? undefined }) };
 }
@@ -87,6 +90,8 @@ export function prepareFeed(d: EditorDraft, now: Date): EditorDraft & { feed_end
     const actions = retimedActions(data.actions, start);
     return { ...draft, occurred_at: start, data: { ...data, actions, duration_minutes: length } };
   }
+  if (length === 0 && end && Date.parse(end) === Date.parse(start))
+    return { ...draft, occurred_at: start };
   const { actions, ...manual } = data;
   return { ...draft, occurred_at: start, ...(actions?.length || data.end_at ? { feed_end_at: end || null } : {}),
     data: { ...manual, duration_minutes: length ?? null,

@@ -816,3 +816,17 @@ async def test_explicit_interval_moves_both_times_without_changing_the_length(ba
     })
     assert cleared.status_code == 200
     assert not cleared.json()["data"].get("end_at") and cleared.json()["data"].get("duration_minutes") is None
+
+
+@needs_database
+async def test_just_ended_correction_allows_only_small_phone_clock_skew(baby_api):
+    row = await create(baby_api)
+    assert (await tap(baby_api, row["id"], action("finish", 15))).status_code == 200
+    for seconds, expected in [(120, 422), (2, 200)]:
+        end = datetime.now(UTC) + timedelta(seconds=seconds)
+        patch = {
+            "revision": 2, "occurred_at": (end - timedelta(minutes=15)).isoformat(),
+            "feed_end_at": end.isoformat(), "data": {"method": "breast", "side": "left", "duration_minutes": 15},
+        }
+        response = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=READER, json=patch)
+        assert response.status_code == expected, response.text

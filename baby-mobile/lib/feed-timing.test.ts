@@ -60,3 +60,23 @@ it("anchors a just-ended correction at the tap even when the draft is saved late
   const input = { start: null, endedNow: end, minutes: 20 };
   expect(feedInterval(input, now)).toEqual({ start, length: 20, end, problem: "" });
 });
+
+it.each([0, 200])("retimes an immediate stop (%d ms) without sending a null end with zero minutes", ms => {
+  const stop = new Date(Date.parse(start) + ms).toISOString();
+  const actions = [timed.data.actions![0], { ...timed.data.actions![3], at: stop }];
+  const row = { ...timed, data: { ...timed.data, duration_minutes: 0, end_at: stop, actions } };
+  const input = timingForEdit(row);
+  expect(feedInterval(input, now, undefined, undefined, row.data)).toMatchObject({ length: 0, problem: "" });
+  const moved = prepareFeed({ ...row, feed_timing: { ...input, start: "2026-12-01T23:45Z" } }, now);
+  expect(moved.data.duration_minutes).toBe(5);
+  expect(moved.data.actions?.[1].at).toBe(stop);
+  expect(feedEdit(moved).data).toEqual({ method: "breast" });
+  expect(moved.feed_end_at).toBeUndefined();
+});
+
+it("leaves a saved manual zero alone until a timing edit, then keeps only the new start", () => {
+  const row = { ...timed, data: { ...timed.data, duration_minutes: 0, actions: undefined } };
+  expect(prepareFeed(row, now)).toEqual(row);
+  const moved = prepareFeed({ ...row, feed_timing: { ...timingForEdit(row), start: "2026-12-01T23:45Z" } }, now);
+  expect(feedEdit(moved)).toMatchObject({ feed_end_at: null, data: { duration_minutes: null } });
+});

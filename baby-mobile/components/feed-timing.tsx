@@ -66,7 +66,7 @@ export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded
         fits(value) ? `${value} minutes` : `${value} minutes, would end after now`,
         () => { change({ start: chosen, endedNow: input.endedNow, minutes: minutes === value ? undefined : value }); }))}
     </View>}
-    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed || (minutes != null && Number.isInteger(minutes) && !feedLengths.some(n => n === minutes) ? String(minutes) : "")} editable={!busy} onChangeText={(value) => { change({ start: chosen, endedNow: input.endedNow, typed: value }); }} placeholder={minutes != null && !Number.isInteger(minutes) ? "Replace with whole minutes" : "Or type minutes"} placeholderTextColor={c.muted}
+    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed || (minutes != null && minutes > 0 && Number.isInteger(minutes) && !feedLengths.some(n => n === minutes) ? String(minutes) : "")} editable={!busy} onChangeText={(value) => { change({ start: chosen, endedNow: input.endedNow, typed: value }); }} placeholder={minutes != null && !Number.isInteger(minutes) ? "Replace with whole minutes" : "Or type minutes"} placeholderTextColor={c.muted}
       keyboardType="number-pad" maxLength={4} returnKeyType="done" inputAccessoryViewID="feed-length-done" selectionColor={c.accentText} maxFontSizeMultiplier={2}
       style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
     </>}
