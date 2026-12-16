@@ -448,6 +448,15 @@ def corrected_by_hand(current, patch):
     return number_in(patch["duration_minutes"]) != number_in(current.get("duration_minutes"))
 
 
+def matches_feed_interval(start, end, minutes):
+    """Manual replacements have no pauses. The phone rounds to hundredths of a minute."""
+    duration = number_in(minutes)
+    if duration is None or not 0 < duration <= 1440:
+        return False
+    # Half a hundredth of a minute plus one millisecond for JS timestamp precision.
+    return abs((end - start).total_seconds() - duration * 60) <= 0.301
+
+
 def feed_patch_data(current, patch):
     """Actions only change through feed-action, and their results follow from them.
 
@@ -1841,6 +1850,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         or not body.occurred_at
         or (body.feed_end_at is None) != (body.data["duration_minutes"] is None)
         or (body.feed_end_at and not body.occurred_at < body.feed_end_at <= now() + timedelta(minutes=1))
+        or (body.feed_end_at and not matches_feed_interval(body.occurred_at, body.feed_end_at, body.data["duration_minutes"]))
     ):
         raise HTTPException(422, "Check the finished feed times")
     if row.kind == "source" and isinstance(body.data, dict):

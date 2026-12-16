@@ -86,12 +86,16 @@ export function prepareFeed(d: EditorDraft, now: Date): EditorDraft & { feed_end
   const { start, length, end, problem } = feedInterval(input, now, undefined, undefined, draft.data);
   if (problem || !start) throw Error(problem || "Choose a start time.");
   const data = draft.data, timer = reduceFeed(data.actions);
-  if (timer && timer.side === data.side && input.end !== undefined && end === timer.end_at && data.actions) {
+  if (timer && input.end !== undefined && end === timer.end_at && data.actions) {
+    // A side correction keeps the timer's end and active minutes, including any pauses.
+    // The API already keeps that end. An explicit replacement would count every pause.
+    if (timer.side !== data.side) {
+      const { actions, ...manual } = data;
+      return { ...draft, occurred_at: start, data: { ...manual, duration_minutes: length } };
+    }
     const actions = retimedActions(data.actions, start);
     return { ...draft, occurred_at: start, data: { ...data, actions, duration_minutes: length } };
   }
-  if (length === 0 && end && Date.parse(end) === Date.parse(start))
-    return { ...draft, occurred_at: start };
   const { actions, ...manual } = data;
   return { ...draft, occurred_at: start, ...(actions?.length || data.end_at ? { feed_end_at: end || null } : {}),
     data: { ...manual, duration_minutes: length ?? null,

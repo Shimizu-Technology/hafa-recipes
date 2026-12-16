@@ -804,6 +804,11 @@ async def test_explicit_interval_moves_both_times_without_changing_the_length(ba
     assert (await c.patch(url, headers=READER, json={**patch, "revision": 1})).status_code == 409
     bad = {**patch, "revision": 2, "feed_end_at": at(4)}
     assert (await c.patch(url, headers=READER, json=bad)).status_code == 422
+    # A replacement has no pause history. Its duration must describe the same interval.
+    for wrong in (10, 20, 0, "15", True):
+        mismatch = {**patch, "revision": 2, "data": {**data, "duration_minutes": wrong}}
+        refused = await c.patch(url, headers=READER, json=mismatch)
+        assert refused.status_code == 422, refused.text
     moved = await c.patch(url, headers=READER, json={**patch, "revision": 2})
     assert moved.status_code == 200, moved.text
     saved = await stored(baby_api, row["id"])
@@ -830,3 +835,25 @@ async def test_just_ended_correction_allows_only_small_phone_clock_skew(baby_api
         }
         response = await baby_api.client.patch(f"{API}/records/{row['id']}", headers=READER, json=patch)
         assert response.status_code == expected, response.text
+
+
+@needs_database
+async def test_paused_side_correction_then_manual_replacement_with_rounded_minutes(baby_api):
+    row = await create(baby_api)
+    for item in PAUSED[1:]:
+        assert (await tap(baby_api, row["id"], item, READER)).status_code == 200
+    url = f"{API}/records/{row['id']}"
+    data = {"method": "breast", "side": "right", "duration_minutes": 8}
+    corrected = await baby_api.client.patch(url, headers=READER, json={
+        "revision": 5, "occurred_at": at(1), "data": data,
+    })
+    assert corrected.status_code == 200, corrected.text
+    saved = corrected.json()["data"]
+    assert saved["end_at"] == at(16) and saved["duration_minutes"] == 8 and not saved.get("actions")
+    end = datetime.fromisoformat(at(16)) + timedelta(seconds=25)
+    replaced = await baby_api.client.patch(url, headers=READER, json={
+        "revision": 6, "occurred_at": at(1), "feed_end_at": end.isoformat(),
+        "data": {**data, "duration_minutes": 15.42},
+    })
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["data"]["duration_minutes"] == 15.42

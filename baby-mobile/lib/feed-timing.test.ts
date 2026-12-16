@@ -80,3 +80,11 @@ it("leaves a saved manual zero alone until a timing edit, then keeps only the ne
   const moved = prepareFeed({ ...row, feed_timing: { ...timingForEdit(row), start: "2026-12-01T23:45Z" } }, now);
   expect(feedEdit(moved)).toMatchObject({ feed_end_at: null, data: { duration_minutes: null } });
 });
+
+it("corrects the side and start without passing paused minutes as a replacement interval", () => {
+  const feed = { ...timed, data: { ...timed.data, side: "right" as const } };
+  const changed = prepareFeed({ ...feed, feed_timing: { start: "2026-12-01T23:45Z", end } }, now);
+  expect(feedEdit(changed).data).toMatchObject({ side: "right", end_at: end, duration_minutes: 20 });
+  expect(changed.data.actions).toBeUndefined();
+  expect(changed).not.toHaveProperty("feed_end_at");
+});
