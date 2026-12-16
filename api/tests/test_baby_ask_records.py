@@ -319,7 +319,9 @@ async def test_shot_and_growth_match_the_clinic_day_until_their_time_is_edited(b
 
 @pytest.mark.parametrize("question", [
     "What was my weight today?", "When is my next doctor appointment?", "When are my appointments?",
-    "When was my OB visit?", "My last check-up?",
+    "When was my OB visit?", "My last check-up?", "What did I weigh this morning?", "How much do I weigh now?",
+    "Did my glucose test results come back today?", "What did the doctor say at my 36 week visit?",
+    "Was my 20 week test normal?", "Did I get my blood test results?", "When is my next prenatal visit?",
 ])
 def test_personal_weight_and_calendar_keep_the_existing_log_tools(question):
     assert permissions_for(question) == {"saved", "logs"}
@@ -383,3 +385,11 @@ async def test_unknown_clinic_zone_uses_the_profile_day():
     result = await ask_records.shots(make_tools(), Rows([shot], [visit]), "owner", child, None, None, cite_all)
     assert result["shots"][0]["date"] == "2026-10-03"
     assert result["shots"][0]["time_zone"] == "Pacific/Guam"
+
+
+def test_child_and_parent_topics_are_resolved_independently():
+    assert permissions_for("Compare my weight and her weight") == {"saved", "logs", "growth"}
+    assert permissions_for("When are my appointment and her next appointment?") == {"saved", "logs", "appointments"}
+    assert permissions_for("When is my baby's next appointment?") == {"saved", "appointments"}
+    assert permissions_for("What should I pack for the hospital?") == {"saved"}
+    assert permissions_for("List her shots") == {"saved", "shots"}

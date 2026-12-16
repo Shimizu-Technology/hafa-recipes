@@ -90,8 +90,15 @@ RECORD_TOPICS = {
                          r"measurements?|how long (?:is|was) (?:she|he|my baby))\b", re.I),
     "appointments": re.compile(r"\b(appointments?|visits?|check-?ups?|doctor|pediatrician|paediatrician|clinic|"
                                r"tests?|results?|labs?)\b", re.I),
-    "lists": re.compile(r"\b(checklists?|lists?|to-?dos?|packing|pack)\b", re.I),
+    "lists": re.compile(r"\b(checklists?|lists?|to-?dos?|packing list)\b", re.I),
 }
+# Remove only the personal reference before matching child topics. A second reference to the
+# same kind of record ("my weight and her weight") must still offer both reads.
+PERSONAL_RECORD = re.compile(
+    r"\b(?:i (?:weigh|weighed)|my (?:(?:own|next|last|previous|doctor'?s?|ob|prenatal|blood|glucose|lab|"
+    r"\d+[- ]weeks?) )*(?:weight|measurements?|appointments?|visits?|check-?ups?|tests?(?: results?)?|results?))\b",
+    re.I,
+)
 JOURNAL_QUESTION = re.compile(
     r"\b(journal\w*|diary|wrote|written|write|my notes?|i noted|did i note|note down|jot\w*|i said|did i say|feeling\w*|felt|mood|emotion\w*)\b",
     re.I,
@@ -168,13 +175,12 @@ def permissions_for(question):
     """What this question may read. Saved posts are what Ask is for, so any question can reach those."""
     text = (question or "").replace("\u2019", "'")
     milestone = bool(MILESTONE_QUESTION.search(text))
-    topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(text)}
-    # Personal records use the existing calendar and log tools.
-    personal = False
-    for topic, pattern in (("appointments", r"appointments?|visits?|check-?ups?"), ("growth", r"weight|measurements?")):
-        if re.search(r"\bmy (?:own |next |last |previous )?(?:doctor'?s? |ob |prenatal )?(?:" + pattern + r")\b", text, re.I):
-            topics.discard(topic)
-            personal = True
+    remaining, personal = PERSONAL_RECORD.subn(" ", text)
+    if personal:
+        remaining = re.sub(r"\b(?:the|my) doctor\b", " ", remaining, flags=re.I)
+    # "List her shots" is a request for shots, not a saved checklist.
+    remaining = re.sub(r"^\s*(?:please )?list\s+", "", remaining, flags=re.I)
+    topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(remaining)}
     explicit_log = LOG_QUESTION.search(text)
     if topics:
         explicit_log = any(word.lower() not in {"growth", "weight", "appointment", "appointments", "visit", "visits",
