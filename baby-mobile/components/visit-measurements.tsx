@@ -3,8 +3,9 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { growthWords } from "@/lib/care-format";
-import { messageFor, type DeviceState, type BabyRecord } from "@/lib/models";
+import { messageFor, type DeviceState } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
+import { occurrenceAt } from "../lib/events";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
@@ -36,12 +37,6 @@ function accessStamp(state: DeviceState, id?: string) {
     Math.max(space?.access_version ?? 0, id ? state.changes?.access?.[id] ?? 0 : 0)]);
 }
 
-// Compare the underlying series, not its first start against the displayed occurrence.
-function schedule(row?: BabyRecord) {
-  return row && JSON.stringify([row.kind, row.space_id, row.child_id, row.occurred_at, row.data.category,
-    row.data.timezone, row.data.all_day, row.data.recurrence, row.data.exceptions]);
-}
-
 /**
  * What the baby measured at this visit, each a Growth entry linked to it, so the visit lists it and the Growth chart
  * plots it beside the birth and every other checkup. Numbers and a note about them only: her doctor's words go in
@@ -60,7 +55,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
     occurrence = series ? at ?? when ?? "" : "",
     // What this sheet drew with, for Save to check against what the phone holds by then.
-    access = accessStamp(b.state, child?.space_id), shownSchedule = schedule(b.records.find(row => row.id === visit.id)),
+    access = accessStamp(b.state, child?.space_id), listed = b.records.some(row => row.id === visit.id) || !!visit.data?.category,
     key = child ? JSON.stringify([b.owner, access, visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
@@ -77,9 +72,18 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     const changed = "This visit changed while the sheet was open, so nothing was saved. What you typed is kept.";
     const valid = (state: DeviceState) => {
       const latest = pendingRecords(state).find(row => row.id === visit.id);
+      if (!latest && listed) return false;
+      if (latest) {
+        const shown = occurrenceAt(latest, at);
+        if (latest.kind !== "event" || latest.space_id !== visit.space_id ||
+            (when && Date.parse(shown.occurrence_start) !== Date.parse(when)) ||
+            (series && at && Date.parse(shown.original_start) !== Date.parse(at)) ||
+            !!shown.all_day !== !!visit.data?.all_day || latest.data.timezone !== visit.data?.timezone ||
+            (visit.data?.category && latest.data.category !== visit.data.category)) return false;
+      }
       const baby = measuredBaby(state.bootstrap?.children ?? [], latest ?? visit, visitDay, today);
       return b.current() && !!baby && baby.id === child.id && accessStamp(state, baby.space_id) === access &&
-        schedule(latest) === shownSchedule && state.bootstrap?.profile.timezone === timeZone &&
+        state.bootstrap?.profile.timezone === timeZone &&
         !state.bootstrap?.spaces?.some(space => space.id === baby.space_id && space.role === "caregiver");
     };
     if (!valid(b.latest())) return setProblem(changed);
