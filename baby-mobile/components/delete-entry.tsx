@@ -10,7 +10,7 @@ import { profileToday } from "../lib/timing";
 import { useToast } from "@/components/ui";
 import { parentsVisit, visitNotes, visitQuestions } from "../lib/visits";
 import { undoableDelete } from "../lib/quick-care";
-import { concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
+import { attachmentTally, concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
 import { goesToRecentlyDeleted, keepsPhotosApart, keptPhotosNote } from "../lib/recently-deleted";
@@ -61,7 +61,7 @@ export function deleteQuestion(row: BabyRecord, waiting: readonly Pick<LocalFile
 function deletionFiles(row: BabyRecord, bootstrap: Parameters<typeof photosNote>[1], waiting: readonly Pick<LocalFile, "mime_type">[]) {
   const saved = photosNote(row, bootstrap);
   if (!waiting.length || !keepsPhotosApart(bootstrap, row.kind)) return saved;
-  return [saved, "Files that haven’t finished uploading may be lost."].filter(Boolean).join(" ");
+  return [saved || (undoableDelete(row) ? "" : "This entry is deleted for good."), "Files that haven’t finished uploading may be lost."].filter(Boolean).join(" ");
 }
 
 /**
@@ -70,9 +70,9 @@ function deletionFiles(row: BabyRecord, bootstrap: Parameters<typeof photosNote>
  */
 export function photosNote(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted" | "spaces"> | null | undefined) {
   if (!keepsPhotosApart(bootstrap, row.kind)) return "";
-  // A diaper takes photos only; anything else counts the ones this phone has read as photos.
-  const saved = row.data.attachment_ids ?? [], photos = row.kind === "diaper" ? saved.length : saved.filter((id) => knownPhoto(id)).length;
-  return keptPhotosNote(row.kind, bootstrap!.recently_deleted!.days, saved.length, photos,
+  const { photos, files, attachments } = attachmentTally(row);
+  if (files && !photos && !attachments) return "This entry and its files are deleted for good.";
+  return keptPhotosNote(row.kind, bootstrap!.recently_deleted!.days, photos + files + attachments, photos,
     familySpaces(bootstrap).some((space) => space.id === row.space_id));
 }
 
@@ -149,7 +149,7 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
   const save = (record: BabyRecord) => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) }),
     deleteAll = () => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record: stored });
-  const kept = deletionFiles(stored, b.state.bootstrap, waiting), also = kept ? ` ${kept}` : "";
+  const kept = deletionFiles(stored, (b.latest ? b.latest() : b.state).bootstrap, waiting), also = kept ? ` ${kept}` : "";
   const fromStart = Date.parse(original) <= Date.parse(stored.occurred_at);
   const scopes: MenuAction[] = [
     { title: "Just this one", icon: "calendar-number-outline", detail: `Removes ${inSentence} only. The other dates stay as they are.`,

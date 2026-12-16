@@ -807,7 +807,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               if (!(failure instanceof ApiError) || failure.local || failure instanceof MovedError || !current() || ![404, 409].includes(failure.status)) throw failure;
               // Gone already counts as done: a lost response, or the other phone deleted it too. A log the other phone
               // changed shows again with their change, and she's asked where she deleted it whether to still delete it.
-              if (failure.status === 409 && !undoableDelete(next.record)) throw failure;
+              if (failure.status === 409 && (failure.code === "recovery_unavailable" || !undoableDelete(next.record))) throw failure;
               const before = ref.current.bootstrap?.spaces,
                 server = failure.status === 404 ? null : await readRow(next.record.id);
               if (!current() || reauthenticating.current) return;

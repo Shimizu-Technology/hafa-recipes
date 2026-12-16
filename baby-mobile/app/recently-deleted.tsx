@@ -242,7 +242,7 @@ function DeletedList() {
     } catch {
       // Leave the marker for ordered sync if confirmation failed.
     }
-  }, choice.to === "restricted" ? "Recovered as a private photo." : "Restored.", true, !!choice.confirm);
+  }, choice.to === "restricted" ? (item.files.length > 1 ? "Recovered as private photos." : "Recovered as a private photo.") : "Restored.", true, !!choice.confirm);
   // Deleting a separate photo can also change a milestone’s thumbnail.
   const deleteNow = (item: TrashItem) => Alert.alert("Delete now?", "This can’t be undone.", [
     { text: "Cancel", style: "cancel" },

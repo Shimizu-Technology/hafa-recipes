@@ -273,13 +273,19 @@ async def test_a_deleted_diaper_keeps_only_its_photos_for_the_parents(fam):
     assert await held(fam) == []
 
 
-async def test_deleted_diaper_marks_birth_day_photos_as_original_only(fam):
+@pytest.mark.parametrize("later", [False, True])
+async def test_deleted_diaper_marks_birth_day_photos_as_original_only(fam, later):
     fam.api.settings.baby_shared_photo_holds_enabled = True
     child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
     photo = await recheck.upload(fam.api, fam.family, "owner")
     diaper = await save(fam, fam.h, "diaper", child_id=child["id"], data={"type": "wet", "attachment_ids": [photo]})
+    if later:
+        await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo]})
+        await delete(fam, fam.h, diaper)
+        assert not (await listed(fam, reads(fam)["owner"]))[0]["entry"].get("original_only")
     await save(fam, fam.h, child_id=child["id"], data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
-    await delete(fam, fam.h, diaper)
+    if not later:
+        await delete(fam, fam.h, diaper)
     shown, = await listed(fam, reads(fam)["owner"])
     assert shown["entry"]["original_only"] is True
     item, = await held(fam)
@@ -338,8 +344,11 @@ async def test_without_recovery_a_photographed_log_is_never_deleted(fam):
     refused = await fam.c.delete(f"{API}/records/{diaper['id']}?revision=1", headers=fam.h)
     assert refused.status_code == 409 and refused.json()["detail"] == {"code": "recovery_unavailable"}
     # A caregiver is refused alike, photos or not, so the answer never hints at hidden ones.
-    caregiver = await fam.c.delete(f"{API}/records/{plain['id']}?revision=1", headers=fam.hc)
-    assert caregiver.status_code == 409 and caregiver.json()["detail"] == {"code": "recovery_unavailable"}
+    for record in (plain, diaper):
+        caregiver = await fam.c.delete(f"{API}/records/{record['id']}?revision=1", headers=fam.hc)
+        assert caregiver.status_code == 409 and caregiver.json()["detail"] == {"code": "recovery_unavailable"}
+    feed = await save(fam, fam.h, "feeding", data={"method": "bottle", "amount": 60, "unit": "ml"})
+    await delete(fam, fam.hc, feed)
     await delete(fam, fam.h, plain)
     async with fam.api.sessions() as db:
         assert (await db.get(BabyRecord, UUID(diaper["id"]))).deleted_at is None

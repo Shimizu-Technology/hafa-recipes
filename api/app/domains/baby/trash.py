@@ -742,7 +742,7 @@ async def readable_children(db, access, values):
         BabyChild.id.in_(ids), access.condition(BabyChild), BabyChild.deleted_at.is_(None)))}
 
 
-def item_response(access, grant, item, files, children):
+def item_response(access, grant, item, files, children, protected):
     snapshot, files = item.snapshot, files_for(access, grant, item, files)
     data = snapshot.get("data") or {}
     child = snapshot.get("child_id")
@@ -754,7 +754,7 @@ def item_response(access, grant, item, files, children):
     elif snapshot.get("deleted_entry"):
         # Never who deleted it: only that the entry is gone and these photos aren't.
         entry["deleted"] = True
-        if original_only(item, files):
+        if original_only(item, files) or protected.intersection(item.attachment_ids):
             entry["original_only"] = True
     return {"id": str(item.id), "kind": item.kind, "space_id": str(item.space_id), "record_id": str(item.record_id),
             "deleted_at": item.deleted_at, "purge_after": item.purge_after, "entry": entry,
@@ -824,7 +824,16 @@ async def recently_deleted(user: User, db: Database, access: Access = None, limi
         mark = batch[-1].deleted_at, batch[-1].id
     more, shown = len(shown) > limit, shown[:limit]
     children = await readable_children(db, access, [item.snapshot.get("child_id") for item in shown])
-    return {"items": [item_response(access, grants[item.space_id], item, files, children) for item in shown],
+    # A shared photo may have gained a Birth day link since deletion. Check the page in batches by space.
+    protected, groups = set(), {}
+    for item in shown:
+        if item.snapshot.get("deleted_entry"):
+            groups.setdefault(item.space_id, (item, set()))[1].update(item.attachment_ids)
+    for item, ids in groups.values():
+        protected.update(await labor_linked_ids(db, access, item.generation, ids))
+        retained, _ = await birth_protections(db, item, ids, at)
+        protected.update(retained)
+    return {"items": [item_response(access, grants[item.space_id], item, files, children, protected) for item in shown],
             "days": TRASH_DAYS, "next": page_mark(shown[-1]) if more else None}
 
 

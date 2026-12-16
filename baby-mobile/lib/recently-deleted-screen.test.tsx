@@ -100,7 +100,7 @@ describe("Recently Deleted", () => {
     await act(async () => { await sheet().props.actions[0].onPress(); });
     await act(async () => undefined);
     expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "d" }), { generation: 4, space_id: "fam" }, { to: "restricted" });
-    expect(mock.toast).toHaveBeenCalledWith("Recovered as a private photo.");
+    expect(mock.toast).toHaveBeenCalledWith("Recovered as private photos.");
   });
   it("restores in the item's own space and generation, reads the list again and syncs", async () => {
     const api = setup();

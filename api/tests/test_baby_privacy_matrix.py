@@ -101,10 +101,7 @@ async def matrix(privacy_api):
 
 
 async def owner_deletes(api, space, png):
-    """Two moments with a photo each, deleted by the owner, kept in Recently Deleted (072 applied here)."""
-    async with api.engine.begin() as connection:
-        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
-            await connection.execute(text(ddl))
+    """Two moments with a photo each, deleted by the owner, kept in Recently Deleted."""
     h, kept = records.headers(space, "owner", 1), []
     for title in ("TRASH_RESTORE", "TRASH_ERASE"):
         photo = str(uuid4())
@@ -121,7 +118,6 @@ async def owner_deletes(api, space, png):
 
 @pytest.mark.parametrize("actor", ROLES)
 @pytest.mark.parametrize("destination", ["family", "personal"])
-@pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_every_endpoint_role_and_space(matrix, actor, destination):
     api, owner, family, personal, seeded, png, at, invitation = matrix
     c, sample = api.client, seeded[destination]
@@ -252,6 +248,10 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     capability = {"Authorization": "Bearer " + session.json()["token"]} if parent else {"Authorization": "Bearer invalid"}
     await call("POST", API + "/share/captures", 202 if parent else 401, headers=capability, json=native.capture())
     await call("DELETE", API + "/share/session", 204 if parent else 401, headers=capability)
+    # Apply just 072 before testing caregiver deletes, leaving the other compatibility checks on their baseline.
+    async with api.engine.begin() as connection:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await connection.execute(text(ddl))
     await call("DELETE", f"{API}/records/{rows['care']['id']}?revision=2", 204 if member else hidden)
     await call("DELETE", f"{API}/children/{child}?revision={2 if parent else 1}", 204 if parent else hidden)
     await call("DELETE", API + "/data?generation=1", 422)
