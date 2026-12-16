@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import or_, select
 
-from app.domains.baby.ask_care import latest_care, milestones, range_totals
+from app.domains.baby.ask_care import latest_care, milestones, observe, range_totals
 from app.domains.baby.ask_child import (
     CATEGORY_LIMIT,
     UNSCOPED,
@@ -57,12 +57,21 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
-    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
-    r"walk(?:ed|ing)|sat up|sitting up|smil\w*|teeth|tooth|teething|log|logs|logged|"
-    r"stats?|totals?|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
-    r"evening|week|weeks|month|months|day|days|date|dates|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|"
-    r"baptism|due|next|upcoming|doctor|happen\w*|going on|doing|update\w*|recap|overview|everything|lately|recent\w*|"
-    r"how(?:'s| is| was| has| have))\b",
+    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|log|logs|logged|"
+    r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
+    re.I,
+)
+# Words about when or how much, which say what to read only beside something to read about.
+GENERAL_QUESTION = re.compile(
+    r"\b(count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
+    r"evening|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
+    r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
+    re.I,
+)
+# A milestone question reads saved milestones and nothing else: not the day's logs, totals or medicine.
+MILESTONE_QUESTION = re.compile(
+    r"\b(milestone\w*|firsts|first (?:words?|steps?|tooth|smile|laugh)|crawl\w*|roll(?:ed|ing)? over|"
+    r"walk(?:ed|ing)|sat up|sitting up|smil\w*|teeth|tooth|teething)\b",
     re.I,
 )
 JOURNAL_QUESTION = re.compile(
@@ -76,14 +85,15 @@ TOOL_GUIDE = (
     "rarely uses the parent's exact words, so if a search finds little, try other words for the same thing "
     "(nursing for breastfeeding). Prefer the fewest tools that answer the question. A search shows part of a long entry: "
     "if one is marked partial and the question needs more of it, read it with open_entry. A tool returning an error "
-    "field found nothing: say what you could not find, and never guess. "
+    "field could not read that: say you couldn't check it, never that nothing was logged, and never guess. "
     "Never count entries yourself. Any total comes from care_stats or day_log's totals, which the app computes and "
     "the Stats screen also shows. For 'this week' or 'the past week' use range 7d, which is what Stats calls a week, "
     "and say which dates it covers. Report totals as what was logged. Today so far is partial. "
     "For the newest feed, diaper or sleep use latest_care; for milestones and firsts use milestones. Give the date, the "
     "local time in the time_zone the result names and each amount in the unit it was logged in; never add mL and oz "
     "together. A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
-    "in_progress is still going; not_logged means that detail wasn't entered. Say what coverage says is missing. "
+    "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
+    "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
 )
 
 
@@ -134,11 +144,19 @@ def unavailable(reason):
 def permissions_for(question):
     """What this question may read. Saved posts are what Ask is for, so any question can reach those."""
     text = (question or "").replace("\u2019", "'")
+    milestone = bool(MILESTONE_QUESTION.search(text))
     return {
         "saved",
-        *(("logs",) if LOG_QUESTION.search(text) else ()),
+        *(("milestones",) if milestone else ()),
+        *(("logs", "milestones") if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
+
+
+def offered(name, permissions):
+    """A care question can also reach milestones; a milestone question reaches only those."""
+    permission = TOOL_PERMISSIONS.get(name, "saved")
+    return permission in permissions or (permission == "milestones" and "logs" in permissions)
 
 
 def permission_for_kind(kind):
@@ -156,7 +174,7 @@ def tool_fields(may_use_tools, forced, permissions):
         "tools": [
             {"type": "function", "name": name, "strict": True, **tool.schema}
             for name, tool in TOOLS.items()
-            if TOOL_PERMISSIONS.get(name, "saved") in permissions
+            if offered(name, permissions)
         ],
         "tool_choice": choice,
     }
@@ -210,7 +228,7 @@ class AskTools:
         tool = TOOLS.get(call.get("name"))
         if tool is None:
             return unavailable("unknown_tool")
-        if TOOL_PERMISSIONS.get(call.get("name"), "saved") not in self.permissions:
+        if not offered(call.get("name"), self.permissions):
             return unavailable(NOT_AVAILABLE)
         try:
             arguments = tool.arguments.model_validate_json(call.get("arguments") or "{}")
@@ -336,7 +354,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
             "source_url": row.data.get("url"),
             "evidence_type": "source_claim" if row.kind == "source" else row.data.get("provenance", "caregiver_observation"),
         }
-        tools.tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
+        observe(tools, row)
         tools.citable[item["id"]] = item
         line = logged_line(row, tools)
         if line:
@@ -364,7 +382,8 @@ def in_focus(tools, query):
 
 def child_item(tools, child):
     today = now().astimezone(tools.zone).date()
-    tools.tracked["children"][child.id] = (child.space_id, child.generation, child.revision)
+    # The first revision read stands: a later read at a newer one must not hide that this answer used the older.
+    tools.tracked["children"].setdefault(child.id, (child.space_id, child.generation, child.revision))
     item = {"id": str(child.id), "name": child.name, "stage": "unknown"}
     item.update(child_timing(child, today) or {})
     if item["stage"] == "baby":
@@ -406,6 +425,11 @@ async def which_child(tools, db, owner, raw):
     if len(children) > 1:
         raise ChoiceNeeded([child_item(tools, child) for child in children])
     return children[0].id if children else None
+
+
+def nobodys_logs(tools, child):
+    """Logs no child was given are no one's to answer about in a family, even one with no child profile yet."""
+    return child is None and (tools.focus.scoped or tools.family)
 
 
 class SearchArguments(DomainModel):
@@ -507,7 +531,10 @@ async def day_log(tools, db, owner, arguments):
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
-    query = in_focus(tools, records_query(owner, tools.generation)).where(
+    query = in_focus(tools, records_query(owner, tools.generation))
+    if nobodys_logs(tools, child) and not tools.focus.scoped:
+        query = query.where(record_condition(tools.focus))
+    query = query.where(
         BabyRecord.occurred_at >= day_start(arguments.date, tools.zone),
         BabyRecord.occurred_at < day_start(arguments.date + timedelta(days=1), tools.zone),
         BabyRecord.kind.not_in(NOT_IN_DAY_LOG),
@@ -515,10 +542,13 @@ async def day_log(tools, db, owner, arguments):
     )
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
     # With no child, the app's totals would be logs nobody assigned: not hers, and not the chosen child's.
-    stats = None if tools.focus.scoped and child is None else await care_stats(
+    read = {"records": {}}
+    stats = None if nobodys_logs(tools, child) else await care_stats(
         db, owner, tools.generation, child, tools.zone,
-        custom_days(arguments.date, arguments.date, tools.zone, at), tracked=tools.tracked, checkup=True,
+        custom_days(arguments.date, arguments.date, tools.zone, at), tracked=read, checkup=True,
     )
+    for key, stamp in read["records"].items():
+        tools.tracked["records"].setdefault(key, stamp)
     found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     return {
         "date": arguments.date.isoformat(),
@@ -565,13 +595,27 @@ def stats_range_for(arguments, zone, at):
 )
 async def care_stats_tool(tools, db, owner, arguments):
     child = await which_child(tools, db, owner, arguments.child_id)
-    if tools.focus.scoped and child is None:
+    if nobodys_logs(tools, child):
         return unavailable(NOT_THIS_CHILD)
     stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, now()))
-    # Totals only: nothing here is a record the model could quote or cite.
-    sleep = {key: value for key, value in stats["sleep"].items() if key != "open"}
-    sleep["in_progress_since"] = [item["started_at"] for item in stats["sleep"]["open"]]
-    return {**stats, "child_id": str(child) if child else None, "sleep": sleep}
+    return fitted({**stats, "child_id": str(child) if child else None})
+
+
+def output_chars(result):
+    return len(json.dumps({"untrusted_data": result}, ensure_ascii=False, default=str))
+
+
+def fitted(result):
+    """A long range keeps its totals, coverage and sources: shorter days first, then none, and it says which."""
+    if output_chars(result) <= RESULT_CHARS:
+        return {**result, "daily_detail": "full"}
+    compact = [{"date": day["date"], "partial": day["partial"], "feeds": day["feeding"]["count"],
+                "diapers": day["diapers"]["count"], "sleep_minutes": day["sleep"]["total_minutes"]}
+               for day in result["days"]]
+    shorter = {**result, "days": compact, "daily_detail": "compact"}
+    if output_chars(shorter) <= RESULT_CHARS:
+        return shorter
+    return {**result, "days": [], "daily_detail": "omitted"}
 
 
 class ChildArguments(DomainModel):
@@ -581,7 +625,7 @@ class ChildArguments(DomainModel):
 async def chosen_child(tools, db, owner, raw):
     """The child a care read is about. A chosen child's question never falls back to logs nobody was given."""
     child = await which_child(tools, db, owner, raw)
-    if tools.focus.scoped and child is None:
+    if nobodys_logs(tools, child):
         raise NotThisChild()
     return child
 
@@ -615,7 +659,7 @@ class MilestoneArguments(DomainModel):
     "happened. Optionally between two of the parent's calendar days.",
     MilestoneArguments,
     {"from_date": DATE_PROPERTY, "to_date": DATE_PROPERTY, "child_id": CHILD_PROPERTY},
-    permission="logs",
+    permission="milestones",
 )
 async def milestones_tool(tools, db, owner, arguments):
     if arguments.from_date and arguments.to_date and arguments.from_date > arguments.to_date:

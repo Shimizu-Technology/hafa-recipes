@@ -646,9 +646,14 @@ async def test_every_tool_reads_only_what_each_role_may_see(baby_api, family, ro
     tools, readable, today = make_tools(actor, personal=personal, family_on=True), role in {"parent", "second_parent"}, at.date().isoformat()
     assert (post in json.dumps(await run(baby_api, tools, "search_saved", query="FAMILY_POST_WORD"))) == readable
     assert ("FAMILY_CHILD_WORD" in json.dumps(await run(baby_api, tools, "baby_profile"))) == readable
-    assert (await run(baby_api, tools, "day_log", date=today, child_id=None))["totals"]["diapers"]["poo"] == (1 if readable else 0)
-    assert (await run(baby_api, tools, "care_stats", range="24h", from_date=None, to_date=None, child_id=None))["diapers"]["poo"] == (1 if readable else 0)
-    assert ((await run(baby_api, tools, "latest_care", child_id=None))["diaper"]["status"] == "logged") == readable
+    day = await run(baby_api, tools, "day_log", date=today, child_id=None)
+    stats = await run(baby_api, tools, "care_stats", range="24h", from_date=None, to_date=None, child_id=None)
+    latest = await run(baby_api, tools, "latest_care", child_id=None)
+    if readable:
+        assert day["totals"]["diapers"]["poo"] == 1 and stats["diapers"]["poo"] == 1 and latest["diaper"]["status"] == "logged"
+    else:
+        # No child readable: logs nobody was given are not an answer either, so nothing is counted or shown.
+        assert day["totals"] is None and stats == latest == {"error": "only_the_chosen_child"}
     assert ("FAMILY_EVENT_WORD" in json.dumps(await run(baby_api, tools, "events", from_date=today, to_date=today, child_id=None))) == readable
     journal = json.dumps(await run(baby_api, tools, "journal", query=None, from_date=None, to_date=None))
     assert ("SHARED_JOURNAL_WORD" in journal) == readable and ("OWNER_PRIVATE_WORD" in journal) == (actor == "owner")

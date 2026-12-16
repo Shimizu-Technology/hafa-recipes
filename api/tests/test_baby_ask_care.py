@@ -2,18 +2,38 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from types import SimpleNamespace
+from uuid import UUID, uuid4
 
 import pytest
 
-from app.domains.baby.ask_care import IN_PROGRESS, LOGGED, NONE_LOGGED, care_details, feed_details
+from app.domains.baby import ask_care
+from app.domains.baby.ask_care import (
+    END_NOT_USABLE,
+    IN_PROGRESS,
+    LOGGED,
+    NONE_LOGGED,
+    SOURCE_LIMIT,
+    care_details,
+    feed_details,
+    observe,
+    range_totals,
+)
 from app.domains.baby.ask_child import Focus
-from app.domains.baby.ask_tools import NOT_THIS_CHILD, permissions_for
+from app.domains.baby.ask_tools import (
+    NOT_AVAILABLE,
+    NOT_THIS_CHILD,
+    RESULT_CHARS,
+    TOOL_GUIDE,
+    fitted,
+    output_chars,
+    permissions_for,
+)
 from app.domains.baby.models import BabyRecord
-from app.domains.baby.stats import care_stats, last_days
+from app.domains.baby.stats import care_stats, custom_days, last_days, summarize
 from tests import test_baby_access as foundation
 from tests import test_baby_family_records as records
-from tests.test_baby_ask_child import a_family, ask, provider_saw, tool_outputs
+from tests.test_baby_ask_child import a_family, ask, consent, provider_saw, tool_outputs
 from tests.test_baby_ask_tools import GUAM, add, add_child, family_setup, make_tools, run
 from tests.test_baby_ask_v2 import answered, stub, tool_call  # noqa: F401
 
@@ -38,17 +58,158 @@ async def set_data(baby_api, record_id, **changes):
         await db.commit()
 
 
-@pytest.mark.parametrize(("question", "logs"), [
-    ("When did she first crawl?", True),
-    ("Has Ana rolled over yet?", True),
-    ("Any firsts this month?", True),
-    ("When was her first smile?", True),
-    ("What did my post say about first trimester tips?", False),
+LOG_TOOLS = {"day_log", "care_stats", "events", "latest_care"}
+
+
+@pytest.mark.parametrize(("question", "milestones", "logs"), [
+    ("When did she first crawl?", True, False),
+    ("Has Ana rolled over yet?", True, False),
+    ("Her first smile?", True, False),
+    ("Is she teething?", True, False),
+    ("Any firsts this month?", True, False),
+    ("What happened this month?", True, True),
+    ("When was her first smile, and when did she last feed?", True, True),
+    ("How much did she drink today?", True, True),
+    ("What did my post say about first trimester tips?", False, False),
 ])
-def test_milestone_words_offer_the_child_reads_and_nothing_wider(question, logs):
+def test_milestone_words_offer_milestones_and_only_care_words_offer_logs(question, milestones, logs):
     assert ("logs" in permissions_for(question)) is logs
     offered = {tool["name"] for tool in make_tools(question=question).request_fields(True)["tools"]}
-    assert ({"latest_care", "milestones"} <= offered) is logs
+    assert ("milestones" in offered) is milestones
+    assert (LOG_TOOLS & offered) == (LOG_TOOLS if logs else set())
+
+
+@pytest.mark.parametrize("name", ["day_log", "care_stats", "latest_care", "events"])
+async def test_a_milestone_only_question_cannot_run_a_log_read(name):
+    arguments = {"day_log": {"date": "2026-12-01", "child_id": None}, "latest_care": {"child_id": None},
+                 "care_stats": {"range": "7d", "from_date": None, "to_date": None, "child_id": None},
+                 "events": {"from_date": "2026-12-01", "to_date": "2026-12-01", "child_id": None}}[name]
+    tools = make_tools(question="Her first smile?")
+    # Refused before anything is read: no database is touched.
+    assert await tools.call(None, "owner", {"name": name, "arguments": json.dumps(arguments)}) == {"error": NOT_AVAILABLE}
+
+
+def test_the_model_is_never_told_a_failed_read_means_nothing_was_logged():
+    assert "found nothing" not in TOOL_GUIDE and "never that nothing was logged" in TOOL_GUIDE
+
+
+NOW = datetime(2026, 12, 16, 2, tzinfo=UTC)  # Noon in Guam.
+
+
+def local(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute, tzinfo=GUAM)
+
+
+def row(kind, at, revision=1, **data):
+    return SimpleNamespace(id=uuid4(), kind=kind, occurred_at=at, data=data, space_id=uuid4(), generation=1, revision=revision)
+
+
+async def totals_from(monkeypatch, rows, tools=None, stats_range=None):
+    async def fake_rows(*_, **__):
+        return sorted(rows, key=lambda item: item.occurred_at, reverse=True)
+
+    monkeypatch.setattr(ask_care, "care_rows", fake_rows)
+    tools = tools or make_tools()
+    return tools, await range_totals(tools, None, "owner", uuid4(), stats_range or last_days(7, GUAM, NOW))
+
+
+async def test_a_sleep_still_going_from_yesterday_is_pending_not_nothing_logged(monkeypatch):
+    _, result = await totals_from(monkeypatch, [row("sleep", local(15, 21))])
+    sleep = result["coverage"]["sleep"]
+    assert result["sleep"]["sleeps"] == 0 and result["sleep"]["total_minutes"] == 0
+    assert sleep["status"] == IN_PROGRESS and sleep["in_progress"] == 1
+    assert sleep["days_with_sleep_in_progress"] == ["2026-12-15", "2026-12-16"]
+    assert "2026-12-15" not in sleep["finished_days_with_nothing_logged"]
+    assert "2026-12-14" in sleep["finished_days_with_nothing_logged"]
+
+
+async def test_sleep_presence_is_by_day_whatever_its_minutes(monkeypatch):
+    across = row("sleep", local(12, 23), end_at=local(13, 1).isoformat())
+    zero = row("sleep", local(14, 3), end_at=local(14, 3).isoformat())
+    _, result = await totals_from(monkeypatch, [across, zero])
+    sleep, days = result["coverage"]["sleep"], {day["date"]: day for day in result["days"]}
+    # A finished sleep across midnight is minutes on both days.
+    assert (days["2026-12-12"]["sleep"]["total_minutes"], days["2026-12-13"]["sleep"]["total_minutes"]) == (60, 60)
+    assert sleep["status"] == LOGGED and sleep["end_not_usable"] == 1
+    # A zero-length sleep adds no minutes, but the day had a sleep logged: not the same as none.
+    assert days["2026-12-14"]["sleep"]["total_minutes"] == 0 and sleep["days_with_end_not_usable"] == ["2026-12-14"]
+    assert not {"2026-12-12", "2026-12-13", "2026-12-14"} & set(sleep["finished_days_with_nothing_logged"])
+    assert sleep["days_with_sleep_in_progress"] == []
+
+
+@pytest.mark.parametrize(("rows", "status"), [
+    ([], NONE_LOGGED),
+    ([row("sleep", local(14, 3), end_at="not a time")], END_NOT_USABLE),
+    ([row("sleep", local(16, 9))], IN_PROGRESS),
+    ([row("sleep", local(16, 9)), row("sleep", local(15, 9), end_at=local(15, 10).isoformat())], LOGGED),
+])
+async def test_each_sleep_status_is_distinct(monkeypatch, rows, status):
+    assert (await totals_from(monkeypatch, rows))[1]["coverage"]["sleep"]["status"] == status
+
+
+async def test_a_running_feed_counts_its_day_and_says_it_is_going(monkeypatch):
+    _, result = await totals_from(monkeypatch, [row("feeding", local(15, 23, 50), method="breast", side="left", state="running")])
+    feeding = result["coverage"]["feeding"]
+    assert feeding["in_progress"] == 1 and "2026-12-15" not in feeding["finished_days_with_nothing_logged"]
+
+
+async def test_totals_cite_a_bounded_set_of_the_logs_they_count_and_keep_ids_out_of_the_totals(monkeypatch):
+    feeds = [row("feeding", local(16, 11) - timedelta(minutes=10 * n), method="bottle", amount=3, unit="oz")
+             for n in range(SOURCE_LIMIT + 2)]
+    before = row("feeding", local(8, 9), method="bottle", amount=9, unit="oz")  # Before the range: not counted.
+    going = row("sleep", local(8, 22))  # Began before the range and still going into it.
+    tools, result = await totals_from(monkeypatch, [*feeds, before, going])
+    sources = result.pop("sources")
+    assert sources["per_kind_limit"] == SOURCE_LIMIT and sources["all_shown"] is False
+    assert [item["record_id"] for item in sources["records"] if item["kind"] == "feeding"] == [str(item.id) for item in feeds[:SOURCE_LIMIT]]
+    assert [item["record_id"] for item in sources["records"] if item["kind"] == "sleep"] == [str(going.id)]
+    assert str(before.id) not in tools.citable
+    first = sources["records"][0]
+    assert set(first) == {"record_id", "kind", "at", "summary"} and first["summary"] == "Bottle · 3 oz" and first["at"].endswith("+10:00")
+    cited = tools.citable[first["record_id"]]
+    assert (cited["kind"], cited["title"], cited["excerpt"]) == ("feeding", "Feeding", "Bottle · 3 oz")
+    assert tools.displays[first["record_id"]] == "Bottle · 3 oz" and not tools.notes and not tools.logged
+    # Every id is under sources. The totals, days and coverage carry none.
+    totals = json.dumps(result, default=str)
+    assert not any(str(item.id) in totals for item in [*feeds, before, going])
+    assert result["sleep"]["in_progress_since"] == [local(8, 22).isoformat()] and "open" not in result["sleep"]
+
+
+async def test_a_log_read_twice_keeps_the_revision_first_read_in_either_order(monkeypatch):
+    bottle = row("feeding", local(16, 9), method="bottle", amount=3, unit="oz")
+    corrected = SimpleNamespace(**{**vars(bottle), "revision": 2, "data": {**bottle.data, "amount": 4}})
+    # Something else read it first, then the totals read it after another phone's correction.
+    tools = make_tools()
+    observe(tools, bottle)
+    tools, result = await totals_from(monkeypatch, [corrected], tools)
+    assert result["feeding"]["bottle_oz"] == 4 and tools.tracked["records"][bottle.id][2] == 1
+    # The totals first, then another read of the corrected log.
+    tools, result = await totals_from(monkeypatch, [bottle])
+    observe(tools, corrected)
+    assert result["feeding"]["bottle_oz"] == 3 and tools.tracked["records"][bottle.id][2] == 1
+
+
+def test_a_sparse_92_day_range_keeps_its_totals_coverage_and_sources_within_the_result_limit():
+    stats_range = custom_days(NOW.date() - timedelta(days=91), NOW.date(), GUAM, NOW)
+    result = summarize([], stats_range, GUAM, checkup=True)
+    every_day = [day["date"] for day in result["days"]]
+    result |= {
+        "time_zone": "Pacific/Guam", "units": ask_care.UNITS, "child_id": str(uuid4()),
+        "coverage": {"all_logs_counted": True, "today_is_partial": True,
+                     **{kind: {"status": NONE_LOGGED, "finished_days_with_nothing_logged": every_day[:-1]}
+                        for kind in ("feeding", "diapers", "sleep")}},
+        "sources": {"records": [{"record_id": str(uuid4()), "kind": "feeding", "at": "2026-12-16T09:00:00+10:00",
+                                 "summary": "Bottle · 3 oz"}] * 3 * SOURCE_LIMIT, "per_kind_limit": SOURCE_LIMIT, "all_shown": True},
+    }
+    assert output_chars(result) > RESULT_CHARS  # Every day in full would be refused as too large.
+    shown = fitted(result)
+    assert output_chars(shown) <= RESULT_CHARS and shown["daily_detail"] in {"compact", "omitted"}
+    for key in ("feeding", "diapers", "sleep", "complete", "units", "coverage", "sources", "range"):
+        assert shown[key] == result[key], key
+    if shown["daily_detail"] == "compact":
+        assert [day["date"] for day in shown["days"]] == every_day
+    small = fitted(summarize([], last_days(7, GUAM, NOW), GUAM, checkup=True))
+    assert small["daily_detail"] == "full" and len(small["days"]) == 8
 
 
 def test_a_missing_amount_or_duration_is_never_zero():
@@ -137,14 +298,14 @@ async def test_totals_say_what_they_could_not_count_and_keep_the_stats_numbers(b
         {"method": "breast", "side": "left", "duration_minutes": 10},
         {"method": "breast", "side": "right"},
     ]
-    for hours, data in enumerate(feeds, start=1):
-        await add(baby_api, shared, kind="feeding", title="Feed", child_id=ana, occurred_at=ago(hours=hours), data=data)
+    ids = [await add(baby_api, shared, kind="feeding", title="Feed", child_id=ana, body="ANA_NOTE", occurred_at=ago(hours=hours), data=data)
+           for hours, data in enumerate(feeds, start=1)]
     ended = await add(baby_api, shared, kind="feeding", title="Feed", child_id=ana, occurred_at=ago(hours=7), data={"method": "breast", "side": "left"})
     await set_data(baby_api, ended, state="unknown_end")
     going = await add(baby_api, shared, kind="feeding", title="Feed", child_id=ana, occurred_at=ago(minutes=5), data={"method": "breast", "side": "left"})
     await set_data(baby_api, going, state="running")
-    await add(baby_api, shared, kind="diaper", title="Sibling", child_id=bea, occurred_at=ago(hours=2), data={"type": "dirty"})
-    await add(baby_api, shared, kind="diaper", title="Loose", occurred_at=ago(hours=2), data={"type": "dirty"})
+    sibling = await add(baby_api, shared, kind="diaper", title="Sibling", child_id=bea, occurred_at=ago(hours=2), data={"type": "dirty"})
+    loose = await add(baby_api, shared, kind="diaper", title="Loose", occurred_at=ago(hours=2), data={"type": "dirty"})
 
     tools = chosen(make_tools(personal=mine, family_on=True, question=QUESTION), ana, mine)
     result = await run(baby_api, tools, "care_stats", range="7d", from_date=None, to_date=None, child_id=None)
@@ -164,7 +325,15 @@ async def test_totals_say_what_they_could_not_count_and_keep_the_stats_numbers(b
     assert len(coverage["diapers"]["finished_days_with_nothing_logged"]) == 7
     assert coverage["today_is_partial"] is True and coverage["all_logs_counted"] is True
     assert coverage["sleep"] == {"status": NONE_LOGGED, "finished_days_with_nothing_logged": coverage["sleep"]["finished_days_with_nothing_logged"],
-                                 "in_progress": 0, "end_not_usable": 0}
+                                 "days_with_sleep_in_progress": [], "days_with_end_not_usable": [], "in_progress": 0, "end_not_usable": 0}
+    # Each counted feed is citable by id under sources, with what the totals read and none of the notes.
+    assert {item["record_id"] for item in result["sources"]["records"]} == {*ids, ended, going}
+    assert result["sources"]["all_shown"] is True and result["daily_detail"] == "full"
+    assert {*ids, ended, going} <= set(tools.citable) and not {sibling, loose} & set(tools.citable)
+    assert "ANA_NOTE" not in json.dumps(result) + json.dumps(tools.citable) + json.dumps(tools.displays)
+    assert not set(tools.notes) & {*ids, ended, going}
+    aggregate = json.dumps({key: value for key, value in result.items() if key != "sources"})
+    assert not any(identifier in aggregate for identifier in (*ids, ended, going, sibling, loose))
 
 
 @needs_database
@@ -210,3 +379,57 @@ async def test_care_reads_through_ask_never_send_a_sibling_unassigned_or_labor_e
     assert "ANA_FIRST" in seen and not any(word in seen for word in ("BEA_SECRET", "UNASSIGNED_SECRET", "LABOR_SECRET"))
     outputs = tool_outputs(stub)
     assert outputs[-1]["milestones"][0]["title"] == "ANA_FIRST"
+
+
+INTERLEAVED = {"latest_care": {"child_id": None}, "care_stats": {"range": "24h", "from_date": None, "to_date": None, "child_id": None}}
+
+
+@needs_database
+@pytest.mark.parametrize("first", ["latest_care", "care_stats"])
+async def test_a_bottle_corrected_between_two_reads_keeps_the_revision_first_read(baby_api, family, first):
+    mine, shared, ana, _ = await siblings(baby_api, family)
+    bottle = await add(baby_api, shared, kind="feeding", title="Bottle", child_id=ana, occurred_at=ago(hours=1),
+                       data={"method": "bottle", "amount": 3, "unit": "oz"})
+    tools = chosen(make_tools(personal=mine, family_on=True, question=QUESTION), ana, mine)
+    second = next(name for name in INTERLEAVED if name != first)
+    await run(baby_api, tools, first, **INTERLEAVED[first])
+    # "Actually 4 oz" from the other phone, before the second read of the same turn.
+    corrected = await baby_api.client.patch(f"{API}/records/{bottle}", headers=shared, json={
+        "revision": 1, "data": {"method": "bottle", "amount": 4, "unit": "oz"}})
+    assert corrected.status_code == 200, corrected.text
+    after = await run(baby_api, tools, second, **INTERLEAVED[second])
+    assert (after["feeding"]["amount"] if second == "latest_care" else after["feeding"]["bottle_oz"]) == 4
+    # The answer used 3 oz, so the save-time check must still compare against revision 1 and refuse.
+    assert tools.tracked["records"][UUID(bottle)][2] == 1
+
+
+@needs_database
+async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_ask(baby_api, family, stub):  # noqa: F811
+    c, shared = baby_api.client, records.headers(family)
+    mine, _ = await family_setup(baby_api)
+    personal = records.headers(mine, generation=1)
+    await consent(c, personal)
+    baby_api.settings.baby_new_kinds_enabled = True
+    loose = [
+        await add(baby_api, shared, kind="feeding", title="UNASSIGNED_SECRET", body="UNASSIGNED_SECRET", occurred_at=ago(hours=1),
+                  data={"method": "bottle", "amount": 4, "unit": "oz"}),
+        await add(baby_api, personal, kind="diaper", title="Diaper", body="UNASSIGNED_SECRET", occurred_at=ago(hours=2), data={"type": "dirty"}),
+        await add(baby_api, shared, kind="sleep", title="Sleep", occurred_at=ago(hours=3), data={}),
+        await add(baby_api, shared, kind="milestone", title="UNASSIGNED_SECRET", occurred_at=ago(days=2), data={}),
+    ]
+    today = datetime.now(GUAM).date().isoformat()
+    stub.replies = [
+        tool_call("latest_care", json.dumps({"child_id": None})),
+        tool_call("milestones", json.dumps({"child_id": None, "from_date": None, "to_date": None}), call_id="call_2"),
+        tool_call("care_stats", json.dumps({"range": "7d", "from_date": None, "to_date": None, "child_id": None}), call_id="call_3"),
+        tool_call("day_log", json.dumps({"date": today, "child_id": None}), call_id="call_4"),
+        tool_call("care_stats", json.dumps({"range": "7d", "from_date": None, "to_date": None, "child_id": "none"}), call_id="call_5"),
+        answered(),
+    ]
+    response = await ask(c, personal, QUESTION, ask_v2=True)
+    assert response.status_code == 200, response.text
+    outputs = tool_outputs(stub)
+    assert outputs[:3] == [{"error": NOT_THIS_CHILD}] * 3 and outputs[4] == {"error": NOT_THIS_CHILD}
+    assert outputs[3]["totals"] is None and outputs[3]["entries"] == []
+    seen = provider_saw(stub)
+    assert "UNASSIGNED_SECRET" not in seen and not any(identifier in seen for identifier in loose)

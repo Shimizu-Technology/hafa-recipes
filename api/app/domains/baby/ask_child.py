@@ -25,7 +25,7 @@ JOURNAL_KINDS = ("journal", "question")
 CHILD_SCOPE_KEY = "child_scope"
 HISTORY_RECORDS = "history_records"
 NO_CHILD = "none"
-READS = {"logs", "journal"}
+READS = {"logs", "milestones", "journal"}
 
 
 class Focus(NamedTuple):

@@ -12,6 +12,7 @@ from app.domains.baby.stats import (
     ROW_LIMIT,
     care_query,
     care_rows,
+    day_pieces,
     number_in,
     sleep_end,
     summarize,
@@ -19,7 +20,9 @@ from app.domains.baby.stats import (
 )
 
 LOGGED, IN_PROGRESS, NONE_LOGGED = "logged", "in_progress", "none_logged"
+END_NOT_USABLE = "end_not_usable"  # A sleep was logged, but its end can't be counted: not the same as none.
 MILESTONE_LIMIT = 40
+SOURCE_LIMIT = 10  # Per kind, newest first: enough to check a total against, never every log in a long range.
 LATEST_COVERAGE = ("Every log for this child saved to Håfa Baby up to now. A log still waiting to sync on a phone "
                    "is not here, so nothing logged means nothing was logged, not that nothing happened.")
 MILESTONE_COVERAGE = ("Milestones and firsts saved for this child. One not saved here may still have happened: "
@@ -29,6 +32,11 @@ UNITS = {
     "breast": "minutes",
     "sleep": "minutes",
 }
+
+
+def observe(tools, row):
+    """The first revision read stands. A later read at a newer one must not hide that this answer used the older."""
+    tools.tracked["records"].setdefault(row.id, (row.space_id, row.generation, row.revision))
 
 
 def zone_name(zone):
@@ -116,17 +124,77 @@ def gaps(category, key, days):
     return [day["date"] for day in days if not day["partial"] and not day[category][key]]
 
 
+def sleep_state(row):
+    stop = sleep_end(row.data if isinstance(row.data, dict) else {})
+    if stop is None:
+        return IN_PROGRESS, None
+    if stop is False or stop <= row.occurred_at:
+        return END_NOT_USABLE, None
+    return LOGGED, stop
+
+
+def sleep_days(rows, stats_range, zone):
+    """Each day's sleep logs by what they are, whatever minutes they add: a sleep still going covers every day
+    from its start until now, and one with no usable end marks the day it began."""
+    days = {day.isoformat(): set() for day in stats_range.days}
+    for row in rows:
+        if row.kind != "sleep" or row.occurred_at >= stats_range.end:
+            continue
+        state, stop = sleep_state(row)
+        if state == END_NOT_USABLE:
+            if row.occurred_at >= stats_range.start:
+                days[row.occurred_at.astimezone(zone).date().isoformat()].add(state)
+            continue
+        until = stats_range.end if stop is None else min(stop, stats_range.end)
+        for day, _, _ in day_pieces(max(row.occurred_at, stats_range.start), until, zone):
+            days.get(day.isoformat(), set()).add(state)
+    return days
+
+
+def counted(row, stats_range):
+    """A log the range's totals are built from, or a sleep still going into it."""
+    if row.occurred_at >= stats_range.end:
+        return False
+    if row.occurred_at >= stats_range.start:
+        return True
+    if row.kind != "sleep":
+        return False
+    state, stop = sleep_state(row)
+    return state == IN_PROGRESS or (state == LOGGED and stop > stats_range.start)
+
+
+def total_sources(tools, child, rows, stats_range):
+    """The newest logs behind each total, citable by id. Only what the totals read: no notes, and no titles."""
+    from app.domains.baby.chat import care_summary
+
+    shown, every = [], [row for row in rows if counted(row, stats_range)]
+    for kind in CARE_KINDS:
+        for row in [row for row in every if row.kind == kind][:SOURCE_LIMIT]:
+            data = row.data if isinstance(row.data, dict) else {}
+            at, summary = row.occurred_at.astimezone(tools.zone).isoformat(), care_summary(row)
+            tools.citable.setdefault(str(row.id), {
+                "id": str(row.id), "title": kind.capitalize(), "kind": kind, "occurred_at": at,
+                "revision": row.revision, "child_id": str(child) if child else None, "excerpt": summary, "partial": False,
+                "source_url": None, "evidence_type": data.get("provenance", "caregiver_observation"),
+            })
+            tools.displays.setdefault(str(row.id), summary)
+            shown.append({"record_id": str(row.id), "kind": kind, "at": at, "summary": summary})
+    return {"records": shown, "per_kind_limit": SOURCE_LIMIT, "all_shown": len(shown) == len(every)}
+
+
 async def range_totals(tools, db, owner, child, stats_range):
-    """``care_stats``'s numbers, built the same way, with what they could not count beside them."""
+    """``care_stats``'s numbers, built the same way, with what they could not count and the logs behind them."""
     rows = await care_rows(db, owner, tools.generation, child, stats_range, tracked=tools.tracked)
     for row in rows[:ROW_LIMIT]:
-        tools.tracked["records"][row.id] = (row.space_id, row.generation, row.revision)
+        observe(tools, row)
     result = summarize(rows[:ROW_LIMIT], stats_range, tools.zone, complete=len(rows) <= ROW_LIMIT, checkup=True)
     feeds = [row.data if isinstance(row.data, dict) else {} for row in rows[:ROW_LIMIT]
              if row.kind == "feeding" and stats_range.start <= row.occurred_at < stats_range.end]
     bottles = [data for data in feeds if text_in(data, "method") == "bottle"]
     breast = [data for data in feeds if text_in(data, "method") == "breast"]
     days = result["days"]
+    slept = sleep_days(rows[:ROW_LIMIT], stats_range, tools.zone)
+    finished = [day["date"] for day in days if not day["partial"]]
     result["time_zone"] = zone_name(tools.zone)
     result["units"] = UNITS
     result["coverage"] = {
@@ -147,12 +215,20 @@ async def range_totals(tools, db, owner, child, stats_range):
             "finished_days_with_nothing_logged": gaps("diapers", "count", days),
         },
         "sleep": {
-            "status": LOGGED if result["sleep"]["sleeps"] else IN_PROGRESS if result["sleep"]["open"] else NONE_LOGGED,
-            "finished_days_with_nothing_logged": gaps("sleep", "total_minutes", days),
+            "status": (LOGGED if result["sleep"]["sleeps"] else IN_PROGRESS if result["sleep"]["open"]
+                       else END_NOT_USABLE if result["sleep"]["unusable"] else NONE_LOGGED),
+            # Minutes count only finished sleeps. A day with one still going, or one with no usable end, had a sleep.
+            "finished_days_with_nothing_logged": [day for day in finished if not slept[day]],
+            "days_with_sleep_in_progress": [day for day in slept if IN_PROGRESS in slept[day]],
+            "days_with_end_not_usable": [day for day in slept if END_NOT_USABLE in slept[day]],
             "in_progress": len(result["sleep"]["open"]),
             "end_not_usable": result["sleep"]["unusable"],
         },
     }
+    result["sources"] = total_sources(tools, child, rows[:ROW_LIMIT], stats_range)
+    # Record ids appear only under sources, each a counted log the answer may cite. The totals stay free of them.
+    open_sleeps = result["sleep"].pop("open")
+    result["sleep"]["in_progress_since"] = [item["started_at"] for item in open_sleeps]
     return result
 
 
