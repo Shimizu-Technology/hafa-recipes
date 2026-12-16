@@ -86,6 +86,43 @@ struct BabyTimerTests {
     let utc = TimeZone(identifier: "UTC")!, english = Locale(identifier: "en_US_POSIX")
 
     do {
+      let start = at("2026-12-06T03:00:00Z")
+      func minute(_ n: Double) -> Date { start.addingTimeInterval(n * 60) }
+      let initial = BabyTimerRequests.startContent(side: "left", at: start)
+      let paused = initial.settingPaused(true, at: minute(3))
+      try check(paused.seconds(at: minute(10)) == (180, 0) && paused.isPaused, "frozen while paused")
+      try check(paused.switched(at: minute(5)) == paused && paused.settingPaused(true, at: minute(6)) == paused, "ignore stale switch and repeat pause")
+      try check(BabyTimerWords.frozen(paused.activeSeconds) == "3:00" && BabyTimerWords.headline(paused, stale: true) == "Paused · Left side", "paused heading and clock")
+      let stopped = paused.ended(at: minute(10)).undoable("end", action: "finish", until: minute(11), before: paused)
+      try check(stopped.endedAt == minute(10) && stopped.activeSeconds == 180 && stopped.restored() == paused, "stop and undo while paused")
+      let resumed = paused.settingPaused(false, at: minute(10))
+      try check(resumed.activeStart == minute(7) && resumed.staleAt == minute(67), "both clocks exclude the break")
+      let done = resumed.switched(at: minute(12)).ended(at: minute(16))
+      try check(done.seconds(at: minute(40)) == (300, 240) && done.activeSeconds == 540, "nine active minutes")
+      let care = try store("pauses")
+      let record = try care.enqueueFeedStart(now: start)!.recordId
+      let later = minute(3).addingTimeInterval(0.25)
+      let first = try care.enqueueFeedAction(recordId: record, action: "pause", now: minute(3))!
+      try check(first.holdUntil == nil && first.feedAction?.side == nil, "pause is reversible immediately and names no side")
+      try check(try care.enqueueFeedAction(recordId: record, action: "pause", now: later) == nil, "duplicate pause")
+      let second = try care.enqueueFeedAction(recordId: record, action: "resume", now: later)!
+      try check(at(second.feedAction!.at) == later, "subsecond resume")
+      try check(try care.enqueueFeedAction(recordId: record, action: "pause", now: later.addingTimeInterval(1)) != nil, "quick second pause")
+      let queued = try care.pending(), snap = try care.state().snapshot!
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: queued)?.paused == true, "widget sees queued pause offline")
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: Array(queued.dropLast()))?.paused == false, "widget sees queued resume")
+      let ids = Set(queued.compactMap { $0.feedAction?.actionId })
+      let projection = BabyAppFeed(binding: snap.binding, recordId: record, included: ids, side: "left", paused: false)
+      try check(BabyCareTimeline.runningFeed(snapshot: snap, pending: queued, appFeeds: [projection])?.paused == false, "app Resume wins over included native Pause")
+      try check(BabyTimerPlan.held(taps: queued.compactMap(\.feedTap), feeds: [:], known: [record], included: ids) == [record], "preserve Start Undo")
+      try check(BabyTimerPlan.held(taps: queued.dropFirst().compactMap(\.feedTap), feeds: [:], known: [record], included: ids).isEmpty, "integrated pauses permit activity updates")
+      try care.localStarts([], owner: "leon", projections: [projection])
+      try check(try care.enqueueFeedAction(recordId: record, action: "switch", side: "right", now: minute(12)) != nil, "switch after app Resume")
+      try check(BabyTimerWords.frozen(4500) == "1:15:00", "long pause clock")
+
+    }
+
+    do {
       // The attributes: IDs only, Codable, and the content small (the whole activity must stay under 4 KB).
       let attributes = BabyTimerAttributes(recordId: "feed-1", kind: "feeding", spaceId: "space-a", childId: "child-a", generation: 1)
       let encoded = try JSONEncoder().encode(attributes)
@@ -174,6 +211,71 @@ struct BabyTimerTests {
     }
 
     do {
+      let running = #"{"record_id":"f","kind":"feeding","started_at":"2026-12-06T03:00:00Z","current_side":"left","mine":true}"#
+      let clock = TestClock(at("2026-12-06T03:13:00Z"))
+      let api = FakeAPI()
+      api.log = ["start f"]
+      let care = try store("offline-after-post", snapshot(running: running))
+      let sender = BabyCareSyncClient(store: care, transport: api.transport, now: { clock.instant })
+      _ = try care.enqueueFeedAction(recordId: "f", action: "pause", now: clock.date)
+      let posted = await sender.flushPending()
+      try check(posted.sent == 1, "pause accepted before losing connectivity")
+      clock.date.addTimeInterval(420)
+      guard case .glance(let frozen) = BabyCareTimeline.content(at: clock.date, state: try care.state(), pending: []) else {
+        return try check(false, "paused glance")
+      }
+      try check(frozen.paused && frozen.feedingRecordId == "f", "seven-minute break survives failed snapshot GET")
+
+      let offline = try store("resume-over-app", snapshot(running: running))
+      let session = try offline.state().session!
+      let paused = BabyAppFeed(binding: session.binding, recordId: "f", included: [], pending: true, side: "left", paused: true)
+      try offline.localStarts([], owner: "leon", projections: [paused])
+      _ = try offline.enqueueFeedAction(recordId: "f", action: "resume", now: clock.date)
+      let resumed = await BabyCareSyncClient(store: offline, transport: api.transport, now: { clock.instant }).flushPending()
+      try check(resumed.sent == 1, "native Resume posted before app Pause")
+      let fresh = String(decoding: snapshot(running: running), as: UTF8.self).replacingOccurrences(of: "03:12:00", with: "03:21:00")
+      try offline.publishFetched(Data(fresh.utf8), identity: session.identity, tokenVersion: session.tokenVersion)
+      clock.date.addTimeInterval(65)
+      guard case .glance(let active) = BabyCareTimeline.content(at: clock.date, state: try offline.state(), pending: []) else {
+        return try check(false, "resumed glance")
+      }
+      try check(!active.paused && active.feeding, "sent Resume wins over unsynced app Pause")
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "switch", side: "right", now: clock.date) != nil, "Switch after accepted Resume")
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "pause", now: clock.date.addingTimeInterval(12)) != nil, "Pause after accepted Resume")
+      var taps = try offline.feedTaps()
+      let included = Set(taps.map(\.actionId))
+      try check(BabyTimerPlan.held(taps: taps, feeds: [:], known: ["f"], included: included).isEmpty, "offline Switch past Undo permits app Resume")
+      taps[0].undoHeld = true
+      try check(BabyTimerPlan.held(taps: taps, feeds: [:], known: ["f"], included: included) == ["f"], "preserve Switch Undo while open")
+      let back = BabyAppFeed(binding: session.binding, recordId: "f", included: included, pending: true, side: "left", paused: false)
+      try offline.localStarts([], owner: "leon", projections: [back])
+      try check(try offline.enqueueFeedAction(recordId: "f", action: "switch", side: "right", now: clock.date.addingTimeInterval(30)) != nil,
+                "old queued Switch does not block switching again after app switched back")
+    }
+
+    do {
+      let care = try store("local-start")
+      try care.localStarts(["app-feed"], owner: "leon")
+      let pause = try care.enqueueFeedAction(recordId: "app-feed", action: "pause")!
+      try check(try care.feedChanges(owner: "leon").first?["action"] as? String == "pause" && care.feedChanges(owner: "other").isEmpty, "only current owner sees queued pause")
+      try care.localStarts([], owner: "other")
+      let api = FakeAPI()
+      let client = BabyCareSyncClient(store: care, transport: api.transport)
+      let held = await client.flushPending()
+      try check(held.remaining == 1 && api.log.isEmpty && care.pending().first?.id == pause.id, "wait for the app's Start")
+      api.log = ["start app-feed"]
+      try care.localStarts([], owner: "leon")
+      let sent = await client.flushPending()
+      try check(sent.sent == 1 && api.log.last == "pause app-feed -", "pause follows accepted app start")
+      try check(try care.feedChanges(owner: "leon").first?["at"] as? String == pause.feedAction?.at, "sent pause keeps the original time until sync")
+      let later = Date().addingTimeInterval(420)
+      try check(try care.feedChanges(owner: "leon", now: later).count == 1, "unread pause survives a seven-minute break")
+      try care.localStarts([], owner: "leon", observed: [pause.feedAction!.actionId])
+      try check(try care.feedChanges(owner: "leon", now: later).isEmpty, "app has the exact pause")
+
+    }
+
+    do {
       // Switch and Stop: a double tap within 5 seconds is one; anything after a queued Stop is nothing.
       let care = try store("actions")
       let record = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
@@ -236,6 +338,53 @@ struct BabyTimerTests {
       try check(BabyTimerPlan.plan(current: ["a": noted], feeds: want("a", s), keep: []).isEmpty, "a tap's note stays while nothing else changed")
       try check(BabyTimerPlan.plan(current: ["a": noted], feeds: want("a", moved), keep: []) == [.update("a", moved)], "and goes when it does")
       try check(BabyTimerPlan.plan(current: ["b": s], feeds: want("a", s), keep: []) == [.end("b"), .start(attributes("a"), s)], "end and start in one pass")
+
+      let undoStore = try store("undo-reconciled-switch")
+      let now = Date().addingTimeInterval(-1)
+      let first = try undoStore.enqueueFeedAction(recordId: "a", action: "switch", side: "right", sideBefore: "left", now: now)!
+      let firstId = first.feedAction!.actionId
+      let seen = BabyAppFeed(binding: first.binding, recordId: "a", included: [firstId], latest: firstId, side: "right", paused: false)
+      try undoStore.localStarts([], owner: "leon", projections: [seen])
+      try check(try undoStore.undoFeedTap(id: first.id, now: .wall(now.addingTimeInterval(1))) != nil, "Undo after reconciliation")
+      try check(try undoStore.state().appFeeds?.first?.side == "left", "widget returns to Left")
+      do {
+        try undoStore.localStarts([], owner: "leon", projections: [seen])
+        try check(false, "a late projection cannot restore an undone Switch")
+      } catch BabyCareError.invalidSnapshot {}
+      try check(try undoStore.enqueueFeedAction(recordId: "a", action: "switch", side: "right", now: now.addingTimeInterval(2)) != nil,
+                "Switch to Right again immediately after Undo")
+
+      // Switch is still within Undo when the app makes a later decision offline.
+      for action in ["pause", "finish"] {
+        let care = try store("switch-then-" + action)
+        let now = Date().addingTimeInterval(-1)
+        let queued = try care.enqueueFeedAction(recordId: "a", action: "switch", side: "right", now: now)!
+        let id = queued.feedAction!.actionId
+        var app = BabyAppFeed(binding: queued.binding, recordId: "a", included: [id], latest: id, side: "right", paused: false)
+        try care.localStarts([], owner: "leon", projections: [app])
+        try check(try care.feedTaps().first?.undoHeld == true, "reading the switch alone keeps Undo")
+        app.latest = action
+        app.paused = action == "pause"
+        if !app.paused { app.side = nil }
+        try care.localStarts([], owner: "leon", projections: [app])
+        let paused = moved.settingPaused(true, at: moved.sideStartedAt.addingTimeInterval(2))
+        let feeds = app.paused ? want("a", paused, [id, action]) : [:]
+        let keep = BabyTimerPlan.held(taps: try care.feedTaps(), feeds: feeds, known: ["a"], included: [id])
+        let plan = BabyTimerPlan.plan(current: ["a": moved], feeds: feeds, keep: keep)
+        try check(plan == (app.paused ? [.update("a", paused)] : [.end("a")]), "app decision replaces Switch Undo on card")
+        try check(try care.undoFeedTap(id: queued.id, now: .wall(now.addingTimeInterval(1))) == nil && care.pending().count == 1, "old Undo cannot erase the switch")
+        app.latest = id
+        app.paused = false
+        app.side = "right"
+        try care.localStarts([], owner: "leon", projections: [app])
+        let restored = want("a", moved, [id])
+        let afterUndo = BabyTimerPlan.held(taps: try care.feedTaps(), feeds: restored, known: ["a"], included: [id])
+        let redraw = BabyTimerPlan.plan(current: action == "pause" ? ["a": paused] : [:], feeds: restored, keep: afterUndo)
+        try check(redraw == (action == "pause" ? [.update("a", moved)] : [.start(attributes("a"), moved)]),
+                  "Undo in the app immediately restores the switched card")
+        try check(try care.undoFeedTap(id: queued.id, now: .wall(now.addingTimeInterval(1))) == nil && care.pending().first?.feedAction?.actionId == id,
+                  "the superseded Switch stays queued without another Undo offer")
+      }
 
       // Which activities are still this phone's to draw.
       func tap(_ record: String, _ action: String, _ id: String, queued: Bool) -> BabyTimerTap {

@@ -55,7 +55,7 @@ export function FeedTimerCard({
   childName: string;
   onDone: (timer: FeedTimer) => Promise<void>;
 }) {
-  type Action = "stop" | "switch" | "pause" | "discard";
+  type Action = "stop" | "switch" | "pause" | "resume" | "discard";
   const b = useBaby(),
     c = useColors(),
     { fontScale } = useWindowDimensions(),
@@ -113,7 +113,7 @@ export function FeedTimerCard({
             icon="swap-horizontal"
             title="Switch"
             accessibilityLabel={`Switch to ${side === "left" ? "right" : "left"}`}
-            disabled={!!busy}
+            disabled={!!busy || paused}
             busy={busy === "switch"}
             onPress={() => void change("switch", switchSide)}
           />
@@ -122,14 +122,11 @@ export function FeedTimerCard({
           <Button
             secondary
             icon={paused ? "play" : "pause"}
-            title={paused ? "Resume" : "Pause"}
+            lines={1}
+            title={busy === "pause" ? "Pausing…" : busy === "resume" ? "Resuming…" : paused ? "Resume" : "Pause"}
             disabled={!!busy}
-            busy={busy === "pause"}
-            onPress={() =>
-              void change("pause", (current, at) =>
-                isPaused(current) ? resumeTimer(current, at) : pauseTimer(current, at)
-              )
-            }
+            busy={busy === "pause" || busy === "resume"}
+            onPress={() => void change(paused ? "resume" : "pause", paused ? resumeTimer : pauseTimer)}
           />
         </View>
       </View>

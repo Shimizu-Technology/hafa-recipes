@@ -15,7 +15,7 @@ export const stoppedOutsideApp = "This feed was already stopped from the Lock Sc
 /** Said when the widget's taps couldn't be read, so it isn't known whether the Lock Screen stopped the feed. */
 export const couldntCheckLockScreen = "Couldn't check the Lock Screen's taps. Try again.";
 
-/** Before a finish or switch: not if the Lock Screen already stopped the feed, and not while that can't be checked. */
+/** Before a feed action: not if the Lock Screen already stopped the feed, and not while that can't be checked. */
 function checkLockScreen(b: Account, recordId: string) {
   // Not `??`: null is "couldn't check", and must not become "no Stop".
   const stopped = b.careStopped ? b.careStopped(recordId) : false;
@@ -26,7 +26,7 @@ function checkLockScreen(b: Account, recordId: string) {
 /** How long the saved row offers Undo. VoiceOver needs longer to reach it and read it. */
 export const undoShown = (reader: boolean) => (reader ? 20_000 : 8000);
 /**
- * How long a Switch or Done stays on this phone before it syncs, so Undo can take it back: as long as Undo is on
+ * How long a feed tap stays on this phone before it syncs, so Undo can take it back: as long as Undo is on
  * screen, and a little more. The finish a server has accepted is terminal, by contract. It is durable the moment it's
  * tapped, and keeps the time she tapped.
  */
@@ -83,18 +83,32 @@ export function startFeed(b: Account, record: ReturnType<typeof careWrite>, hold
   return logCare(b, record, (state) => noTimer(state, record.child_id), undefined, hold);
 }
 
-export async function switchFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
-  checkLockScreen(b, feed.record.id);
+export type FeedControl = Exclude<FeedAction["action"], "start">;
+
+/** Keep the exact tap's id alongside Undo, even when another write lands while this one is saving. */
+export async function queueFeedTap(b: Account, feed: RunningFeed, action: FeedControl, now: Date, hold: number) {
+  const recordId = feed.record.id, at = now.toISOString();
+  if (action === "finish") return endFeedAt(b, recordId, at, hold);
+  checkLockScreen(b, recordId);
+  if (action === "switch" && feed.paused) throw Error("Resume this feed before switching sides.");
   const from = feed.segments[feed.segments.length - 1].side,
-    id = await queueAction(b, feed.record.id, { action: "switch", at: now.toISOString(), side: from === "left" ? "right" : "left" }, hold);
-  return async () => {
-    // Too late to take back: switching back is the same as tapping Switch again.
-    if (!(await cancelAction(b, id))) await queueAction(b, feed.record.id, { action: "switch", at: new Date().toISOString(), side: from }, 0);
-  };
+    id = await queueAction(b, recordId, action === "switch"
+      ? { action, at, side: from === "left" ? "right" : "left" }
+      : { action, at }, hold);
+  return { id, undo: async () => {
+    if (await cancelAction(b, id)) return;
+    // An opposite switch can restore a side. A new pause or resume couldn't undo the elapsed time.
+    if (action !== "switch") throw Error("This change has already synced.");
+    await queueAction(b, recordId, { action: "switch", at: new Date().toISOString(), side: from }, 0);
+  } };
+}
+
+export async function switchFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
+  return (await queueFeedTap(b, feed, "switch", now, hold)).undo;
 }
 
 export async function finishFeed(b: Account, feed: RunningFeed, now = new Date(), hold = undoWindow(false)) {
-  return (await endFeedAt(b, feed.record.id, now.toISOString(), hold)).undo;
+  return (await queueFeedTap(b, feed, "finish", now, hold)).undo;
 }
 
 /** "It ended at…": the same held finish as Done, at the time she chose, so Undo takes it back the same way. `id` is the finish. */

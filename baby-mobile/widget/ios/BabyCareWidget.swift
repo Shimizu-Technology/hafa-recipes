@@ -418,6 +418,22 @@ private struct MediumView: View {
           UndoPanel(log: undo)
         } else if let undo = glance.feedUndo {
           FeedUndoPanel(undo: undo)
+        } else if let record = glance.feedingRecordId, let binding = glance.binding {
+          VStack(spacing: 6) {
+            HStack(spacing: 5) {
+              DiaperButton(type: .wet, title: "Wet", spoken: "Log a wet diaper")
+              DiaperButton(type: .dirty, title: "Dirty", spoken: "Log a dirty diaper")
+              DiaperButton(type: .both, title: "Both", spoken: "Log a wet and dirty diaper")
+            }
+            HStack(spacing: 6) {
+              Button(intent: SetFeedPausedIntent(recordId: record, pause: !glance.paused, binding: binding)) {
+                ButtonFace(title: glance.paused ? "Resume" : "Pause", strong: false)
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(glance.paused ? "Resume the feed" : "Pause the feed")
+              FeedButton(glance: glance)
+            }
+          }
         } else {
           Grid(horizontalSpacing: 8, verticalSpacing: 8) {
             GridRow {

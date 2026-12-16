@@ -52,7 +52,7 @@ import { QuickLog, quickTarget, statusTextLimit, twoAcrossTextLimit } from "../c
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
-import { boundFeed, couldntCheckLockScreen, feedWrite, finishFeed, finishTimer, startFeed, stoppedOutsideApp, switchFeed, undoWindow } from "./running-feed";
+import { boundFeed, couldntCheckLockScreen, queueFeedTap, feedWrite, finishFeed, finishTimer, startFeed, stoppedOutsideApp, switchFeed, undoWindow } from "./running-feed";
 import { CareGlance } from "../components/care-glance";
 import { runningFeed, runningLimit } from "./feed-reducer";
 
@@ -147,7 +147,7 @@ it("saves Both finished, with no duration and no running card", async () => {
 
 const feedActions = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "feed_action") as Extract<Mutation, { type: "feed_action" }>[];
 
-it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", "finish"]])(
+it.each([["Switch to Right", "Switching…", "switch"], ["Pause", "Pausing…", "pause"], ["Done", "Stopping…", "finish"]])(
   "acknowledges %s before the reader check and ignores repeat taps", async (button, pending, kind) => {
     setup();
     await mount();
@@ -162,13 +162,82 @@ it.each([["Switch to Right", "Switching…", "switch"], ["Done", "Stopping…", 
     expect(texts()).toContain(pending);
     expect(target(pending)?.props.accessibilityState.busy).toBe(true);
     expect(feedActions()).toHaveLength(0);
-    await act(async () => { vi.advanceTimersByTime(6000); release(true); });
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    if (kind === "pause") expect(texts()).toContain("Left · 01:00");
+    await act(async () => release(true));
     await refresh();
     expect(texts()).not.toContain(pending);
     expect(feedActions()).toHaveLength(1);
     expect(feedActions()[0].action).toMatchObject({ action: kind, at });
   }
 );
+
+it("freezes on pause, acknowledges a delayed Resume once and counts only active time offline", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Left");
+  const minute = (m: number) => new Date(start.getTime() + m * 60_000);
+  vi.setSystemTime(minute(3));
+  await press("Pause");
+  expect(feedActions()[0].action).toEqual({ id: feedActions()[0].id, action: "pause", at: minute(3).toISOString() });
+  expect(target("Switch to Right")?.props.disabled).toBe(true);
+  await press("Switch to Right");
+  expect(feedActions()).toHaveLength(1);
+  expect(target("Done")?.props.disabled).toBe(false);
+  expect(texts()).toContain("Left · 03:00");
+  vi.setSystemTime(minute(10));
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  const resume = target("Resume")!.props.onPress;
+  await act(async () => { resume(); resume(); });
+  expect(target("Resuming…")?.props.accessibilityState).toEqual({ busy: true, disabled: true });
+  expect(target("Done")?.props.disabled).toBe(true);
+  expect(target("Switch to Right")?.props.disabled).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(6000); release(true); });
+  await refresh();
+  expect(feedActions()).toHaveLength(2);
+  expect(feedActions()[1].action).toEqual({ id: feedActions()[1].id, action: "resume", at: minute(10).toISOString() });
+  expect(Date.parse(feedActions()[1].hold_until!) - Date.now()).toBe(undoWindow(true));
+  expect(texts()).toContain("Left · 03:06");
+  vi.setSystemTime(minute(12));
+  await press("Switch to Right");
+  vi.setSystemTime(new Date(minute(16).getTime() - 1000));
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  expect(texts()).toEqual(expect.arrayContaining(["Feeding · Left 05:00 · Total 09:00", "Right · 04:00"]));
+  await press("Done");
+  expect(b.records[0].data).toMatchObject({ side: "both", state: "finished", duration_minutes: 9, end_at: minute(16).toISOString() });
+  expect(target("Undo Breastfeeding · Both sides · 9 min")).toBeDefined();
+});
+
+it("keeps Undo for pause, resume and a paused stop, even after a long gap and a remount", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Right");
+  vi.setSystemTime(start.getTime() + 3 * 60_000);
+  await press("Pause");
+  await press("Undo Feed paused");
+  expect(target("Pause")).toBeDefined();
+  await press("Pause");
+  vi.setSystemTime(start.getTime() + 180 * 60_000);
+  await act(async () => renderer!.unmount());
+  await mount();
+  expect(texts()).toContain("Right · 03:00");
+  expect(texts()).not.toContain("Still feeding?");
+  await press("Resume");
+  expect(texts()).not.toContain("Still feeding?");
+  await press("Undo Feed resumed");
+  expect(target("Resume")).toBeDefined();
+  await press("Done");
+  expect(b.records[0].data).toMatchObject({ side: "right", state: "finished", duration_minutes: 3, end_at: new Date().toISOString() });
+  await press("Undo Breastfeeding · Right side · 3 min");
+  expect(target("Resume")).toBeDefined();
+  const running = runningFeed(b.records, child.id)!;
+  await act(async () => renderer!.update(<CareGlance child={child} rows={b.records} now={new Date()} running={running} />));
+  expect(texts()).toContain("Feed paused");
+  expect(target("Feed paused")?.props.accessibilityLabel).toContain("3 min active");
+});
 
 it("makes other save controls visibly unavailable while a feed ends, then enables them", async () => {
   const b = setup();
@@ -1394,6 +1463,8 @@ describe("the Undo window", () => {
     const stopped = Object.assign(b, { careStopped: (id: string) => id === feed.record.id });
     await expect(finishFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
     await expect(switchFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
+    await expect(queueFeedTap(stopped as never, feed, "pause", new Date(), 0)).rejects.toThrow(stoppedOutsideApp);
+    await expect(queueFeedTap(stopped as never, { ...feed, paused: true }, "resume", new Date(), 0)).rejects.toThrow(stoppedOutsideApp);
     expect(feedActions()).toEqual([]);
     // The Lock Screen's taps couldn't be read: neither goes, and she's asked to try again.
     stopped.careStopped = (() => null) as never;
@@ -2045,6 +2116,21 @@ describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
     expect(target("Undo Switched to Right")).toBeDefined();
     expect(order(area()).slice(0, card())).toEqual(above);
     expect(before(order(area()), /^Feeding, right side/, /^Undo Switched to Right/)).toBe(true);
+  });
+  it.each([3, 65])("keeps the same controls above Pause and Resume at %i active minutes", async (minutes) => {
+    scope.fontScale = 1.6;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + minutes * 60_000);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    const toggle = () => target("Pause") ?? target("Resume");
+    await expectNothingAboveMoves(renderer!, toggle, () => press("Pause"));
+    expect(target("Resume")).toBeDefined();
+    vi.setSystemTime(Date.now() + 60_000);
+    await expectNothingAboveMoves(renderer!, toggle, () => press("Resume"));
+    expect(target("Pause")).toBeDefined();
   });
   it("keeps the sides so far to one line on the card, so a second Switch can't grow it and push Switch down", async () => {
     scope.fontScale = 2;

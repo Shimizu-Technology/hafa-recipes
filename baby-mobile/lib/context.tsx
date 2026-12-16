@@ -76,7 +76,7 @@ import {
   producedRevision,
   retriedSave,
   retryLater,
-  switchTooLate,
+  feedTapTooLate,
   unresolvedAttempts,
   queueRemovedUploads,
   uploadedReferences,
@@ -242,6 +242,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     [syncing, setSyncing] = useState(false),
     [online, setOnline] = useState(true),
     [unreachable, setUnreachable] = useState(false),
+    [foreground, setForeground] = useState(0),
     [changeTick, setChangeTick] = useState(0);
   const ref = useRef(state),
     // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
@@ -1072,7 +1073,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // A paper taken off while this save was on its way comes off again (`keepTakenOff`).
           const takenOff = Crypto.randomUUID();
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
-            ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
+            ...(next.type === "feed_action" && result && feedTapTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? acknowledgedBirthDrafts(s, next, result) : {}),
             ...(result ? { settled: withSettled(s, next.id, settledRecord(s, next, result)).settled } : {}),
             ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
@@ -1363,7 +1364,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void funcs.current.sync();
+      if (status === "active") {
+        setForeground(n => n + 1);
+        void funcs.current.sync();
+      }
       else if (status === "background") void funcs.current.release().catch(() => undefined);
     });
     const net = NetInfo.addEventListener((network) => {
@@ -1514,13 +1518,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
     }
   }
+  const visible = useMemo(() => careWidget.visibleFeeds(state, pendingRecords(state), owner), [careWidget, owner, state, foreground, syncing]);
   return (
     <Context.Provider
       value={{
         api,
         owner,
         state,
-        records: pendingRecords(state),
+        records: visible,
         ready,
         error,
         needsSignIn,
