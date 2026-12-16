@@ -202,7 +202,7 @@ export default function Edit() {
       {deleteEntry.sheet}
     </>;
   /** A journal entry opened and left as it was is no unfinished draft. Nor is Add → Visit's, whose name comes filled in. */
-  const keeps = (d: EditorDraft) => (keepDraft(d, changed.current) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
+  const keeps = (d: EditorDraft) => (keepDraft(d, changed.current || (diaperDetails && restored.current)) || (!!door.test && !d.existing && testWords(d))) && (d.kind !== "journal" || !d.existing || changed.current || restored.current) &&
     (slotRef.current !== "new:visit" || changed.current || restored.current);
   /**
    * Keeps what she has on the page, or lets its slot go when there's nothing worth keeping. Letting go only ever takes this
@@ -539,8 +539,11 @@ export default function Edit() {
       setBusy(false);
     }
   }
-  /** As many photos as this Photo takes: a first is one entry, so it holds one entry's worth. */
+  const diaperPhotoLimit = 20; // DiaperData.attachment_ids. A diaper always saves as one record.
+  const diaperFull = `A diaper holds up to ${diaperPhotoLimit} photos. Remove a photo before adding another.`;
+  /** Diapers and firsts always fit one record. Only a new photo album can span records. */
   function photoCap(d: EditorDraft) {
+    if (d.kind === "diaper") return diaperPhotoLimit;
     return batching && !d.existing && !firstHeld(b.state.bootstrap, d) ? Infinity : photoLimit;
   }
   /** How many more photos a Photo has room for: its new files and the saved ones its uploads aren't already counted as. */
@@ -553,9 +556,12 @@ export default function Edit() {
    * is a tap from Save.
    */
   async function choose(type: "photo" | "camera" | "document", first?: { limit: number }) {
-    const photoMode = entryMode === "photo", room = photoMode ? photoRoom(latest.current!) : Infinity;
+    const photoMode = entryMode === "photo", room = photoMode || latest.current?.kind === "diaper" ? photoRoom(latest.current!) : Infinity;
     // Edits and single milestones still have to fit one entry.
-    if (room <= 0) return;
+    if (room <= 0) {
+      if (latest.current?.kind === "diaper") toast(diaperFull);
+      return;
+    }
     await run(async () => {
       const files: EditorDraft["files"] = [];
       let twice = 0;
@@ -697,6 +703,10 @@ export default function Edit() {
       if (diaperDetails && files.length && !diaperStillFits((b.latest?.() ?? b.state).bootstrap, { ...latest.current, files }, params.child)) {
         await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
         throw Error("Your access changed. Go back and reopen the diaper.");
+      }
+      if (latest.current.kind === "diaper" && files.length > photoRoom(latest.current)) {
+        await Promise.all(files.map(file => removeLocal(b.owner, file.uri)));
+        throw Error(diaperFull);
       }
       const tooBig = (latest.current.kind === "diaper" || latest.current.kind === "milestone" || latest.current.kind === "journal") && files.map(paperTooBig).find(Boolean);
       if (tooBig) {
@@ -841,6 +851,8 @@ export default function Edit() {
     }
     if (logFormProblem.current) throw Error(logFormProblem.current);
     if (trackerFor(d)?.opens === "panel" && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
+    if (d.kind === "diaper" && photoRoom(d) < 0)
+      throw Error(`A diaper holds up to ${diaperPhotoLimit} photos. Remove extra photos before saving.`);
     if (d.kind === "diaper" && !d.data.type) throw Error("Choose Pee, Poo, Both or Dry.");
     if (diaperDetails && !d.existing && new Date(d.occurred_at).getTime() > Date.now() + 60_000) throw Error("That time hasn’t happened yet. Choose an earlier one.");
     if (isCare(d.kind) && !d.existing && !d.child_id && b.state.bootstrap!.children.length)

@@ -374,3 +374,51 @@ it.each(["new generation", "removed baby", "changed space"])("lets a parent disc
     expect(all("Image")).toHaveLength(0);
   }
 });
+
+it("keeps only the details she chose through an untouched reopen and Back, but no blank draft", async () => {
+  const account = setup(), key = diaperDetailsSlot("a");
+  await open(route());
+  await settle();
+  expect(account.state.drafts[key]).toBeUndefined();
+  await act(async () => chips("Diaper")!.props.onChange("dirty"));
+  await act(async () => chips("Colour")!.props.onChange("yellow"));
+  await act(async () => chips("Texture")!.props.onChange("seedy"));
+  await settle();
+  const left = account.state.drafts[key];
+  expect(left.data).toMatchObject({ type: "dirty", color: "yellow", texture: "seedy" });
+  await act(async () => renderer!.unmount());
+  await open(route());
+  await settle();
+  expect(account.state.drafts[key]).toEqual(left);
+  await act(async () => renderer!.unmount());
+  await account.drain();
+  expect(account.state.drafts[key]).toEqual(left);
+});
+
+const pictured = (count: number): EditorDraft => ({
+  id: "left", kind: "diaper", title: "", body: "", child_id: "a", occurred_at: earlier, data: { type: "wet" },
+  files: Array.from({ length: count }, (_, i) => ({ ...photo, id: "photo-" + i, uri: "file:///kept/" + i + ".jpg" })),
+});
+
+it("offers the last free place, refuses another pick and queues all 20 photos together", async () => {
+  const account = setup({ [diaperDetailsSlot("a")]: pictured(19) });
+  await open(route());
+  await act(async () => button("Choose photos")!.props.onPress());
+  expect(scope.pickPhotos.mock.calls[0][0].selectionLimit).toBe(1);
+  await act(async () => button("Take photo")!.props.onPress());
+  expect(scope.camera).not.toHaveBeenCalled();
+  expect(scope.toast).toHaveBeenCalledWith(expect.stringContaining("up to 20 photos"));
+  await act(async () => footer().props.onPress());
+  await account.drain();
+  expect(saves()[0].files).toHaveLength(20);
+});
+
+it("keeps an oversized restored diaper for correction instead of queuing an unsyncable record", async () => {
+  const key = diaperDetailsSlot("a"), account = setup({ [key]: pictured(21) });
+  await open(route());
+  await act(async () => footer().props.onPress());
+  await settle();
+  expect(scope.toast).toHaveBeenCalledWith(expect.stringContaining("Remove extra photos"));
+  expect(saves()).toHaveLength(0);
+  expect(account.state.drafts[key].files).toHaveLength(21);
+});
