@@ -180,8 +180,8 @@ async def hold(db, actor, files, at):
     return job
 
 
-def trash_row(access, row, kind, files, snapshot, job, at):
-    return BabyTrash(id=uuid4(), space_id=row.space_id, generation=row.generation, deleted_by=access.actor, kind=kind,
+def trash_row(access, row, kind, files, snapshot, job, at, *, item_id=None):
+    return BabyTrash(id=item_id or uuid4(), space_id=row.space_id, generation=row.generation, deleted_by=access.actor, kind=kind,
                      record_id=row.id, attachment_ids=[str(file.id) for file in files], snapshot=snapshot,
                      cleanup_job_id=job.id if job else None, deleted_at=at, purge_after=at + timedelta(days=TRASH_DAYS))
 
@@ -394,17 +394,15 @@ async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unc
     linked.update(await retained_birth_photos(db, access.actor, row, photos, retired, at))
     family = space_kind(access, row.space_id) == "family"
     origin = {**file_snapshot(access, row, snapshot), "deleted_entry": True, **({"parents": True} if family else {})}
-    # A live photo can acquire a Birth day link later. Its protection must never block a sibling photo.
-    groups = [[file] for file in shared_files]
-    for protected in (False, True):
-        group = sorted((file for file in retired if (str(file.id) in linked) == protected),
-                       key=lambda file: order[str(file.id)])
-        if group:
-            groups.append(group)
-    for group in groups:
-        snapshot_files = [str(file.id) for file in group if str(file.id) in linked]
-        group_snapshot = {**origin, "protected_files": snapshot_files} if snapshot_files else origin
-        db.add(trash_row(access, row, "file", group, shared(group_snapshot, group), await hold(db, access.actor, group, at), at))
+    # Even a retired photo can be revived by restoring another entry and then linked to Birth day.
+    # Hold each independently. The list breaks timestamp ties by descending ID, so assign IDs in that order.
+    files = sorted(retired + shared_files, key=lambda file: order[str(file.id)])
+    ids = sorted((uuid4() for _ in files), reverse=True)
+    for file, item_id in zip(files, ids, strict=True):
+        key = str(file.id)
+        snapshot_file = {**origin, "protected_files": [key]} if key in linked else origin
+        job = await hold(db, access.actor, [file], at)
+        db.add(trash_row(access, row, "file", [file], shared(snapshot_file, [file]), job, at, item_id=item_id))
     return True
 
 

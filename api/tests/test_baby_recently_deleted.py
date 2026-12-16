@@ -251,23 +251,27 @@ async def test_a_deleted_diaper_keeps_only_its_photos_for_the_parents(fam):
     files = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(2)]
     diaper = await save(fam, fam.h, "diaper", child_id=child["id"], data={"type": "dirty", "attachment_ids": files})
     await delete(fam, fam.h, diaper)
-    item, = await held(fam)
-    assert (item.kind, item.attachment_ids, item.snapshot["deleted_entry"], item.snapshot["parents"]) == ("file", files, True, True)
-    assert (await job_of(fam, item)).next_attempt_at == item.purge_after == item.deleted_at + timedelta(days=30)
+    items = await held(fam)
+    assert len(items) == 2 and len({item.cleanup_job_id for item in items}) == 2
+    for item in items:
+        assert (item.kind, item.snapshot["deleted_entry"], item.snapshot["parents"]) == ("file", True, True)
+        assert (await job_of(fam, item)).next_attempt_at == item.purge_after == item.deleted_at + timedelta(days=30)
     for who in ("owner", "other"):
-        shown, = await listed(fam, reads(fam)[who])
-        assert (shown["entry"]["kind"], shown["entry"]["deleted"], shown["entry"]["child_id"]) == ("diaper", True, child["id"])
-        assert [file["id"] for file in shown["files"]] == files and "deleted_by" not in shown
-        thumb = await fam.c.get(f"{API}/trash/{item.id}/files/{files[0]}?size=thumb", headers=reads(fam)[who])
-        assert thumb.status_code == 200
+        listed_items = await listed(fam, reads(fam)[who])
+        assert [entry["files"][0]["id"] for entry in listed_items] == files
+        for shown in listed_items:
+            assert (shown["entry"]["kind"], shown["entry"]["deleted"], shown["entry"]["child_id"]) == ("diaper", True, child["id"])
+            assert len(shown["files"]) == 1 and "deleted_by" not in shown
+            path = f"{API}/trash/{shown['id']}/files/{shown['files'][0]['id']}?size=thumb"
+            assert (await fam.c.get(path, headers=reads(fam)[who])).status_code == 200
     assert await listed(fam, reads(fam)["caregiver"]) == []
-    # Never the diaper again: only a private entry of the photos, in the family.
-    refused = await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.h)
-    assert refused.status_code == 409 and refused.json()["detail"] == {"code": "restricted_only", "reason": "deleted"}
-    kept = await restore_photo(fam, item, to="restricted")
-    assert kept.status_code == 200, kept.text
-    new = kept.json()["record"]
-    assert (new["kind"], new["child_id"], new["data"]["private_recovery"], len(new["data"]["attachment_ids"])) == ("journal", None, True, 2)
+    for item in items:
+        refused = await fam.c.post(f"{API}/trash/{item.id}/restore", headers=fam.h)
+        assert refused.status_code == 409 and refused.json()["detail"] == {"code": "restricted_only", "reason": "deleted"}
+        kept = await restore_photo(fam, item, to="restricted")
+        assert kept.status_code == 200, kept.text
+        new = kept.json()["record"]
+        assert (new["kind"], new["child_id"], new["data"]["private_recovery"], len(new["data"]["attachment_ids"])) == ("journal", None, True, 1)
     async with fam.api.sessions() as db:
         assert (await db.get(BabyRecord, UUID(diaper["id"]))).deleted_at is not None
     assert await held(fam) == []
@@ -317,6 +321,30 @@ async def test_late_birth_day_link_does_not_trap_other_deleted_diaper_photos(fam
             data = restored.json()["record"]["data"]
             assert data["private_recovery"] and len(data["attachment_ids"]) == 1
     assert await stored(fam, photo) and await stored(fam, other)
+
+
+async def test_revived_photo_cannot_block_recovery_of_another_retired_photo(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    child = await child_named(fam, "K")
+    photo, only = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(2)]
+    moment = await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo]})
+    diaper = await save(fam, fam.h, "diaper", child_id=child, data={"type": "wet", "attachment_ids": [photo, only]})
+    await delete(fam, fam.h, moment)
+    earlier, = await held(fam)
+    await delete(fam, fam.h, diaper)
+    async with fam.api.sessions() as db:
+        assert (await db.get(BabyAttachment, UUID(photo))).state == "deleted"
+    assert (await fam.c.post(f"{API}/trash/{earlier.id}/restore", headers=fam.h)).status_code == 200
+    await save(fam, fam.h, child_id=child, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    protected, ordinary = await listed(fam, reads(fam)["owner"])
+    assert protected["entry"]["original_only"] and not ordinary["entry"].get("original_only")
+    by_photo = {item.attachment_ids[0]: item for item in await held(fam)}
+    blocked = await restore_photo(fam, by_photo[photo], to="restricted")
+    assert blocked.status_code == 409 and blocked.json()["detail"]["code"] == "stays_on_entry"
+    kept = await restore_photo(fam, by_photo[only], to="restricted")
+    assert kept.status_code == 200 and kept.json()["record"]["data"]["private_recovery"]
+    remaining, = await held(fam)
+    assert remaining.attachment_ids == [photo] and remaining.purge_after == by_photo[photo].purge_after
 
 
 async def test_a_deleted_visit_keeps_its_photos_and_its_papers_go_as_before(fam):
