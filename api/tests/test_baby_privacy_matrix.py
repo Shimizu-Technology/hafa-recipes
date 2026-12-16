@@ -248,7 +248,8 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     capability = {"Authorization": "Bearer " + session.json()["token"]} if parent else {"Authorization": "Bearer invalid"}
     await call("POST", API + "/share/captures", 202 if parent else 401, headers=capability, json=native.capture())
     await call("DELETE", API + "/share/session", 204 if parent else 401, headers=capability)
-    # Apply just 072 before testing caregiver deletes, leaving the other compatibility checks on their baseline.
+    # Enable recovery before testing caregiver deletes, leaving earlier checks on their baseline.
+    api.settings.baby_shared_photo_holds_enabled = True
     async with api.engine.begin() as connection:
         for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
             await connection.execute(text(ddl))

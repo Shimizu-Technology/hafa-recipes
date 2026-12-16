@@ -10,7 +10,7 @@ from sqlalchemy import event, select, text
 
 from app.domains.baby import trash
 from app.domains.baby.lifecycle import now
-from app.domains.baby.models import BabyAttachment, BabyChild, BabyRecord, BabySpace
+from app.domains.baby.models import BabyAttachment, BabyChild, BabyImport, BabyRecord, BabySpace
 from app.domains.baby.trash import BabyTrash, purge_due
 from app.models.deletion import DeletionCleanupJob
 from tests import test_baby_family_recheck as recheck
@@ -305,10 +305,15 @@ async def test_late_birth_day_link_does_not_trap_other_deleted_diaper_photos(fam
     photo, other, only = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(3)]
     await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo, other]})
     diaper = await save(fam, fam.h, "diaper", child_id=child, data={"type": "wet", "attachment_ids": [photo, only, other]})
+    if not shared_holds:
+        refused = await fam.c.delete(f"{API}/records/{diaper['id']}?revision=1", headers=fam.h)
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "recovery_unavailable"
+        assert await held(fam) == [] and await entry_photos(fam, diaper) == [photo, only, other]
+        fam.api.settings.baby_shared_photo_holds_enabled = True
     await delete(fam, fam.h, diaper)
     await save(fam, fam.h, child_id=child, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
     visible = await listed(fam, reads(fam)["owner"])
-    expected = {only: False, other: False, photo: True} if shared_holds else {only: False}
+    expected = {only: False, other: False, photo: True}
     assert all(len(item["files"]) == 1 for item in visible)
     assert {item["files"][0]["id"]: bool(item["entry"].get("original_only")) for item in visible} == expected
     assert await listed(fam, reads(fam)["caregiver"]) == []
@@ -366,6 +371,7 @@ async def test_a_deleted_visit_keeps_its_photos_and_its_papers_go_as_before(fam)
 
 
 async def test_a_caregivers_delete_is_the_same_with_or_without_the_parents_hidden_photos(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
     child = (await fam.c.post(API + "/children", headers=fam.h, json={"name": "K"})).json()
     photo = await recheck.upload(fam.api, fam.family, "owner")
     plain = await save(fam, fam.h, "diaper", child_id=child["id"], data={"type": "wet"})
@@ -387,6 +393,31 @@ async def test_a_caregivers_delete_is_the_same_with_or_without_the_parents_hidde
     shown, = await listed(fam, reads(fam)["other"])
     assert shown["entry"]["deleted"] is True and "deleted_by" not in shown
     assert (await restore_photo(fam, item, headers=fam.ho, to="restricted")).status_code == 200
+
+
+@pytest.mark.parametrize("reference", ["moment", "import"])
+async def test_paused_shared_recovery_refuses_without_disclosing_hidden_photos(fam, reference):
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    if reference == "moment":
+        await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo]})
+    else:
+        async with fam.api.sessions() as db:
+            db.add(BabyImport(app_user_id="owner", space_id=fam.family, generation=1, consent_epoch=1,
+                              creation_hash="a" * 64, request={"attachment_ids": [photo]}, record_id=uuid4(), status="queued"))
+            await db.commit()
+    pictured = await save(fam, fam.h, "diaper", data={"type": "wet", "attachment_ids": [photo]})
+    plain = await save(fam, fam.h, "diaper", data={"type": "wet"})
+    for headers, row in ((fam.hc, plain), (fam.hc, pictured), (fam.h, pictured)):
+        result = await fam.c.delete(f"{API}/records/{row['id']}?revision=1", headers=headers)
+        assert (result.status_code, result.json()["detail"]) == (409, {"code": "recovery_unavailable"})
+    assert await held(fam) == [] and await entry_photos(fam, pictured) == [photo]
+    await delete(fam, fam.h, plain)
+    fam.api.settings.baby_shared_photo_holds_enabled = True
+    await delete(fam, fam.hc, pictured)
+    item, = await held(fam)
+    assert item.snapshot["shared"] == [photo] and item.cleanup_job_id is None
+    assert await listed(fam, reads(fam)["caregiver"]) == []
 
 
 async def test_without_recovery_a_photographed_log_is_never_deleted(fam):

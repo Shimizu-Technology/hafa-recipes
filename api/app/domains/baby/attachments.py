@@ -176,14 +176,15 @@ def metadata(row, access=None):
     return result
 
 
-def attachment_references(owner, generation, identifier):
-    """Only live content and executable imports retain private asset bytes."""
+def attachment_references(owner, generation, identifier, *, deleting=None):
+    """Only live content and executable imports retain bytes. Deleting a record also cancels its imports."""
     identifiers = func.jsonb_build_array(cast(identifier, String))
     record = (
         select(BabyRecord.id)
         .where(
             asset_scope(owner, generation, BabyRecord),
             BabyRecord.deleted_at.is_(None),
+            BabyRecord.id != deleting if deleting is not None else True,
             BabyRecord.data["attachment_ids"].contains(identifiers),
         )
         .exists()
@@ -192,6 +193,7 @@ def attachment_references(owner, generation, identifier):
         select(BabyImport.id)
         .where(
             asset_scope(owner, generation, BabyImport),
+            BabyImport.record_id != deleting if deleting is not None else True,
             BabyImport.status.in_(["queued", "processing"]),
             BabyImport.request["attachment_ids"].contains(identifiers),
         )

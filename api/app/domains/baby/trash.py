@@ -186,10 +186,14 @@ def trash_row(access, row, kind, files, snapshot, job, at, *, item_id=None):
                      cleanup_job_id=job.id if job else None, deleted_at=at, purge_after=at + timedelta(days=TRASH_DAYS))
 
 
+def shared_holds_enabled():
+    return getattr(security.get_settings(), "baby_shared_photo_holds_enabled", False)
+
+
 async def still_used(db, access, generation, identifiers):
     """The files a save or delete just took off this entry that another entry or an import still uses, each locked."""
     # Gate creation only. Existing holds must survive a rollback of the writer.
-    if not getattr(security.get_settings(), "baby_shared_photo_holds_enabled", False):
+    if not shared_holds_enabled():
         return []
     candidates = sorted({UUID(str(value)) for value in identifiers})
     if not candidates:
@@ -359,12 +363,23 @@ async def photos_kept(db, access, row):
     A caregiver gets the same answer whatever photos the parents added, so a refusal never hints at hidden ones."""
     if row.kind in KEPT_KINDS:
         return True
-    if getattr(access, "enabled", False) and await available(db):
+    enabled = getattr(access, "enabled", False)
+    recovery = enabled and await available(db)
+    if recovery and shared_holds_enabled():
         return True
-    caregiver = getattr(access, "enabled", False) and access.grant(row, kinds=False).role == "caregiver"
-    if caregiver and row.kind in HIDDEN_PHOTO_KINDS:
+    # With the writer paused, accepting only unshared photos would disclose a hidden link.
+    if enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row, kinds=False).role == "caregiver":
         return False
-    return not await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
+    photos = await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
+    if not photos or not recovery:
+        return not photos
+    # Under the space write lock, check the same references retirement will see after the delete.
+    remaining = await db.scalar(select(BabyAttachment.id).where(
+        asset_scope(access, row.generation, BabyAttachment),
+        BabyAttachment.id.in_([UUID(key) for key in photos]),
+        attachment_references(access, row.generation, BabyAttachment.id, deleting=row.id),
+    ).limit(1))
+    return remaining is None
 
 
 async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
@@ -388,6 +403,9 @@ async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unc
                                           unchanged=unchanged)
     retired = held + others
     shared_files = await still_used(db, access, generation, photos)
+    if photos != {str(file.id) for file in retired + shared_files}:
+        # Roll back the whole delete if a reference changed after preflight.
+        raise gone("recovery_unavailable")
     # Kept in the entry's own order, so a recovery lists them as she chose them.
     order = {str(value): index for index, value in enumerate(identifiers)}
     linked = await labor_linked_ids(db, access, generation, photos)

@@ -79,6 +79,7 @@ async def test_a_caregiver_cannot_change_a_parents_visit_series(baby_api, family
 
 @pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_a_caregiver_cannot_make_an_event_a_parents_own_visit(baby_api, family):
+    baby_api.settings.baby_shared_photo_holds_enabled = True
     baby_api.settings.baby_new_kinds_enabled = True
     c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
     child = await baby(c, family)
@@ -103,6 +104,7 @@ async def test_a_caregiver_cannot_make_an_event_a_parents_own_visit(baby_api, fa
 
 @pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_a_caregivers_own_visit_and_logs(baby_api, family):
+    baby_api.settings.baby_shared_photo_holds_enabled = True
     baby_api.settings.baby_new_kinds_enabled = True
     c, parent, carer = baby_api.client, records.headers(family), records.headers(family, "other")
     child = await baby(c, family)

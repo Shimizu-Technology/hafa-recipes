@@ -112,7 +112,8 @@ async def test_a_visible_edit_counts_even_when_put_back(baby_api, family, upload
 
 
 async def keep_deletes(baby_api):
-    """As after migration 072: a deleted diaper's photos are kept for the parents (#1241)."""
+    """A deployment with 072 and shared recovery available (#1241)."""
+    baby_api.settings.baby_shared_photo_holds_enabled = True
     async with baby_api.sessions() as db:
         for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
             await db.execute(text(ddl))

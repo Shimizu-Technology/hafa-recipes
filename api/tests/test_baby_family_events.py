@@ -84,6 +84,7 @@ async def test_removed_creator_cannot_read_or_mutate_family_series(baby_api, fam
 
 @pytest.mark.parametrize("baby_api", [72], indirect=True)
 async def test_series_cap_counts_target_space_and_event_delete_detaches_hidden_kinds(baby_api, family, series, monkeypatch):
+    baby_api.settings.baby_shared_photo_holds_enabled = True
     from app.domains.baby import events
 
     c, h = baby_api.client, records.headers(family)
