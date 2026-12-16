@@ -87,6 +87,13 @@ function fresh(kind: Kind, child: string | null, prefill: RecordData = {}): Edit
 const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body) : "");
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
+function diaperStillFits(boot: Bootstrap | undefined, d: EditorDraft, child?: string) {
+  if (!boot || !child || child !== d.child_id || !boot.children.some(c => c.id === child)) return false;
+  const space = spaceForNew({ bootstrap: boot }, d);
+  return d.space_id === space && (d.generation === undefined || d.generation === generationOf(boot, space)) &&
+    (!d.files.length || addsDiaperPhotos(boot, space));
+}
+
 export default function Edit() {
   const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string; details?: string; when?: string }>(),
     b = useBaby(),
@@ -390,7 +397,8 @@ export default function Edit() {
         // At the time she chose on the quick log, or now. Never later than now.
         if (!d && diaperDetails) {
           const chosen = Date.parse(params.when ?? "");
-          d = { ...fresh("diaper", child), data: {}, occurred_at: new Date(Number.isFinite(chosen) ? Math.min(chosen, Date.now()) : Date.now()).toISOString() };
+          const blank = fresh("diaper", child), space = spaceForNew(liveState, blank);
+          d = { ...blank, space_id: space, generation: generationOf(liveState.bootstrap, space), data: {}, occurred_at: new Date(Number.isFinite(chosen) ? Math.min(chosen, Date.now()) : Date.now()).toISOString() };
         } else if (active && d && diaperDetails && params.when && Date.parse(params.when) !== Date.parse(d.occurred_at))
           setKeptNotice(`Your unfinished diaper from ${friendlyTime(d.occurred_at, undefined, timezone)} is open as you left it. Save it, or discard it to start a new one.`);
         const made = !d;
@@ -949,6 +957,8 @@ export default function Edit() {
           if (!from || !matchesTest(kept, target) || !matchesTest(from, target))
             throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
         }
+        if (diaperDetails && (!from || !diaperStillFits(state.bootstrap, kept, params.child) || from.child_id !== params.child || from.space_id !== kept.space_id))
+          throw Error("Your access changed. Go back and reopen the diaper.");
         if (!from) return null;
         if (parentAssignment && (!saved || !canChangeBaby(boot, saved) || from.child_id !== about.child_id))
           throw Error("Only a parent can assign this entry. Check the baby and try again.");
@@ -1314,6 +1324,8 @@ export default function Edit() {
         {!staleAssignment.current && deleteButton}
       </Screen>
     );
+  if (diaperDetails && !diaperStillFits(b.state.bootstrap, draft, params.child))
+    return <Screen title="Diaper" back><Notice>Your access changed. Go back and reopen the diaper.</Notice></Screen>;
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const live = draft.existing ? b.records.find((row) => row.id === draft.id) : undefined;
   const stored = draft.existing ? live ?? openedEntry.current : undefined;
@@ -1359,7 +1371,7 @@ export default function Edit() {
     detailsBaby = diaperDetails ? b.state.bootstrap!.children.find((one) => one.id === draft.child_id) : undefined,
     whoShown = <>
       {/* Add photo & details stays with the baby she logged for: to log for another, she goes back and chooses them there. */}
-      {detailsBaby ? <Copy kind="small">{`For ${babyLabel(detailsBaby, b.state.bootstrap)}`}</Copy>
+      {detailsBaby ? <Copy kind="small">{`For ${assignmentLabel(detailsBaby, b.state.bootstrap!)}`}</Copy>
         : log?.about !== "her" && b.state.bootstrap!.children.length > 0 && whoFor}
       {!!babyNotice && <Notice error>{babyNotice}</Notice>}
     </>;

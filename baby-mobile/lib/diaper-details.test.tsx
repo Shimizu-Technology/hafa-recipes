@@ -278,3 +278,38 @@ it("keeps what she chose on Back, for that baby, to finish later", async () => {
   expect(account.state.drafts[diaperDetailsSlot("a")]).toMatchObject({ child_id: "a", occurred_at: earlier, data: { type: "dirty" }, files: [photo] });
   expect(account.state.outbox).toEqual([]);
 });
+
+it("queues the photo and diaper together offline and distinguishes identical names", async () => {
+  const account = setup({}, twins.map(c => ({ ...c, name: "Ana" })));
+  account.online = false;
+  await open(route("b"));
+  expect(words().some(line => line.includes("Profile 2"))).toBe(true);
+  await act(async () => chips("Diaper")!.props.onChange("wet"));
+  await act(async () => button("Choose photos")!.props.onPress());
+  await settle();
+  await act(async () => footer().props.onPress());
+  await act(async () => { await account.drain(); });
+  expect(saves()).toHaveLength(1);
+  expect(saves()[0]).toMatchObject({ files: [photo], record: { child_id: "b", data: { type: "wet" } } });
+});
+
+it.each(["removed", "caregiver"])("blocks a pending photo save after access changes to %s", async change => {
+  const account = setup({}, [{ ...twins[0], space_id: "fam" }]);
+  const personal = { id: "me", kind: "personal", role: "owner", generation: 1 };
+  const family = { id: "fam", kind: "family", role: "parent", generation: 1 };
+  const boot = { ...account.state.bootstrap, personal_space_id: "me", spaces: [personal, family] };
+  account.state.bootstrap = boot;
+  await open(route());
+  await act(async () => chips("Diaper")!.props.onChange("dirty"));
+  await act(async () => button("Choose photos")!.props.onPress());
+  await settle();
+  const save = footer().props.onPress;
+  account.state = { ...account.state, bootstrap: change === "removed" ? { ...boot, children: [twins[1]], spaces: [personal] }
+    : { ...boot, spaces: [personal, { ...family, role: "caregiver" }] } };
+  await act(async () => save());
+  await act(async () => { await account.drain().catch(() => {}); renderer!.update(<Edit />); });
+  expect(saves()).toHaveLength(0);
+  expect(button("Choose photos")).toBeUndefined();
+  expect(all("Image")).toHaveLength(0);
+  expect(scope.back).not.toHaveBeenCalled();
+});
