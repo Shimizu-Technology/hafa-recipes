@@ -95,12 +95,17 @@ RECORD_TOPICS = {
 # Remove only the personal reference before matching child topics. A second reference to the
 # same kind of record ("my weight and her weight") must still offer both reads.
 PARENT_PROVIDER = r"(?:doctor|midwife|ob(?:[-/ ]?gyn)?)(?:'?s)?"
+# Stop a personal description at another subject, including phone typing without
+# apostrophes ("my daughters", "my 2 month olds"). The specialty itself can be anything.
+SUBJECT_BREAK = (
+    r"and|or|but|then|for|about|with|my|his|her|their|she|he|our|your|little|children|babies|"
+    r"(?:baby|child|newborn|infant|toddler|kid|girl|boy|twin|(?:[\w-]+-)?old|youngest|eldest|"
+    r"(?:grand|step)?(?:daughter|son|child))s?"
+)
 PERSONAL_RECORD = re.compile(
-    r"\b(?:i (?:weigh|weighed)|(?:the doctor (?:say|said) (?:at|during|about) )?my\s+"
-    # Only known descriptions can qualify a parent's record. "My daughters next appointment"
-    # is still a child's visit even when the parent skips the apostrophe.
-    r"(?:(?:own|next|last|previous|first|latest|upcoming|recent|prenatal|postpartum|"
-    rf"follow[ -]?up|glucose|blood|lab|anatomy|ultrasound|{PARENT_PROVIDER}|clinic|\d+[- ]weeks?)\s+){{0,4}}"
+    r"\b(?:i (?:weigh|weighed)|"
+    r"(?:the doctor (?:(?:say|said|tell me|call) )?(?:at|during|about|for) )?my\s+"
+    rf"(?:(?!(?:{SUBJECT_BREAK})\b)(?:[\w/-]+|{PARENT_PROVIDER})\s+){{0,6}}"
     r"(?:weight|measurements?|appointments?|visits?|check-?ups?|follow[ -]?ups?|"
     rf"(?:tests?|labs?)(?: results?)?|results?|{PARENT_PROVIDER}|clinic|ultrasound)"
     rf"(?: with (?:the |my )?{PARENT_PROVIDER})?)\b",

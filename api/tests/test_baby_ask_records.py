@@ -406,6 +406,7 @@ def test_child_and_parent_topics_are_resolved_independently():
     ("When are my kids appointments?", "appointments"),
     ("my newborns weight", "growth"),
     ("my 2 month olds weight", "growth"),
+    ("my 2-month-olds weight", "growth"),
     ("my twins measurements", "growth"),
     ("my grandsons 36-week visit", "appointments"),
     ("my little girls glucose test results", "appointments"),
@@ -443,3 +444,22 @@ def test_parent_labs_and_follow_ups_use_only_the_personal_log_tools(question):
 ])
 def test_personal_phrases_preserve_the_other_subjects_lookup(question, topic):
     assert permissions_for(question) == {"saved", "logs", topic}
+
+
+@pytest.mark.parametrize("description", [
+    "dentist appointment", "dental appointment", "therapy appointment", "eye doctor appointment",
+    "six-week checkup", "six week postpartum visit", "20 week anatomy scan appointment",
+    "NST appointment", "lactation visit", "physical therapy visit", "GD test", "annual checkup",
+    "next appointment with the doctor", "first specialist appointment", "occupational therapy follow-up",
+])
+def test_parent_calendar_does_not_require_a_known_specialty(description):
+    assert permissions_for(f"When is my {description}?") == {"saved", "logs"}
+
+
+@pytest.mark.parametrize("question", [
+    "What did the doctor tell me at my checkup?",
+    "When do I see the doctor for my postpartum checkup?",
+    "Did the doctor call about my glucose test results?",
+])
+def test_the_doctor_refers_to_the_parent_in_the_same_question(question):
+    assert permissions_for(question) == {"saved", "logs"}
