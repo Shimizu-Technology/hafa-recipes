@@ -19,16 +19,12 @@ export const keepsPhotosApart = (bootstrap: Pick<Bootstrap, "recently_deleted"> 
 /** "feed", "diaper", "event": what a deleted entry was, mid-sentence. Never a label she typed. */
 export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(kind).toLowerCase();
 
-/**
- * What the delete question adds for a log or visit with saved files (#1241): the entry goes for good, its photos wait
- * in Recently Deleted. `photos` counts the files known to be photos; the rest are papers, which go with it as before.
- * `family` says parents, not her alone, can recover them. Nothing when it has no saved files.
- */
+/** Another entry or import can still use a photo when the queued delete reaches the server. */
 export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
   if (!saved) return "";
-  const who = family ? "a parent" : "you", them = photos === 1 && saved === 1 ? "it" : "them",
-    what = photos === saved ? (saved === 1 ? "Its photo stays" : `Its ${saved} photos stay`) : "Any saved photos stay";
-  return `The ${entryNoun(kind)} is deleted for good. ${what} in Recently Deleted for ${days} days, so ${who} can recover ${them}.` +
+  const who = family ? "A parent" : "You";
+  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. ` +
+    `${who} can recover photos saved only here from Recently Deleted for ${days} days.` +
     (photos === saved ? "" : " Other files are deleted with it.");
 }
 

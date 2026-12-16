@@ -65,8 +65,8 @@ function deletionFiles(row: BabyRecord, bootstrap: Parameters<typeof photosNote>
 }
 
 /**
- * What a log's or visit's delete adds about its saved photos (#1241): the entry goes for good, they stay in Recently
- * Deleted. Only the files this phone may see count, so a caregiver reads the same words whatever a parent added.
+ * What a log's or visit's delete adds about its saved photos (#1241): photos saved only here go to Recently Deleted.
+ * Only the files this phone may see count, so a caregiver reads the same words whatever a parent added.
  */
 export function photosNote(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted" | "spaces"> | null | undefined) {
   if (!keepsPhotosApart(bootstrap, row.kind)) return "";
@@ -78,7 +78,7 @@ export function photosNote(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently
 
 /**
  * What the delete's question says under it. At an API that keeps them, a moment, note, concern, question or milestone
- * moves to Recently Deleted for its days, photos and all, and any other entry's photos stay there without it; a log
+ * moves to Recently Deleted for its days, photos and all, and other entries keep only eligible photos; a log
  * says Undo; anything else can't be undone once it syncs.
  */
 export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted" | "spaces"> | null | undefined,

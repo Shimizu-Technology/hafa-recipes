@@ -20,17 +20,20 @@ the worker erased the files within seconds, and S3 versioning is off.
 - **Deleted at once, photos kept apart (#1241):** care logs (feeds, sleep, diapers, contractions, kicks, pumping,
   medicine, temperature, growth, custom), events and visits, saved posts, lists and routines still go for good, since
   restoring them has side effects that a photo doesn't: running feeds, visit links let go on delete, a series and its
-  reminders, imports and categories. Their image files go into one `file` item marked `deleted_entry` (and `parents` in
-  a family), with its own 30-day cleanup job. Only the family's parents, or the personal owner, see it, whoever deleted
-  the entry, so a caregiver's delete answers the same with or without hidden photos. The list marks it
+  reminders, imports and categories. Photos saved only on this entry go into a 30-day `file` item marked `deleted_entry`
+  (and `parents` in a family). Protected photos stay separate. Photos still used by another entry or import
+  stay there. With shared holds enabled, each also gets its own recovery item so a later Birth day link
+  cannot block recovery of other photos. With shared holds disabled, those links get no recovery item.
+  Only the family's parents or the personal owner see these items. A caregiver's delete returns the same
+  response with or without hidden photos. The list marks each item
   `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
   as the log or visit. Papers (non-image files) still go at once, as before. When Recently Deleted isn't available
   (spaces off or 072 missing), deleting one of these with photos is refused with `409 recovery_unavailable` and nothing
   changes; a family caregiver gets that refusal for every diaper or event that can hide photos, with or without them.
   Parent-only actions still return 403. Logs that cannot hide photos can still be deleted.
 - **Unchanged (deleted at once, as today):** categories, babies, chats.
-- **A photo another entry still uses (#1237):** taking it off one entry (or deleting a kept entry that has it) still
-  makes its own item with its own 30 days, even though the file stays `ready` for the other entry. That item has no
+- **A photo another entry still uses (#1237):** with shared holds enabled, removing the photo from one entry
+  or deleting that entry creates a separate 30-day item, even though the file stays `ready` for the other entry. That item has no
   cleanup job of its own and lists the file under `snapshot.shared`. Each removal is separate: taking the same photo off
   two entries on different days gives two items with two expiry dates, and restoring either puts it back on its own
   entry. Before the cleanup worker erases any Baby file, it checks again under the file's lock. If a live entry or a

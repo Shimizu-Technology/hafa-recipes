@@ -492,19 +492,19 @@ describe("Recently Deleted (review, Dec 11)", () => {
     expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry?", "You can undo this right after.", expect.any(Array));
     expect(scope.toast.mock.calls[0][0]).toBe("Diaper deleted.");
   });
-  it("deletes a photographed diaper for good and says its photos wait in Recently Deleted (#1241)", async () => {
+  it("deletes a photographed diaper for good and limits the recovery promise to photos saved only here (#1241)", async () => {
     const diaper = { ...row("diaper"), data: { type: "dirty", attachment_ids: ["d1", "d2"] } } as BabyRecord;
     keeping(setup([diaper]));
     await remove(diaper);
     expect(scope.alert).toHaveBeenLastCalledWith("Delete this entry and its 2 files?",
-      "The diaper is deleted for good. Its 2 photos stay in Recently Deleted for 30 days, so you can recover them. You can undo this right after.", expect.any(Array));
+      "The diaper is deleted for good. Photos used elsewhere stay there. You can recover photos saved only here from Recently Deleted for 30 days. You can undo this right after.", expect.any(Array));
   });
   it("names a family's parents, keeps papers' rules and says nothing of photos a caregiver can't see", () => {
     rememberAttachmentType("v1", "image/jpeg");
     rememberAttachmentType("v2", "application/pdf");
     const bootstrap = { recently_deleted: { days: 30, deleted_entry_photos: true }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
     const visit = { ...row("event"), space_id: "fam", data: { attachment_ids: ["v1", "v2"] } } as BabyRecord;
-    expect(deleteDetail(visit, bootstrap)).toBe("The event is deleted for good. Any saved photos stay in Recently Deleted for 30 days, so a parent can recover them. Other files are deleted with it.");
+    expect(deleteDetail(visit, bootstrap)).toBe("The event is deleted for good. Photos used elsewhere stay there. A parent can recover photos saved only here from Recently Deleted for 30 days. Other files are deleted with it.");
     expect(deleteDetail(visit, bootstrap, [{ mime_type: "image/png" }])).toContain("Files that haven’t finished uploading may be lost.");
     const paper = { ...visit, data: { attachment_ids: ["v2"] } } as BabyRecord;
     expect(deleteDetail(paper, bootstrap)).toBe("This entry and its files are deleted for good.");

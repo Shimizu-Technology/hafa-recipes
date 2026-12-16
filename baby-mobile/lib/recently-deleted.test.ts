@@ -31,9 +31,9 @@ describe("Recently Deleted", () => {
   });
   it("explains what goes for good and what can be recovered, without changing papers", () => {
     expect(keptPhotosNote("diaper", 30, 0, 0, true)).toBe("");
-    expect(keptPhotosNote("diaper", 30, 1, 1, false)).toBe("The diaper is deleted for good. Its photo stays in Recently Deleted for 30 days, so you can recover it.");
-    expect(keptPhotosNote("feeding", 30, 3, 3, true)).toBe("The feed is deleted for good. Its 3 photos stay in Recently Deleted for 30 days, so a parent can recover them.");
-    expect(keptPhotosNote("event", 30, 2, 1, true)).toBe("The event is deleted for good. Any saved photos stay in Recently Deleted for 30 days, so a parent can recover them. Other files are deleted with it.");
+    expect(keptPhotosNote("diaper", 30, 1, 1, false)).toBe("The diaper is deleted for good. Photos used elsewhere stay there. You can recover photos saved only here from Recently Deleted for 30 days.");
+    expect(keptPhotosNote("feeding", 30, 3, 3, true)).toBe("The feed is deleted for good. Photos used elsewhere stay there. A parent can recover photos saved only here from Recently Deleted for 30 days.");
+    expect(keptPhotosNote("event", 30, 2, 1, true)).toBe("The event is deleted for good. Photos used elsewhere stay there. A parent can recover photos saved only here from Recently Deleted for 30 days. Other files are deleted with it.");
   });
   it("shows the deletion date and days left, and never who deleted it", () => {
     const now = Date.parse("2026-12-12T00:00:00Z"), diaper = item({ kind: "file", deleted_at: "2026-12-11T00:00:00Z",
