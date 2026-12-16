@@ -203,7 +203,7 @@ export interface Bootstrap {
   /** Today's photos are each baby's, shared by its parents (`Child.today_photos`). An older API, or one rolled back, keeps her own in the profile. */
   shared_today?: boolean;
   /** Only from an API that keeps deletions for 30 days (Recently Deleted, migration 072); none means it doesn't. */
-  recently_deleted?: { days: number };
+  recently_deleted?: { days: number; deleted_entry_photos?: boolean };
   /** Set only while the new Ask is on: the disclosure version to show and acknowledge. */
   ask_consent_version?: number | null;
   /** Always there from an API that keeps these. An older one doesn't send it, and the app hides them. With `care_contacts`, this is her own profile copy, which builds before #875 show; this one shows `care_contacts.contacts`. */

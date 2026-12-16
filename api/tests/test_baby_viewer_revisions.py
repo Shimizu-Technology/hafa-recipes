@@ -476,6 +476,7 @@ async def test_hidden_unlink_during_visible_change_does_not_reset_caregiver(baby
 @pytest.mark.parametrize("baby_api", [68], indirect=True)
 @pytest.mark.parametrize("visible_edit", [False, True])
 async def test_hidden_parent_photo_keeps_caregiver_widget_undo(care, upload, visible_edit):  # noqa: F811
+    await keep_deletes(care.api)
     await make_caregiver(care.api, care.family)
     logged = (await care.log(widget_tests.diaper())).json()
     parent = await parent_sets_photos(care.api.client, care.family, logged, [await upload()])

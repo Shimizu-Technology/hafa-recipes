@@ -23,9 +23,10 @@ describe("Recently Deleted", () => {
     expect(goesToRecentlyDeleted({ recently_deleted: { days: 30 } }, [])).toBe(false);
   });
   it("keeps a log's or visit's photos apart only at an API with Recently Deleted (#1241)", () => {
-    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "diaper")).toBe(true);
-    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "event")).toBe(true);
-    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "journal")).toBe(false);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "diaper")).toBe(false);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30, deleted_entry_photos: true } }, "diaper")).toBe(true);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30, deleted_entry_photos: true } }, "event")).toBe(true);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30, deleted_entry_photos: true } }, "journal")).toBe(false);
     expect(keepsPhotosApart({}, "diaper")).toBe(false);
   });
   it("explains what goes for good and what can be recovered, without changing papers", () => {

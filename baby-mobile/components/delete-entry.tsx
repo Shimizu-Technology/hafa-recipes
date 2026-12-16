@@ -143,15 +143,16 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   // Papers still on their way go along, so ending or skipping a date never drops or retires one (#987).
   const save = (record: BabyRecord) => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "save", record, files: inheritedFiles(b.state, record.id) }),
     deleteAll = () => b.queue({ id: Crypto.randomUUID(), generation: b.state.bootstrap!.generation, type: "delete", record: stored });
+  const kept = photosNote(stored, b.state.bootstrap), also = kept ? ` ${kept}` : "";
+  const fromStart = Date.parse(original) <= Date.parse(stored.occurred_at);
   const scopes: MenuAction[] = [
     { title: "Just this one", icon: "calendar-number-outline", detail: `Removes ${inSentence} only. The other dates stay as they are.`,
       onPress: () => void remove(() => save(withoutDate(stored, original)), `Removed ${inSentence}.`) },
-    { title: "All future", icon: "calendar-outline", detail: `Removes ${inSentence} and every date after it. Earlier dates stay as they are.`, destructive: true,
+    { title: "All future", icon: "calendar-outline", detail: fromStart ? `Removes every date.${also}` : `Removes ${inSentence} and every date after it. Earlier dates stay as they are.`, destructive: true,
       onPress: () => { const ended = withoutFuture(stored, original); void remove(() => ended ? save(ended) : deleteAll(), ended ? `Removed ${inSentence} and later dates.` : "Event removed."); } },
   ];
   // The birth record never repeats, and deleting it always says its papers go with it (#986). A visit names what's on it.
   const goesWith = filesGoing(stored, waiting);
-  const kept = photosNote(stored, b.state.bootstrap), also = kept ? ` ${kept}` : "";
   const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert(goesWith ? `Delete this event and its ${goesWith}?` : "Delete this event?", (birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.") + also, [
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => remove(deleteAll, "Event removed.") },

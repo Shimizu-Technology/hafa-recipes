@@ -462,7 +462,7 @@ it("says Edit at the top right, in a word, not a \"⋯\", and folds to a pencil 
 
 describe("Recently Deleted (review, Dec 11)", () => {
   /** An API that keeps deletes: bootstrap says how long. */
-  const keeping = (b: ReturnType<typeof setup>, days = 30) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days } } }; return b; };
+  const keeping = (b: ReturnType<typeof setup>, days = 30) => { b.state = { ...b.state, bootstrap: { ...b.state.bootstrap!, recently_deleted: { days, deleted_entry_photos: true } } }; return b; };
   it("deletes a moment from its editor with Undo, says it and its photos move there for the API's days, and says where it went", async () => {
     ["p1", "p2"].forEach((id) => rememberAttachmentType(id, "image/jpeg"));
     const moment = { ...row("journal", "moment"), data: { moment: true, attachment_ids: ["p1", "p2"] } } as BabyRecord;
@@ -502,7 +502,7 @@ describe("Recently Deleted (review, Dec 11)", () => {
   it("names a family's parents, keeps papers' rules and says nothing of photos a caregiver can't see", () => {
     rememberAttachmentType("v1", "image/jpeg");
     rememberAttachmentType("v2", "application/pdf");
-    const bootstrap = { recently_deleted: { days: 30 }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
+    const bootstrap = { recently_deleted: { days: 30, deleted_entry_photos: true }, spaces: [{ id: "fam", kind: "family", role: "parent", generation: 1, access_version: 1 }] } as any;
     const visit = { ...row("event"), space_id: "fam", data: { attachment_ids: ["v1", "v2"] } } as BabyRecord;
     expect(deleteDetail(visit, bootstrap)).toBe("The event is deleted for good. Its photos stay in Recently Deleted for 30 days, so a parent can recover them. Other files are deleted with it.");
     // A caregiver's phone never holds the parents' diaper photos, so its words are the same with or without them.

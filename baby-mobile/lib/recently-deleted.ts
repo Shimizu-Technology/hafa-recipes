@@ -14,7 +14,7 @@ export const goesToRecentlyDeleted = (bootstrap: Pick<Bootstrap, "recently_delet
 
 /** Whether deleting this kind goes for good but keeps its photos in Recently Deleted (#1241). */
 export const keepsPhotosApart = (bootstrap: Pick<Bootstrap, "recently_deleted"> | null | undefined, kind: Kind) =>
-  !!bootstrap?.recently_deleted && !keptKinds.includes(kind);
+  bootstrap?.recently_deleted?.deleted_entry_photos === true && !keptKinds.includes(kind);
 
 /** "feed", "diaper", "event": what a deleted entry was, mid-sentence. Never a label she typed. */
 export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(kind).toLowerCase();

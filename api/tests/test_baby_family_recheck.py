@@ -344,6 +344,7 @@ async def test_race_attachment_deleted_during_copy(fam, monkeypatch):
 
 
 async def test_race_other_reference_removed_during_copy(fam, monkeypatch):
+    await enable_recovery(fam)
     asset, moving, other = await setup_shared_asset(fam)
     async def act():
         r = await fam.c.delete(f"{API}/records/{other['id']}?revision={other['revision']}", headers=fam.h)
@@ -380,6 +381,7 @@ async def test_race_new_reference_added_during_inplace_prepare(fam, monkeypatch)
 
 
 async def test_race_record_deleted_during_copy(fam, monkeypatch):
+    await enable_recovery(fam)
     asset, moving, other = await setup_shared_asset(fam)
     async def act():
         r = await fam.c.delete(f"{API}/records/{moving['id']}?revision={moving['revision']}", headers=fam.ho)
@@ -710,12 +712,16 @@ async def test_f4_referenced_by_other_parents_record_survives_leave(fam):
         assert (await db.get(BabyAttachment, asset)).state == "ready"
 
 
-async def test_f4_soft_deleted_ref_and_queued_import(fam):
+async def enable_recovery(fam):
     # A saved post's photo is only deleted where Recently Deleted can keep it (072, #1241).
     async with fam.api.sessions() as db:
         for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
             await db.execute(text(ddl))
         await db.commit()
+
+
+async def test_f4_soft_deleted_ref_and_queued_import(fam):
+    await enable_recovery(fam)
     gone, queued, loose = await upload(fam.api, fam.family), await upload(fam.api, fam.family), await upload(fam.api, fam.family)
     body = shared.payload("source", data={"attachment_ids": [gone]})
     assert (await fam.c.post(API + "/records", headers=fam.h, json=body)).status_code == 200

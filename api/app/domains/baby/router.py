@@ -738,7 +738,7 @@ async def bootstrap_state(user, db, *, create, request):
         } for g in access.spaces if g.space.status == "active"], people={actor: name or "" for actor, name, *_ in people})
         if await trash_available(db):
             # Only from an API that keeps deletions, so a phone shows Recently Deleted only where there's one.
-            result["recently_deleted"] = {"days": TRASH_DAYS}
+            result["recently_deleted"] = {"days": TRASH_DAYS, "deleted_entry_photos": True}
         # Someone already in a family keeps its row, whatever the rehearsal's list says.
         if not families and not family_open_to(user.id):
             result["family_available"] = False
