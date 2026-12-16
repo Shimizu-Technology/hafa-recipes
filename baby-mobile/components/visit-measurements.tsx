@@ -22,6 +22,14 @@ import { LogFields } from "./log-fields";
  */
 const sessions = new WeakMap<object, Map<string, { form: LogForm; note: string }>>();
 
+function formsFor(session: object) {
+  const existing = sessions.get(session);
+  if (existing) return existing;
+  const forms = new Map<string, { form: LogForm; note: string }>();
+  sessions.set(session, forms);
+  return forms;
+}
+
 function accessStamp(state: DeviceState, id?: string) {
   const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
   return JSON.stringify([boot?.generation, id, generationOf(boot, id), space?.role, space?.membership_key,
@@ -42,11 +50,7 @@ function schedule(row?: BabyRecord) {
  */
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
   const b = useBaby();
-  let heldForms = sessions.get(b.api);
-  if (!heldForms) {
-    heldForms = new Map();
-    sessions.set(b.api, heldForms);
-  }
+  const heldForms = formsFor(b.api);
   const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
@@ -92,7 +96,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
       });
       tap("success");
       // Only what was sent goes: anything typed while it saved stays for next time.
-      if (heldForms?.get(key) === sent) heldForms?.delete(key);
+      if (heldForms.get(key) === sent) heldForms.delete(key);
       toast("Measurements saved, and on the Growth chart.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });
