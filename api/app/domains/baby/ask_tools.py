@@ -148,7 +148,7 @@ def permissions_for(question):
     return {
         "saved",
         *(("milestones",) if milestone else ()),
-        *(("logs", "milestones") if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
+        *(("logs",) if LOG_QUESTION.search(text) or (GENERAL_QUESTION.search(text) and not milestone) else ()),
         *(("journal",) if JOURNAL_QUESTION.search(text) else ()),
     }
 
