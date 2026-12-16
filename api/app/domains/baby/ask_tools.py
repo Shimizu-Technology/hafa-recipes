@@ -711,6 +711,9 @@ def bounds(tools, arguments):
     """Optional calendar days as instants on the parent's clock, the last day included."""
     if arguments.from_date and arguments.to_date and arguments.from_date > arguments.to_date:
         raise ValueError("Choose a start before the end")
+    # Leave room for UTC conversion, the exclusive end and the clinic-day lookup margin.
+    if any(day and day.year in (date.min.year, date.max.year) for day in (arguments.from_date, arguments.to_date)):
+        raise ValueError("Date outside the supported calendar")
     first = day_start(arguments.from_date, tools.zone) if arguments.from_date else None
     end = day_start(arguments.to_date + timedelta(days=1), tools.zone) if arguments.to_date else None
     return first, end

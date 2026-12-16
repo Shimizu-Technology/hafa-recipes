@@ -6,7 +6,7 @@ here is a schedule or a chart. What isn't saved is reported as not saved, never 
 """
 
 from datetime import timedelta
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 
@@ -75,7 +75,10 @@ async def clinic_rows(tools, db, owner, child, first, end, *conditions):
         if visit and visit.space_id == row.space_id and not row.data.get("visit_time_edited"):
             observe(tools, visit)
             if visit.data.get("completed_test") and visit.data.get("timezone"):
-                clinic = ZoneInfo(visit.data["timezone"])
+                try:
+                    clinic = ZoneInfo(visit.data["timezone"])
+                except (ZoneInfoNotFoundError, ValueError, TypeError):
+                    clinic = tools.zone
                 if row.occurred_at.astimezone(clinic).date() == visit.occurred_at.astimezone(clinic).date():
                     zone = clinic
         day = row.occurred_at.astimezone(zone).date()
@@ -94,7 +97,11 @@ async def shots(tools, db, owner, child, first, end, cite):
     for item in found:
         local = dates[item["id"]]
         day, zone = local.date().isoformat(), zone_name(local.tzinfo)
-        key = (" ".join(item["title"].split()).casefold(), day)
+        # Match shotName in the app, including birth-record and manually entered names.
+        name = " ".join(item["title"].split()).lower()
+        if name.startswith("hepatitis "):
+            name = "hep " + name.removeprefix("hepatitis ")
+        key = (name, day)
         if key in seen:
             continue
         seen.add(key)

@@ -101,7 +101,8 @@ async def test_shots_are_dated_on_the_parents_day_once_each_and_never_a_schedule
     child = uuid4()
     late = datetime(2026, 10, 2, 14, 30, tzinfo=UTC)  # Past midnight in Guam: the 3rd there.
     rows = [saved("custom", "MMR", late, child, label="Shot"), saved("custom", " mmr ", late, child, label="Shot"),
-            saved("custom", "Hep B", datetime(2026, 8, 1, 2, tzinfo=UTC), child, label="Shot")]
+            saved("custom", "Hep B", datetime(2026, 8, 1, 2, tzinfo=UTC), child, label="Shot"),
+            saved("custom", "Hepatitis   B", datetime(2026, 8, 1, 1, tzinfo=UTC), child, label="Shot")]
     result = await ask_records.shots(make_tools(), Rows(rows), "owner", child, None, None, cite_all)
     assert [(item["name"], item["date"]) for item in result["shots"]] == [("MMR", "2026-10-03"), ("Hep B", "2026-08-01")]
     assert result["status"] == LOGGED and result["all_shown"] is True and result["time_zone"] == "Pacific/Guam"
@@ -361,3 +362,24 @@ async def test_excerpt_omission_markers_never_consume_another_lists_citation():
     result = await cited(tools, None, "owner", rows)
     assert [entry["id"] for entry in result] == [str(row.id) for row in rows]
     assert all(entry["id"] in tools.citable for entry in result)
+
+
+def test_parent_calendar_and_child_checklist_can_be_requested_together():
+    assert permissions_for("When is my next appointment and what's on her checklist?") == {"saved", "logs", "lists"}
+
+
+@pytest.mark.parametrize(("field", "value"), [("to_date", "9999-12-31"), ("from_date", "0001-01-01")])
+async def test_calendar_limits_are_rejected_before_any_read(field, value):
+    tools = make_tools(question="Which shots did she get?")
+    call = {"name": "shots", "arguments": json.dumps({**NO_DATES, field: value, "child_id": None})}
+    assert await tools.call(None, "owner", call) == {"error": "invalid_arguments"}
+
+
+async def test_unknown_clinic_zone_uses_the_profile_day():
+    at, child = datetime(2026, 10, 2, 15, tzinfo=UTC), uuid4()
+    visit = saved("event", "Visit", at, child, completed_test=True, timezone="Unknown/Clinic")
+    shot = saved("custom", "MMR", at, child, label="Shot", event_id=str(visit.id))
+    shot.space_id = visit.space_id
+    result = await ask_records.shots(make_tools(), Rows([shot], [visit]), "owner", child, None, None, cite_all)
+    assert result["shots"][0]["date"] == "2026-10-03"
+    assert result["shots"][0]["time_zone"] == "Pacific/Guam"
