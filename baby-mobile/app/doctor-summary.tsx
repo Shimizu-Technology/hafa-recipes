@@ -1,23 +1,25 @@
+import { ApiError } from "../lib/api";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Linking, Switch, View, useWindowDimensions } from "react-native";
+import { Linking, View, useWindowDimensions } from "react-native";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { Stack, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { customProblem, waitingEntries, type CareStats } from "@/lib/care-stats";
 import { kindWord, messageFor, type BabyRecord, type CareContact, type DeviceState } from "@/lib/models";
 import { diaperTexture, duration, friendlyTime } from "@/lib/care-format";
-import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { concernTitle, atBirthWords, checkupTotals, newbornReferenceShown, lastSummaryLevel, localEntries, logCounts, selectableHospitalLines, summaryEntries, SummaryReadConflict, SummaryTooLong, summaryFileName, summaryHtml, summaryMaxDays, summaryPreview, summaryWords, visitSummaryRange, withDoctor, withoutVideos, type HospitalSummaryLine, type SummaryPage, type SummaryPreview } from "@/lib/doctor-summary";
+import { madeBy, visitMember } from "../lib/visits";
 import { accessFence } from "@/lib/family-access";
 import { fitOnePagePdf, shareOnePagePdf } from "@/lib/files";
 import { profileToday, timingChild } from "@/lib/timing";
 import { addDays, dayKey, keyDate, recordDay } from "@/lib/tracker";
 import { useCareStats } from "@/lib/use-care-stats";
-import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section, useColors } from "@/components/ui";
+import { Button, Card, Chips, Choice, Copy, Grouped, Notice, PressTarget, QuietRow, Row, Screen, Section } from "@/components/ui";
 import { mutationRecordId } from "../lib/outbox";
 import { DateField } from "@/components/date-field";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
-import { accessKey, babyLabel, visibilityWord } from "../lib/spaces";
+import { accessKey, babyLabel, isCaregiver, visibilityWord } from "../lib/spaces";
 import { isConcern, photoWords, waitingFiles } from "../lib/concerns";
 import { contactWords, summaryDoctor } from "../lib/contacts";
 import { careLogs } from "../lib/use-open-journal";
@@ -26,8 +28,8 @@ import { newbornReferenceLine, newbornReferenceSource, newbornReferenceUrl } fro
 const isDay = (value?: string) => !!value && /^\d{4}-\d{2}-\d{2}$/.test(value);
 type Entries = ReturnType<typeof localEntries> & { visitGone?: boolean };
 type Dates = { from: string; to: string };
-/** What "my own logs" adds to a baby's page: her vitamins and medicine, weight, blood pressure and how she's feeling. */
-export const mineLabel = "Add my own vitamins and medicine, weight, blood pressure and how I’m feeling";
+/** Her own page, apart from every child's (#1208): her logs, questions and notes, never a child's totals. */
+export const herOwn = "me";
 const rangeLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 class SummaryStaleError extends Error {}
@@ -38,13 +40,18 @@ function rowStamp(row: Pick<BabyRecord, "id" | "occurred_at" | "kind" | "space_i
 
 // A sync can correct a linked log or its clinic date without touching this
 // phone's queue. Invalidate the fetched rows and any PDF built from them.
-function checkupFingerprint(state: DeviceState, childId: string | null) {
-  if (!childId) return "";
+function checkupFingerprint(state: DeviceState, childId: string | null, visitId?: string) {
+  const appointment = visitId && state.records.find(row => row.id === visitId);
+  const visitStamp = appointment && rowStamp(appointment);
+  // Me and parent visits can span personal and family spaces. Include the
+  // cursors for uncached changes and cached rows for offline reassignments.
+  if (!childId) return JSON.stringify([visitStamp, state.changes?.cursor, state.removalHistoryVersion,
+    state.records.filter(row => !row.child_id && ["question", "journal", "custom", "event"].includes(row.kind)).map(rowStamp)]);
   // Summary reads can include rows never cached on this phone. A deletion
   // or unlink can advance the feed without leaving any linked row to compare.
   const space = state.bootstrap?.children.find(child => child.id === childId)?.space_id ?? state.bootstrap?.personal_space_id;
   const cursor = space ? state.changes?.cursor[space] : state.changes?.cursor;
-  return JSON.stringify([cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
+  return JSON.stringify([visitStamp, cursor, state.removalHistoryVersion, state.records.filter(row => row.child_id === childId &&
     (row.kind === "event" ? row.data.completed_test : (row.kind === "growth" || row.kind === "custom") && row.data.event_id))
     .map(row => [row.id, row.revision, row.updated_at, row.space_id, row.occurred_at, row.data.event_id, row.data.timezone, row.data.visit_time_edited])]);
 }
@@ -79,6 +86,17 @@ function rowsFingerprint(rows: Entries | undefined, server: boolean) {
   });
 }
 
+function canShowMine(bootstrap: DeviceState["bootstrap"]) {
+  return !!bootstrap && bootstrap.active !== false && !isCaregiver(bootstrap) &&
+    bootstrap.children.some((one) => !!one.birth_date || !one.due_date);
+}
+
+// Whose page it is, read from the phone's latest state: a child removed, moved or born while the page is made stops it (#1208).
+function childStamp(state: DeviceState, childId: string | null) {
+  const one = childId ? state.bootstrap?.children.find((known) => known.id === childId) : undefined;
+  return JSON.stringify(childId ? [childId, !!one, one?.space_id, one?.birth_date, one?.due_date] : canShowMine(state.bootstrap));
+}
+
 function statsFingerprint(stats: CareStats | null | undefined) {
   return stats ? JSON.stringify(stats) : "";
 }
@@ -88,12 +106,14 @@ function stablePicks(map: Record<string, boolean>) {
 }
 
 interface PreviewSnapshot {
+  visitRevision?: number;
   key: string;
   queue: string;
   rows: string;
   selections: string;
   baseSelections: string;
   heldServer: boolean;
+  child: string;
   stats: string;
   baseStats: string;
 }
@@ -110,21 +130,44 @@ interface FrozenPreview {
   snapshot: PreviewSnapshot;
 }
 
+// A failed retry cannot authorize a cached export after access was denied.
+// Keep the refusal across navigation for this account until a fresh read succeeds.
+const refusedSummaries = new WeakMap<object, Set<string>>();
+function refuseCached(api: object, ...scopes: (string | undefined)[]) {
+  const denied = new Set(refusedSummaries.get(api));
+  for (const scope of scopes) if (scope) denied.add(scope);
+  refusedSummaries.set(api, denied);
+}
+
+function deniedRead(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status);
+}
+
 /** Choose dates and a baby, and get one page for the doctor. Open it from Tracker, Journal or `?child=&from=&to=` on an appointment. */
 export default function DoctorSummary() {
-  const b = useBaby(), c = useColors(), navigation = useNavigation(),
-    params = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
+  const b = useBaby(), navigation = useNavigation(),
+    route = useLocalSearchParams<{ child?: string; from?: string; to?: string; visit?: string; visitTitle?: string; visitOnly?: string; detached?: string; at?: string; visitAt?: string; series?: string; allDay?: string; completedTest?: string; eventZone?: string }>(),
     { generation, children, profile: { timezone } } = b.state.bootstrap!, nowDate = new Date(),
     today = dayKey(profileToday(nowDate, timezone)),
     week = { from: addDays(today, -6), to: today },
+    // A visit without a child is never an invitation to use Today's selected child.
+    visitOnly = !!route.visit && route.visitOnly === "1",
+    [initialChild] = useState(() => visitOnly ? null : route.child || (route.visit && children.some((one) => one.birth_date || !one.due_date)
+      ? herOwn : timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
+    [chosen, setChild] = useState<string | null>(initialChild),
+    // Visit filters, titles and return links belong only to the person the visit opened for.
+    params: typeof route = chosen === (route.child || initialChild) ? route : {},
     checkupZone = params.completedTest === "1" ? params.eventZone : undefined,
     recordedDay = params.allDay === "1" || params.completedTest === "1",
     linked = visitSummaryRange(params.at, today, timezone, params.eventZone, recordedDay),
     linkedDates = { from: isDay(params.from) ? params.from! : linked.from, to: isDay(params.to) ? params.to! : linked.to },
     visitDay = params.at && Number.isFinite(new Date(params.at).getTime()) ? recordDay(params.at, recordedDay ? params.eventZone ?? timezone : timezone) : undefined,
     [otherQuestions, setOtherQuestions] = useState(false), eventId = otherQuestions ? undefined : params.visit,
-    [childId, setChild] = useState<string | null>(params.child || (timingChild(b.state, profileToday(nowDate, timezone))?.id ?? null)),
+    // Once a baby is born their page is theirs alone, so her own logs get a page of their own.
+    offerMine = canShowMine(b.state.bootstrap),
+    mePage = chosen === herOwn, childId = chosen === herOwn ? null : chosen,
     child = children.find((one) => one.id === childId) ?? null,
+    unavailable = visitOnly ? isCaregiver(b.state.bootstrap) || b.state.bootstrap?.active === false : mePage ? !offerMine : !!childId && !child,
     birthDate = child?.birth_date,
     sinceBirth = birthDate && !customProblem(birthDate, today, today, summaryMaxDays) ? { from: birthDate, to: today } : null,
     [range, setRange] = useState<"week" | "birth" | Dates>(() => params.visit || params.at || isDay(params.from) || isDay(params.to) ? linkedDates : "week"),
@@ -135,27 +178,28 @@ export default function DoctorSummary() {
     // checkup logs can be exported then. Profile totals have no interval yet.
     clinicOnly = !!childId && from > today && from <= recordDay(nowDate.toISOString(), "Pacific/Kiritimati"),
     rangeProblem = customProblem(from, to, clinicOnly ? from : today, summaryMaxDays),
-    choice = useMemo(() => (rangeProblem || clinicOnly ? null : { range: "custom" as const, from, to }), [rangeProblem, clinicOnly, from, to]),
+    // Care logs with no baby aren't hers either, so her page has no totals.
+    choice = useMemo(() => (unavailable || visitOnly || rangeProblem || clinicOnly || mePage ? null : { range: "custom" as const, from, to }), [unavailable, visitOnly, rangeProblem, clinicOnly, mePage, from, to]),
     answer = useCareStats(choice, childId),
     // `server` is false for what this phone holds, up at once and kept if the API can't be read (`failed`).
-    [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; tooLong?: string } | null>(null),
+    [entries, setEntries] = useState<{ key: string; rows: Entries; server: boolean; failed: boolean; offline?: boolean; tooLong?: string } | null>(null),
     // Questions and log notes start ticked. A journal entry is private, so it's only on the page if she ticks it.
     [picks, setPicks] = useState<Record<string, boolean>>({}),
     // Legacy shared hospital lines start unchecked for every export (#1112).
     [hospitalPicks, setHospitalPicks] = useState<Record<string, boolean>>({}),
     // Exact fitted preview frozen before system share (#1112).
     [preview, setPreview] = useState<FrozenPreview | null>(null),
-    // After the birth the page is the baby's, so hers stay off it until she asks, for this baby only: it may go to the pediatrician.
-    [mineFor, setMineFor] = useState<string | null>(null),
     // The same for naming the doctor: only if she ticks it, and only on this baby's page.
     [doctorFor, setDoctorFor] = useState<string | null>(null),
     [busy, setBusy] = useState<"full" | "picked" | null>(null),
     [retrying, setRetrying] = useState(false), [attempt, setAttempt] = useState(0),
     [error, setError] = useState(""), [outcome, setOutcome] = useState(""),
     liveState = () => b.latest?.() ?? b.state,
+    subjectScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly]),
+    readScope = JSON.stringify([b.owner, generation, childId, mePage, visitOnly, params.visit]),
     accessStamp = accessKey(b.state.bootstrap),
-    synced = useMemo(() => checkupFingerprint(b.state, childId), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId]),
-    key = JSON.stringify([b.owner, generation, timezone, childId, from, to, clinicOnly, synced, params.visit, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
+    synced = useMemo(() => checkupFingerprint(b.state, childId, params.visit), [b.state.records, b.state.changes, b.state.removalHistoryVersion, b.state.bootstrap, childId, params.visit]),
+    key = JSON.stringify([b.owner, generation, timezone, childId, mePage, visitOnly, unavailable, from, to, clinicOnly, synced, params.visit, params.detached, params.visitTitle, params.series, otherQuestions, visitDay, checkupZone, child?.name, child?.birth_date, child?.due_date, child?.details, children.map((one) => [one.id, one.name])]),
     queueFp = useMemo(() => pendingFingerprint(b.state), [b.state.outbox, b.state.fileUploads]),
     held = entries?.key === key ? entries : undefined, rows = held?.rows, stats = clinicOnly ? undefined : answer.stats,
     problem = rangeProblem || (clinicOnly && held?.server && !rows?.logs.length ? "Choose dates that have already started" : ""),
@@ -168,8 +212,9 @@ export default function DoctorSummary() {
     availableHospitalKey = useMemo(() => availableHospitalLines.map((line) => line.id).join("\n"), [availableHospitalLines]),
     selectedHospitalLines = availableHospitalLines.filter((line) => !!hospitalPicks[line.id]),
     flipHospital = (id: string) => setHospitalPicks((prior) => ({ ...prior, [id]: !prior[id] })),
-    mineOnPage = !child?.birth_date || (!!childId && mineFor === childId),
-    pageDoctor = summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
+    // A born baby's page never carries hers (#1208): she has her own page for that.
+    mineOnPage = !visitOnly && (!child || (!child.birth_date && !!child.due_date)),
+    pageDoctor = visitOnly ? undefined : summaryDoctor(child, b.state.bootstrap, profileToday(nowDate, timezone)),
     doctorKey = JSON.stringify([childId, pageDoctor?.name, pageDoctor?.phone]),
     doctorOnPage = !!pageDoctor && doctorFor === doctorKey,
     rowsFp = useMemo(() => rowsFingerprint(rows, !!held?.server), [rows, held?.server]),
@@ -181,6 +226,18 @@ export default function DoctorSummary() {
   current.current = { key, queue: queueFp, rows: rowsFp, selections: selectionsFp, baseSelections: baseSelectionsFp, heldServer: !!held?.server, stats: statsFp, state: b.state, refresh: answer.refresh };
 
   function filterDates(data: Entries): Entries {
+    if (visitOnly) {
+      const linked = (row: BabyRecord) => !row.child_id && row.data.event_id === params.visit && !privateRow(row) && !row.data.just_me;
+      return { questions: data.questions.filter(linked), journal: data.journal.filter(linked),
+        concerns: data.concerns.filter(linked), logs: [], her: [], logNotes: [], birth: [], hospitalSteps: [] };
+    }
+    if (mineOnPage && !clinicOnly) {
+      // The absence of a child link does not identify the parent. Use the
+      // same author rule as the visit editor, including pending local rows.
+      const mine = (row: BabyRecord) => !!row.child_id || madeBy(row, b.owner) === b.owner;
+      return { ...data, questions: data.questions.filter(mine), journal: data.journal.filter(mine),
+        concerns: data.concerns.filter(mine), her: data.her.filter(mine) };
+    }
     if (!clinicOnly) return data;
     const logs = data.logs.filter(row => {
       if (!row.summaryZone) return false;
@@ -190,15 +247,54 @@ export default function DoctorSummary() {
     return { logs, visitGone: data.visitGone, questions: [], concerns: [], journal: [], logNotes: [], hospitalSteps: [], her: [], birth: [] };
   }
 
+  const visitScope = params.visit ? "visit:" + params.visit : undefined;
+  function blocked(server: boolean) {
+    const denied = refusedSummaries.get(b.api);
+    return denied?.has("account") || denied?.has(subjectScope) || denied?.has(readScope) || (!server && visitScope && denied?.has(visitScope));
+  }
+  function rememberReadFailure(error: unknown) {
+    if (error instanceof SummaryReadConflict) {
+      refuseCached(b.api, readScope, visitScope);
+      return;
+    }
+    if (!deniedRead(error)) return;
+    // A sibling read can establish account access but cannot authorize
+    // this child's cached records, including on a different visit.
+    refuseCached(b.api, "account", subjectScope, readScope, visitScope);
+  }
+  function recordFailure(error: unknown) {
+    if (!(error instanceof SummaryReadConflict) && !(error instanceof ApiError && error.status)) return;
+    rememberReadFailure(error);
+    setEntries(current => current?.key === key ? { ...current, failed: true, offline: false, server: false } : current);
+  }
+
   useEffect(() => { setOutcome(""); setError(""); }, [key]);
   useEffect(() => {
     let active = true;
-    if (rangeProblem) return;
-    const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone));
+    if (unavailable || rangeProblem) return;
+    const beforeRead = refusedSummaries.get(b.api);
+    const phone = filterDates(localEntries(b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId));
     setEntries((prior) => (prior?.key === key ? prior : { key, rows: phone, server: false, failed: false }));
-    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone).then(
-      (loaded) => { if (active) setEntries({ key, rows: filterDates(loaded), server: true, failed: false }); },
-      (e) => { if (active) setEntries({ key, rows: phone, server: false, failed: true, tooLong: e instanceof SummaryTooLong ? e.message : undefined }); });
+    void summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId).then(
+      (loaded) => {
+        if (!active) return;
+        // Only a read started after the refusal can restore access. A
+        // successful list alone cannot establish access to a specific visit.
+        if (beforeRead !== refusedSummaries.get(b.api)) {
+          setEntries({ key, rows: phone, server: false, failed: true, offline: false });
+          return;
+        }
+        beforeRead?.delete("account");
+        beforeRead?.delete(subjectScope);
+        beforeRead?.delete(readScope);
+        setEntries({ key, rows: filterDates(loaded), server: true, failed: false });
+      },
+      (e) => {
+        if (!active) return;
+        rememberReadFailure(e);
+        const offline = e instanceof ApiError && e.status === 0 && !blocked(false);
+        setEntries({ key, rows: phone, server: false, failed: true, offline, tooLong: e instanceof SummaryTooLong ? e.message : undefined });
+      });
     return () => { active = false; };
   }, [key, queueFp, attempt]);
   useEffect(() => {
@@ -206,7 +302,7 @@ export default function DoctorSummary() {
     if (params.visit) setRange(linkedDates);
   }, [params.visit, params.at]);
   // A tick is for this baby's page. An entry with no baby shows on each, and shouldn't arrive already ticked.
-  useEffect(() => { setPicks({}); }, [b.owner, generation, accessStamp, childId, params.visit]);
+  useEffect(() => { setPicks({}); }, [b.owner, generation, accessStamp, childId, mePage, params.visit]);
   // Legacy hospital opt-ins start unchecked whenever the target baby, visit, dates, or access changes (#1112).
   useEffect(() => { setHospitalPicks({}); }, [b.owner, generation, accessStamp, childId, params.visit, from, to]);
   // Drop any hospital tick whose underlying line disappeared, reordered, or changed text (#1112).
@@ -245,6 +341,7 @@ export default function DoctorSummary() {
       preview.snapshot.rows !== rowsFp ||
       preview.snapshot.selections !== selectionsFp ||
       preview.snapshot.heldServer !== !!held?.server ||
+      preview.snapshot.child !== childStamp(live, childId) ||
       (preview.mode === "full" && preview.page.stats && (
         waitingEntries(live, childId, preview.page.stats, timezone) > 0 ||
         (!!statsFp && statsFp !== preview.snapshot.stats && statsFp !== preview.snapshot.baseStats)
@@ -263,7 +360,7 @@ export default function DoctorSummary() {
     })),
     waiting = stats ? waitingEntries(b.state, childId, stats, timezone) : 0,
     // Why the totals can't go on a page right now. A wrong total is worse than no page.
-    why = problem ? "" : clinicPending ? "Sync these checkup records before sharing." : held?.tooLong ? held.tooLong : clinicOnly && held?.failed ? "Connect to check the clinic records before sharing." : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
+    why = problem ? "" : held?.failed && !held.offline && !held.tooLong ? "Refresh your notes before sharing." : clinicPending ? "Sync these checkup records before sharing." : held?.tooLong ? held.tooLong : clinicOnly && held?.failed ? "Connect to check the clinic records before sharing." : answer.error || held?.failed ? "Håfa can’t be reached right now, and the totals come from there. You can still share your questions and notes."
       : stats && !stats.complete ? "There are more logs in these days than a summary can add up at once, so its totals wouldn’t be right. Choose fewer days."
       : waiting === 1 ? "1 entry is still waiting to sync, so the totals would leave it out. You can share the full page once it’s synced, or your questions and notes now."
       : waiting ? `${waiting} entries are still waiting to sync, so the totals would leave them out. You can share the full page once they’ve synced, or your questions and notes now.` : "",
@@ -297,7 +394,7 @@ export default function DoctorSummary() {
       notes: picked!.notes,
       // The full page only: the API has them all, and this phone may not.
       logs: numbers || clinicOnly ? rows!.logs : [],
-      her: numbers && mineOnPage ? rows!.her.filter(on) : [],
+      her: (numbers || mePage) && mineOnPage ? rows!.her.filter(on) : [],
       atBirth: !!numbers,
       birth: rows!.birth,
       hospitalLines,
@@ -312,6 +409,7 @@ export default function DoctorSummary() {
       selections: selectionsFp,
       baseSelections: baseSelectionsFp,
       heldServer: !!held?.server,
+      child: childStamp(liveState(), childId),
       stats: statsHash,
       baseStats: baseStatsHash,
       ...overrides,
@@ -319,6 +417,7 @@ export default function DoctorSummary() {
   }
   function assertFresh(check: () => void, snap: PreviewSnapshot, mode: "full" | "picked", statsValue: CareStats | null, options?: { ignoreHospitalPicks?: boolean }) {
     check();
+    if (blocked(snap.heldServer)) throw new SummaryStaleError("Refresh your notes before sharing.");
     const live = liveState();
     const cur = current.current;
     const selectionsChanged = options?.ignoreHospitalPicks
@@ -326,9 +425,10 @@ export default function DoctorSummary() {
       : cur.selections !== snap.selections;
     if (
       cur.key !== snap.key ||
-      checkupFingerprint(live, childId) !== synced ||
+      checkupFingerprint(live, childId, params.visit) !== synced ||
       pendingFingerprint(live) !== snap.queue ||
       cur.rows !== snap.rows ||
+      childStamp(live, childId) !== snap.child ||
       selectionsChanged ||
       cur.heldServer !== snap.heldServer
     ) {
@@ -346,12 +446,53 @@ export default function DoctorSummary() {
   // A co-parent's edit can reach the server before our next sync. Care
   // totals alone cannot confirm the dates or links on individual records.
   async function verifyRecords(snap: PreviewSnapshot, assertCurrent: () => void) {
-    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone);
+    const refreshed = await summaryEntries(b.api, b.state, childId, from, to, timezone, eventId, params.visit, visitDay, child?.birth_date, checkupZone, params.detached === "1" ? null : childId);
     assertCurrent();
-    if (rowsFingerprint(filterDates(refreshed), true) !== snap.rows) {
+    if (rowsFingerprint(filterDates(refreshed), snap.heldServer) !== snap.rows) {
+      // The cached rows are known to be stale even if the reload fails.
+      refuseCached(b.api, readScope);
       setAttempt(count => count + 1);
-      throw new SummaryStaleError("Your checkup records changed. Review and try again.");
+      throw new SummaryStaleError("Your summary records changed. Review and try again.");
     }
+  }
+  // A visit can lose its child link without changing any of the notes
+  // on the page. Check the subject before fitting and the revision at handoff.
+  async function verifyVisit(snap: PreviewSnapshot, assertCurrent: () => void) {
+    if (!params.visit || rows?.visitGone) return;
+    // An offline preview may use the cache, but confirmation probes again
+    // before handoff. A denial or server error never counts as offline.
+    const cached = !snap.heldServer && held?.offline;
+    if (!snap.heldServer && !cached) {
+      throw new SummaryStaleError("Refresh the appointment notes before sharing.");
+    }
+    const confirming = snap.visitRevision !== undefined;
+    let visit: BabyRecord | undefined;
+    const beforeVisit = refusedSummaries.get(b.api);
+    if (!cached || confirming) {
+      try {
+        visit = await b.api.record(params.visit);
+      } catch (error) {
+        if (!cached || !(error instanceof ApiError && error.status === 0)) throw error;
+      }
+    }
+    const reconnected = cached && !!visit;
+    if (!visit && cached) visit = liveState().records.find(row => row.id === params.visit);
+    assertCurrent();
+    if (!visit) throw new SummaryStaleError("Connect and reopen this appointment to verify it before sharing.");
+    const member = visitMember(visit, b.owner);
+    const matches = params.child
+      ? (params.detached === "1" ? !visit.child_id && !visit.data.for_member : visit.child_id === params.child)
+      : !visit.child_id && (visitOnly ? member !== b.owner : member === b.owner);
+    if (visit.kind !== "event" || visit.id !== params.visit || !matches || (checkupZone && !visit.data.completed_test) ||
+        (snap.visitRevision !== undefined && snap.visitRevision !== visit.revision) ||
+        liveState().outbox.some(change => mutationRecordId(change) === params.visit)) {
+      refuseCached(b.api, visitScope ?? readScope);
+      throw new SummaryStaleError("This appointment changed. Reopen it and review the summary before sharing.");
+    }
+    if (reconnected) await verifyRecords(snap, assertCurrent);
+    if (visitScope && (!cached || reconnected) && beforeVisit === refusedSummaries.get(b.api))
+      beforeVisit?.delete(visitScope);
+    snap.visitRevision = visit.revision;
   }
   async function share() {
     if (!rows || !picked) return;
@@ -362,6 +503,7 @@ export default function DoctorSummary() {
     const startSnap = makeSnapshot(startStatsFp, startStatsFp);
     try {
       await verifyRecords(startSnap, () => assertFresh(check, startSnap, "full", null));
+      if (params.visit) await verifyVisit(startSnap, () => assertFresh(check, startSnap, "full", null));
       const latest = clinicOnly ? null : (await answer.refresh()) || null;
       if (current.current.key !== startSnap.key) return;
       check();
@@ -401,6 +543,7 @@ export default function DoctorSummary() {
         snapshot: snap,
       });
     } catch (e) {
+      recordFailure(e);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));
     } finally { setBusy(null); }
@@ -411,10 +554,12 @@ export default function DoctorSummary() {
     const check = accessFence(liveState, b.state);
     const snap = makeSnapshot("");
     try {
+      if (blocked(snap.heldServer) || (held?.failed && !held.offline)) throw new SummaryStaleError("Refresh your notes before sharing.");
       const prepared = new Date();
       const page = buildPage(null, prepared, selectedHospitalLines);
       const doctor = doctorOnPage ? pageDoctor : null;
       const assertFitFresh = () => assertFresh(check, snap, "picked", null);
+      if (params.visit) await verifyVisit(snap, assertFitFresh);
       const fit = await fitOnePagePdf((level) => withDoctor(summaryHtml(page, level), doctor), lastSummaryLevel, assertFitFresh);
       assertFitFresh();
       if (!fit.fits) {
@@ -433,6 +578,7 @@ export default function DoctorSummary() {
         snapshot: snap,
       });
     } catch (e) {
+      recordFailure(e);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));
     } finally { setBusy(null); }
@@ -478,7 +624,18 @@ export default function DoctorSummary() {
     try {
       const assertConfirmFresh = () => assertFresh(preview.check, preview.snapshot, preview.mode, preview.page.stats);
       assertConfirmFresh();
-      if (preview.mode === "full") await verifyRecords(preview.snapshot, assertConfirmFresh);
+      if (preview.mode === "full" || preview.snapshot.heldServer) await verifyRecords(preview.snapshot, assertConfirmFresh);
+      else if (!params.visit) {
+        // Standalone summaries can reconnect before the next sync. A failed
+        // authorization check must never be treated as a connectivity loss.
+        try {
+          await verifyRecords(preview.snapshot, assertConfirmFresh);
+        } catch (error) {
+          if (!held?.offline || !(error instanceof ApiError && error.status === 0)) throw error;
+          assertConfirmFresh();
+        }
+      }
+      if (params.visit) await verifyVisit(preview.snapshot, assertConfirmFresh);
       const result = await shareOnePagePdf(preview.html, b.owner, preview.fileName, assertConfirmFresh);
       setPreview(null);
       if (!result.fits) {
@@ -488,6 +645,7 @@ export default function DoctorSummary() {
       setHospitalPicks({});
       if (preview.level > 0) setOutcome("Some notes were shortened or left out to fit one page. The page says how many.");
     } catch (e) {
+      recordFailure(e);
       setPreview(null);
       if (e instanceof SummaryStaleError) setOutcome(e.message);
       else setError(messageFor(e));
@@ -505,7 +663,7 @@ export default function DoctorSummary() {
     } finally { setRetrying(false); }
   }
   const { fontScale } = useWindowDimensions(),
-    hasPickedContent = !!picked && (picked.questions.length > 0 || picked.concerns.length > 0 || picked.notes.length > 0 || selectedHospitalLines.length > 0),
+    hasPickedContent = !!picked && (picked.questions.length > 0 || picked.concerns.length > 0 || picked.notes.length > 0 || selectedHospitalLines.length > 0 || (mePage && !!rows?.her.some(on))),
     previewOpen = !!(preview && rows && picked),
     hospitalChoices = availableHospitalLines.length > 0 ? <Section title="Hospital visits & checks">
       <Copy kind="small" tone="muted">Starts unchecked for every export. Only lines you tick appear in the preview and PDF.</Copy>
@@ -529,10 +687,12 @@ export default function DoctorSummary() {
       {/* Beside the button, since she may have scrolled a long way down to reach it. */}
       {!!outcome && <Notice>{outcome}</Notice>}
       {!!error && <Notice error>{error}</Notice>}
-      <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />
+      {!visitOnly && !mePage && <Button title="Share PDF" busy={busy === "full"} disabled={!ready || !!busy} onPress={() => void share()} />}
       {!clinicOnly && <Button secondary title="Share questions and notes" busy={busy === "picked"} disabled={!hasPickedContent || !!busy} onPress={() => void sharePicked()} />}
     </View>,
     activeButtons = previewOpen ? previewButtons : editButtons;
+
+  if (unavailable) return <Screen title="Doctor summary" back><Notice>This summary is no longer available.</Notice></Screen>;
 
   // At large text a docked pair of buttons takes half the screen, so they go at the end of the page.
   return <Screen title={previewOpen ? "Preview summary" : "Doctor summary"} back footer={fontScale < 1.5 ? activeButtons : undefined}>
@@ -553,7 +713,7 @@ export default function DoctorSummary() {
         </Card>
       </Section>
     </> : <>
-      <Copy kind="small" tone="muted">One page with daily totals, your questions, health concerns and the notes you choose.</Copy>
+      <Copy kind="small" tone="muted">{visitOnly ? "Only shared questions and notes linked to this visit." : "One page with daily totals, your questions, health concerns and the notes you choose."}</Copy>
       {rows?.visitGone && <Notice>This checkup is no longer available. The summary uses your selected dates.</Notice>}
       {!!params.visit && !rows?.visitGone && <Copy kind="label">{`For ${params.visitTitle || "this appointment"}`}</Copy>}
       {/* What the page is made from, a tap away: every log to search, and the visits, the pregnancy's too. Not on the preview. */}
@@ -561,7 +721,10 @@ export default function DoctorSummary() {
         <QuietRow title="Care logs" detail="Search every feed, diaper and sleep" onPress={() => router.push({ ...careLogs, params: { ...careLogs.params, child: childId ?? undefined } })} />
         <QuietRow title="Well visits & shots" detail="Past visits, including pregnancy" onPress={() => router.push({ pathname: "/well-visits", params: childId ? { child: childId } : {} })} />
       </View>
-      {children.length > 1 && <Chips scroll label="Baby" value={childId ?? ""} onChange={(id) => setChild(id || null)} options={children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id }))} />}
+      {!visitOnly && (children.length > 1 || offerMine) && <Chips scroll label="Whose summary" value={mePage ? herOwn : childId ?? ""} onChange={(id) => setChild(id || null)}
+        options={[...children.map((one) => ({ label: babyLabel(one, b.state.bootstrap), value: one.id })), ...(offerMine ? [{ label: "Me", value: herOwn }] : [])]} />}
+      {child && !mineOnPage && <Copy kind="small" tone="muted">{`Only ${child.name}’s entries. Other children’s, ones with no child, Just me entries and your own logs stay off this page.`}</Copy>}
+      {mePage && <Copy kind="small" tone="muted">Your own logs, questions and notes with no child. Each child’s totals are on their own page.</Copy>}
       <Chips scroll label="Summary range" value={selectedRange} onChange={(value) => {
         if (value === "week" || value === "birth") setRange(value);
         else setRange(dates);
@@ -581,7 +744,7 @@ export default function DoctorSummary() {
         {waiting > 0 && <SyncStatus />}
         <Button secondary title="Try again" busy={retrying} onPress={() => void retry()} />
       </>}
-      {ready && clinicOnly ? <Notice>Only completed checkup records are included. These dates haven’t started in your time zone, so there are no care totals yet.</Notice> : ready && stats ? <Section title="Totals">
+      {mePage || visitOnly ? null : ready && clinicOnly ? <Notice>Only completed checkup records are included. These dates haven’t started in your time zone, so there are no care totals yet.</Notice> : ready && stats ? <Section title="Totals">
         <Card>
           <Copy numeric>{`Feeds: ${stats.feeding.count}`}</Copy>
           <Copy numeric>{`Diapers: ${stats.diapers.pee} pee · ${stats.diapers.poo} poo · ${stats.diapers.dry} dry`}</Copy>
@@ -602,7 +765,7 @@ export default function DoctorSummary() {
       {ready && clinicOnly && rows && <Copy>{logCounts(rows.logs)}</Copy>}
       {!!rows && !clinicOnly && <>
         <Section title={params.visit ? otherQuestions ? "Saved questions" : params.series === "1" ? "Questions for this repeating visit" : "Questions for this visit" : "Questions for the doctor"}>
-          {!!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
+          {!visitOnly && !!params.visit && <Choice label="Show other saved questions" detail="Other questions start unticked." selected={otherQuestions} onPress={() => setOtherQuestions((shown) => !shown)} />}
           {rows.questions.length ? list(rows.questions, (row) => [row.child_id ? `For ${children.find((one) => one.id === row.child_id)?.name ?? "baby"}` : "General", params.visit && row.data.event_id !== params.visit && (row.data.event_id ? "Another visit" : "No visit"), summaryWords(row).detail].filter(Boolean).join(" · "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">No questions saved yet.</Copy>}
         </Section>
         {rows.concerns.length > 0 && <Section title="Health concerns">
@@ -616,23 +779,12 @@ export default function DoctorSummary() {
         {ready && (rows.logs.length > 0 || !!atBirthWords(child, rows.logs, timezone, rows.birth)) && <Section title="Also on the page">
           <Copy numeric kind="small" tone="muted">{[atBirthWords(child, rows.logs, timezone, rows.birth), logCounts(rows.logs)].filter(Boolean).join(" · ")}</Copy>
         </Section>}
-        {!child?.birth_date && rows.her.length > 0 && <Section title="Your own logs">
+        {mineOnPage && rows.her.length > 0 && <Section title="Your own logs">
           <Copy kind="small" tone="muted">As you typed them. Untick any you’d rather leave off.</Copy>
           {herList(rows.her)}
         </Section>}
-        {/* Says what it adds: every log about her (`rows.her`), the four trackers whose `about` is "her" (#909 Q8). */}
-        {!!child?.birth_date && <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}>
-          <View style={{ flex: 1, minWidth: 0 }}><Copy kind="label">{mineLabel}</Copy></View>
-          <Switch accessibilityLabel={mineLabel} value={mineOnPage} onValueChange={(on) => setMineFor(on ? childId : null)} trackColor={{ true: c.action }} />
-        </View>}
-        {!!child?.birth_date && mineOnPage && <Section title="Mom">
-          {rows.her.length ? <>
-            <Copy kind="small" tone="muted">On the full page, as you typed them. Untick any you’d rather leave off.</Copy>
-            {herList(rows.her)}
-          </> : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
-        </Section>}
         <Section title="Your journal">
-          <Copy kind="small" tone="muted">Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them.</Copy>
+          <Copy kind="small" tone="muted">{!mineOnPage ? "Only what you tick goes on the page." : "Only what you tick goes on the page. Entries only you can see (marked Just me) start unticked, so they stay off unless you tick them."}</Copy>
           {rows.journal.length ? list(rows.journal, (row) => [when(row), row.space_id && row.space_id !== b.state.bootstrap!.personal_space_id ? "Family" : "Just me", summaryWords(row).detail].filter(Boolean).join(". "), (row) => summaryWords(row).title) : <Copy kind="small" tone="muted">Nothing in these dates.</Copy>}
         </Section>
       </>}
