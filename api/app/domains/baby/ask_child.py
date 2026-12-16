@@ -188,10 +188,10 @@ async def settle(db, readable, generation, body):
     return Focus(children[0].id, True, personal_space=personal) if children else UNSCOPED
 
 
-def history_provenance(focus, tracked):
-    if not focus.scoped:
+def history_provenance(marker, tracked):
+    if marker is None:
         return {}
-    result = {CHILD_SCOPE_KEY: focus.marker}
+    result = {CHILD_SCOPE_KEY: marker}
     # Never truncate a dependency set. Oversized answers stay visible but aren't replayable.
     if len(tracked["records"]) <= 500:
         result[HISTORY_RECORDS] = {str(key): stamp[2] for key, stamp in tracked["records"].items()}
@@ -206,9 +206,9 @@ async def history_versions(db, owner, generation, ids):
     return {key: (space, gen, rev) for key, space, gen, rev in await db.execute(query)}
 
 
-async def scoped_history(db, owner, generation, rows, focus, answer_id):
+async def scoped_history(db, owner, generation, rows, marker, answer_id):
     """An answer may quote uncited entries or earlier turns. Check the complete chain."""
-    if not focus.scoped:
+    if marker is None:
         return rows, {}
     by_id = {row.id: row for row in rows}
     pairs = []
@@ -216,7 +216,7 @@ async def scoped_history(db, owner, generation, rows, focus, answer_id):
         if row.role != "user":
             continue
         answer = by_id.get(answer_id(row.id))
-        if answer is None or (answer.content or {}).get(CHILD_SCOPE_KEY) != focus.marker:
+        if answer is None or (answer.content or {}).get(CHILD_SCOPE_KEY) != marker:
             continue
         versions = answer.content.get(HISTORY_RECORDS)
         if isinstance(versions, dict):

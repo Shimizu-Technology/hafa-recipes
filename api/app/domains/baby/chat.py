@@ -1124,6 +1124,8 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         await db.flush()
         return await fixed_reply(original_body, user, db, generation, access, child_focus.reply, None, roster=True)
     zone = parent_zone(member.profile.get("timezone"))
+    # Older unscoped replies could quote unassigned care. Only replay family answers with verified provenance.
+    scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
     if body.conversation_id and not body.child_id and not child_focus.source_id:
         # A deletion can clear the conversation link itself. Never silently
         # transfer that conversation to the remaining sibling.
@@ -1131,11 +1133,12 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             BabyMessage.conversation_id == conversation.id, BabyMessage.role == "assistant",
             BabyMessage.content[CHILD_SCOPE_KEY].astext.is_not(None),
         ).order_by(BabyMessage.created_at.desc()).limit(1))
-        if conversation.child_id or (previous and (not child_focus.scoped or previous != child_focus.marker)):
+        if conversation.child_id or (previous and previous != scope_marker):
             child_focus = Focus(None, True, personal_space=access.personal_space_id)
+            scope_marker = child_focus.marker
     # The request ID survives automatic and client retries. A different sole
     # child must never inherit the earlier question, even on a brand-new chat.
-    scope_marker = child_focus.marker if child_focus.scoped else "unscoped"
+    history_marker = scope_marker if access.enabled or child_focus.scoped else None
     if prior.content.get(CHILD_SCOPE_KEY, scope_marker) != scope_marker:
         raise HTTPException(409, "The child changed. Choose a child and ask again.")
     if child_focus.scoped and tracked is None:
@@ -1153,7 +1156,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
         )
     )
     safe_rows, dependencies = await scoped_history(
-        db, readable, generation, history_rows, child_focus,
+        db, readable, generation, history_rows, history_marker,
         lambda question: uuid5(NAMESPACE_URL, f"hafa-baby-answer:{user.id}:{generation}:{question}"))
     history = model_history(safe_rows)
     # A day's chat stays on its day when reopened, whatever the next request remembers.
@@ -1351,7 +1354,7 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
             generation=generation,
             conversation_id=conversation_id,
             role="assistant",
-            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **history_provenance(child_focus, tracked)},
+            content={**payload, LABOR_SAFE_HISTORY_KEY: True, **history_provenance(history_marker, tracked)},
             context_space_ids=conversation.context_space_ids if access.enabled else [],
             created_at=now(),
         )

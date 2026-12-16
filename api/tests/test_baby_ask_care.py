@@ -524,6 +524,34 @@ async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_a
 
 
 @needs_database
+@pytest.mark.parametrize("v2", [False, True])
+async def test_no_profile_family_followup_drops_unverified_old_answers(baby_api, family, stub, v2):  # noqa: F811
+    from sqlalchemy import select
+
+    from app.domains.baby.ask_child import CHILD_SCOPE_KEY, HISTORY_RECORDS
+    from app.domains.baby.models import BabyMessage
+
+    mine, _ = await family_setup(baby_api)
+    headers = records.headers(mine, generation=1)
+    await consent(baby_api.client, headers)
+    first = await ask(baby_api.client, headers, "What do we know?", ask_v2=v2)
+    conversation = first.json()["conversation_id"]
+    async with baby_api.sessions() as db:
+        answer = await db.scalar(select(BabyMessage).where(
+            BabyMessage.conversation_id == UUID(conversation), BabyMessage.role == "assistant"))
+        assert answer.content[CHILD_SCOPE_KEY] == "unscoped"
+        old = {key: value for key, value in answer.content.items() if key not in (CHILD_SCOPE_KEY, HISTORY_RECORDS)}
+        answer.content = {**old, "message": "OLD_UNASSIGNED_FEED"}
+        await db.commit()
+    for question in ("Anything else about bedtime?", "And then?"):
+        stub.sent.clear()
+        reply = await ask(baby_api.client, headers, question, conversation_id=conversation, ask_v2=v2)
+        assert reply.status_code == 200, reply.text
+        assert "OLD_UNASSIGNED_FEED" not in json.dumps(stub.sent)
+    assert "Anything else about bedtime?" in json.dumps(stub.sent)
+
+
+@needs_database
 @pytest.mark.parametrize(("question", "v2", "care"), [
     ("Her first smile?", True, False),
     ("How much did she drink today?", True, True),
