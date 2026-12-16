@@ -423,7 +423,8 @@ async def test_a_missing_key_is_refused_by_name(tmp_path, monkeypatch):
 
 # Haiku's adapter.
 def test_haiku_gets_the_same_tools_and_instructions():
-    fields = evaluation.WorldTools(DATASET["actors"][A], question="What did I write in my journal, and how was today?").request_fields(True)
+    question = "What did I write in my journal, how was today, and what's left on her checklist?"
+    fields = evaluation.WorldTools(DATASET["actors"][A], question=question).request_fields(True)
     body = {"instructions": "Prompt", "input": [{"role": "user", "content": "Hi"}], "max_output_tokens": 100,
             "reasoning": {"effort": "low"}, "text": {"format": {"type": "json_object"}}, **fields}
     request = haiku.request_for("claude-haiku-5-5", body)
