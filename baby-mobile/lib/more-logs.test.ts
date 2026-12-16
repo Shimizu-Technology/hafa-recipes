@@ -271,6 +271,9 @@ describe("from the review of #543", () => {
     // A pound figure it can't read stays where it is rather than being lost to the kg field.
     const unreadable = form("growth", { lb: "seven" });
     expect(changeWeightUnit(unreadable, "kg")).toBe(unreadable);
+    const invalid = form("growth", { lb: "7", oz: "18" });
+    expect(changeWeightUnit(invalid, "kg")).toBe(invalid);
+    expect(() => dataFrom("growth", invalid)).toThrow("under 16");
   });
   it("17: refuses 1,000 rather than saving 1, and still reads 37,5", () => {
     expect(() => dataFrom("pumping", form("pumping", { amount: "1,000" }))).toThrow("Check");

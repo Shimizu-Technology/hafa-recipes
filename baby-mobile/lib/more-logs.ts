@@ -81,14 +81,15 @@ export function changeWeightUnit(form: LogForm, weightUnit: LogForm["weightUnit"
   const origin = before && same(before.shown, weightShown(form)) ? before : { unit: form.weightUnit, text: weightShown(form) };
   if (weightUnit === "kg") {
     if (!form.lb.trim() && !form.oz.trim()) return { ...form, weightUnit, typed };
-    const pounds = (form.lb.trim() ? decimal(form.lb) : 0) + (form.oz.trim() ? decimal(form.oz) : 0) / 16;
-    if (!(pounds > 0)) return form;
+    const lb = form.lb.trim() ? decimal(form.lb) : 0, oz = form.oz.trim() ? decimal(form.oz) : 0;
+    const pounds = lb + oz / 16;
+    if (!(lb >= 0 && oz >= 0 && oz < 16 && pounds > 0 && pounds <= 500)) return form;
     const next = { lb: "", oz: "", kg: hundredth(pounds * kgInLb) };
     return { ...form, ...next, weightUnit, typed: { ...typed, weight: { ...origin, shown: next } } };
   }
   if (!form.kg.trim()) return { ...form, weightUnit, typed };
   const kilos = decimal(form.kg);
-  if (!(kilos > 0)) return form;
+  if (!(kilos > 0 && kilos <= 500)) return form;
   const ounces = Math.round(kilos / kgInLb * 160) / 10, pounds = Math.floor(ounces / 16),
     next = { lb: String(pounds), oz: String(Math.round((ounces - pounds * 16) * 10) / 10), kg: "" };
   return { ...form, ...next, weightUnit, typed: { ...typed, weight: { ...origin, shown: next } } };
@@ -104,7 +105,7 @@ export function changeLengthUnit(form: LogForm, field: "length" | "head", next: 
   if (!text.trim()) return { ...form, [unitKey]: next, typed };
   if (before && before.shown === text && before.unit === next) return { ...form, [field]: before.text, [unitKey]: next, typed };
   const value = decimal(text);
-  if (!(value > 0)) return form;
+  if (!(value > 0 && value <= (field === "length" ? 300 : 100))) return form;
   const shown = hundredth(next === "cm" ? value * cmInInch : value / cmInInch), origin = before && before.shown === text ? before : { unit: form[unitKey], text };
   return { ...form, [field]: shown, [unitKey]: next, typed: { ...typed, [field]: { ...origin, shown } } };
 }
@@ -167,6 +168,7 @@ export function dataFrom(id: string, form: LogForm, base: Record<string, unknown
     if (form.weightUnit === "kg") made.weight = measured(form.kg, 500);
     else {
       const ounces = form.oz.trim() ? decimal(form.oz) : 0, pounds = form.lb.trim() ? decimal(form.lb) : 0;
+      if (!(pounds >= 0)) throw Error("Check the pounds.");
       if (!(ounces >= 0 && ounces < 16)) throw Error("Keep the ounces under 16.");
       const saved = form.savedWeight;
       made.weight = saved && saved.lb === form.lb && saved.oz === form.oz ? saved.value : Math.round(measured(String(pounds + ounces / 16), 500) * 10000) / 10000;
