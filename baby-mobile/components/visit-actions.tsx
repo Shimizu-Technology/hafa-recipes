@@ -23,9 +23,9 @@ export const openVisitSheet = (part: Exclude<VisitPart, "paper">, visit: Visit, 
 
 /** One line over the grid saying what it's for now. Always there, so the day coming changes its words and moves nothing. */
 const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[]) =>
-  ahead ? "Weight, length, head size and shots open on the visit day."
+  ahead ? "Weight, length, head circumference and shots open on the visit day."
     : stage === "after" ? "Add anything you missed. Tap anything saved below to check or change it."
-      : parts.includes("shots") ? "At the visit, save weight, length, head size and shots as they happen."
+      : parts.includes("shots") ? "At the visit, save weight, length, head circumference and shots as they happen."
         : "At the visit, save what they said or a photo of a paper.";
 
 /**

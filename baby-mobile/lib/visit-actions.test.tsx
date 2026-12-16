@@ -110,7 +110,7 @@ it.each([1, 1.5])("on a baby's checkup still to come, shows Measurements and Sho
   const button = (title: string) => all("Button").find((n) => n.props.title === title)!;
   expect(["Measurements", "Shots"].map((title) => [button(title).props.disabled, button(title).props.accessibilityLabel]))
     .toEqual([[true, "Measurements, opens on the visit day"], [true, "Shots, opens on the visit day"]]);
-  expect(all("Copy").map((n) => [n.props.children, n.props.limit])).toEqual([["Weight, length, head size and shots open on the visit day.", 2]]);
+  expect(all("Copy").map((n) => [n.props.children, n.props.limit])).toEqual([["Weight, length, head circumference and shots open on the visit day.", 2]]);
   // What they said and Photo of a paper are there to use before the day, laid out as on any other day.
   expect(button("What they said").props.disabled).toBe(false);
   await act(async () => { button("What they said").props.onPress(); });
@@ -127,7 +127,7 @@ it.each([1, 1.5])("on a baby's checkup still to come, shows Measurements and Sho
   await expectNothingAboveMoves(renderer!, below, arrive);
   expect(button("Measurements").props.disabled).toBe(false);
   expect(button("Measurements").props.accessibilityLabel).toBeUndefined();
-  expect(all("Copy").map((n) => n.props.children)).toEqual(["At the visit, save weight, length, head size and shots as they happen."]);
+  expect(all("Copy").map((n) => n.props.children)).toEqual(["At the visit, save weight, length, head circumference and shots as they happen."]);
   await act(async () => { button("Measurements").props.onPress(); });
   expect(m.push).toHaveBeenLastCalledWith({ pathname: "/visit/[part]", params: { part: "numbers", id: "visit", at: later.occurred_at } });
 });

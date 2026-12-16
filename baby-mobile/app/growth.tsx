@@ -86,7 +86,7 @@ function AvailableGrowth() {
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
       {/* In its own sheet, so the chart and list stay where they are; the new dot is there when it closes, with Undo in the toast. */}
       <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => open(trackerRoute(tracker, { child: child.id }))} />
-      {!!change && <Section title="Since the one before">
+      {!!change && <Section title="Change since last measurement">
         {change.lines.map((line) => <Copy key={line} kind="small">{line}</Copy>)}
       </Section>}
       {points.length ? <Grouped>

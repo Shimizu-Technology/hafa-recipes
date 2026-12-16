@@ -841,7 +841,7 @@ describe("the visit page (D3a)", () => {
       setup([{ ...visit, space_id: "fam" }]);
       mock.baby.state.bootstrap.children = [mia, { id: "sib", name: "Kai", birth_date: "2025-01-01", space_id: "fam" }];
       await mount(<VisitSections visit={{ ...visit, space_id: "fam" }} />);
-      expect(growth()!.props.detail).toBe("Mia’s weight, length and head size so far");
+      expect(growth()!.props.detail).toBe("Mia’s weight, length and head circumference so far");
       await act(async () => growth()!.props.onPress());
       expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/growth", params: { child: "baby" } });
     });

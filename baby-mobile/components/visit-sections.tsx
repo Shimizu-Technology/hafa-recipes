@@ -193,7 +193,7 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
         <Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
           onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
         {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
-        {!!baby && <Row title="Growth chart" detail={`${baby.name.trim() || "This baby"}’s weight, length and head size so far`} icon="trending-up-outline"
+        {!!baby && <Row title="Growth chart" detail={`${baby.name.trim() || "This baby"}’s weight, length and head circumference so far`} icon="trending-up-outline"
           onPress={() => router.push({ pathname: "/growth", params: { child: baby.id } })} />}
       </Grouped>}
     </View>

@@ -31,7 +31,7 @@ function setup(children: Child[], records: BabyRecord[] = []) {
     owner: expect.getState().currentTestName,
     state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children, profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
     get records() { return [...account.state.records, ...account.state.outbox.map((change: Mutation) => (change as any).record).filter(Boolean)]; },
-    latest: () => account.state, current: () => true,
+    api: {}, sync: vi.fn(), latest: () => account.state, current: () => true,
     commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
   };
@@ -54,8 +54,8 @@ it("saves what was measured, with a note about it, as a Growth entry linked to t
   await mount({ id: "visit", child_id: "isla", space_id: "fam" });
   await act(async () => { field("Pounds").props.onChange("11"); });
   await act(async () => { field("Ounces").props.onChange("8"); });
-  await act(async () => { field("Length in in").props.onChange("23"); });
-  await act(async () => { field("Head circumference in in").props.onChange("15.5"); });
+  await act(async () => { field("Length (in)").props.onChange("23"); });
+  await act(async () => { field("Head circumference (in)").props.onChange("15.5"); });
   // Her note about the numbers, never labelled as the doctor's words: those stay in her private Journal (#978 review).
   expect(field("Note (optional)").props.placeholder).toBe("Optional note about these measurements");
   await act(async () => { field("Note (optional)").props.onChange("Right on track"); });
@@ -150,7 +150,7 @@ it("starts in the units she last used for growth", async () => {
   setup([isla], [{ ...optimisticRecord({ id: "g", kind: "growth", title: "Growth", body: "", child_id: "isla", occurred_at: "2026-11-01T00:00:00.000Z", data: { weight: 4.2, weight_unit: "kg", length: 55, length_unit: "cm" } }), revision: 1 }]);
   await mount({ id: "visit", child_id: "isla" });
   expect(field("Weight in kg")).toBeDefined();
-  expect(field("Length in cm")).toBeDefined();
+  expect(field("Length (cm)")).toBeDefined();
 });
 
 it("takes a baby's numbers only on that baby's visit, from its day: never her own OB or postpartum visit, a pregnancy's, or one still to come", async () => {
@@ -185,8 +185,8 @@ it("keeps what she typed for one baby off another's: an appointment changed to a
 it("keeps numbers typed while the last Save was on its way, for next time", async () => {
   const b = setup([isla]);
   let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; }), queue = b.queue;
-  b.queue = vi.fn(async (change: Mutation) => { await gate; return queue(change); });
+  const gate = new Promise<void>((resolve) => { release = resolve; }), commit = b.commit;
+  b.commit = vi.fn(async (change: (s: DeviceState) => DeviceState) => { await gate; return commit(change); });
   await mount({ id: "visit", child_id: "isla" });
   await act(async () => { field("Pounds").props.onChange("11"); });
   let saving!: Promise<void>;
@@ -272,12 +272,40 @@ it("sends nothing once the account or the baby's access has changed, and never s
 it("gives length and head circumference a unit each, converting what's typed", async () => {
   const b = setup([isla]);
   await mount({ id: "visit", child_id: "isla" });
-  await act(async () => { field("Length in in").props.onChange("20"); });
-  await act(async () => { field("Head circumference in in").props.onChange("13.5"); });
+  await act(async () => { field("Length (in)").props.onChange("20"); });
+  await act(async () => { field("Head circumference (in)").props.onChange("13.5"); });
   const chips = (label: string) => all("Chips").find((n) => n.props.label === label)!;
   await act(async () => { chips("Head circumference unit").props.onChange("cm"); });
-  expect(field("Head circumference in cm").props.value).toBe("34.29");
-  expect(field("Length in in").props.value).toBe("20");
+  expect(field("Head circumference (cm)").props.value).toBe("34.29");
+  expect(field("Length (in)").props.value).toBe("20");
   await act(async () => { await button("Save measurements")!.props.onPress(); });
   expect(b.state.outbox[0].record.data).toMatchObject({ length: 20, length_unit: "in", head: 34.29, head_unit: "cm" });
+});
+
+it("does not carry a measurement into a new sign-in for the same account", async () => {
+  const b = setup([isla]);
+  await mount({ id: "visit", child_id: isla.id });
+  await act(async () => field("Pounds").props.onChange("11"));
+  await act(async () => renderer!.unmount());
+  b.api = {};
+  await mount({ id: "visit", child_id: isla.id });
+  expect(field("Pounds").props.value).toBe("");
+});
+
+it("refuses an appointment rescheduled while the measurement waits to save", async () => {
+  const event = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: isla.id,
+    occurred_at: visitAt, data: { category: "appointment" } }), revision: 1 };
+  const b = setup([isla], [event]);
+  await mount(event);
+  await act(async () => field("Pounds").props.onChange("11"));
+  const commit = b.commit;
+  b.commit = async (change: (s: DeviceState) => DeviceState) => {
+    b.state = { ...b.state, records: [{ ...event, occurred_at: "2026-12-11T23:00:00.000Z" }] };
+    return commit(change);
+  };
+  await act(async () => { await button("Save measurements")!.props.onPress(); });
+  expect(b.state.outbox).toHaveLength(0);
+  expect(m.saved).not.toHaveBeenCalled();
+  expect(field("Pounds").props.value).toBe("11");
+  expect(all("Notice")[0].props.children).toContain("visit changed");
 });

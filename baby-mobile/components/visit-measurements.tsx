@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { growthWords } from "@/lib/care-format";
-import { messageFor } from "@/lib/models";
+import { messageFor, type DeviceState, type BabyRecord } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, logCare } from "@/lib/quick-care";
@@ -20,7 +20,19 @@ import { LogFields } from "./log-fields";
  * by the baby's space as this phone may see it now, by visit, by date of a series and by baby: a sign-in, a change in
  * access, another date or another baby never brings back what was typed for the first, which waits for it instead.
  */
-const heldForms = new Map<string, { form: LogForm; note: string }>();
+const sessions = new WeakMap<object, Map<string, { form: LogForm; note: string }>>();
+
+function accessStamp(state: DeviceState, id?: string) {
+  const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
+  return JSON.stringify([boot?.generation, id, generationOf(boot, id), space?.role, space?.membership_key,
+    Math.max(space?.access_version ?? 0, id ? state.changes?.access?.[id] ?? 0 : 0)]);
+}
+
+// Compare the underlying series, not its first start against the displayed occurrence.
+function schedule(row?: BabyRecord) {
+  return row && JSON.stringify([row.kind, row.space_id, row.child_id, row.occurred_at, row.data.category,
+    row.data.timezone, row.data.all_day, row.data.recurrence, row.data.exceptions]);
+}
 
 /**
  * What the baby measured at this visit, each a Growth entry linked to it, so the visit lists it and the Growth chart
@@ -29,7 +41,13 @@ const heldForms = new Map<string, { form: LogForm; note: string }>();
  * On a series, each date shows its own. On the page it lists them; `adding` is the Numbers sheet, which saves and calls `onSaved`.
  */
 export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visit: Visit & { repeats?: boolean }; at?: string; adding?: boolean; onSaved?: () => void }) {
-  const b = useBaby(), toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
+  const b = useBaby();
+  let heldForms = sessions.get(b.api);
+  if (!heldForms) {
+    heldForms = new Map();
+    sessions.set(b.api, heldForms);
+  }
+  const toast = useToast(), timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     // The day this occurrence is shown on, which a moved date changes; `at` stays the one to come back to.
     when = visit.occurred_at ?? at, visitDay = when ? visitDayOf(when, visit.data, timeZone) : today,
     child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
@@ -38,8 +56,8 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
     occurrence = series ? at ?? when ?? "" : "",
     // What this sheet drew with, for Save to check against what the phone holds by then.
-    generation = child ? generationOf(b.state.bootstrap ?? undefined, child.space_id) : undefined, listed = b.records.some((row) => row.id === visit.id),
-    key = child ? [b.owner, generation ?? "", visit.id, occurrence, child.id].join(":") : "", held = heldForms.get(key),
+    access = accessStamp(b.state, child?.space_id), shownSchedule = schedule(b.records.find(row => row.id === visit.id)),
+    key = child ? JSON.stringify([b.owner, access, visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
@@ -52,11 +70,15 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     if (!child || !form || busy) return;
     // Who it's for, checked against what this phone holds now: the visit may have moved to another baby or gone since
     // this sheet drew. Nothing is sent then, and what she typed stays with the baby it was typed for.
-    const now = b.latest(), latest = pendingRecords(now).find((row) => row.id === visit.id),
-      gone = !latest && listed,
-      baby = gone ? undefined : measuredBaby(now.bootstrap?.children ?? [], latest ? { ...visit, child_id: latest.child_id, space_id: latest.space_id } : visit, visitDay, today);
-    if (!b.current() || !baby || baby.id !== child.id || generationOf(now.bootstrap ?? undefined, baby.space_id) !== generation)
-      return setProblem("This visit changed while the sheet was open, so nothing was saved. What you typed is kept.");
+    const changed = "This visit changed while the sheet was open, so nothing was saved. What you typed is kept.";
+    const valid = (state: DeviceState) => {
+      const latest = pendingRecords(state).find(row => row.id === visit.id);
+      const baby = measuredBaby(state.bootstrap?.children ?? [], latest ?? visit, visitDay, today);
+      return b.current() && !!baby && baby.id === child.id && accessStamp(state, baby.space_id) === access &&
+        schedule(latest) === shownSchedule && state.bootstrap?.profile.timezone === timeZone &&
+        !state.bootstrap?.spaces?.some(space => space.id === baby.space_id && space.role === "caregiver");
+    };
+    if (!valid(b.latest())) return setProblem(changed);
     let data;
     try { data = dataFrom("growth", form); } catch (e) { return setProblem(messageFor(e)); }
     if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
@@ -64,10 +86,13 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
       sent = heldForms.get(key);
     setBusy(true); setProblem("");
     try {
-      const undo = await logCare(b, record);
+      const undo = await logCare(b, record, state => {
+        if (!valid(state)) throw Error(changed);
+        return state;
+      });
       tap("success");
       // Only what was sent goes: anything typed while it saved stays for next time.
-      if (heldForms.get(key) === sent) heldForms.delete(key);
+      if (heldForms?.get(key) === sent) heldForms?.delete(key);
       toast("Measurements saved, and on the Growth chart.", { label: "Undo", onPress: async () => {
         try { await undo(); } catch (e) { toast(messageFor(e)); }
       } });

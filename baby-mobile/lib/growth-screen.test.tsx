@@ -85,7 +85,7 @@ it("compares the latest of the chosen measure with the one before, in one unit, 
   m.rows = [row({ weight: 7.5, weight_unit: "lb", head: 35, head_unit: "cm" }, "2026-12-20T02:00:00.000Z"), row({ weight: 3.9, weight_unit: "kg", head: 14, head_unit: "in" }, "2027-01-10T02:00:00.000Z"),
     row({ weight: 4.2, weight_unit: "kg" }, "2027-01-24T02:00:00.000Z")];
   await mount();
-  const compared = () => renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Since the one before").flatMap((n) => n.findAll((c) => String(c.type) === "Copy").map((c) => c.props.children));
+  const compared = () => renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Change since last measurement").flatMap((n) => n.findAll((c) => String(c.type) === "Copy").map((c) => c.props.children));
   const day = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   expect(compared()).toEqual([`Latest: 4.2 kg (${day("2027-01-24")}, Logged)`, `Before: 3.9 kg (${day("2027-01-10")}, Logged)`, "Up 0.3 kg over 14 days"]);
   await act(async () => renderer!.root.findByType("FilterChips" as never).props.onChange("head"));
