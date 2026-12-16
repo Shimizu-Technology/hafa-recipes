@@ -174,6 +174,7 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
         <Stack.Screen name="photo" />
         <Stack.Screen name="today-photos" />
         <Stack.Screen name="recently-deleted" />
+        <Stack.Screen name="unassigned" />
       </Stack.Protected>
     </Stack>
   );

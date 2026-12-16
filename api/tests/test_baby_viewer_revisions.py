@@ -483,3 +483,22 @@ async def test_deleted_shared_moment_resets_even_without_a_visible_photo(baby_ap
     assert result.status_code == 204, result.text
     changes = (await c.get(f"{API}/changes", headers=theirs, params=params)).json()
     assert next(p for p in changes["spaces"] if p["id"] == str(family))["reset"]
+
+
+async def test_hidden_photo_revision_allows_care_edit_but_not_child_assignment(baby_api, family, upload):  # noqa: F811
+    from tests.test_baby_family_unassigned import add_child
+
+    c, (mine, theirs) = baby_api.client, mine_and_theirs(family)
+    child = await add_child(c, family, "Older", "2020-05-01")
+    diaper, first = await photographed_diaper(baby_api, family, upload)
+    seen = await read(c, theirs, diaper)
+    assert seen["child_id"] is None
+    second = await upload()
+    await parent_sets_photos(c, family, diaper, [first, second])
+    path = f"{API}/records/{diaper['id']}"
+    refused = await c.patch(path, headers=theirs, json={"revision": seen["revision"], "child_id": child})
+    assert refused.status_code == 403, refused.text
+    edited = await c.patch(path, headers=theirs, json={"revision": seen["revision"], "title": "Changed"})
+    assert edited.status_code == 200, edited.text
+    parent = await read(c, mine, diaper)
+    assert parent["child_id"] is None and parent["data"]["attachment_ids"] == [first, second]

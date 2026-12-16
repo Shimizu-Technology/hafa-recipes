@@ -64,7 +64,8 @@ function JournalThumb({ saved, waiting, onKnown }: { saved?: string; waiting?: s
   </View>;
 }
 /** `now` lets a screen share one clock between rows and its summary so durations agree. */
-export function RecordRow({ record, pending = false, now }: { record: BabyRecord; pending?: boolean; now?: Date }) {
+/** `onPress` replaces opening the entry, for a list that opens each one somewhere else (No child assigned opens its editor). */
+export function RecordRow({ record, pending = false, now, onPress }: { record: BabyRecord; pending?: boolean; now?: Date; onPress?: () => void }) {
   // Bumped once a thumbnail learns an item's type, so a file it reads isn't an image becomes "1 paper" and is passed by.
   const [, learned] = useState(0);
   const baby = useBaby(), bootstrap = baby.state.bootstrap, children = bootstrap?.children ?? [],
@@ -116,7 +117,7 @@ export function RecordRow({ record, pending = false, now }: { record: BabyRecord
       leading={record.kind === "journal" || record.kind === "question" ? <DateBlock iso={record.occurred_at} /> : undefined}
       // Every journal row keeps the photo's width, with or without one (UI-07).
       thumb={savedPhoto || waitingPhoto ? <JournalThumb saved={savedPhoto} waiting={waitingPhoto} onKnown={() => learned((n) => n + 1)} /> : record.kind === "journal" ? null : undefined}
-      onPress={() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } })}
+      onPress={onPress ?? (() => router.push({ pathname: record.kind === "event" ? "/event/[id]" : "/record/[id]", params: { id: record.id } }))}
     />
   );
 }

@@ -1385,6 +1385,7 @@ async def records(
     occurred_to: AwareDatetime | None = None,
     event_id: UUID | None = None,
     files: bool = False,
+    unassigned: bool = False,
     limit: Limit = 30,
     offset: Offset = 0,
     access: Access = None,
@@ -1393,6 +1394,13 @@ async def records(
     conditions, order, extra = occurred_between(occurred_from, occurred_to), None, None
     if files:
         conditions.extend(with_files(access))
+    if unassigned:
+        if child_id is not None:
+            raise HTTPException(422, "Choose a child or No child assigned, not both")
+        # No child assigned (#1207): entries on no baby, read past the phone's cache. A note or a visit counts only with
+        # its photos or papers. Additive: an older API ignores it, and the phone filters the same way.
+        conditions.extend([BabyRecord.child_id.is_(None), or_(BabyRecord.kind.not_in(("journal", "event")),
+                                                               and_(*with_files(access)))])
     if event_id is not None:
         # What's on it in the spaces she's a parent of: a caregiver never reads a row's visit link, so no list of
         # them by visit either.
@@ -1812,6 +1820,12 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)
     await check_revision(db, row, body.revision, access)
+    # An older log may have been assigned offline before the sender lost
+    # parent access. Check the current grant under the write lock.
+    if (access.enabled and row.child_id is None and body.child_id is not None
+            and row.kind in {"feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom", "journal"}
+            and access.grant(row).role != "parent"):
+        raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
     values.update(body.model_dump(exclude_unset=True, exclude={"revision"}))

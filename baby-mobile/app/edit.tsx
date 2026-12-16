@@ -7,8 +7,9 @@ import * as Crypto from "expo-crypto";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useBaby } from "@/lib/context";
-import { kindWord, messageFor, type BabyRecord, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
-import { addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
+import { kindWord, messageFor, type BabyRecord, type Bootstrap, type Child, type DeviceState, type EditorDraft, type Kind, type Mutation, type RecordData } from "@/lib/models";
+import { currentListRows, readAccessKey, readStillFits, removedFrom } from "../lib/changes";
+import { replaceRecord, addMutation, baseOf, holdPhotoBatch, heldUntil, withoutChain, inheritedFiles, pendingRecords, queueRemovedUploads, settledDraft } from "@/lib/outbox";
 import { dropTemporary, fileDigest, freeBytes, preserveFile, removeLocal, sendablePhoto } from "@/lib/files";
 import { rememberPickedAsset, uploadAsset, uploadDigest } from "../lib/upload-digests";
 import { requestReminders } from "@/lib/reminders";
@@ -46,7 +47,8 @@ import { ComposerOpening, JournalComposer, Row, RowLine, SwitchRow, rowChipLimit
 import { doorFor, firstHeld, firstProblem, firstsWhere, modeSlot, noFirstReason, photoLimit, placedAtSave, savedShape, settleKind, startingAbout, type EntryMode } from "../lib/entry-shape";
 import { firstWords, noTitle, repeatsBody } from "../lib/journal-title";
 import { tooLong, titleLimit } from "../lib/text-limits";
-import { addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { canChangeBaby, addsDiaperPhotos, babiesFor, babyLabel, caregiverKeeps, spaceForNew, choiceFor, familySpaces, fittingChild, generationOf, spaceOf, spacesLive, stampedDraft, visibilityWord } from "../lib/spaces";
+import { assignChoices, assignmentLabel, assigning, assignStillFits, confirmAssign } from "../lib/unassigned";
 import { holdsSpace } from "../lib/family-access";
 import { useOpenJournal } from "../lib/use-open-journal";
 import { birthPhotoInstant, onCorrectedBirth } from "../lib/birth";
@@ -85,7 +87,7 @@ const firstLine = (d: EditorDraft) => (d.kind === "question" ? firstWords(d.body
 /** The Undo showing for a timed contraction's new end. Opening Edit on that entry again sends the end, and this goes. */
 let endUndo: { recordId: string; dismiss: () => void } | undefined;
 export default function Edit() {
-  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string }>(),
+  const params = useLocalSearchParams<{ kind?: Kind; id?: string; draft?: string; day?: string; scope?: "one" | "future"; at?: string; from?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; today?: string; mode?: EntryMode; category?: string; done?: string; assign?: string }>(),
     b = useBaby(),
     toast = useToast(),
     openJournal = useOpenJournal(),
@@ -97,6 +99,8 @@ export default function Edit() {
   const entryMode = door.mode;
   const [draft, setDraft] = useState<EditorDraft | null>(null),
     [error, setError] = useState(""),
+    [readOnlyDraft, setReadOnlyDraft] = useState<"private" | "unverified" | "changed">(),
+    staleAssignment = useRef<EditorDraft | undefined>(undefined),
     staleTest = useRef<EditorDraft | undefined>(undefined),
     // Said where she chose the baby, which can be the details sheet over the page.
     [babyNotice, setBabyNotice] = useState(""),
@@ -195,14 +199,80 @@ export default function Edit() {
         // Photos taken off it in the album go now too, so her edit can't be built on a removal Undo would take back.
         if (params.id) await releaseRemoval(b, params.id);
         if (!active) return;
+        setReadOnlyDraft(undefined);
+        staleAssignment.current = undefined;
         slotRef.current = openedSlot;
-        let d = b.state.drafts[openedSlot] && settledDraft(b.state.drafts[openedSlot], b.state);
+        const openingDraft = b.state.drafts[openedSlot];
+        // A previous editor can finish saving while we verify the original.
+        // Never start autosave with a superseded or discarded draft.
+        const draftChanged = () => {
+          const current = (b.latest?.() ?? b.state).drafts[openedSlot];
+          if (current === openingDraft || JSON.stringify(current) === JSON.stringify(openingDraft)) return false;
+          setReadOnlyDraft("changed");
+          return true;
+        };
+        let d = openingDraft && settledDraft(openingDraft, b.state);
         restored.current = !!d;
-        if (!d && params.id) {
-          let row = b.records.find((r) => r.id === params.id);
-          if (!row || row.cache_partial) row = await b.api.record(params.id);
+        const recordId = params.id ?? (d?.existing ? d.id : undefined);
+        const cached = recordId ? b.records.find(r => r.id === recordId) : undefined;
+        if (d?.data.private_recovery || cached?.data.private_recovery) {
+          staleAssignment.current = b.state.drafts[openedSlot];
+          setReadOnlyDraft("private");
+          return;
+        }
+        // Older drafts can lack the recovery marker. The Journal link only
+        // supplies a draft key, so check its original before enabling edits.
+        if (d?.existing && d.kind === "journal" && !cached && !params.assign) {
+          const original = b.online === false ? undefined : await b.api.record(d.id).catch(() => undefined);
+          if (!active || !b.current() || draftChanged()) return;
+          if (!original || original.id !== d.id || original.data.private_recovery) {
+            staleAssignment.current = b.state.drafts[openedSlot];
+            setReadOnlyDraft(original?.data.private_recovery ? "private" : "unverified");
+            return;
+          }
+        }
+        if ((!d || params.assign) && params.id) {
+          let row = cached;
+          if (!row || row.cache_partial) {
+            const start = b.state, fresh = await b.api.record(params.id);
+            if (!active || !b.current() || draftChanged()) return;
+            if (fresh.data.private_recovery) {
+              staleAssignment.current = b.state.drafts[openedSlot];
+              setReadOnlyDraft("private");
+              return;
+            }
+            if (params.assign) {
+              // A direct link may predate the cache. Keep the original for the same
+              // revision check as a paged entry, even when restoring a draft.
+              await b.commit(state => {
+                const boot = state.bootstrap;
+                // Solo responses omit both space fields. Never infer a missing
+                // stamp when the account has spaces.
+                const solo = !spacesLive(boot) && fresh.space_id == null && fresh.generation == null;
+                if (!active || !b.current() || !boot || fresh.id !== params.id || fresh.child_id ||
+                    boot.personal_space_id !== start.bootstrap?.personal_space_id || boot.generation !== start.bootstrap?.generation ||
+                    !readStillFits(state, start.bootstrap ?? {}, readAccessKey(start.bootstrap), start.changes?.access) ||
+                    !canChangeBaby(boot, fresh) || (!solo && (!fresh.space_id || generationOf(boot, fresh.space_id) !== fresh.generation)) ||
+                    state.removalHistoryVersion !== start.removalHistoryVersion || removedFrom(state, spaceOf(fresh, boot.personal_space_id), fresh.id) ||
+                    currentListRows(state, [fresh], start.laborArrivalVersion)[0] !== fresh ||
+                    state.outbox.some(m => (m.type === "delete" || m.type === "save") && m.record.id === fresh.id))
+                  throw Error("This entry or your access changed. Reopen No child assigned.");
+                return { ...state, records: replaceRecord(state.records, fresh) };
+              });
+              if (!active || !b.current() || draftChanged()) return;
+            }
+            row = fresh;
+          }
+          if (params.assign && d && d.id === row.id && d.revision !== row.revision) {
+            staleAssignment.current = b.state.drafts[openedSlot];
+            retired.current = true;
+            setError("This entry changed since the draft was saved. Discard the draft and reopen the entry to use the latest version.");
+            return;
+          }
+          if (params.assign && (row.child_id || (d && d.id !== row.id)))
+            throw Error("This entry changed. Reopen No child assigned.");
           openedEntry.current = row;
-          d = { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
+          d ??= { ...row, files: inheritedFiles(b.state, row.id), existing: true, base: baseOf(b.state, row.id),
             ...(params.scope && params.at ? occurrenceDraft(row, params.at, params.scope) : {}) };
         }
         if (d?.existing && !openedEntry.current) openedEntry.current = d;
@@ -274,6 +344,19 @@ export default function Edit() {
         if (d.kind === "journal") {
           const row = b.records.find((r) => r.id === d!.id);
           hideTitle.current = (!!d.existing && d.title.trim() === noTitle) || repeatsBody(d.title, d.body) || (!!row && d.title === row.title && repeatsBody(row.title, row.body));
+        }
+        if (active && d.existing && d.kind === "journal") {
+          // A previous editor can enqueue its final save while an unrelated write
+          // is still running. Check the slot only once the queue has caught up.
+          let tail = b.pendingWrites?.();
+          while (tail) {
+            await tail.catch(() => undefined);
+            if (!active || !b.current()) return;
+            const next = b.pendingWrites();
+            if (next === tail) break;
+            tail = next;
+          }
+          if (!active || !b.current() || draftChanged()) return;
         }
         if (active) {
           d = settledChoice(d);
@@ -726,6 +809,20 @@ export default function Edit() {
       if (d.existing && parentsVisit(b.state.bootstrap, { ...about, space_id: space, created_by: saved?.created_by, parents_visit: undefined }, b.owner))
         throw Error(parentsVisitLine(b.state.bootstrap, space));
       validate(settleKind(about, timezone));
+      // An entry saved on no baby is given one only when she says so, here, for the baby she chose (#1207). From No child
+      // assigned, only a baby in its own space, and asked again once she's confirmed, of the phone as it is by then.
+      const attribution = d.existing && assigning(saved, about.child_id);
+      const parentAssignment = attribution && d.kind !== "event";
+      if (params.assign && saved?.child_id)
+        throw Error("This entry has already been assigned. Reopen No child assigned.");
+      if (attribution) {
+        const assignOnly = !!params.assign, before = b.latest ? b.latest() : b.state;
+        if (assignOnly && !assignChoices(b.state.bootstrap!, saved!).some((one) => one.id === about.child_id))
+          throw Error("This entry can only be given a baby in the same place it’s saved. Nothing was changed.");
+        if (!(await confirmAssign(b.state.bootstrap!, saved!, about.child_id!))) return;
+        if (assignOnly && (!b.current() || !assignStillFits(before, b.latest ? b.latest() : b.state, saved as BabyRecord, about.child_id!)))
+          throw Error("This entry or your access changed while you were choosing. Nothing was saved. Open it again from No child assigned.");
+      }
       // A first is one milestone, so it holds one entry's worth. Without First, a big Photo is saved as several entries.
       const batched = batching && !d.existing && !firstHeld(b.state.bootstrap, d);
       if (batching && !d.existing && !batched && photoRoom(d) < 0)
@@ -785,6 +882,11 @@ export default function Edit() {
             throw Error("This baby’s calendar or your access changed. Reopen Add before saving a test.");
         }
         if (!from) return null;
+        if (parentAssignment && (!saved || !canChangeBaby(boot, saved) || from.child_id !== about.child_id))
+          throw Error("Only a parent can assign this entry. Check the baby and try again.");
+        if (attribution && params.assign && (!saved || from.child_id !== about.child_id ||
+            !assignStillFits(b.state, state, saved as BabyRecord, about.child_id!)))
+          throw Error("The entry or your access changed. Open it again from No child assigned.");
         const { files, existing: _, revision, base, event_edit: __, log_form: ___, shared: ____, on_today: _____, born_on: ______, ...record } = from,
           choice = choiceFor(boot, from),
           chosen = choice?.just_me ? { ...from.data, just_me: true } : from.data,
@@ -798,6 +900,7 @@ export default function Edit() {
           ? { ...withDiaperTexture(data, data.texture, data.texture_note), ...(from.existing && data.attachment_ids ? { attachment_ids: data.attachment_ids } : {}) }
           : from.kind === "contraction" ? withTimerEnd(data, records.find((row) => row.id === from.id)) : data;
         return {
+          ...(parentAssignment ? { assignment: true } : {}),
           id: mutationId, generation: from.generation ?? generationOf(boot, from.space_id) ?? generation, type: "save", ...(from.space_id ? { space_id: from.space_id } : {}),
           // A title changes only when she changes it. What's stored goes back byte for byte, whatever the body now says.
           // "Saved source" is the API's placeholder for a post with no title (DEFAULT_SOURCE_TITLE), not words she sees: it shows as a Saved post.
@@ -1042,11 +1145,12 @@ export default function Edit() {
           void run(async () => {
             retired.current = true;
             try {
-              if (staleTest.current) {
+              const stale = staleTest.current ?? staleAssignment.current;
+              if (stale) {
                 await b.commit(s => {
                   const slot = slotRef.current;
-                  if (!testTarget(s.bootstrap, slot) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(staleTest.current))
-                    throw new Error("The draft changed. Open it again from Add.");
+                  if ((staleTest.current && !testTarget(s.bootstrap, slot)) || JSON.stringify(s.drafts[slot]) !== JSON.stringify(stale))
+                    throw new Error("The draft changed. Open it again.");
                   const drafts = { ...s.drafts };
                   delete drafts[slot];
                   return { ...s, drafts };
@@ -1109,17 +1213,40 @@ export default function Edit() {
           placeholder="Write anything you want to keep with this entry."
         />
       ));
+  if (readOnlyDraft === "changed")
+    return <Screen title="Your draft" back><Notice error>The draft changed. Open it again to see the latest version.</Notice></Screen>;
+  if (readOnlyDraft) {
+    const recovered = readOnlyDraft === "private";
+    const savedDraft = staleAssignment.current;
+    const unfinished = savedDraft && (!params.id || savedDraft.id === params.id) && b.state.drafts[openedSlot] === savedDraft;
+    return (
+      <Screen title={recovered ? "Recovered photo" : "Your draft"} back>
+        <Notice>{recovered ? "Private recoveries are read-only. Open this entry in Journal to view it."
+          : "The saved entry couldn’t be checked. Reopen this draft when connected to try again."}</Notice>
+        {unfinished && <>
+          <Copy>You can copy your text before discarding this draft. The saved entry stays unchanged.</Copy>
+          {!!savedDraft.title && <Copy selectable>{savedDraft.title}</Copy>}
+          {!!savedDraft.body && <Copy selectable>{savedDraft.body}</Copy>}
+          <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />
+        </>}
+        {!!error && <Notice error>{error}</Notice>}
+      </Screen>
+    );
+  }
   if (!draft && !error && (entryMode ? "journal" : params.kind ?? b.state.drafts[openedSlot]?.kind ?? b.records.find((r) => r.id === params.id)?.kind) === "journal") return <ComposerOpening />;
   if (!draft)
     return (
       <Screen title="Your draft" back>
         {error ? <Notice error>{error}</Notice> : <Loading />}
-        {staleTest.current && testTarget(b.state.bootstrap, openedSlot) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
-        {deleteButton}
+        {(staleAssignment.current || (staleTest.current && testTarget(b.state.bootstrap, openedSlot))) && <Button variant="ghost" title="Discard this draft" disabled={busy} onPress={discard} />}
+        {!staleAssignment.current && deleteButton}
       </Screen>
     );
   // A parent's own visit, opened by a link or a draft from before: only its line, with nothing to save or delete (Dec 10).
   const stored = draft.existing ? b.records.find((row) => row.id === draft.id) ?? openedEntry.current : undefined;
+  /** From No child assigned, an entry on no baby is offered only its own space's babies, and only to a parent there (#1207). */
+  const choicesFor = (boot: Bootstrap, d: EditorDraft) =>
+    params.assign ? (d.existing && stored && !stored.child_id ? assignChoices(boot, stored) : []) : babiesFor(boot, d, stored);
   if (draft.data.completed_test && familySpaces(b.state.bootstrap).some(space => space.id === draft.space_id && space.role === "caregiver"))
     return <Screen title="Test" back><Notice>Only a parent can change this test.</Notice></Screen>;
   if (draft.kind === "event" && stored && parentsVisit(b.state.bootstrap, stored, b.owner)) return (
@@ -1143,7 +1270,7 @@ export default function Edit() {
       ...((isCare(draft.kind) || staysWithBaby(draft) || log?.about === "baby") && b.state.bootstrap!.children.some((c) => c.id === draft.child_id)
         ? []
         : [{ label: "For me / general", value: "" }]),
-      ...babiesFor(b.state.bootstrap!, draft, b.records.find((row) => row.id === draft.id)).map((c) => ({ label: babyLabel(c, b.state.bootstrap), value: c.id })),
+      ...choicesFor(b.state.bootstrap!, draft).map((c) => ({ label: assignmentLabel(c, b.state.bootstrap!), value: c.id })),
     ]}
     onChange={(id) => chooseBaby(id || null)}
   />;
@@ -1181,7 +1308,7 @@ export default function Edit() {
       rows = mode && <>
         {/* Its chips never change with a tap below it, and a family with several babies may need a second line. */}
         {/* A first was the other baby's, so choosing someone else takes First off: chooseBaby does, only once she's moved. */}
-        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...babiesFor(boot, draft, row).map((baby) => ({ label: babyLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
+        <View style={{ minHeight: 52, justifyContent: "center" }}><FilterChips label="About" wrap maxFontSizeMultiplier={1.6} value={about} onChange={(id) => chooseBaby(id || null)} options={[...choicesFor(boot, draft).map((baby) => ({ label: assignmentLabel(baby, boot), value: baby.id })), { label: "Me", value: "" }]} /></View>
         {mode === "photo" ? noFirstReason(boot, view) ? <RowLine>{noFirstReason(boot, view)}</RowLine>
           : <SwitchRow label="First" on={first} onPress={() => change({ first: !first })} />
           : <SwitchRow label="Worried about this" on={isConcern(draft)} onPress={() => data({ concern: !isConcern(draft) })} />}
@@ -1194,7 +1321,7 @@ export default function Edit() {
       </>;
     return <JournalComposer draft={draft} change={change} mode={mode} rows={rows} concern={isConcern(draft)} moment={isMoment(draft)} photoFirst={!!params.photo || mode === "photo"} photoMax={photoCap(draft)} caregivers={!mode && caregiverBox} titleHidden={hideTitle.current} saved={saved && changed.current} error={error} busy={busy}
       sharing={!mode && sharingChips}
-      status={mode ? undefined : [forBaby && babyLabel(forBaby, boot), !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
+      status={mode ? undefined : [forBaby ? assignmentLabel(forBaby, boot) : params.assign && !draft.child_id ? "No child assigned" : "", !choice && visibilityWord(row ?? draft, boot)].filter(Boolean).join(" · ") || undefined}
       canDiscard={keepDraft(draft, changed.current)}
       onAttach={(type) => void choose(type)}
       onRemoveFile={removeFile}
@@ -1228,6 +1355,7 @@ export default function Edit() {
     >
       {/* For a question, a post or a category it's an optional detail, so it opens under the toggle that shows it. */}
       {!detailsOnly && whoShown}
+      {!!params.assign && draft.existing && !b.records.find((one) => one.id === draft.id)?.child_id && <Copy kind="small" tone="muted">Choose who this is for, then save. You’ll confirm before anything changes.</Copy>}
       {!!writingWhere(b.state, draft) && <Copy kind="small" tone="muted">{writingWhere(b.state, draft)}</Copy>}
       {caregiverKeeps(b.state, draft) && <Copy kind="small" tone="muted">Only you can see this. It isn’t shared with the family.</Copy>}
       {draft.kind === "source" && <Field label="Original link" purpose="url" value={draft.data.url ?? ""}

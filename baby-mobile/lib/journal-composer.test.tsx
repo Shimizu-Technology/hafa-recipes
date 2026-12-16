@@ -503,6 +503,7 @@ it("trusts the saved row over a draft kept from before the entry moved", async (
 });
 it("says who can see a saved entry too, even one only just fetched, and where a new one goes", async () => {
   const account = setup([], { "record:old": { ...entry({ space_id: "fam" }), files: [], existing: true } });
+  account.api.record.mockResolvedValue(entry({ space_id: "fam" }));
   account.state.bootstrap = { ...account.state.bootstrap, personal_space_id: "me", spaces: [
     { id: "me", kind: "personal", role: "owner", generation: 1 }, { id: "fam", kind: "family", role: "parent", generation: 1 }] };
   scope.params = { id: "old" };
