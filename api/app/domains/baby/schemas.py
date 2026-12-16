@@ -1308,6 +1308,11 @@ class RecordCreate(DomainModel):
         return self
 
 
+class RecordCreateRequest(RecordCreate):
+    # A wire-only precondition. RecordCreate.model_fields maps directly to stored columns.
+    preserve_running_feed: bool = Field(default=False, exclude=True)
+
+
 class RecordPatch(DomainModel):
     revision: Revision
     title: str | None = Field(default=None, min_length=1, max_length=240)

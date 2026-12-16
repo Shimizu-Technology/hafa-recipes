@@ -30,7 +30,7 @@ from app.domains.baby.lifecycle import now, owned, readable_journal_children, re
 from app.domains.baby.models import BabyChild, BabyMembership, BabyRecord, BabySpaceMember
 from app.domains.baby.queries import (
     child_timing,
-    is_labor_record,
+    excluded_from_ask,
     not_labor_condition,
     records_query,
     row_scope,
@@ -306,7 +306,7 @@ async def entries(tools, db, owner, rows, *, terms=(), limit=BRIEF_EXCERPT, tota
     """Rows as the model reads them, each becoming citable and rechecked before the answer is saved."""
     from app.domains.baby.chat import display_excerpt, excerpt_for, record_text
 
-    rows = [row for row in rows if not is_labor_record(row)]
+    rows = [row for row in rows if not excluded_from_ask(row)]
     readable = await readable_journal_children(db, rows, owner)
     links = await readable_visit_events(db, rows, owner)
     found = []
@@ -445,7 +445,7 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
-    if is_labor_record(row) or not allows(tools.focus, row):
+    if excluded_from_ask(row) or not allows(tools.focus, row):
         return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:
         return unavailable(NOT_AVAILABLE)

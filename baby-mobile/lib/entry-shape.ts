@@ -1,6 +1,6 @@
 import type { Bootstrap, Child, DeviceState, EditorDraft } from "./models";
 import { milestoneInstant } from "./milestones";
-import { familySpaces, spaceForNew, stampedDraft } from "./spaces";
+import { everyBaby, familySpaces, spaceForNew, stampedDraft } from "./spaces";
 import { recordDay } from "./tracker";
 import { isTestSlot, testSlot } from "./test-log";
 
@@ -101,7 +101,7 @@ export function firstsWhere(state: Pick<DeviceState, "bootstrap">, draft: Pick<E
 }
 
 /** What a route to `/edit` says, as far as choosing its draft goes. */
-export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string; done?: string }
+export interface EditRoute { kind?: string; id?: string; draft?: string; from?: string; scope?: string; at?: string; child?: string; startFor?: string; concern?: string; moment?: string; photo?: string; born?: string; mode?: EntryMode; category?: string; done?: string }
 /** Where a route kept its new draft before D2. Those slots still hold what she left in them. */
 export const oldSlot = (route: EditRoute) =>
   "new:" + (route.concern ? `concern:${route.child ?? ""}` : route.moment ? (route.born ? "moment:born" : route.photo ? "moment:photos" : "moment") : route.photo ? "photo" : route.kind ?? "journal");
@@ -127,4 +127,13 @@ export function doorFor(route: EditRoute, drafts: Readonly<Record<string, unknow
   const mode: EntryMode = route.concern ? "note" : "photo", born = mode === "photo" && !!route.born;
   if (born && keptFor(drafts, "new:photo-mode:born", route.child)) return { slot: "new:photo-mode:born", mode };
   return { slot: modeSlot(mode, born, route.child), mode, ...(kind === "milestone" ? { first: true as const } : {}), ...(route.concern ? { concern: true as const } : {}) };
+}
+
+/**
+ * A route to write something new from a page that shows one baby (#1206). A new entry starts for that baby (`startFor`); a
+ * draft already kept where it opens stays with whoever it's for, since only `child` moves a draft, and this never sets it.
+ * Null is Everything, chosen on the page: a new entry starts for no baby, not the one Today shows. Undefined says nothing.
+ */
+export function writeFor<T extends EditRoute>(route: T, child?: string | null): T {
+  return child ? { ...route, startFor: child } : child === null ? { ...route, startFor: everyBaby } : route;
 }

@@ -265,6 +265,9 @@ async def test_every_endpoint_role_and_space(matrix, actor, destination):
     (restored, photo), (erased, _) = kept
     picture = f"{API}/trash/{restored}/files/{photo}"
     await call("GET", picture, 200 if parent else (404 if member else hidden))
+    # A whole entry cannot be recovered as a separate file. Only a parent may learn that.
+    await call("POST", f"{API}/trash/{restored}/restore-choice", 409 if parent else (404 if member else hidden),
+               json={"to": "restricted"})
     await call("POST", f"{API}/trash/{restored}/restore", 200 if parent else (404 if member else hidden))
     await call("DELETE", f"{API}/trash/{erased}", 204 if parent else (404 if member else hidden))
     async with api.sessions() as db:

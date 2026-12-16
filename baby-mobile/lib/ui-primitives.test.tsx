@@ -47,7 +47,7 @@ import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Choice, Copy, PressTarget, Row, Chips, ToastProvider, Button, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
+import { Choice, Copy, PressTarget, Row, Chips, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 import { BannerShown } from "./offline-account";
@@ -118,6 +118,8 @@ it.each([1, 1.6, 3.1])("puts a row's photo level with its leading tile at text s
   await mount(<Row title="Park day" detail="1 photo" leading={tile} thumb={photo} onPress={() => {}} />);
   const holder = (id: string) => renderer!.root.findAll((n) => n.props.testID === id)[0].parent!.parent!;
   expect(typeof holder("lead").props.style.marginTop).toBe("number");
+  const entryButton = renderer!.root.findByType("AnimatedPressable" as React.ElementType);
+  expect(entryButton.findAll(node => node.props.testID === "photo")).toHaveLength(0);
   expect(holder("photo").props.style.marginTop).toBe(holder("lead").props.style.marginTop);
   expect(renderer!.root.findAll((n) => String(n.type) === "Icon" && n.props.name === "chevron-forward")).toHaveLength(0);
   await act(async () => renderer!.update(<Row title="Park day" detail="1 photo" leading={tile} thumb={null} onPress={() => {}} />));
@@ -1036,3 +1038,46 @@ describe("A toast with two actions (Photo's Undo and Open album, Dec 10)", () =>
   });
 });
 function TestTile({ id }: { id: string }) { return <View testID={id} style={{ width: 44, height: 44 }} />; }
+
+it("draws a record's Discard outlined and its Delete outlined in the error colour under its own divider, named, with busy said (#1236)", async () => {
+  const actions = (busy = false) => <View>
+    <Button title="Save changes" icon="checkmark" onPress={() => {}} />
+    <Button variant="discard" icon="arrow-undo-outline" title="Discard changes" onPress={() => {}} />
+    <Button variant="delete" icon="trash-outline" title="Delete feed" busy={busy} onPress={() => {}} />
+  </View>;
+  const pressables = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType),
+    look = (index: number) => pressables()[index].props.style[0],
+    divider = () => renderer!.root.findAll((node) => String(node.type) === "View" && node.props.style?.borderTopWidth === 1);
+  for (const scheme of ["light", "dark"] as const) {
+    mock.scheme = scheme;
+    const c = palettes[scheme];
+    await mount(actions());
+    expect(look(0)).toMatchObject({ backgroundColor: c.action });
+    expect(look(0).borderWidth).toBeUndefined();
+    expect(look(1)).toMatchObject({ backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.action, minHeight: 50 });
+    expect(look(2)).toMatchObject({ backgroundColor: c.errorBg, borderWidth: 1.5, borderColor: c.error, minHeight: 50 });
+    // Only Delete sits apart, under a divider of its own.
+    expect(divider()).toHaveLength(1);
+    expect(divider()[0].props.style).toMatchObject({ borderColor: c.border, paddingTop: 20 });
+    expect(divider()[0].findAllByType("AnimatedPressable" as React.ElementType).map((node) => node.props.accessibilityLabel)).toEqual(["Delete feed"]);
+    // Each says what it does in words and an icon, in its own ink.
+    expect(pressables()[1].findByType("Icon" as React.ElementType).props).toMatchObject({ name: "arrow-undo-outline", color: c.action });
+    expect(pressables()[2].findByType("Icon" as React.ElementType).props).toMatchObject({ name: "trash-outline", color: c.error });
+    await act(async () => renderer!.unmount());
+    renderer = undefined;
+  }
+  mock.scheme = "light";
+  await mount(actions());
+  expect(pressables()[1].props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Discard changes", accessibilityState: { disabled: false, busy: false } });
+  // Pressed, Discard fills, and lets go again.
+  await act(async () => pressables()[1].props.onPressIn({}));
+  expect(look(1).backgroundColor).toBe(palettes.light.soft);
+  await act(async () => pressables()[1].props.onPressOut({}));
+  expect(look(1).backgroundColor).toBe("transparent");
+  // Busy, Delete says so to VoiceOver, can't be tapped again, and keeps its size and place.
+  const before = look(2);
+  await act(async () => renderer!.update(actions(true)));
+  expect(pressables()[2].props).toMatchObject({ accessibilityLabel: "Delete feed", accessibilityState: { disabled: true, busy: true }, disabled: true });
+  expect(pressables()[2].findByType("ActivityIndicator" as React.ElementType).props.color).toBe(palettes.light.error);
+  expect(look(2)).toMatchObject({ minHeight: before.minHeight, paddingVertical: before.paddingVertical, borderWidth: 1.5 });
+});

@@ -22,6 +22,7 @@ const scope = vi.hoisted(() => ({
   albumRow: false,
   haptic: vi.fn(async () => undefined),
 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667 }), Platform: { OS: "ios" }, View: "View", Pressable: "Pressable", Text: "Text",
   AccessibilityInfo: { isScreenReaderEnabled: async () => false, announceForAccessibility() {} },
@@ -66,7 +67,7 @@ const ui = await vi.hoisted(async () => {
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow", kindIcon: { feeding: "f", sleep: "s", diaper: "d" } }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus", SyncMark: "SyncMark" }));
 vi.mock("../components/record-menu", () => ({ DeleteQuestions: "DeleteQuestions" }));
 vi.mock("@/components/waiting-shares", () => ({ WaitingShares: "WaitingShares" }));
@@ -160,6 +161,26 @@ beforeEach(() => {
   });
 });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it("marks Pause itself busy during a slow write and keeps the time of the tap", async () => {
+  const account = setup();
+  account.state.bootstrap!.children[0].birth_date = "2026-10-01";
+  legacyTimer(account);
+  await render();
+  await elapsed(60_000);
+  let release!: () => void;
+  account.commit.mockImplementationOnce(async change => {
+    await new Promise<void>(resolve => { release = resolve; });
+    account.state = change(account.state);
+  });
+  await press("Pause");
+  expect(find("Button", p => p.title === "Pausing…")[0].props.busy).toBe(true);
+  expect(find("Button", p => p.title === "Stop")[0].props.busy).toBeFalsy();
+  await elapsed(6000);
+  await act(async () => release());
+  await render();
+  expect(clock()).toBe("01:00");
+});
 
 it("finishes a timer from an older build the old way: timed, switched, saved once with Undo, then gone", async () => {
   const account = setup();

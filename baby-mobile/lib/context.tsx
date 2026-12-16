@@ -76,7 +76,7 @@ import {
   producedRevision,
   retriedSave,
   retryLater,
-  switchTooLate,
+  feedTapTooLate,
   unresolvedAttempts,
   queueRemovedUploads,
   uploadedReferences,
@@ -110,7 +110,7 @@ import { clearReminders, reconcileCopies, reconcileMedicineReminders, reconcileR
 import { medicineRemindersFor } from "./medicine-checks";
 import { isLaborArrivalStep } from "./labor-association";
 import { heldRoutines } from "./routine-report";
-import { applyChanges, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
+import { applyChanges, reportRemovals, keepBirthRemovals, confirmedLaborRemoval, currentListRows, changePagesPerPass, readAccessKey, readStillFits, removedFrom, sameChanges, seededAccess, unlistedSpaces } from "./changes";
 import {
   applyLaborLinkRefreshReply,
   LABOR_LINK_REFRESH_BATCH_SIZE,
@@ -127,7 +127,8 @@ import { wantedCopies } from "./reminder-copies";
 import { changeCategory } from "./categories";
 import { purgeEndedFamilies } from "./contacts";
 import { rememberAttachmentType } from "./concerns";
-import { clearPhotoCaches } from "./photo-cache";
+import { clearPhotoCaches, revokePhotoAccess } from "./photo-cache";
+import { clearSearches, pruneSearches } from "./journal-search";
 import { rememberUploadDigest, uploadAsset } from "./upload-digests";
 import { remindersOn, stampedDraft, fenceOf, familySpaces, generationOf, goneBabyMessage, herLog, rowFence, spacesLive, stuckTapMessage } from "./spaces";
 import { bootstrapChildren, withSavedChild } from "./child-today";
@@ -150,16 +151,20 @@ interface BabyContext {
   /** Moves on when another phone's changes arrive, so a screen showing what the API worked out reads again. */
   changeTick: number;
   refresh: () => Promise<void>;
+  /** Explicit profile navigation needs to distinguish a failed read from a missing child. */
+  refreshProfiles: () => Promise<boolean>;
   sync: () => Promise<void>;
   commit: (change: (s: DeviceState) => DeviceState) => Promise<void>;
   /** What this phone holds now. A screen's render can be a step behind, after a write it awaited or one that landed meanwhile. */
   latest: () => DeviceState;
+  /** Earlier saves become visible to latest() only after the vault write completes. */
+  pendingWrites: () => Promise<unknown>;
   queue: (m: Mutation) => Promise<void>;
   /** Takes later queued changes to the same record with it. `server` is the record as read just now: null if it's gone. `child` is the same for a birth change. */
   discardQueued: (id: string, server?: BabyRecord | null, child?: Child) => Promise<void>;
   discardHeld: (id: string) => Promise<void>;
   saveDraft: (key: string, draft: EditorDraft | null, valid?: () => boolean) => Promise<void>;
-  getToken: () => Promise<string | null>;
+  getToken: (options?: { skipCache: boolean }) => Promise<string | null>;
   current: () => boolean;
   /** Still this account's, and not signing out or erasing: whether what it reads may be kept in memory (lib/photo-cache.ts). */
   keeps: () => boolean;
@@ -212,13 +217,16 @@ export function BabyProvider({ children }: PropsWithChildren) {
     (offlineRef.current || (clerk.session?.id === sessionId && clerk.session.user.id === userId));
   // Read when called: `closing` and `deleting` are set up below.
   const keeps = () => current() && !closing.current && !deleting.current;
-  const api = useMemo(() => createBabyApi(
+  const api: BabyApi = useMemo(() => createBabyApi(
     configuration.apiBase,
     (options) => token.current(options ?? {}),
     () => current() && !reauthenticating.current,
     fetch,
     () => ref.current.bootstrap,
-    (required) => setNeedsSignIn(required)
+    (required) => {
+      if (required) revokePhotoAccess(api);
+      setNeedsSignIn(required);
+    }
   ), [binding, sessionId]);
   const identityVault = useMemo(() => createVault(secret, "identity:" + binding, Crypto.randomUUID), [binding]);
   const pushDevice = useMemo(() => nativePushDevice(api, secret, binding, () => onlineRef.current, Crypto.randomUUID), [binding]);
@@ -238,6 +246,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     [syncing, setSyncing] = useState(false),
     [online, setOnline] = useState(true),
     [unreachable, setUnreachable] = useState(false),
+    [foreground, setForeground] = useState(0),
     [changeTick, setChangeTick] = useState(0);
   const ref = useRef(state),
     // The newest bootstrap merged, by when this client sent it (api.bootstrapOrder). A new client counts afresh.
@@ -429,6 +438,21 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setUnreachable(e instanceof ApiError && e.status === 0);
     setError(e instanceof ApiError && e.status === 401 ? "" : messageFor(e));
   }
+  async function refreshBootstrap() {
+    const fresh = await api.bootstrap();
+    if (!current() || closing.current || deleting.current) return null;
+    const old = ref.current.bootstrap?.generation;
+    if (!(await mergeBootstrap(fresh))) return null;
+    setError("");
+    if (fresh.active === false) {
+      // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
+      if (storageReady.current && !reauthenticating.current)
+        void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
+          () => current() && !closing.current && !deleting.current, new Date());
+    }
+    if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
+    return fresh;
+  }
   async function refresh(opening = false) {
     try {
       if (deleting.current || reauthenticating.current) return;
@@ -454,19 +478,8 @@ export function BabyProvider({ children }: PropsWithChildren) {
         setReady(true);
         if (ref.current.pendingFileDeletes?.length) void commit((s) => s).catch(() => undefined);
       }
-      const fresh = await api.bootstrap();
-      if (!current() || closing.current || deleting.current) return;
-      const old = ref.current.bootstrap?.generation;
-      if (!(await mergeBootstrap(fresh))) return;
-      setError("");
-      if (old !== undefined && old !== fresh.generation) await clearReminders(ownerRef.current);
-      if (fresh.active === false) {
-        // Erased on another phone: sync stops for an inactive account, so the widgets are told here, or they'd keep the snapshot.
-        if (storageReady.current && !reauthenticating.current)
-          void care.current.publish(ref.current, pendingRecords(ref.current), ownerRef.current,
-            () => current() && !closing.current && !deleting.current, new Date());
-        return;
-      }
+      const fresh = await refreshBootstrap();
+      if (!fresh || fresh.active === false || !current() || closing.current || deleting.current) return;
       const lease = api.lease(), access = readAccessKey(fresh);
       const arrivalVersion = ref.current.laborArrivalVersion;
       const page = await api.records({ limit: 100 });
@@ -552,13 +565,15 @@ export function BabyProvider({ children }: PropsWithChildren) {
         }
         heldAnswers.current = { pass: -1, count: 0 };
         let result: ReturnType<typeof applyChanges> | undefined, removedDuringRestore = false;
+        let kept: Set<string> | undefined;
         await commit((s) => {
           // Retry from the same cursor if this page predates a confirmed deletion.
           if (s.laborArrivalVersion !== arrivalVersion) {
             // A restore must never suppress revocation. Apply access losses
             // now, leaving ordinary pages at their previous cursors.
             const resets = answer.spaces.filter(page => page.reset);
-            const safe = keepBirthRemovals(start, s, answer);
+            kept = new Set();
+            const safe = keepBirthRemovals(start, s, answer, kept);
             if (!answer.removed_space_ids.length && !resets.length) {
               removedDuringRestore = safe !== s;
               return safe;
@@ -572,6 +587,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           if (answer.removed_space_ids.length && !result.unknown) api.fenceBootstraps?.();
           return result.state;
         }, lease);
+        if (!result?.unknown && current()) reportRemovals(api, answer, kept);
         if ((removedDuringRestore || result?.changed) && current()) setChangeTick((tick) => tick + 1);
         // An answer that says there's more without moving on would only ask the same thing forever.
         // Against what the phone now holds (after sanitizing), field by field: the answer is the same as last time only if the marks are.
@@ -1077,7 +1093,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // A paper taken off while this save was on its way comes off again (`keepTakenOff`).
           const takenOff = Crypto.randomUUID();
           await commit((before) => { const s = result && next.type === "save" ? keepTakenOff(before, next, sentFiles, result, takenOff) : before; return didReread && !rereadHeld(s, next.id, result, reread) ? s : ({
-            ...(next.type === "feed_action" && result && switchTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
+            ...(next.type === "feed_action" && result && feedTapTooLate(next.action, result) ? withNotice(s, finishedFeedNotice) : s),
             ...(result ? acknowledgedBirthDrafts(s, next, result) : {}),
             ...(result ? { settled: withSettled(s, next.id, settledRecord(s, next, result)).settled } : {}),
             ...(!result && next.type === "delete" ? confirmedLaborRemoval(s, next.record, next.space_id) : {}),
@@ -1171,6 +1187,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
             }
             if (!current() || reauthenticating.current) return;
           }
+          // No server row exists to compare for a refused backfill. Offer Retry with
+          // the same guarded create, never the edit-conflict replacement flow.
+          const waitingForFeed = e instanceof ApiError && e.code === "feed_running" && next.type === "save" &&
+            next.record.kind === "feeding" && next.record.preserve_running_feed && !next.record.revision;
           const goneRecordId = gone && next.type === "save" ? next.record.id : undefined;
           await commit((s) => {
             if (goneRecordId && (!s.outbox.some((m) => m.id === next.id && m.type === "save" && !m.left_space &&
@@ -1179,7 +1199,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
               ...s,
               ...(goneRecordId ? { records: s.records.filter((r) => r.id !== goneRecordId || (r.space_id ?? s.bootstrap?.personal_space_id) !== (next.space_id ?? s.bootstrap?.personal_space_id)) } : {}),
               outbox: s.outbox.map((m) =>
-                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409,
+                m.id === next.id ? { ...m, error: e instanceof ApiError && e.reason === "related_space" && next.type === "save" && visitLinked.includes(next.record.kind) && next.record.data.event_id ? visitLinkWords(next.record.kind) : messageFor(e), conflict: status === 409 && !waitingForFeed,
                   // A definite rejection settles only this attempt, never a previous lost reply.
                   ...(status < 500 && next.type === "save" && m.type === "save" && m.uncertainArrivalRevision !== undefined
                     ? { uncertainArrivalRevision: next.uncertainArrivalRevision,
@@ -1293,8 +1313,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     alive.current = true;
     // Another account, or none: no picture, file type or token read as this one is kept for the next.
-    return () => { alive.current = false; clearPhotoCaches(); };
+    return () => { alive.current = false; clearPhotoCaches(); clearSearches(); };
   }, [binding]);
+  // What she typed in Journal's search goes with a baby or family this account no longer sees, open or not (#1206).
+  useEffect(() => { pruneSearches(api, owner, state.bootstrap, state.changes?.access); }, [api, owner, state.bootstrap, state.changes?.access]);
   useEffect(() => {
     let cancelled = false;
     const initialize = async () => {
@@ -1309,7 +1331,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
           closing.current = true;
           setReady(false);
           // A sign-out that didn't finish: nothing it read stays to show, whatever the rest of the cleanup does.
-          clearPhotoCaches();
+          clearPhotoCaches(); clearSearches();
           await pushDevice.end();
           await revokeShareSession();
           clearPendingShares();
@@ -1365,7 +1387,10 @@ export function BabyProvider({ children }: PropsWithChildren) {
     initializer.current = initialize;
     void initialize();
     const app = AppState.addEventListener("change", (status) => {
-      if (status === "active") void funcs.current.sync();
+      if (status === "active") {
+        setForeground(n => n + 1);
+        void funcs.current.sync();
+      }
       else if (status === "background") void funcs.current.release().catch(() => undefined);
     });
     const net = NetInfo.addEventListener((network) => {
@@ -1483,6 +1508,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
     setReady(false);
     // Before anything that can fail: no picture, file type or token read as this person outlives her leaving.
     clearPhotoCaches();
+    clearSearches();
     const key = storageKey(binding) + ".cleanup";
     try {
       await secret.setItemAsync(key, ownerRef.current || unknownOwner);
@@ -1516,13 +1542,14 @@ export function BabyProvider({ children }: PropsWithChildren) {
       throw Error("Couldn’t open sign-in. Check your connection and try again. Your saved changes are still on this phone.");
     }
   }
+  const visible = useMemo(() => careWidget.visibleFeeds(state, pendingRecords(state), owner), [careWidget, owner, state, foreground, syncing]);
   return (
     <Context.Provider
       value={{
         api,
         owner,
         state,
-        records: pendingRecords(state),
+        records: visible,
         ready,
         error,
         needsSignIn,
@@ -1532,17 +1559,19 @@ export function BabyProvider({ children }: PropsWithChildren) {
         signInUnreachable: offline,
         changeTick,
         refresh,
+        refreshProfiles: async () => (await refreshBootstrap()) !== null,
         sync,
         commit,
         latest: () => ref.current,
+        pendingWrites: () => serialized.current,
         careStopped: (recordId) => care.current.stopped(recordId),
         bootstrapFresh: () => freshIn.current.api === api && freshIn.current.at === reconnects.current,
         current,
         keeps,
         // None while she signs out or erases, so nothing read then can be kept for a picture.
-        getToken: async () => {
+        getToken: async (options) => {
           if (!keeps() || reauthenticating.current) return null;
-          const result = await token.current({});
+          const result = await token.current(options ?? {});
           return keeps() && !reauthenticating.current ? result : null;
         },
         discardQueued: async (id, server, child) => {
@@ -1609,7 +1638,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             await api.erase(g);
             removed = true;
             // Her photos are gone from the API: none stays in memory to show, whatever the cleanup below does.
-            clearPhotoCaches();
+            clearPhotoCaches(); clearSearches();
             clearPendingShares();
             // The widgets show none of the erased data, and their token goes with it.
             await care.current.erase();
@@ -1623,7 +1652,7 @@ export function BabyProvider({ children }: PropsWithChildren) {
             throw e;
           } finally {
             // Again, for anything a request already on its way put back while it was erased.
-            if (removed) clearPhotoCaches();
+            if (removed) { clearPhotoCaches(); clearSearches(); }
             deleting.current = false;
             setReady(!removed || cleaned);
           }

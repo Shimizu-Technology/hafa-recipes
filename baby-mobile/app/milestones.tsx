@@ -69,6 +69,16 @@ function DayPicker({ day, earliest, latest, onPick, onClose }: { day: string; ea
  * or "due" here: the app records what she saw, and never measures a child against the list.
  */
 export default function Milestones() {
+  const b = useBaby(), { child } = useLocalSearchParams<{ child?: string }>();
+  // Opened for one baby, it stays theirs. One whose profile has gone, or who this account no longer sees, isn't swapped for a sibling (#1206).
+  if (child && !b.state.bootstrap!.children.some((one) => one.id === child)) return <Screen title="Milestones" back>
+    <Notice>That baby’s profile is no longer available.</Notice>
+    <Button secondary title="Open Milestones" onPress={() => router.setParams({ child: undefined })} />
+  </Screen>;
+  return <AvailableMilestones />;
+}
+
+function AvailableMilestones() {
   const b = useBaby(), toast = useToast(), minute = useMinuteClock(), largeText = useWindowDimensions().fontScale >= 1.5,
     timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(minute, timeZone), todayKey = dayKey(today),
     // Opened from a baby's page, it's that baby's, whoever Today shows, and the choice stays on this screen (D7).

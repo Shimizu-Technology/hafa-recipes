@@ -7,7 +7,7 @@ import { eventWhen } from "@/lib/events";
 import { messageFor, type BabyRecord, type EventOccurrence, type RecordWrite } from "@/lib/models";
 import { useUpcomingEvents } from "@/lib/use-events";
 import { useVisitEvent, useVisitRecords } from "@/lib/use-visit";
-import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitReturn } from "@/lib/visits";
+import { heldDrafts, holdDraft, heldChoices, holdChoice, looseQuestions, nextAppointment, nextFitting, onVisit, questionDefault, questionFits, questionVisits, questionWords, visitNotes, visitQuestions, visitCapture, visitIsSeries, visitMember, visitReturn } from "@/lib/visits";
 import { dayKey } from "@/lib/tracker";
 import { profileToday } from "@/lib/timing";
 import { Button, Card, Choice, Copy, Field, FilterChips, Grouped, Row, tap, useToast } from "./ui";
@@ -172,14 +172,15 @@ export function VisitSections({ visit, detached = false }: { visit: Visit; detac
   useVisitRecords(visit.id, true);
   const [choosing, setChoosing] = useState(false);
   const children = b.state.bootstrap?.children ?? [];
-  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
+  const visitOnly = !detached && !visit.child_id && visitMember(visit, b.owner) !== b.owner;
+  const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, ...(detached ? { detached: "1" } : {}), ...(visitOnly ? { visitOnly: "1" } : {}), visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
   return <>
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
       <VisitQuestions visit={visit} drafts={questionDrafts} />
       {detached && <Copy kind="small" tone="muted">This visit isn’t linked to a child.</Copy>}
-      {(!detached || children.length > 0) && <Grouped><Row title="Doctor summary" detail={detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
+      {(!detached || children.length > 0) && <Grouped><Row title="Doctor summary" detail={visitOnly ? "Questions and notes for this visit" : detached ? "Choose whose daily totals to include" : "One page with your questions, notes and daily totals"} icon="document-text-outline"
         onPress={() => detached ? setChoosing(!choosing) : summary(visit.child_id ?? undefined)} />
         {detached && choosing && children.map(child => <Row key={child.id} title={babyLabel(child, b.state.bootstrap)} onPress={() => summary(child.id)} />)}
       </Grouped>}
@@ -254,9 +255,12 @@ export function NextVisitQuestions({ items, separate, drafts }: { items: readonl
     <VisitQuestions visit={{ id: visit.event_id, child_id: visit.child_id, occurred_at: visit.occurrence_start, return_at: visit.original_start, repeats: visit.repeats, space_id: event.space_id, data: { ...event.data, all_day: visit.all_day, timezone: visit.timezone } }} limit={3} drafts={drafts ?? own} />
   </View>;
 }
-/** In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. */
-export function LinkQuestions({ rows }: { rows: readonly BabyRecord[] }) {
-  const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(b.state.selectedChild, today),
+/**
+ * In Journal: every saved question onto the next appointment, in one tap. They stay in Journal too. `child` is the baby the
+ * page shows, or null for everyone's, never Today's selection when Journal shows someone else (#1206).
+ */
+export function LinkQuestions({ rows, child }: { rows: readonly BabyRecord[]; child: string | null }) {
+  const b = useBaby(), toast = useToast(), today = useToday(), timeZone = b.state.bootstrap?.profile.timezone, { items } = useUpcomingEvents(child, today),
     // The next visit any of these fit, not just the soonest of anyone's.
     visit = nextFitting(items, b.records, new Date(), timeZone, (one) => looseQuestions(rows, b.owner, one).length > 0),
     resolution = useVisitEvent(visit?.event_id), event = resolution.event, target = visit && event ? { ...event, child_id: visit.child_id } : undefined, loose = looseQuestions(rows, b.owner, target);

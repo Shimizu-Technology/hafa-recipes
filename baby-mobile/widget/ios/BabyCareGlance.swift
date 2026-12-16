@@ -52,6 +52,7 @@ struct BabyCareGlance: Equatable {
   var undo: BabyCareRecentLog? = nil
   /// The running feed's record, for the medium widget's Stop. Nil when no feed is running.
   var feedingRecordId: String? = nil
+  var paused = false
   /// A feed Start, Switch or Stop tapped here moments ago and still held on this phone: "Feed stopped · Undo" (M4).
   var feedUndo: BabyCareFeedUndo? = nil
   /// The baby this glance is for, so the widget's Start names it and a widget left showing another baby starts nothing.
@@ -75,6 +76,7 @@ enum BabyCareTimeline {
   static let staleAfter: TimeInterval = 30 * 60
   /// How often the timeline asks for a fresh snapshot, budget permitting.
   static let reloadAfter: TimeInterval = 15 * 60
+  private static let retryAfter: TimeInterval = 30
   /// The extension fetches its own snapshot when the one on disk is older than this, or taps are waiting.
   static let fetchAfter: TimeInterval = 10 * 60
 
@@ -100,8 +102,8 @@ enum BabyCareTimeline {
     case "unknown": return .addDates("Add a due date or birth date in Håfa Baby")
     default: return .openApp
     }
-    let sent = state.session.map { BabyCareStore.sent(state, $0, now: date) } ?? []
-    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true)
+    let sent = state.session.map { BabyCareStore.displayTaps(state, $0, now: date) } ?? []
+    let feed = runningFeed(snapshot: snapshot, pending: mine, sent: sent, fetched: state.snapshotFetched == true, appFeeds: state.appFeeds ?? [])
     let (wet, dirty) = diaperCounts(at: date, snapshot: snapshot, pending: mine, undone: logs.filter(\.undone))
     var undo = logs.last { log in
       !log.undone && log.refusedAt == nil
@@ -126,6 +128,7 @@ enum BabyCareTimeline {
       childLabel: label,
       undo: undo,
       feedingRecordId: feed?.recordId,
+      paused: feed?.paused == true,
       feedUndo: feedUndo,
       binding: snapshot.binding
     ))
@@ -183,14 +186,26 @@ enum BabyCareTimeline {
   /// from here before the snapshot caught up (`sent`), with any Switch queued here applied, and none once its Stop is
   /// queued or sent. So a Start, Switch or Stop shows at once, offline too, and a Start that went keeps showing Stop.
   static func runningFeed(snapshot: BabyCareSnapshot, pending: [BabyCarePendingTap], sent: [BabyCareSentFeedTap] = [],
-                          fetched: Bool = false) -> (recordId: String, side: String?)? {
+                          fetched: Bool = false, appFeeds: [BabyAppFeed] = []) -> (recordId: String, side: String?, paused: Bool)? {
+    let projections = appFeeds.filter { $0.binding == snapshot.binding }
     let actions = pending.compactMap(\.feedAction)
-    let stopped = Set(actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
+    let stopped = Set(projections.filter { $0.side == nil }.map(\.recordId) + actions.filter { $0.action == "finish" }.map(\.recordId) + sent.filter { $0.action == "finish" }.map(\.recordId))
     let known = snapshot.running.first { $0.kind == "feeding" && !stopped.contains($0.recordId) }.map { ($0.recordId, $0.currentSide) }
     let started = pending.compactMap(\.feedStart).last { !stopped.contains($0.recordId) }.map { ($0.recordId, Optional($0.side)) }
     let accepted = BabyCareStore.acceptedStarts(sent, snapshot: snapshot, fetched: fetched).last { !stopped.contains($0) }.map { ($0, String?.none) }
-    guard let (record, side) = known ?? started ?? accepted else { return nil }
-    return (record, actions.last { $0.recordId == record && $0.action == "switch" }?.side ?? side)
+    let app = projections.first { $0.side != nil && !stopped.contains($0.recordId) }
+    guard let (record, side) = app.map({ ($0.recordId, $0.side) }) ?? known ?? started ?? accepted else { return nil }
+    let running = snapshot.running.first { $0.recordId == record }
+    var paused = app?.paused ?? (running?.paused == true), current = side
+    for tap in sent where tap.recordId == record && app?.included.contains(tap.actionId) != true {
+      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
+      if tap.action == "switch" && !paused { current = tap.side }
+    }
+    for tap in actions where tap.recordId == record && app?.included.contains(tap.actionId) != true {
+      if tap.action == "pause" || tap.action == "resume" { paused = tap.action == "pause" }
+      if tap.action == "switch" && !paused { current = tap.side }
+    }
+    return (record, current, paused)
   }
 
 
@@ -263,8 +278,20 @@ enum BabyCareTimeline {
   static func reloadDate(from now: BabyCareInstant, state: BabyCareState?, pending: [BabyCarePendingTap]) -> Date {
     let later = now.date.addingTimeInterval(reloadAfter)
     guard let state, let session = state.session, !state.requiresReconnect else { return later }
-    let left = pending.filter { $0.identity == session.identity && $0.binding == session.binding }.compactMap { $0.holdRemaining(at: now) }
-    return left.min().map { min(later, now.date.addingTimeInterval($0 + 1)) } ?? later
+    let queue = pending.filter { $0.identity == session.identity && $0.binding == session.binding }
+    guard let head = queue.first else { return later }
+    let left = queue.compactMap { $0.holdRemaining(at: now) }.min()
+    let next = left.map { min(later, now.date.addingTimeInterval($0 + 1)) } ?? later
+    // The server accepts diaper Undo for only 15 minutes. Request an early timeline
+    // even when the first send is still in flight, or another tap precedes the Undo.
+    // Back off on repeated failures so a long outage doesn't exhaust WidgetKit's budget.
+    guard head.lastFailedAt != nil || queue.contains(where: { $0.kind == .undo }) else { return next }
+    let delay = min(reloadAfter, retryAfter * pow(2, Double(min(5, max(0, head.attempts - 1)))))
+    let retry = head.lastFailedAt?.addingTimeInterval(delay) ?? now.date.addingTimeInterval(delay)
+    // An elapsed deadline means this timeline already started the send. Reserve
+    // another chance in case the extension is suspended before the result arrives.
+    let remaining = retry.timeIntervalSince(now.date)
+    return min(next, remaining > 0 && remaining <= delay ? retry : now.date.addingTimeInterval(delay))
   }
 
   /// Only this session's taps for its baby count, and only while its token hasn't been refused: a refused or foreign tap
@@ -277,21 +304,35 @@ enum BabyCareTimeline {
     // Waiting taps are a reason to fetch only when the first can go now: one held for its Undo holds the rest behind it,
     // so a fetch would send nothing and reload the timeline for nothing (M4). On the phone's own clock, as the sender's.
     if !state.requiresReconnect, let head = pending.first(where: { $0.identity == session.identity && $0.binding == session.binding }),
-      !head.heldForUndo(at: clock) { return true }
+      !head.heldForUndo(at: clock) {
+      if let feed = head.feedAction, state.localFeedIds?.contains(feed.recordId) == true { return false }
+      // A failed POST followed by a successful GET redraws us with the same queue.
+      // Suppress that immediate retry, even for an old snapshot. App sync is independent.
+      if let failed = head.lastFailedAt, abs(now.timeIntervalSince(failed)) < retryAfter { return false }
+      return true
+    }
     guard let asOf = state.snapshot.flatMap({ instant($0.asOf) }) else { return true }
     return now.timeIntervalSince(asOf) > fetchAfter
   }
 
   static func instant(_ text: String) -> Date? { BabyCareShared.instant(text) }
 
-  /// How long a redraw waits for the network after a tap (#938): long enough for a quick send, short enough to feel instant.
-  static let redrawWait: TimeInterval = 1
+  /// A local change already has everything needed to draw the new state and Undo.
+  /// Give older retries a chance to send before WidgetKit suspends the extension.
+  static func redrawWait(pending: [BabyCarePendingTap], now: Date = Date()) -> TimeInterval {
+    guard let latest = pending.last, let created = instant(latest.createdAt) else { return 1 }
+    return abs(now.timeIntervalSince(created)) <= BabyCareShared.undoShown ? 0 : 1
+  }
 
   /// Runs `work` and waits for it at most `limit`. A slower one carries on, and `later` runs when it finishes, only if it
   /// says something changed (the widget redraws then): a slow failure doesn't reload the timeline. True if it finished
   /// in time.
   static func settle(within limit: TimeInterval, _ work: @escaping @Sendable () async -> Bool,
                      later: @escaping @Sendable () -> Void) async -> Bool {
+    if limit <= 0 {
+      Task { if await work() { later() } }
+      return false
+    }
     final class Once: @unchecked Sendable {
       private let lock = NSLock()
       private var done = false
@@ -345,14 +386,14 @@ enum BabyCareWords {
 
   /// "Fed 2h 10m ago", "Fed just now", "Feeding now", "No feeds yet".
   static func feed(_ glance: BabyCareGlance) -> String {
-    if glance.feeding { return "Feeding now" }
+    if glance.feeding { return glance.paused ? "Feed paused" : "Feeding now" }
     guard let at = glance.lastFeedAt else { return "No feeds yet" }
     let elapsed = elapsed(from: at, to: glance.date)
     return elapsed == "just now" ? "Fed just now" : "Fed \(elapsed) ago"
   }
 
   static func spokenFeed(_ glance: BabyCareGlance) -> String {
-    if glance.feeding { return side(glance.feedingSide).map { "Feeding now, \($0.lowercased()) side" } ?? "Feeding now" }
+    if glance.feeding { return side(glance.feedingSide).map { "\(feed(glance)), \($0.lowercased()) side" } ?? feed(glance) }
     guard let at = glance.lastFeedAt else { return "No feeds yet" }
     let elapsed = spokenElapsed(from: at, to: glance.date)
     return elapsed == "just now" ? "Fed just now" : "Last fed \(elapsed)"
@@ -485,6 +526,7 @@ enum BabyCareWords {
   /// The circular Lock Screen widget: the next side, big. With no side to suggest, the time since the last feed.
   static func circular(_ glance: BabyCareGlance) -> (big: String, small: String, spoken: String) {
     if glance.feeding {
+      if glance.paused { return ("Ⅱ", "paused", spokenFeed(glance)) }
       // A running feed whose side isn't known still reads as a feed, never as the next side to offer.
       guard let side = side(glance.feedingSide) else { return ("Feed", "now", spokenFeed(glance)) }
       return (String(side.prefix(1)), "now", spokenFeed(glance))

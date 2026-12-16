@@ -1,3 +1,6 @@
+import { spaceOf } from "../lib/spaces";
+import { removedFrom } from "../lib/changes";
+import { PhotoPreview } from "./photo-preview";
 import { useContext, useEffect, useRef, useState } from "react";
 import { ActionSheetIOS, ActivityIndicator, FlatList, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View, useColorScheme, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +17,7 @@ import { concernLabel } from "../lib/concerns";
 import { momentLabel } from "../lib/moments";
 import { DateField } from "./date-field";
 import { SavedThumb } from "./saved-thumb";
-import { Button, Copy, Icon, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
+import { Button, Copy, Icon, Loading, Notice, PressTarget, TopBar, fonts, radii, sectionHeadingLimit, space, tap, typeScale, useColors, type IconName } from "./ui";
 
 export type AttachKind = "photo" | "camera" | "document";
 const pageInk = { fontSize: 18, lineHeight: 27, fontFamily: fonts.regular };
@@ -34,10 +37,14 @@ export const rowRoom = (fontScale: number) => Math.ceil(8 + 2 * 24 * Math.min(Ma
 /** The Photo editor's strip: this tall from the first draw, so photos arriving never push the rows under it. */
 export const stripHeight = 116;
 
-/** The page before the draft has loaded. A header here would only be there for a moment and then go. */
+/** Keep Back in the same place while opening a journal entry over a slow connection. */
 export function ComposerOpening() {
-  const c = useColors();
-  return <View style={{ flex: 1, backgroundColor: c.background }}><Stack.Screen options={{ headerShown: false }} /></View>;
+  const c = useColors(), underBanner = useContext(BannerShown);
+  return <SafeAreaView edges={underBanner ? ["left", "right"] : ["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.background }}>
+    <Stack.Screen options={{ headerShown: false }} />
+    <TopBar back close={false} />
+    <Loading label="Opening your journal entry…" />
+  </SafeAreaView>;
 }
 function Tile({ label, onRemove, children }: { label: string; onRemove: () => void; children: React.ReactNode }) {
   const c = useColors();
@@ -117,7 +124,7 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   status?: string;
   details: React.ReactNode;
   canDiscard: boolean;
-  /** A saved entry's Delete, last in the details sheet, under Discard (#1054). */
+  /** A saved entry's Delete, last in the details sheet, under Discard and apart from it (#1054). */
   deleting?: { title: string; onPress: () => void };
   onAttach: (kind: AttachKind) => void;
   onRemoveFile: (id: string) => void;
@@ -142,9 +149,14 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
   }, []);
   // Once it's uploaded, a new photo is in both lists until the record settles. It's one photo, and the copy here shows offline.
   const localFiles = draft.files, held = new Set(localFiles.map((file) => file.uploaded_id ?? b.state.fileUploads?.[file.id])),
+    // A queued edit may still show an attachment the server has removed from this entry.
+    liveEntry = draft.existing ? b.state.records.find(row => row.id === draft.id) : undefined,
+    seenLive = useRef<string | undefined>(undefined),
+    missing = draft.existing && !liveEntry && (seenLive.current === draft.id || removedFrom(b.state, spaceOf(draft, b.state.bootstrap?.personal_space_id), draft.id)),
     savedIds = (draft.data.attachment_ids ?? []).filter((id) => !held.has(id)),
     count = savedIds.length + localFiles.length,
     shown = useRef(count), roomy = fontScale < dateWordsFit, photo = mode === "photo";
+  useEffect(() => { if (liveEntry) seenLive.current = liveEntry.id; }, [liveEntry?.id]);
   // A photo she's just added can be below a long entry, and she should see it arrive.
   useEffect(() => {
     if (count > shown.current && !photo) setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 100);
@@ -217,7 +229,9 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
     setPicking(Number.isFinite(date.getTime()) ? date : new Date());
   }
   const localTile = (file: typeof localFiles[number]) => <Tile key={file.id} label={file.name} onRemove={() => onRemoveFile(file.id)}>
-      {file.mime_type.startsWith("image/") ? <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+      {file.mime_type.startsWith("image/") ? <PhotoPreview tile photo={{ key: file.id, file, caption: file.name }}>
+          <Image cachePolicy="none" source={{ uri: file.uri }} accessibilityLabel={file.name} contentFit="cover" style={{ flex: 1 }} />
+        </PhotoPreview>
         : <View style={{ flex: 1, padding: 8, gap: 4, alignItems: "center", justifyContent: "center" }}>
           <Icon name="document-outline" color={c.muted} />
           <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>{file.name}</Text>
@@ -229,7 +243,10 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             <Text numberOfLines={2} maxFontSizeMultiplier={1.3} style={{ ...typeScale.caption, color: c.text, textAlign: "center" }}>Add photos</Text>
           </PressTarget> : null;
   const tiles = () => <>
-    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}><SavedThumb id={id} /></Tile>)}
+    {savedIds.map((id, index) => <Tile key={id} label={`saved attachment ${index + 1}`} onRemove={() => onRemoveSaved(id)}>
+      {missing || (liveEntry && liveEntry.revision > (draft.revision ?? 0) && !liveEntry.data.attachment_ids?.includes(id))
+      ? <Icon name="image-outline" color={c.muted} />
+      : <SavedThumb key={liveEntry?.revision ?? "uncached"} id={id} verify previewLabel={`Photo ${index + 1}`} />}</Tile>)}
     {localFiles.map(localTile)}
   </>;
   const when = friendlyTime(draft.occurred_at), tooMuch = tooLong(titleUntouched ? "" : draft.title, draft.body);
@@ -314,8 +331,10 @@ export function JournalComposer({ draft, change, mode, rows, concern = false, mo
             {Platform.OS === "android" && <DateField label="Date and time" value={draft.occurred_at} onChange={(occurred_at) => change({ occurred_at })} />}
             <Copy kind="small" tone="muted">{everSaved.current ? "Draft saved privately on this device." : "Your draft stays on this device while you write."}</Copy>
             {/* Each asks first, so each waits for the sheet to go. */}
-            {canDiscard && <Button variant="destructive" title={draft.existing ? "Discard changes" : "Discard this draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
-            {!!deleting && <Button variant="destructive" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
+            {/* A saved entry reopened as it was has nothing to discard; a staged photo alone is something. */}
+            {canDiscard &&
+              <Button variant="discard" icon="arrow-undo-outline" title={draft.existing ? "Discard changes" : "Discard draft"} disabled={busy} onPress={() => closeSheet(onDiscard)} />}
+            {!!deleting && <Button variant="delete" icon="trash-outline" title={deleting.title} disabled={busy} onPress={() => closeSheet(deleting.onPress)} />}
           </ScrollView>
           <View style={{ paddingHorizontal: 22, paddingTop: 8, paddingBottom: Math.max(14, safeArea.bottom) }}>
             <Button secondary title="Done" onPress={() => closeSheet()} />

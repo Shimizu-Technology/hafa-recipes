@@ -268,6 +268,19 @@ describe("a change waiting behind its record", () => {
     tap: Mutation = { id: "e", generation: 1, type: "feed_action", record_id: "feed", action: end },
     saved = (revision?: number): Mutation => ({ id: "s", generation: 1, type: "save", files: [], record: { ...feedRow(revision ?? 0), revision } }),
     gone = (revision: number): Mutation => ({ id: "d", generation: 1, type: "delete", record: feedRow(revision) });
+  it("keeps offline taps ahead of a note visible as each earlier tap syncs", () => {
+    const pause = { id: "p", action: "pause" as const, at: "2026-11-04T12:00:10Z" },
+      resume = { id: "r", action: "resume" as const, at: "2026-11-04T12:00:40Z" },
+      paused = feedRow(2, withFeedAction(feedRow(1).data, { ...pause, revision: 2 })),
+      finished = withFeedAction(withFeedAction(paused.data, resume), end),
+      note = advancePending(edit(1, finished), { ...tap, id: pause.id, action: pause }, paused),
+      back = { ...tap, id: resume.id, action: resume };
+    const shown = (outbox: Mutation[]) => pendingRecords({ ...emptyState(), records: [paused], outbox })[0];
+    for (const taps of [[back, tap], [tap, back, back]]) {
+      expect(shown([...taps, note])).toMatchObject({ body: "note", data: { state: "finished", duration_minutes: 0.53, end_at: end.at } });
+    }
+    expect(shown([back, tap, edit(2, { ...finished, duration_minutes: 15 })]).data.duration_minutes).toBe(15);
+  });
   it("follows one step, this phone's own write", () => {
     expect(advancePending(edit(1, { method: "breast" }), saved(1), feedRow(2))).toMatchObject({ record: { revision: 2 } });
     expect(advancePending(gone(1), saved(1), feedRow(2))).toMatchObject({ record: { revision: 2 } });
@@ -796,6 +809,14 @@ describe("a photo added and taken off again offline (#977)", () => {
     expect(inheritedFiles(state, "d")).toEqual([]);
     expect(state.outbox[0]).toMatchObject({ files: [photo] });
   });
+});
+
+it("clears only the selection belonging to the family that was removed", () => {
+  const state = emptyState();
+  state.bootstrap = { generation: 1, children: [{ id: "mia", name: "Mia", space_id: "f", revision: 1 }] } as DeviceState["bootstrap"];
+  state.selectedChild = "mia";
+  expect(withoutFamily(state, "other", () => "id").selectedChild).toBe("mia");
+  expect(withoutFamily(state, "f", () => "id").selectedChild).toBeNull();
 });
 
 describe("a labor alert goes with the family it was raised for (#991)", () => {

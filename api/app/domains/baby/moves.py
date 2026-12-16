@@ -16,6 +16,7 @@ from app.domains.baby.access import (
     touch,
 )
 from app.domains.baby.attachments import (
+    PRIVATE_COPY,
     acquire_asset_lock,
     attachment_prefix,
     cleanup_job,
@@ -190,6 +191,10 @@ async def prepare_move_files(db, actor, access, record_id=None):
         for asset in await db.scalars(select(BabyAttachment).where(
             access.condition(BabyAttachment), BabyAttachment.id.in_(identifiers), BabyAttachment.state == "ready"))]
     snapshots = [asset for asset in snapshots if await needs_copy(db, asset, moving_ids)]
+    await stage_copies(db, actor, snapshots)
+
+
+async def stage_copies(db, actor, snapshots, *, private=False):
     # Rollback releases even the discovery transaction before storage I/O.
     await db.rollback()
     prepared = {}
@@ -203,9 +208,14 @@ async def prepare_move_files(db, actor, access, record_id=None):
             await receipts.commit()
             receipt_id = receipt.id
         payload = await read_bytes(asset)
-        await put_payload(prefix + "asset", payload, asset.mime_type)
+        key = prefix + (PRIVATE_COPY if private else "asset")
+        # Hold only this new receipt during the write. A cleanup that ran during
+        # read_bytes must never be followed by an untracked upload.
+        async with async_sessionmaker(db.bind)() as staging:
+            await pending_receipt(staging, receipt_id)
+            await put_payload(key, payload, asset.mime_type)
         prepared[asset.id] = ((asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation),
-                              identifier, prefix, receipt_id)
+                              identifier, key, receipt_id)
     db.info["baby_move_files"] = prepared
 
 
@@ -216,20 +226,30 @@ async def move_file(db, access, asset, source, destination, record_id, batch_ids
         asset.space_id, asset.generation = destination.id, destination.generation
         await touch(asset, destination)
         return asset.id
-    prepared = db.info.get("baby_move_files", {}).get(asset.id)
-    signature = (asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation)
-    if prepared is None or prepared[0] != signature:
-        raise HTTPException(409, "Attached files changed; retry the move")
-    _, identifier, prefix, receipt_id = prepared
+    return await claim_copy(db, access, asset, destination)
+
+
+async def pending_receipt(db, receipt_id):
     from app.models.deletion import DeletionCleanupJob
 
     intent = await db.scalar(select(DeletionCleanupJob).where(
         DeletionCleanupJob.id == receipt_id).with_for_update())
-    if intent is None or intent.status != "queued" or intent.attempt_count:
+    if intent is None or intent.status != "queued" or intent.attempt_count or not intent.next_attempt_at or intent.next_attempt_at <= now():
         raise HTTPException(409, "Staged attachment copy expired; retry the move")
+    return intent
+
+
+async def claim_copy(db, access, asset, destination):
+    """Claim staged bytes only after rechecking access and locking the original."""
+    prepared = db.info.get("baby_move_files", {}).get(asset.id)
+    signature = (asset.object_key, asset.byte_hash, asset.size, asset.space_id, asset.generation)
+    if prepared is None or prepared[0] != signature:
+        raise HTTPException(409, "Attached files changed; retry the move")
+    _, identifier, key, receipt_id = prepared
+    intent = await pending_receipt(db, receipt_id)
     copy = BabyAttachment(id=identifier, app_user_id=access.actor, space_id=destination.id,
         generation=destination.generation, name=asset.name, mime_type=asset.mime_type,
-        size=asset.size, object_key=prefix + "asset", byte_hash=asset.byte_hash, state="ready",
+        size=asset.size, object_key=key, byte_hash=asset.byte_hash, state="ready",
         cleanup_job_id=receipt_id)
     await touch(copy, destination)
     intent.status, intent.completed_at, intent.storage_prefixes = "completed", now(), []
@@ -258,6 +278,8 @@ async def clean_links(db, access, row, source, batch_ids):
 
 def check_move(access, row, destination):
     source = access.grant(row)
+    if row.data.get("private_recovery"):
+        raise HTTPException(403, "Recovered photos stay in their original space")
     if source.role != "parent" or destination.role != "parent":
         raise HTTPException(403, "Only parents can move shared entries")
     if row.kind == "journal" and row.app_user_id != access.actor:
@@ -366,6 +388,13 @@ async def move_record(db, access, row, destination, *, just_me=False, batch_ids=
                 data.pop(key, None)
                 if key == "from_visit":
                     data["medical_visit"] = True
+    if attachment_ids and is_labor_record(row):
+        # A move removes the Birth day link from the source. Earlier holds
+        # there still protect the original, even if the destination gets a copy.
+        from app.domains.baby.trash import protect_existing_removals, table_exists
+
+        if await table_exists(db):
+            await protect_existing_removals(db, row, attachment_ids, now())
     await clean_links(db, access, row, source, batch_ids)
     replacements = {key: value for key, value in file_map.items() if key in attachment_ids}
     for asset in sorted(assets, key=lambda item: item.id):

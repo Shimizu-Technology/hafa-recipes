@@ -551,6 +551,7 @@ function withoutParentOnly(previousRecords: DeviceState["records"], state: Devic
         !(m.record_id && inCaregiverSpace(recordSpaces.get(m.record_id)));
     }
     if (m.type === "save" || m.type === "delete") {
+      if (m.type === "save" && m.assignment && inCaregiverSpace(space ?? m.record.space_id)) return false;
       if (m.record.data.completed_test && inCaregiverSpace(space ?? m.record.space_id)) return false;
       return caregiverKeepsKind(m.record.kind, space ?? m.record.space_id) && caregiverKeepsKind(m.record.kind, m.record.space_id) &&
         caregiverKeepsKind(m.record.kind, m.left_space);

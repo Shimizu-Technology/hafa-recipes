@@ -437,6 +437,20 @@ describe("#920: what Sync copies or exports of a family's", () => {
     },
     titles = () => renderer!.root.findAll((n) => String(n.type) === "Button").map((n) => n.props.title),
     render = async () => { await act(async () => { renderer = create(<Sync />); }); };
+  it("retries a protected family feed create without loading a nonexistent server version", async () => {
+    const record = { id: "earlier", child_id: "fam-baby", kind: "feeding", title: "Feed", body: "",
+      occurred_at: theirs.occurred_at, data: { method: "breast", side: "left" }, preserve_running_feed: true };
+    const b = family([mine({ record, error: "A feed is running", conflict: false })], []);
+    b.commit = vi.fn(async (change: (s: DeviceState) => DeviceState) => { b.state = change(b.state); });
+    await render();
+    expect(titles()).not.toContain("Load saved version to compare");
+    const retry = renderer!.root.find(n => String(n.type) === "Button" && n.props.title === "Retry");
+    await act(async () => { await retry.props.onPress(); });
+    expect(b.api.record).not.toHaveBeenCalled();
+    expect(b.state.outbox[0]).toMatchObject({ space_id: "f", generation: 2, record, error: undefined });
+    expect(b.sync).toHaveBeenCalled();
+  });
+
   it.each([false, true])("offers only retry or discard for a held family question (conflict: %s)", async (conflict) => {
     family([mine({ conflict })]);
     await render();

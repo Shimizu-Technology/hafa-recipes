@@ -19,7 +19,7 @@ vi.mock("@/lib/trackers", () => import("./trackers"));
 const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => m.now }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 import Growth from "../app/growth";
@@ -57,6 +57,17 @@ it("opens the baby a growth log or record names, whoever Today shows", async () 
   await mount();
   expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBe("Rae");
   expect(renderer!.root.findByType("ChildFilter" as never).props.only).toBe("twin");
+});
+
+it("opened for a baby this account no longer sees, says so and never shows a sibling's chart (#1206)", async () => {
+  setup();
+  m.account.state.bootstrap.children.push({ id: "twin", name: "Rae", birth_date: "2026-12-10", revision: 1 });
+  m.params = { child: "gone" };
+  await mount();
+  expect(renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children).join("")).toContain("no longer available");
+  expect(words()).not.toContain("Isla");
+  expect(words()).not.toContain("Rae");
+  expect(renderer!.root.findAll((n) => String(n.type) === "ChildFilter")).toEqual([]);
 });
 
 it("shows the hand-checked percentile for a baby's measurement, and says it to VoiceOver", async () => {

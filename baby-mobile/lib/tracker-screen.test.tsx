@@ -10,7 +10,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("expo-router", async () => {
   const { useEffect } = await import("react");
-  return { Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
+  return { Stack: { Screen: ({ options }: any) => options?.headerRight?.() ?? null }, router: { push: mock.push, setParams: (next: { child: string }) => { mock.params = { ...mock.params, ...next }; } }, useLocalSearchParams: () => mock.params, useFocusEffect: (fn: () => void) => useEffect(fn, [fn]) };
 });
 vi.mock("@/lib/ask-sources", async () => await import("./ask-sources"));
 vi.mock("@/lib/context", () => ({ useBaby: () => mock.baby }));
@@ -44,7 +44,7 @@ vi.mock("../components/record-row", () => ({ kindIcon: {}, recordIcon: () => "el
 const tabStack = vi.hoisted(() => ({ HeaderPill: "HeaderPill", HeaderIconButton: "HeaderIconButton", CareActions: "CareActions", TabActions: "TabActions", headerActions: (element: unknown) => ({ headerRight: () => element }) }));
 vi.mock("@/components/tab-stack", () => tabStack);
 vi.mock("../components/tab-stack", () => tabStack);
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
 vi.mock("@/components/more-logs", () => ({ MoreLogs: (props: any) => { mock.more.push(props); return "more-logs"; } }));
@@ -130,7 +130,8 @@ describe("one search (D6)", () => {
     const search = actions[0].props.action;
     expect(search.props).toMatchObject({ icon: "search", label: "Search everything" });
     search.props.onPress();
-    expect(mock.push).toHaveBeenCalledWith("/search");
+    // On the baby this Tracker shows, so Search's places open on them (#1206).
+    expect(mock.push).toHaveBeenCalledWith({ pathname: "/search", params: { child: "baby" } });
   });
   it("keeps it on a Tracker pushed for one day, after Help", async () => {
     mock.params = { day: "2026-11-03" };
@@ -148,6 +149,15 @@ describe("opened on top of an entry, for its baby and day", () => {
     mock.params = { day: "2026-10-26", child: "sister", at: "1" };
   };
   const open = async () => { mock.baby.state.records = mock.care; await act(async () => { renderer = create(<TrackerContent pushed />); }); };
+  it("stops the linked day and Search when the linked baby disappears", async () => {
+    two();
+    await open();
+    mock.baby.state.bootstrap.children = mock.baby.state.bootstrap.children.slice(0, 1);
+    await act(async () => renderer!.update(<TrackerContent pushed />));
+    expect(renderer!.root.findAll((n) => String(n.type) === "Notice")[0].props.children).toMatch(/no longer available/);
+    expect(renderer!.root.findAll((n) => String(n.type) === "CareActions")).toHaveLength(0);
+    expect(mock.requests.every((request) => request.child === "sister")).toBe(true);
+  });
   it("shows that baby's day straight away, not the selected baby's, and has a Back", async () => {
     two();
     await open();
@@ -163,6 +173,11 @@ describe("opened on top of an entry, for its baby and day", () => {
     two();
     await open();
     await act(async () => renderer!.root.findByType("ChildFilter" as never).props.onChoose("baby"));
+    expect(mock.params.child).toBe("baby");
+    await act(async () => renderer!.update(<TrackerContent pushed />));
+    expect(mock.summaries.at(-1)![0]).toBe("baby");
+    await act(async () => renderer!.unmount());
+    await open();
     expect(mock.summaries.at(-1)![0]).toBe("baby");
     expect(mock.baby.commit).not.toHaveBeenCalled();
   });
@@ -177,11 +192,12 @@ describe("opened on top of an entry, for its baby and day", () => {
     await open();
     expect(ask()).toHaveLength(1);
   });
-  it("falls back to the baby it would show when the link's baby has gone", async () => {
+  it("reads no sibling data when the link's baby has gone", async () => {
     two();
     mock.params = { day: "2026-10-26", child: "removed", at: "1" };
     await open();
-    expect(mock.summaries.at(-1)![0]).toBe("baby");
+    expect(mock.summaries).toEqual([]);
+    expect(mock.requests).toEqual([]);
   });
   it("won't open a screen that goes by the selected baby from another baby's day, and offers to switch", async () => {
     two();
@@ -317,6 +333,7 @@ it("logs into the day on screen: past days ask for the time, future days have no
   expect(lastQuick().pastDay).toBeUndefined();
   await press("Day before");
   expect(lastQuick().pastDay).toEqual({ key: "2026-11-03", timezone: "Pacific/Guam" });
+  expect(lastQuick().dayRows).toBe(mock.care);
   await act(async () => renderer!.root.findAll((n) => String(n.type) === "HeaderPill")[0].props.onPress());
   await press("Day after");
   expect(screen().props.footer).toBeFalsy();
@@ -656,6 +673,8 @@ it("moves the quick log into the page at the largest text sizes", async () => {
 
 it("describes a timeline row with what the title doesn't say", () => {
   const started = "2026-11-04T02:45:00.000Z", actions = [{ id: "s", action: "start" as const, at: started, side: "left" as const }];
+  expect(timelineDetail(row("x", "feeding", started, { method: "breast", actions: [...actions,
+    { id: "p", action: "pause", at: "2026-11-04T02:48:00.000Z" }] }), { now })).toBe("Feed paused");
   expect(timelineDetail(row("x", "feeding", started, { method: "breast", actions }), { now })).toBe("Feeding now");
   expect(timelineDetail(row("x", "feeding", "2026-11-03T02:45:00.000Z", { method: "breast", actions: [{ ...actions[0], at: "2026-11-03T02:45:00.000Z" }] }), { now })).toBe("Still feeding? Add when it ended");
   expect(timelineDetail(row("x", "diaper", started, { type: "dirty" }, "First black one\nsecond line"), { now })).toBe("First black one");

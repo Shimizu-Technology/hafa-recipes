@@ -70,6 +70,7 @@ vi.mock("./care-widget", () => ({
     erase: vi.fn(async () => {}),
     adopt: vi.fn(async () => {}),
     activities: vi.fn(async () => {}),
+    visibleFeeds: (_state: unknown, rows: unknown) => rows,
     stopped: vi.fn(() => false),
   }),
 }));

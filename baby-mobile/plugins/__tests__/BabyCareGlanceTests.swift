@@ -601,7 +601,50 @@ struct BabyCareGlanceTests {
     }
 
     do {
-      // A tap redraws at once: the redraw waits at most a second for the network, and a slower send redraws when done.
+      let care = try store("retry-diaper-undo")
+      let start = at("2026-12-06T03:20:00Z"), failed = start.addingTimeInterval(3)
+      guard let log = try care.enqueueDiaper(type: "wet", now: start), let record = log.clientId else { return try check(false, "logged") }
+      try care.complete(log.id, now: start)
+      try check(try care.undoDiaper(recordId: record, now: start.addingTimeInterval(2)) == .queued, "undo needs a send")
+      let queued = try care.timelineInput()
+      let firstRedraw = BabyCareTimeline.reloadDate(from: .wall(start.addingTimeInterval(2)), state: queued.state, pending: queued.pending)
+      try check(firstRedraw == start.addingTimeInterval(32), "reserve a retry before a slow send finishes")
+      let partial = BabyCareSyncClient(store: care, transport: { request in
+        let get = request.httpMethod == "GET"
+        return (get ? glanceSnapshot() : Data(), HTTPURLResponse(url: request.url!, statusCode: get ? 200 : 503, httpVersion: nil, headerFields: nil)!)
+      }, now: { .wall(failed) })
+      let refreshed = await partial.refresh()
+      let input = try care.timelineInput(), redraw = failed.addingTimeInterval(4)
+      try check(refreshed && input.pending.first?.kind == .undo, "the failed Undo stays queued after a successful GET")
+      let retry = BabyCareTimeline.reloadDate(from: .wall(redraw), state: input.state, pending: input.pending)
+      try check(retry == failed.addingTimeInterval(30), "request a timeline at cooldown expiry before the server stops accepting Undo")
+      try check(!BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(redraw)), "no immediate retry")
+      try check(BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(retry)), "retry when scheduled")
+      let recovered = BabyCareSyncClient(store: care, transport: { request in
+        guard request.url!.path.hasSuffix("/undo") else { throw URLError(.badURL) }
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!)
+      }, now: { .wall(retry) })
+      let result = await recovered.flushPending()
+      try check(result.sent == 1 && result.remaining == 0, "the queued undo goes through on retry")
+    }
+
+    do {
+      let retry = try store("failed-send-good-fetch")
+      let tapped = Date()
+      try retry.enqueueDiaper(type: "wet", now: tapped)
+      let partial = BabyCareSyncClient(store: retry, transport: { request in
+        let get = request.httpMethod == "GET"
+        return (get ? glanceSnapshot() : Data(), HTTPURLResponse(url: request.url!, statusCode: get ? 200 : 503, httpVersion: nil, headerFields: nil)!)
+      })
+      let changed = await partial.refresh()
+      let input = try retry.timelineInput(), now = Date()
+      try check(changed && input.pending.first?.attempts == 1, "the GET succeeded but the POST still waits")
+      try check(!BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(now)), "a redraw cannot immediately retry a failed POST")
+      try check(BabyCareTimeline.needsFetch(input.state, pending: input.pending, now: .wall(now.addingTimeInterval(60))), "a later timeline can retry")
+    }
+
+    do {
+      // A scheduled refresh can take a short wait. Pending taps are drawn locally first.
       let fast = await BabyCareTimeline.settle(within: 1, { try? await Task.sleep(nanoseconds: 50_000_000); return true }, later: {})
       try check(fast, "a quick send is waited for")
       let redrawn = Flag()
@@ -615,6 +658,21 @@ struct BabyCareGlanceTests {
       // refresh: the tap's send and the fetch both time out after the redraw.
       let failing = try store("slow-failure")
       try failing.enqueueDiaper(type: "wet", now: at("2026-12-06T03:20:00Z"))
+      let input = try failing.timelineInput()
+      let budget = BabyCareTimeline.redrawWait(pending: input.pending, now: at("2026-12-06T03:20:01Z"))
+      try check(BabyCareTimeline.redrawWait(pending: input.pending, now: at("2026-12-06T03:20:15Z")) == 1, "a later retry gets time to send")
+      try check(budget == 0 && BabyCareTimeline.redrawWait(pending: []) == 1, "the tap needs no network wait")
+      let later = Flag()
+      let waitedOnTap = await BabyCareTimeline.settle(within: budget, {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        return true
+      }, later: { later.set() })
+      try check(!waitedOnTap && !later.isSet, "redraw before network completion")
+      guard case .glance(let immediate) = BabyCareTimeline.content(at: at("2026-12-06T03:20:01Z"), state: input.state, pending: input.pending)
+        else { return try check(false, "local widget") }
+      try check(immediate.undo?.type == "wet", "the local tap already offers Undo")
+      try await Task.sleep(nanoseconds: 400_000_000)
+      try check(later.isSet, "refresh again once the send succeeds")
       let client = BabyCareSyncClient(store: failing, transport: { _ in
         try await Task.sleep(nanoseconds: 300_000_000)
         throw URLError(.timedOut)

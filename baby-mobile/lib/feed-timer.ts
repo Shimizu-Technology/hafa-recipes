@@ -48,11 +48,10 @@ export function resumeTimer(timer: FeedTimer, now = new Date()): FeedTimer {
   return { ...rest, segments: [...close(timer, now), { side: currentSide(timer), started_at: now.toISOString() }] };
 }
 
-/** Switching means feeding on the other side now, so it also resumes a paused timer. */
 export function switchSide(timer: FeedTimer, now = new Date()): FeedTimer {
-  const { paused_at: _, ...rest } = timer;
+  if (isPaused(timer)) return timer;
   const side: FeedSide = currentSide(timer) === "left" ? "right" : "left";
-  return { ...rest, segments: [...close(timer, now), { side, started_at: now.toISOString() }] };
+  return { ...timer, segments: [...close(timer, now), { side, started_at: now.toISOString() }] };
 }
 
 /** Milliseconds actually spent feeding: paused gaps and backwards clock jumps count as zero. */

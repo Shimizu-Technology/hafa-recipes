@@ -833,6 +833,8 @@ async def test_ask_v1_retrieve_excludes_birth_steps_and_rejects_direct_record_wi
         data={"birth_step": "check", "check": {"dilation_cm": 4}, "paste_origin": {"text": "PASTED_BIRTH_SECRET"}},
     )
 
+    private = SimpleNamespace(**{**vars(ordinary), "id": uuid4(), "data": {"private_recovery": True}})
+
     class FakeDB:
         def __init__(self, rows):
             self.rows = rows
@@ -843,6 +845,8 @@ async def test_ask_v1_retrieve_excludes_birth_steps_and_rejects_direct_record_wi
             return list(self.rows)
 
     async def fake_owned(db, model, owner, generation, identifier):
+        if identifier == private.id:
+            return private
         if identifier == birth_step.id:
             return birth_step
         if identifier == ordinary.id:
@@ -865,6 +869,10 @@ async def test_ask_v1_retrieve_excludes_birth_steps_and_rejects_direct_record_wi
         await retrieve(FakeDB([]), "owner", 1, req_birth, GUAM)
     assert failure.value.status_code == 404
 
+    with pytest.raises(HTTPException) as blocked:
+        await retrieve(FakeDB([]), "owner", 1, req_birth.model_copy(update={"record_id": private.id}), GUAM)
+    assert blocked.value.status_code == 404
+
     # Direct record request for an ordinary journal still works.
     req_ordinary = ChatRequest(request_id=uuid4(), message="Summarize this note", record_id=ordinary.id, ask_v2=False)
     context, displays, _ = await retrieve(FakeDB([]), "owner", 1, req_ordinary, GUAM)
@@ -873,7 +881,7 @@ async def test_ask_v1_retrieve_excludes_birth_steps_and_rejects_direct_record_wi
 
     # Automatic journal context applies SQL exclusion and filters out birth steps even if returned.
     for scope in ("all", "journal"):
-        db = FakeDB([birth_step, ordinary])
+        db = FakeDB([birth_step, private, ordinary])
         req_auto = ChatRequest(request_id=uuid4(), message="What did I write about BIRTH_STEP_SECRET_TOKEN?", scope=scope, ask_v2=False)
         context, displays, _ = await retrieve(db, "owner", 1, req_auto, GUAM)
         assert [row["id"] for row in context] == [str(ordinary.id)]

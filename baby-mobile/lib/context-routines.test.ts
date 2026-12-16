@@ -79,7 +79,7 @@ vi.mock("../modules/hafa-baby-share/src", () => ({ clearPendingShares: (...args:
 const care = vi.hoisted(() => ({ order: [] as string[], publish: vi.fn<(state: DeviceState, rows: BabyRecord[], owner: string, alive: () => boolean, confirmedAt: Date | null) => Promise<void>>(async () => {}),
   flush: vi.fn(async (_online?: boolean, _owner?: string) => null), clear: vi.fn(async () => {}), erase: vi.fn(async () => {}),
   adopt: vi.fn(async (_owner: string) => {}), activities: vi.fn(async (_state: DeviceState, _rows: BabyRecord[], _owner: string) => {}),
-  stopped: vi.fn((_recordId: string) => false) }));
+  visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn((_recordId: string) => false) }));
 vi.mock("./care-widget", () => ({ createCareWidget: () => care }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));
 vi.mock("./reminders", () => ({
@@ -1263,6 +1263,26 @@ describe("a care log behind a backlog of photos, with the other phone reading th
       return new Promise((done) => landing.set(f.id, () => done({ id: `server-${f.id}` } as never)));
     });
   });
+  it("retries a refused finished feed with its original ID and timer protection after the timer ends", async () => {
+    const record = { ...careWrite("feeding", null, { method: "breast", side: "left", duration_minutes: 5 }),
+      preserve_running_feed: true as const };
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "backfill", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;
+    const refusal = new ApiError("End the timer before retrying.", 409, false, undefined, "feed_running");
+    mock.api.save.mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal);
+    await mount(); await flush();
+    const retry = () => act(async () => {
+      await baby.commit(s => ({ ...s, outbox: s.outbox.map(retryMutation) }));
+      await baby.sync(); await settle();
+    });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      expect(mock.api.save).toHaveBeenCalledTimes(attempt);
+      expect(baby.state.outbox[0]).toMatchObject({ error: refusal.message, conflict: false });
+      await retry();
+    }
+    expect(baby.state.outbox).toEqual([]);
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => [r.id, r.preserve_running_feed])).toEqual(
+      Array(3).fill([record.id, true]));
+  });
   it("sends a waiting care log before the photos queued ahead of it", async () => {
     const waiting = { id: "care", generation: 1, type: "save" as const, record: optimisticRecord(feed()), files: [] };
     mock.saved = { ...emptyState(), bootstrap, records: [album], outbox: [backlog, waiting] } as unknown as DeviceState;
@@ -2326,8 +2346,9 @@ describe("feed actions in the sync loop", () => {
     await act(async () => { await baby.discardQueued("end", null); await settle(); });
     expect(baby.records.find((r) => r.id === "feed")).toBeUndefined();
   });
-  it("tells her when a switch landed after the feed had already finished", async () => {
-    const late = { id: "swap", generation: 1, type: "feed_action" as const, record_id: "feed", action: { id: "swap", action: "switch" as const, at: "2026-11-04T12:09:30.000Z", side: "right" as const } };
+  it.each(["switch", "pause", "resume"] as const)("tells her when a %s landed after the feed had already finished", async (action) => {
+    const late = { id: "tap", generation: 1, type: "feed_action" as const, record_id: "feed",
+      action: { id: "tap", action, at: "2026-11-04T12:09:30.000Z", ...(action === "switch" ? { side: "right" as const } : {}) } };
     mock.api.feedAction = vi.fn(async () => timed({ revision: 3, data: { ...write.data, state: "finished", end_at: "2026-11-04T12:09:00.000Z" } }));
     mock.saved = { ...mock.saved!, outbox: [late] };
     await mount(); await flush();
@@ -3940,14 +3961,32 @@ describe("the care widgets' hooks", () => {
     await act(async () => { await baby.signOut(); await settle(); });
     expect(care.activities).not.toHaveBeenCalled();
   });
-  it("tells the widgets when another phone erased the account", async () => {
+  it.each(["refresh", "refreshProfiles"] as const)("tells the widgets when %s detects erasure on another phone", async (method) => {
     await mount();
     care.publish.mockClear();
     const read = mock.api.bootstrap;
     mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), active: false, spaces: [] }));
-    await act(async () => { await baby.refresh(); await settle(); });
+    await act(async () => {
+      const merged = await baby[method]();
+      if (method === "refreshProfiles") expect(merged).toBe(true);
+      await settle();
+    });
     expect(care.publish).toHaveBeenCalled();
     expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false });
+  });
+  it("publishes erasure even if reminder cleanup fails after merging a new generation", async () => {
+    await mount();
+    care.publish.mockClear();
+    const read = mock.api.bootstrap;
+    mock.api.bootstrap = vi.fn(async () => ({ ...(await read()), generation: 2, active: false, spaces: [] }));
+    mock.clear.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Reminder cleanup failed"));
+    await act(async () => {
+      await expect(baby.refreshProfiles()).rejects.toThrow("Reminder cleanup failed");
+      await settle();
+    });
+    expect(baby.state.bootstrap).toMatchObject({ active: false, generation: 2 });
+    expect(care.publish).toHaveBeenCalled();
+    expect(care.publish.mock.calls.at(-1)![0].bootstrap).toMatchObject({ active: false, generation: 2 });
   });
   it("publishes nothing from the cache when the sync's bootstrap fails", async () => {
     await mount();

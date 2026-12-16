@@ -411,7 +411,7 @@ it("#988: gives a caregiver no Edit, More or Delete on a moment a parent showed 
     await act(async () => { renderer = create(<><RecordMenu record={record} title="Entry" onError={vi.fn()} /><Deleter id={record.id} /></>); });
     expect(renderer!.root.findByType("HeaderPill" as React.ElementType).props.title).toBe("Edit");
     expect(renderer!.root.findAllByType("MenuButton" as React.ElementType)).toEqual([]);
-    expect(renderer!.root.findByType("Delete" as React.ElementType).props.title).toBe("Delete entry");
+    expect(renderer!.root.findByType("Delete" as React.ElementType).props.title).toBe(record.kind === "journal" ? "Delete journal entry" : "Delete milestone");
     await act(async () => renderer!.unmount());
   }
   renderer = undefined;

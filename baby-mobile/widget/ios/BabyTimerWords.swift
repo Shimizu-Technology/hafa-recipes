@@ -13,7 +13,7 @@ enum BabyTimerWords {
   /// "Feeding · Left side", "Mia · Feeding · Left side" with the name setting on, "Feed ended", or "Feed stopped" while
   /// its Undo is open.
   static func headline(_ state: BabyTimerAttributes.ContentState, stale: Bool, undoOpen: Bool = false) -> String {
-    let main = state.endedAt != nil ? ended(state, undoOpen: undoOpen) : stale ? stillFeeding : "Feeding · \(side(state.side)) side"
+    let main = state.endedAt != nil ? ended(state, undoOpen: undoOpen) : state.isPaused ? "Paused · \(side(state.side)) side" : stale ? stillFeeding : "Feeding · \(side(state.side)) side"
     return state.childLabel.isEmpty ? main : "\(state.childLabel) · \(main)"
   }
 
@@ -23,6 +23,7 @@ enum BabyTimerWords {
   /// as on the Lock Screen), or "Feed stopped" / "Feed ended".
   static func islandHeading(_ state: BabyTimerAttributes.ContentState, stale: Bool, undoOpen: Bool) -> String {
     if state.endedAt != nil { return ended(state, undoOpen: undoOpen) }
+    if state.isPaused { return "Paused · \(side(state.side))" }
     return stale ? stillFeeding : "\(side(state.side)) side"
   }
 
@@ -50,6 +51,12 @@ enum BabyTimerWords {
   /// "Switch to Right".
   static func switchTitle(_ state: BabyTimerAttributes.ContentState) -> String { "Switch to \(other(state.side))" }
 
+  static func frozen(_ seconds: Double) -> String {
+    let count = max(0, Int(seconds))
+    if count >= 3600 { return String(format: "%d:%02d:%02d", count / 3600, count / 60 % 60, count % 60) }
+    return String(format: "%d:%02d", count / 60, count % 60)
+  }
+
   /// "14m", "1h 5m": a whole feed's length, for the ended state (a running one counts live on screen).
   static func length(_ seconds: Double) -> String {
     let minutes = max(0, Int(seconds / 60))
@@ -71,12 +78,13 @@ enum BabyTimerWords {
     formatter.setLocalizedDateFormatFromTemplate("jmm")
     let name = state.childLabel.isEmpty ? "" : "\(state.childLabel), "
     let started = formatter.string(from: state.startedAt)
+    let note = state.note.map { " \($0)" } ?? ""
     if let ended = state.endedAt {
       let (left, right) = state.seconds(at: ended)
-      return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right))."
+      return "\(name)\(self.ended(state, undoOpen: undoOpen)), \(minutes(left + right)). Left \(minutes(left)), right \(minutes(right)).\(note)"
     }
+    if state.isPaused { return "\(name)Feeding paused, \(side(state.side).lowercased()) side.\(note)" }
     if stale { return "\(name)Still feeding? Started \(started). Open Håfa Baby to finish it." }
-    let note = state.note.map { " \($0)." } ?? ""
     return "\(name)Feeding, \(side(state.side).lowercased()) side, started \(started).\(note)"
   }
 

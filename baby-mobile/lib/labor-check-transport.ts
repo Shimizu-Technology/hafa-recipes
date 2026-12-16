@@ -75,7 +75,7 @@ export interface LaborCheckTransportDeps {
   versionFloor: (space: string, generation: number, observed?: number) => number;
   writable: (body: LaborCheckWire) => boolean;
   clerkRefused: (error: unknown) => boolean;
-  onSignInRequired: (required: boolean) => void;
+  signInReporter: () => (required: boolean) => void;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -180,6 +180,7 @@ export async function sendLaborCheck(
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let reportSignIn = deps.signInReporter();
   async function attempt(options?: { skipCache: boolean }): Promise<Response | LaborCheckSendResult> {
     const before = gate();
     if (before) return before;
@@ -190,7 +191,7 @@ export async function sendLaborCheck(
       const changed = gate();
       if (changed) return changed;
       if (deps.clerkRefused(error)) {
-        deps.onSignInRequired(true);
+        reportSignIn(true);
         return retry("sign_in");
       }
       return retry("offline");
@@ -199,7 +200,7 @@ export async function sendLaborCheck(
     const after = gate();
     if (after) return after;
     if (token === null) {
-      deps.onSignInRequired(true);
+      reportSignIn(true);
       return retry("sign_in");
     }
     const abort = new AbortController();
@@ -220,7 +221,10 @@ export async function sendLaborCheck(
   try {
     let response = await attempt();
     // A stale token or a signing-key outage. The same text goes again only after a fresh recheck.
-    if (response instanceof Response && response.status === 401) response = await attempt({ skipCache: true });
+    if (response instanceof Response && response.status === 401) {
+      reportSignIn = deps.signInReporter();
+      response = await attempt({ skipCache: true });
+    }
     if (!(response instanceof Response)) return response;
     let reply: unknown;
     try {
@@ -259,13 +263,13 @@ export async function sendLaborCheck(
     const changed = gate(saved);
     if (changed) return changed;
     if (!response.ok) {
-      if (response.status === 401) deps.onSignInRequired(true);
+      if (response.status === 401) reportSignIn(true);
       return refusalOutcome(response.status, isObject(reply) ? reply.detail : undefined);
     }
     // A garbled body may follow a commit. Resending the same operation replays it.
     if (reply === undefined) return retry("server");
     if (!saved) return held("mismatch");
-    deps.onSignInRequired(false);
+    reportSignIn(false);
     return { status: "saved", record: saved };
   } catch {
     return !deps.current() || deps.lease() !== leased ? retry("access_changed") : retry("offline");

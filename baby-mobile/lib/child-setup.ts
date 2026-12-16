@@ -1,4 +1,4 @@
-import { ApiError } from "./api";
+import { ApiError, rosterRefusal } from "./api";
 import { friendlyDate } from "./care-format";
 import { newestFirst } from "./feed-reducer";
 import { messageFor, type BabyRecord, type Child, type ChildDetails, type ChildDraft, type ChildEdits, type ChildField, type ChildForm, type DeviceState } from "./models";
@@ -213,6 +213,7 @@ export function withChildDraft(state: DeviceState, slot: string, draft: ChildDra
 
 /** Nothing is queued for a profile, so it says that, and the form keeps what she typed. */
 export function saveProblem(failure: unknown) {
+  if (rosterRefusal(failure)) return "Your family’s babies changed on another phone. What you typed is kept. Tap Save profile to check them again.";
   return failure instanceof ApiError && failure.status === 0
     ? "You’re offline, so this isn’t saved yet. What you typed is still here. Try again when you’re connected."
     : failure instanceof ApiError && failure.status === 409

@@ -12,6 +12,14 @@ const row = optimisticRecord({
   data: {},
 });
 describe("Baby wire boundaries", () => {
+  it("preserves a live timer on finished-feed creates and surfaces a conflict without an unguarded retry", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail: { code: "feed_running" } }, { status: 409 })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    await expect(api.save({ ...row, revision: undefined, kind: "feeding", data: { method: "breast", side: "both" },
+      preserve_running_feed: true }, 1)).rejects.toMatchObject({ status: 409, code: "feed_running", message: expect.stringContaining("A feed is running") });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(transport.mock.calls[0][1]?.body)).preserve_running_feed).toBe(true);
+  });
   it("sends all of an event's data on an edit, because PATCH replaces it", async () => {
     const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(row)),
       api = createBabyApi("https://service.example", async () => "token", () => true, transport),
@@ -112,6 +120,47 @@ describe("Baby wire boundaries", () => {
     ).child({ id: "child", name: "Baby" }, 1);
     expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/children");
     expect(transport.mock.calls[0][1]?.method).toBe("POST");
+  });
+  it("reads a family's babies for that family alone, and sends the reviewed list only with a new baby (#1204)", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ id: "child" })),
+      api = createBabyApi("https://service.example", async () => "token", () => true, transport),
+      proof = "a".repeat(64);
+    await api.childRoster("family");
+    await api.child({ id: "child", name: "Baby" }, { generation: 5, space_id: "family" }, proof);
+    await api.child({ id: "child", name: "Baby", revision: 2 }, 1, proof);
+    expect(transport.mock.calls[0][0]).toBe("https://service.example/api/v1/baby/children/roster");
+    expect(transport.mock.calls[0][1]).toMatchObject({ method: "GET", headers: expect.objectContaining({ "X-Baby-Space": "family" }) });
+    expect(transport.mock.calls[0][1]?.body).toBeUndefined();
+    expect(JSON.parse(String(transport.mock.calls[1][1]?.body))).toEqual({ id: "child", name: "Baby", roster: proof });
+    expect(JSON.parse(String(transport.mock.calls[2][1]?.body))).toEqual({ name: "Baby", revision: 2 });
+  });
+  it("names a family list that changed, and only on a new baby's save", async () => {
+    const refuse = (code: string) => vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ detail: { code, message: "server words" } }, { status: 409 })),
+      api = (transport: typeof fetch) => createBabyApi("https://service.example", async () => "token", () => true, transport);
+    for (const code of ["roster_changed", "roster_review_required"])
+      await expect(api(refuse(code)).child({ id: "child", name: "Baby" }, 1)).rejects.toMatchObject({ status: 409, code });
+    await expect(api(refuse("roster_changed")).child({ id: "child", name: "Baby", revision: 2 }, 1)).rejects.toMatchObject({ status: 409, code: undefined });
+    await expect(api(refuse("roster_changed")).save(row, 1)).rejects.toMatchObject({ status: 409, code: undefined });
+  });
+  it("only clears a sign-in refusal for a request begun after it", async () => {
+    let finish!: (value: typeof row) => void;
+    const body = new Promise<typeof row>(resolve => { finish = resolve; });
+    const older = Response.json(row);
+    const decoding = vi.spyOn(older, "json").mockReturnValue(body);
+    const transport = vi.fn<typeof fetch>().mockResolvedValueOnce(older)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json(row));
+    const required = vi.fn();
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport, undefined, required);
+    const pending = api.record("record");
+    await vi.waitFor(() => expect(decoding).toHaveBeenCalledOnce());
+    await expect(api.record("record")).rejects.toMatchObject({ status: 401 });
+    finish(row);
+    await pending;
+    expect(required.mock.calls).toEqual([[true]]);
+    await api.record("record");
+    expect(required.mock.calls).toEqual([[true], [false]]);
   });
   it("fences account changes while obtaining a token", async () => {
     let current = true;
@@ -522,6 +571,11 @@ describe("feed actions on the wire", () => {
     await api.feedAction("feed", { id: "end", action: "finish", at: "2026-11-04T12:09:00Z" }, 2);
     expect(calls[1].body).toEqual({ action_id: "end", action: "finish", at: "2026-11-04T12:09:00Z" });
   });
+  it.each(["pause", "resume"] as const)("posts %s like finish without a side", async (action) => {
+    const { api, calls } = capture(), at = "2026-11-04T12:03:00Z";
+    await api.feedAction("feed", { id: "tap", action, at }, 2);
+    expect(calls[0].body).toEqual({ action_id: "tap", action, at });
+  });
   it("sends a contraction's new end with the end it replaces, and a stop with neither", async () => {
     const { api, calls } = capture();
     await api.sessionAction("c", { id: "e2", action: "set_end", at: "2026-11-04T12:01:30Z", base: "e1" }, 2);
@@ -566,6 +620,7 @@ describe("the client level", () => {
     const { api, last, answers } = wire();
     answers({ generation: 1, children: [], ai_available: false, profile: {} });
     await api.bootstrap();
+    expect(last().headers["X-Baby-Feed-Pause"]).toBe("1");
     expect(last().headers["X-Baby-Client"]).toBe("3");
     expect(last().headers["X-Baby-Space"]).toBeUndefined();
   });
@@ -662,6 +717,19 @@ describe("the client level", () => {
       const third = api.bootstrap();
       await reply(3, answer([familySpace()]));
       expect(api.bootstrapOrder(await third)).toBe(4);
+    });
+    it("honors a family removal read while the sibling save response was delayed", async () => {
+      const { api, answer: reply } = queued();
+      const initial = api.bootstrap();
+      await reply(0, answer([familySpace()]));
+      await initial;
+      const baby = { id: "new-sibling", name: "Bean", revision: 1, space_id: family };
+      const retry = api.child({ id: baby.id, name: baby.name }, { space_id: family, generation: 1 }, "a".repeat(64));
+      const removal = api.bootstrap();
+      await reply(1, baby);
+      await retry;
+      await reply(2, answer([]));
+      expect((await removal).spaces?.some(space => space.id === family)).toBe(false);
     });
     it("drops a bootstrap sent before /changes removed a family, so it can't bring the family or its contacts back", async () => {
       const { api, answer: reply } = queued();
@@ -1053,12 +1121,19 @@ describe("Recently Deleted's answers (review, Dec 11)", () => {
     return createBabyApi("https://service.example", async () => "token", () => true, transport);
   };
   const fence = { generation: 1, space_id: "fam" }, item = { id: "t1", space_id: "fam" };
+  it("never falls back to an ordinary restore when an older server rejects an explicit choice", async () => {
+    const transport = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({}, { status: 404 }));
+    const api = createBabyApi("https://service.example", async () => "token", () => true, transport);
+    for (const choice of [{ confirm: "fresh" }, { to: "restricted" as const }, { to: "preview" as const }, {}])
+      await expect(api.restoreTrash(item, fence, choice)).rejects.toMatchObject({ status: 404 });
+    expect(transport.mock.calls.map(([url]) => String(url).split("/").pop())).toEqual(["restore-choice", "restore-choice", "restore-choice", "restore"]);
+  });
   it.each([
     [429, "no_room", "Not enough room to restore this. Delete something first."],
     [410, "erased", "This was already erased."],
     [409, "already_back", "This is already back."],
     [409, "entry_gone", "Its milestone was deleted, so this photo can’t go back."],
-    [409, "entry_full", "That milestone is full. Remove a photo from it first."],
+    [409, "entry_full", "That entry is full. Remove a file from it first."],
   ])("a restore's %i %s says so plainly, with its code", async (status, code, words) => {
     const failure = await answer(status, { code }).restoreTrash(item, fence).catch((error) => error);
     expect(failure).toBeInstanceOf(ApiError);

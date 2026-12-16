@@ -77,12 +77,16 @@ def attachment_prefix(identifier, owner, generation):
     return f"baby-private/{owner_hash}/{generation}/{UUID(str(identifier))}/"
 
 
+# The object leaf survives deletion and expiry of both the journal and its recovery hold.
+PRIVATE_COPY = "private-recovery"
+
+
 def stored_prefix(row):
     from app.deletion_cleanup import is_allowed_cleanup_prefix
 
     prefix, leaf = row.object_key.rsplit("/", 1)
     prefix += "/"
-    if leaf != "asset" or not is_allowed_cleanup_prefix(prefix) or prefix.split("/")[3] != str(row.id):
+    if leaf not in ("asset", PRIVATE_COPY) or not is_allowed_cleanup_prefix(prefix) or prefix.split("/")[3] != str(row.id):
         raise HTTPException(409, "Attachment storage needs review")
     return prefix
 
@@ -103,6 +107,14 @@ async def refresh_access(db, access, generation, space_id=None):
                             stored_space_id=space_id, generation=generation, write=True)
 
 
+def private_recovery_link():
+    return BabyAttachment.object_key.endswith("/" + PRIVATE_COPY)
+
+
+def private_copy(row):
+    return row.object_key.endswith("/" + PRIVATE_COPY)
+
+
 def attachment_visibility(access):
     record = select(BabyRecord.id).where(
         access.condition(BabyRecord, photos=True), BabyRecord.space_id == BabyAttachment.space_id,
@@ -113,7 +125,8 @@ def attachment_visibility(access):
     if getattr(access, "enabled", False):
         caregiver_spaces = [grant.id for grant in access.spaces if grant.role == "caregiver"]
         if caregiver_spaces:
-            visible = and_(visible, ~and_(BabyAttachment.space_id.in_(caregiver_spaces), labor_linked_attachment(BabyAttachment)))
+            visible = and_(visible, ~and_(BabyAttachment.space_id.in_(caregiver_spaces),
+                                         or_(labor_linked_attachment(BabyAttachment), private_recovery_link())))
     return visible
 
 
@@ -122,7 +135,7 @@ async def attachment_for(db, access, identifier, *, write=False, deleting=False)
     if not access.enabled:
         return await access.row(db, BabyAttachment, identifier, write=write) if write else row
     grant = access.grant(row)
-    if grant.role == "caregiver" and await is_labor_linked_attachment(db, row):
+    if grant.role == "caregiver" and (await is_labor_linked_attachment(db, row) or private_copy(row)):
         raise HTTPException(404, "Attachment unavailable")
     if deleting:
         if row.app_user_id != access.actor and not (grant.space.kind == "family" and grant.role == "parent"):
@@ -597,7 +610,10 @@ async def get_attachment_metadata(identifier: UUID, user: User, db: Database, ac
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
-    return metadata(row, access)
+    result = metadata(row, access)
+    if private_copy(row):
+        result["private_recovery"] = True
+    return result
 
 
 # A photo's small picture for album tiles and Today's cards: about three times a tile's width.
@@ -679,7 +695,12 @@ async def get_attachment(identifier: UUID, user: User, db: Database, access: Acc
     row = await attachment_for(db, access, identifier)
     if row.state != "ready":
         raise HTTPException(404, "Attachment unavailable")
-    if size == "thumb" and row.mime_type.startswith("image/"):
+    # Older clients pass the default download to the system share sheet.
+    if private_copy(row) and row.mime_type != "application/pdf" and not (
+        row.mime_type.startswith("image/") and size in ("journal", "journal-thumb")
+    ):
+        raise HTTPException(404, "Attachment unavailable")
+    if size in ("thumb", "journal-thumb") and row.mime_type.startswith("image/"):
         payload, media_type = await thumbnail_bytes(row)
     else:
         payload, media_type = await read_bytes(row), row.mime_type
@@ -719,7 +740,7 @@ async def delete_attachment(identifier: UUID, user: User, db: Database, generati
     from app.domains.baby.trash import drop_file
 
     # Removing the last live link marks a recoverable photo deleted too.
-    dropped = await drop_file(db, row)
+    dropped = await drop_file(db, row, access)
     if dropped or row.state != "deleted":
         db.add(cleanup_job(user.id, [stored_prefix(row)]))
     if row.state != "deleted":

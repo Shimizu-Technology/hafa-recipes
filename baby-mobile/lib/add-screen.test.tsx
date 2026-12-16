@@ -7,6 +7,7 @@ import { keepItems, trackerById, trackersFor } from "./trackers";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ params: {} as Record<string, string>, account: null as any, toast: vi.fn(), replace: vi.fn(), push: vi.fn(), back: vi.fn(), care: [] as any[], fontScale: 1 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
@@ -38,7 +39,7 @@ vi.mock("../components/ui", () => ui);
 vi.mock("./ui", () => ui);
 vi.mock("@/components/record-row", () => ({ kindIcon: {} }));
 vi.mock("@/components/feed-timer", () => ({ LegacyTimer: "LegacyTimer" }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date() }));
 vi.mock("@/components/quick-log", () => import("../components/quick-log"));
 vi.mock("@/components/more-logs", () => import("../components/more-logs"));

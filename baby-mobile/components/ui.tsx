@@ -600,8 +600,11 @@ export function Button({
   busy?: boolean;
   disabled?: boolean;
   secondary?: boolean;
-  /** ghost: text-only; destructive: text-only in the error colour for permanent actions. */
-  variant?: "ghost" | "destructive";
+  /**
+   * ghost: text-only; destructive: text-only in the error colour for permanent actions. A record's editor has its own:
+   * discard, outlined beside its filled Save; delete, outlined and tinted in the error colour under a divider of its own.
+   */
+  variant?: "ghost" | "destructive" | "discard" | "delete";
   icon?: IconName;
   size?: "lg";
   numeric?: boolean;
@@ -612,9 +615,10 @@ export function Button({
 }) {
   const c = useColors(), { fontScale } = useWindowDimensions(),
     plain = variant === "ghost" || variant === "destructive",
-    quiet = secondary || plain,
-    ink = variant === "destructive" ? c.error : plain ? c.action : quiet ? c.text : c.onAction;
-  return (
+    outlined = variant === "discard" || variant === "delete",
+    quiet = secondary || plain || outlined,
+    ink = variant === "destructive" || variant === "delete" ? c.error : plain || outlined ? c.action : quiet ? c.text : c.onAction;
+  const button = (
     <PressTarget
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
@@ -631,9 +635,9 @@ export function Button({
         alignItems: "center",
         justifyContent: "center",
         gap: 9,
-        backgroundColor: plain ? "transparent" : quiet ? c.soft : c.action,
-
-
+        backgroundColor: plain ? "transparent" : variant === "delete" ? c.errorBg : variant === "discard" ? on ? c.soft : "transparent" : quiet ? c.soft : c.action,
+        // The border is inside the same height, so an outlined button lines up with a filled one.
+        ...outlined && { borderWidth: 1.5, borderColor: ink },
       })}
     >
       {busy ? <ActivityIndicator color={ink} /> : icon && <Icon name={icon} size={19} color={ink} />}
@@ -647,6 +651,10 @@ export function Button({
       </Text>
     </PressTarget>
   );
+  // A saved entry's Delete sits apart, so a thumb going for Save or Discard never lands on it.
+  return variant === "delete"
+    ? <View style={{ marginTop: 8, paddingTop: 20, borderTopWidth: 1, borderColor: c.border }}>{button}</View>
+    : button;
 }
 /** A scalable text action for a screen header. */
 const headerTextLimit = 1.6;
@@ -1101,12 +1109,12 @@ export function Row({
   const stacked = fontScale >= 2,
     firstLineTop = !stacked && (icon || leading) ? Math.max(0, (44 - firstLineHeight) / 2) : 0,
     iconTop = stacked ? 0 : Math.max(0, (firstLineHeight - 44) / 2),
-    chevron = thumb ? <View style={{ marginLeft: stacked ? "auto" : 0, marginTop: iconTop }}>{thumb}</View>
+    chevron = thumb ? <View style={{ width: 44, height: 44, marginLeft: stacked ? "auto" : 0, marginTop: iconTop }} />
       : <View style={{ marginLeft: stacked ? "auto" : 0, paddingTop: stacked ? 13 : firstLineTop + Math.max(0, (firstLineHeight - 17) / 2),
         ...(thumb === null ? { width: 44, alignItems: "flex-end" } : {}) }}>
         {trailing ?? <Icon name="chevron-forward" size={17} color={c.muted} />}
       </View>;
-  return (
+  const main = (
     <PressTarget
       accessibilityRole="button"
       accessibilityLabel={[title, detail].filter(Boolean).join(". ")}
@@ -1149,6 +1157,8 @@ export function Row({
       {!stacked && chevron}
     </PressTarget>
   );
+  // Sibling controls keep tapping and VoiceOver activation separate from row navigation.
+  return thumb ? <View>{main}<View style={{ position: "absolute", right: 16, top: 14, marginTop: iconTop }}>{thumb}</View></View> : main;
 }
 /** Undo ignores taps for this long after it appears, so the second tap of a double tap can't land on it. */
 export const undoSettle = 350;
