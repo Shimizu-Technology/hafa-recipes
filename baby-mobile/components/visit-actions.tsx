@@ -47,7 +47,7 @@ export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRe
   const waits = (part: VisitPart) => ahead && (part === "numbers" || part === "shots");
   const row = (pair: VisitPart[]) => <View style={{ flexDirection: stacked ? "column" : "row", gap: 10 }}>
     {pair.map((part) => <View key={part} style={stacked ? undefined : { flex: 1 }}>
-      <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy} disabled={waits(part)} lines={1}
+      <Button secondary size="lg" icon={buttons[part].icon} title={buttons[part].title} busy={part === "paper" && papers.busy} disabled={waits(part)}
         accessibilityLabel={waits(part) ? `${buttons[part].title}, opens on the visit day` : undefined}
         onPress={() => part === "paper" ? papers.add("camera", undefined, () => setSheet(true)) : openVisitSheet(part, visit, at)} />
     </View>)}

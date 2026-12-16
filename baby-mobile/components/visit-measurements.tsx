@@ -9,7 +9,7 @@ import { occurrenceAt } from "../lib/events";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
-import { generationOf } from "../lib/spaces";
+import { assignmentLabel, generationOf } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
@@ -108,6 +108,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     } catch (e) { setProblem(messageFor(e)); } finally { setBusy(false); }
   }
   if (adding) return <View style={{ gap: 12 }}>
+    <Copy kind="heading">{`For ${assignmentLabel(child!, b.state.bootstrap!)}`}</Copy>
     <LogFields key={key} id="growth" start={form!} onChange={setForm} />
     <Field label="Note (optional)" value={note} onChange={setNote} multiline placeholder="Optional note about these measurements" />
     <Button size="lg" title="Save measurements" busy={busy} onPress={() => void save()} />

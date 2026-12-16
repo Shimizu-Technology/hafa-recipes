@@ -2,7 +2,7 @@ import { useState, type RefObject } from "react";
 import { View, useWindowDimensions, type TextInput } from "react-native";
 import { methodWords } from "../lib/care-format";
 import { changeLengthUnit, changeWeightUnit, type LogForm } from "../lib/more-logs";
-import { Chips, Field } from "@/components/ui";
+import { Chips, Field, Notice } from "@/components/ui";
 
 export const sideWords = { left: "Left", right: "Right", both: "Both" } as const;
 
@@ -11,10 +11,15 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
   /** The field that `autoFocus` would focus, for focusing it later. */
   focusRef?: RefObject<TextInput | null>; onChange?: (form: LogForm) => void }) {
   // Follows `start` until she changes something.
-  const [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start, { fontScale } = useWindowDimensions(),
+  const [unitProblem, setUnitProblem] = useState(""), [typed, setTyped] = useState<LogForm | null>(null), form = typed ?? start, { fontScale } = useWindowDimensions(),
     // Side by side until the text is large, then one under the other, as on the birth screen and in Settings.
     pair = { flexDirection: fontScale >= 1.3 ? "column" as const : "row" as const, gap: 8 }, half = { flex: 1, flexBasis: "auto" as const },
-    set = (change: Partial<LogForm>) => { const next = { ...form, ...change }; setTyped(next); onChange?.(next); },
+    set = (change: Partial<LogForm>) => { const next = { ...form, ...change }; setUnitProblem(""); setTyped(next); onChange?.(next); },
+    convert = (value: string, requested: string, converted: LogForm, field: string) => {
+      if (requested === value) return;
+      if (converted === form) return setUnitProblem(`Check the ${field} or clear it before changing units.`);
+      set(converted);
+    },
     unit = (value: string, options: [string, string][], change: (one: string) => void, label: string) =>
     <Chips label={label} value={value} onChange={change} options={options.map(([id, word]) => ({ value: id, label: word }))} />;
   if (id === "pumping") return <>
@@ -48,11 +53,12 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
       <View style={half}><Field numeric label="Pounds" value={form.lb} onChange={(lb) => set({ lb })} /></View>
       <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
     </View> : <Field numeric label="Weight in kg" value={form.kg} onChange={(kg) => set({ kg })} />}
-    {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => set(changeWeightUnit(form, next as LogForm["weightUnit"])), "Weight unit")}
+    {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => convert(form.weightUnit, next, changeWeightUnit(form, next as LogForm["weightUnit"]), "weight"), "Weight unit")}
     {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
     <Field numeric label={`Length (${form.lengthUnit})`} value={form.length} onChange={(length) => set({ length })} />
-    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "length", next as LogForm["lengthUnit"])), "Length unit")}
+    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.lengthUnit, next, changeLengthUnit(form, "length", next as LogForm["lengthUnit"]), "length"), "Length unit")}
     <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => set({ head })} />
-    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "head", next as LogForm["lengthUnit"])), "Head circumference unit")}
+    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.headUnit, next, changeLengthUnit(form, "head", next as LogForm["headUnit"]), "head circumference"), "Head circumference unit")}
+    {!!unitProblem && <Notice error>{unitProblem}</Notice>}
   </>;
 }

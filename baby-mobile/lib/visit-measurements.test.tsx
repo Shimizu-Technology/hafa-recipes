@@ -309,3 +309,18 @@ it("refuses an appointment rescheduled while the measurement waits to save", asy
   expect(field("Pounds").props.value).toBe("11");
   expect(all("Notice")[0].props.children).toContain("visit changed");
 });
+
+it("names the baby and explains a refused unit change without losing the original value", async () => {
+  setup([isla, { ...isla, id: "other", name: "Kai" }]);
+  await mount({ id: "visit", child_id: "isla", space_id: "fam" });
+  expect(all("Copy").map(n => n.props.children)).toContain("For Isla");
+  await act(async () => { field("Ounces").props.onChange("17"); });
+  const change = () => all("Chips").find(n => n.props.label === "Weight unit")!.props.onChange("kg");
+  await act(async () => { change(); });
+  expect(field("Ounces").props.value).toBe("17");
+  expect(all("Notice").some(n => n.props.children.includes("Check the weight"))).toBe(true);
+  await act(async () => { field("Ounces").props.onChange("7"); });
+  await act(async () => { change(); });
+  expect(field("Weight in kg")).toBeDefined();
+  expect(all("Notice")).toHaveLength(0);
+});

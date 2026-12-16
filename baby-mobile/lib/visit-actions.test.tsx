@@ -47,6 +47,7 @@ it("decides the buttons by whom the visit is for: a born baby's from the birth d
 
 it("shows a baby's checkup four buttons in the order things happen, two across, opening their sheets", async () => {
   await mount();
+  for (const action of all("Button")) expect(action.props.lines).toBeUndefined();
   expect(titles()).toEqual(["Measurements", "Shots", "What they said", "Photo of a paper"]);
   const rows = all("View").filter((n) => n.props.style?.flexDirection);
   expect(rows.map((n) => [n.props.style.flexDirection, n.findAll((child) => String(child.type) === "Button").length])).toEqual([["row", 2], ["row", 2]]);
