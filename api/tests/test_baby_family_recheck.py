@@ -711,6 +711,11 @@ async def test_f4_referenced_by_other_parents_record_survives_leave(fam):
 
 
 async def test_f4_soft_deleted_ref_and_queued_import(fam):
+    # A saved post's photo is only deleted where Recently Deleted can keep it (072, #1241).
+    async with fam.api.sessions() as db:
+        for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
+            await db.execute(text(ddl))
+        await db.commit()
     gone, queued, loose = await upload(fam.api, fam.family), await upload(fam.api, fam.family), await upload(fam.api, fam.family)
     body = shared.payload("source", data={"attachment_ids": [gone]})
     assert (await fam.c.post(API + "/records", headers=fam.h, json=body)).status_code == 200

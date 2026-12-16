@@ -79,6 +79,21 @@ describe("Recently Deleted", () => {
     expect(all("Image")).toHaveLength(0);
     expect(words()).toContain("Moment a");
   });
+  it("offers a deleted diaper's photos back only as a private entry, with its date and no deleter (#1241)", async () => {
+    const diaper = item("d", { kind: "file", files: [{ id: "p1", name: "a.webp", mime_type: "image/webp" }, { id: "p2", name: "b.webp", mime_type: "image/webp" }],
+      entry: { kind: "diaper", occurred_at: "2026-12-09T00:00:00Z", child_id: null, deleted: true } });
+    const api = setup({ items: [diaper] });
+    await mount();
+    expect(tiles()[0].props.accessibilityLabel).toMatch(/^Photo from diaper, .*, Deleted .* · \d+ days? left$/);
+    await act(async () => { tiles()[0].props.onPress(); });
+    expect(sheet().props.message).toMatch(/^The diaper was deleted\. You can still recover these photos as a private entry\.\nDeleted /);
+    expect(sheet().props.message).not.toMatch(/caregiver/i);
+    expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Recover as private photos", "Delete now"]);
+    await act(async () => { await sheet().props.actions[0].onPress(); });
+    await act(async () => undefined);
+    expect(api.restoreTrash).toHaveBeenCalledWith(expect.objectContaining({ id: "d" }), { generation: 4, space_id: "fam" }, { to: "restricted" });
+    expect(mock.toast).toHaveBeenCalledWith("Recovered as a private photo.");
+  });
   it("restores in the item's own space and generation, reads the list again and syncs", async () => {
     const api = setup();
     await mount();

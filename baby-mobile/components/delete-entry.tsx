@@ -13,7 +13,7 @@ import { undoableDelete } from "../lib/quick-care";
 import { concernLabel, isConcern, knownPhoto, waitingFiles } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
 import { caregiverCanWrite, familySpaces } from "../lib/spaces";
-import { goesToRecentlyDeleted } from "../lib/recently-deleted";
+import { goesToRecentlyDeleted, keepsPhotosApart, keptPhotosNote } from "../lib/recently-deleted";
 import { ActionSheet, type MenuAction } from "./detail-chrome";
 import { deleteWithUndo } from "./record-menu";
 
@@ -59,15 +59,30 @@ export function deleteQuestion(row: BabyRecord, waiting: readonly Pick<LocalFile
 }
 
 /**
- * What the delete's question says under it. At an API that keeps them, a moment, note, concern, question or milestone
- * moves to Recently Deleted for its days, photos and all; a log says Undo; anything else can't be undone once it syncs.
+ * What a log's or visit's delete adds about its saved photos (#1241): the entry goes for good, they stay in Recently
+ * Deleted. Only the files this phone may see count, so a caregiver reads the same words whatever a parent added.
  */
-export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted"> | null | undefined,
+export function photosNote(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted" | "spaces"> | null | undefined) {
+  if (!keepsPhotosApart(bootstrap, row.kind)) return "";
+  // A diaper takes photos only; anything else counts the ones this phone has read as photos.
+  const saved = row.data.attachment_ids ?? [], photos = row.kind === "diaper" ? saved.length : saved.filter((id) => knownPhoto(id)).length;
+  return keptPhotosNote(row.kind, bootstrap!.recently_deleted!.days, saved.length, photos,
+    familySpaces(bootstrap).some((space) => space.id === row.space_id));
+}
+
+/**
+ * What the delete's question says under it. At an API that keeps them, a moment, note, concern, question or milestone
+ * moves to Recently Deleted for its days, photos and all, and any other entry's photos stay there without it; a log
+ * says Undo; anything else can't be undone once it syncs.
+ */
+export function deleteDetail(row: BabyRecord, bootstrap: Pick<Bootstrap, "recently_deleted" | "spaces"> | null | undefined,
   waiting: readonly Pick<LocalFile, "mime_type">[] = []) {
   if (goesToRecentlyDeleted(bootstrap ?? undefined, [row.kind])) {
     const going = filesGoing(row, waiting), days = bootstrap!.recently_deleted!.days;
     return `${going ? `It and its ${going} move` : "It moves"} to Recently Deleted for ${days} days. You can undo this right after.`;
   }
+  const photos = photosNote(row, bootstrap);
+  if (photos) return undoableDelete(row) ? `${photos} You can undo this right after.` : photos;
   return undoableDelete(row) ? "You can undo this right after." : "This removes the saved entry from your Baby history. This action cannot be undone after syncing.";
 }
 
@@ -136,7 +151,8 @@ export function useDeleteEntry(id: string | undefined, at: string | undefined, l
   ];
   // The birth record never repeats, and deleting it always says its papers go with it (#986). A visit names what's on it.
   const goesWith = filesGoing(stored, waiting);
-  const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert(goesWith ? `Delete this event and its ${goesWith}?` : "Delete this event?", birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.", [
+  const kept = photosNote(stored, b.state.bootstrap), also = kept ? ` ${kept}` : "";
+  const ask = () => guard?.busy() ? undefined : stored.data.recurrence && !birthRecord ? setAsking(true) : Alert.alert(goesWith ? `Delete this event and its ${goesWith}?` : "Delete this event?", (birthRecord ? "This removes the birth record and its hospital papers. What’s written on your baby’s profile stays." : appointment || visitQuestions(b.records, stored.id).length + visitNotes(b.records, stored.id).length > 0 ? "This removes it from your calendar. Its questions and notes stay in your Journal." : "This removes it from your calendar.") + also, [
     { text: "Keep it", style: "cancel" },
     { text: "Delete event", style: "destructive", onPress: () => remove(deleteAll, "Event removed.") },
   ]);

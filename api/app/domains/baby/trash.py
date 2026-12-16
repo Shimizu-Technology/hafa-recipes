@@ -88,7 +88,8 @@ from app.media_lifecycle import acquire_recipe_media_lock
 from app.models.deletion import DeletionCleanupJob
 
 TRASH_DAYS = 30
-# The entries that hold her own words and photos. Care logs, events, saved posts and lists are deleted at once, as before.
+# The entries that hold her own words and photos. Care logs, events, saved posts and lists are deleted at once, as before,
+# except for their photos, which are kept apart for the parents (`keep_photos`).
 KEPT_KINDS = frozenset({"journal", "milestone", "question"})
 # Of those, a caregiver changes only milestones, so that's all of theirs they see: never a diaper's or an event's files.
 CAREGIVER_KEPT = KEPT_KINDS & CAREGIVER_KINDS
@@ -338,6 +339,64 @@ async def keep_entry(db, access, generation, row, snapshot, identifiers, *, unch
             origin["protected_files"] = [str(file.id) for file in group]
         db.add(trash_row(access, row, "file", group, shared(origin, group),
                          await hold(db, access.actor, group, at), at))
+    return True
+
+
+async def photos_of(db, access, generation, identifiers):
+    """Which of these files are photos, as opposed to papers, read in the entry's own space."""
+    candidates = sorted({UUID(str(value)) for value in identifiers})
+    if not candidates:
+        return set()
+    return {str(value) for value in await db.scalars(select(BabyAttachment.id).where(
+        BabyAttachment.id.in_(candidates), asset_scope(access, generation, BabyAttachment),
+        BabyAttachment.state != "deleted", BabyAttachment.mime_type.startswith("image/")))}
+
+
+async def photos_kept(db, access, row):
+    """Whether deleting this diaper, visit or other entry can keep its photos. Asked before anything is wiped.
+
+    A caregiver gets the same answer whatever photos the parents added, so a refusal never hints at hidden ones."""
+    if row.kind in KEPT_KINDS:
+        return True
+    if getattr(access, "enabled", False) and await available(db):
+        return True
+    caregiver = getattr(access, "enabled", False) and access.grant(row, kinds=False).role == "caregiver"
+    return not caregiver and not await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
+
+
+async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unchanged=None):
+    """After `delete_record` wipes any other entry, a diaper or a visit say: only its photos, kept apart for 30 days.
+
+    The entry itself goes for good, as before, and so do its papers. Its photos come back only as a separate private
+    entry (`restricted`), never as the diaper. In a family they're the parents' to see whoever deleted it, so a
+    caregiver's delete looks the same with or without hidden photos and never lets them erase one.
+    False when there were no photos, and the caller retires everything at once as before.
+    """
+    if row.kind in KEPT_KINDS or not getattr(access, "enabled", False) or not await available(db):
+        return False
+    photos = await photos_of(db, access, generation, identifiers)
+    if not photos:
+        return False
+    papers = [value for value in identifiers if str(value) not in photos]
+    if papers:
+        await retire_unreferenced_attachments(db, access, generation, papers, unchanged=unchanged)
+    held, others, at = [], [], now()
+    await retire_unreferenced_attachments(db, access, generation, sorted(photos), held=held, others=others,
+                                          unchanged=unchanged)
+    retired = held + others
+    shared_files = await still_used(db, access, generation, photos)
+    # Kept in the entry's own order, so a recovery lists them as she chose them.
+    order = {str(value): index for index, value in enumerate(identifiers)}
+    linked = await labor_linked_ids(db, access, generation, photos)
+    linked.update(await retained_birth_photos(db, access.actor, row, photos, retired, at))
+    family = space_kind(access, row.space_id) == "family"
+    origin = {**file_snapshot(access, row, snapshot), "deleted_entry": True, **({"parents": True} if family else {})}
+    for protected in (False, True):
+        group = sorted((file for file in retired + shared_files if (str(file.id) in linked) == protected),
+                       key=lambda file: order[str(file.id)])
+        if group:
+            snapshot = {**origin, "protected_files": [str(file.id) for file in group]} if protected else origin
+            db.add(trash_row(access, row, "file", group, shared(snapshot, group), await hold(db, access.actor, group, at), at))
     return True
 
 
@@ -689,6 +748,9 @@ def item_response(access, grant, item, files, children):
     if item.kind == "entry":
         entry.update(title=snapshot.get("title") or "", body=(snapshot.get("body") or "")[:280],
                      moment=data.get("moment") is True, concern=data.get("concern") is True)
+    elif snapshot.get("deleted_entry"):
+        # Never who deleted it: only that the entry is gone and these photos aren't.
+        entry["deleted"] = True
     return {"id": str(item.id), "kind": item.kind, "space_id": str(item.space_id), "record_id": str(item.record_id),
             "deleted_at": item.deleted_at, "purge_after": item.purge_after, "entry": entry,
             "files": [{"id": str(file.id), "name": file.name, "mime_type": file.mime_type} for file in files]}

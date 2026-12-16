@@ -1,6 +1,6 @@
 import { friendlyDate } from "./care-format";
 import { describe, expect, it } from "vitest";
-import { daysLeft, goesToRecentlyDeleted, placeLine, restoreQuestion, restoreSheet, trashCaption } from "./recently-deleted";
+import { daysLeft, goesToRecentlyDeleted, keepsPhotosApart, keptPhotosNote, placeLine, restoreQuestion, restoreSheet, trashCaption, trashNote, trashWhen } from "./recently-deleted";
 import type { TrashItem } from "./models";
 
 const item = (more: Partial<TrashItem> = {}, entry: Partial<TrashItem["entry"]> = {}): TrashItem => ({
@@ -21,6 +21,28 @@ describe("Recently Deleted", () => {
     expect(goesToRecentlyDeleted({ recently_deleted: { days: 30 } }, ["journal", "feeding"])).toBe(false);
     expect(goesToRecentlyDeleted({}, ["journal"])).toBe(false);
     expect(goesToRecentlyDeleted({ recently_deleted: { days: 30 } }, [])).toBe(false);
+  });
+  it("keeps a log's or visit's photos apart only at an API with Recently Deleted (#1241)", () => {
+    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "diaper")).toBe(true);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "event")).toBe(true);
+    expect(keepsPhotosApart({ recently_deleted: { days: 30 } }, "journal")).toBe(false);
+    expect(keepsPhotosApart({}, "diaper")).toBe(false);
+  });
+  it("explains what goes for good and what can be recovered, without changing papers", () => {
+    expect(keptPhotosNote("diaper", 30, 0, 0, true)).toBe("");
+    expect(keptPhotosNote("diaper", 30, 1, 1, false)).toBe("The diaper is deleted for good. Its photo stays in Recently Deleted for 30 days, so you can recover it.");
+    expect(keptPhotosNote("feeding", 30, 3, 3, true)).toBe("The feed is deleted for good. Its 3 photos stay in Recently Deleted for 30 days, so a parent can recover them.");
+    expect(keptPhotosNote("event", 30, 2, 1, true)).toBe("The event is deleted for good. Its photos stay in Recently Deleted for 30 days, so a parent can recover them. Other files are deleted with it.");
+  });
+  it("shows the deletion date and days left, and never who deleted it", () => {
+    const now = Date.parse("2026-12-12T00:00:00Z"), diaper = item({ kind: "file", deleted_at: "2026-12-11T00:00:00Z",
+      files: [{ id: "f", name: "a.webp", mime_type: "image/webp" }, { id: "g", name: "b.webp", mime_type: "image/webp" }] },
+    { kind: "diaper", moment: false, deleted: true });
+    const when = `Deleted ${friendlyDate("2026-12-11")} · 29 days left`;
+    expect(trashWhen(diaper, now, "UTC")).toBe(when);
+    expect(trashNote(diaper, now, "UTC")).toBe(`The diaper was deleted. You can still recover these photos as a private entry.\n${when}`);
+    expect(trashNote(diaper, now, "UTC")).not.toMatch(/caregiver|parent|you deleted/i);
+    expect(trashNote(item({ kind: "file" }, { kind: "milestone", moment: false }), now, "UTC")).toBe(when);
   });
   it("names what it was", () => {
     expect(trashCaption(item({}, { title: "First bath" }), "UTC")).toMatch(/^First bath, /);
