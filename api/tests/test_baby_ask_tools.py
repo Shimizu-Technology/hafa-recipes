@@ -501,11 +501,13 @@ async def test_a_custom_range_needs_two_dates_and_keeps_the_screens_limit(baby_a
     assert good["range"]["kind"] == "custom"
 
 
-async def test_stats_totals_carry_no_record_ids_to_the_model(baby_api):
+async def test_stats_record_ids_are_only_in_citable_sources(baby_api):
     child = await add_child(baby_api, HEADERS)
     sleeping = await add(baby_api, HEADERS, kind="sleep", title="Sleep", child_id=child,
                          occurred_at=(datetime.now(GUAM) - timedelta(hours=1)).isoformat(), data={})
     result = await run(baby_api, make_tools(), "care_stats", range="24h", from_date=None, to_date=None, child_id=None)
+    sources = result.pop("sources")
+    assert [row["record_id"] for row in sources["records"]] == [sleeping]
     assert result["sleep"]["in_progress_since"] and sleeping not in json.dumps(result)
 
 

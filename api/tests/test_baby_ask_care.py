@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.domains.baby import ask_care
+from app.domains.baby import ask_care, ask_tools
 from app.domains.baby.ask_care import (
     END_NOT_USABLE,
     IN_PROGRESS,
@@ -190,6 +190,14 @@ async def test_a_log_read_twice_keeps_the_revision_first_read_in_either_order(mo
     tools, result = await totals_from(monkeypatch, [bottle])
     observe(tools, corrected)
     assert result["feeding"]["bottle_oz"] == 3 and tools.tracked["records"][bottle.id][2] == 1
+
+
+def test_daily_detail_label_counts_toward_the_transport_limit(monkeypatch):
+    result = summarize([], last_days(7, GUAM, NOW), GUAM, checkup=True)
+    limit = output_chars(result)
+    monkeypatch.setattr(ask_tools, "RESULT_CHARS", limit)
+    shown = fitted(result)
+    assert shown["daily_detail"] == "compact" and output_chars(shown) <= limit
 
 
 def test_a_sparse_92_day_range_keeps_its_totals_coverage_and_sources_within_the_result_limit():
@@ -404,6 +412,35 @@ async def test_a_bottle_corrected_between_two_reads_keeps_the_revision_first_rea
     assert (after["feeding"]["amount"] if second == "latest_care" else after["feeding"]["bottle_oz"]) == 4
     # The answer used 3 oz, so the save-time check must still compare against revision 1 and refuse.
     assert tools.tracked["records"][UUID(bottle)][2] == 1
+
+
+@needs_database
+async def test_day_log_keeps_the_revision_seen_before_its_totals_query(baby_api, family, monkeypatch):
+    mine, shared, ana, _ = await siblings(baby_api, family)
+    at = datetime.now(GUAM)
+    bottle = await add(baby_api, shared, kind="feeding", title="Bottle", child_id=ana, occurred_at=at.isoformat(),
+                       data={"method": "bottle", "amount": 3, "unit": "oz"})
+    tools = chosen(make_tools(personal=mine, family_on=True, question=QUESTION), ana, mine)
+
+    async def correct_then_count(*args, **kwargs):
+        corrected = await baby_api.client.patch(f"{API}/records/{bottle}", headers=shared, json={
+            "revision": 1, "data": {"method": "bottle", "amount": 4, "unit": "oz"}})
+        assert corrected.status_code == 200, corrected.text
+        return await care_stats(*args, **kwargs)
+
+    monkeypatch.setattr(ask_tools, "care_stats", correct_then_count)
+    result = await run(baby_api, tools, "day_log", date=at.date().isoformat(), child_id=None)
+    assert result["entries"][0]["revision"] == 1
+    assert tools.tracked["records"][UUID(bottle)][2] == 1
+
+
+@pytest.mark.parametrize(("name", "extra"), [
+    ("latest_care", {}), ("milestones", {}), ("care_stats", {"range": "7d"}),
+])
+async def test_selected_child_tools_never_accept_an_explicit_unassigned_lookup(name, extra):
+    tools = make_tools(question="Show feeds and milestones")
+    result = await tools.call(None, "owner", {"name": name, "arguments": json.dumps({"child_id": "none", **extra})})
+    assert result == {"error": NOT_THIS_CHILD}
 
 
 @needs_database

@@ -541,6 +541,8 @@ async def day_log(tools, db, owner, arguments):
         BabyRecord.child_id == child if child else BabyRecord.child_id.is_(None),
     )
     rows = list(await db.scalars(query.order_by(BabyRecord.occurred_at).limit(DAY_LIMIT + 1)))
+    # Record the revisions we saw before the separate totals query can see a correction.
+    found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     # With no child, the app's totals would be logs nobody assigned: not hers, and not the chosen child's.
     read = {"records": {}}
     stats = None if nobodys_logs(tools, child) else await care_stats(
@@ -549,7 +551,6 @@ async def day_log(tools, db, owner, arguments):
     )
     for key, stamp in read["records"].items():
         tools.tracked["records"].setdefault(key, stamp)
-    found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     return {
         "date": arguments.date.isoformat(),
         "child_id": str(child) if child else None,
@@ -594,9 +595,7 @@ def stats_range_for(arguments, zone, at):
     permission="logs",
 )
 async def care_stats_tool(tools, db, owner, arguments):
-    child = await which_child(tools, db, owner, arguments.child_id)
-    if nobodys_logs(tools, child):
-        return unavailable(NOT_THIS_CHILD)
+    child = await chosen_child(tools, db, owner, arguments.child_id)
     stats = await range_totals(tools, db, owner, child, stats_range_for(arguments, tools.zone, now()))
     return fitted({**stats, "child_id": str(child) if child else None})
 
@@ -607,8 +606,9 @@ def output_chars(result):
 
 def fitted(result):
     """A long range keeps its totals, coverage and sources: shorter days first, then none, and it says which."""
-    if output_chars(result) <= RESULT_CHARS:
-        return {**result, "daily_detail": "full"}
+    full = {**result, "daily_detail": "full"}
+    if output_chars(full) <= RESULT_CHARS:
+        return full
     compact = [{"date": day["date"], "partial": day["partial"], "feeds": day["feeding"]["count"],
                 "diapers": day["diapers"]["count"], "sleep_minutes": day["sleep"]["total_minutes"]}
                for day in result["days"]]
