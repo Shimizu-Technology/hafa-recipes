@@ -519,7 +519,7 @@ async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_a
 ], ids=["v2_milestone", "v2_care", "old_path"])
 async def test_the_first_context_has_only_the_care_the_question_may_read(baby_api, family, stub, question, v2, care):  # noqa: F811
     home = await a_family(baby_api, family)
-    await add(baby_api, records.headers(family), kind="feeding", title="Feed", child_id=home.ana, occurred_at=ago(hours=1),
+    await add(baby_api, records.headers(family), kind="feeding", title="Feed", child_id=home.ana, occurred_at=ago(),
               data={"method": "bottle", "amount": 4, "unit": "oz"})
     response = await ask(baby_api.client, home.headers, question, ask_v2=v2, child_id=home.ana)
     assert response.status_code == 200, response.text
@@ -540,7 +540,7 @@ async def test_a_bottle_corrected_while_the_first_context_is_read_discards_that_
 
     home = await a_family(baby_api, family)
     shared = records.headers(family)
-    bottle = await add(baby_api, shared, kind="feeding", title="Bottle", child_id=home.ana, occurred_at=ago(hours=1),
+    bottle = await add(baby_api, shared, kind="feeding", title="Bottle", child_id=home.ana, occurred_at=ago(),
                        data={"method": "bottle", "amount": 3, "unit": "oz"})
     name = {"totals": "care_stats", "retrieve": "retrieve"}[second_read]
     real, corrections = getattr(chat, name), []
@@ -552,10 +552,13 @@ async def test_a_bottle_corrected_while_the_first_context_is_read_discards_that_
                 "revision": 1, "data": {"method": "bottle", "amount": 4, "unit": "oz"}})
             assert response.status_code == 200, response.text
             corrections.append(True)
-        return await real(*args, **kwargs)
+        result = await real(*args, **kwargs)
+        if second_read == "retrieve":
+            assert any(row["id"] == bottle and row["revision"] == 2 for row in result[0])
+        return result
 
     monkeypatch.setattr(chat, name, corrected_first)
-    response = await ask(baby_api.client, home.headers, "How much did she drink today?", ask_v2=v2, child_id=home.ana)
+    response = await ask(baby_api.client, home.headers, "How much was in her bottle today?", ask_v2=v2, child_id=home.ana)
     assert response.status_code == 200, response.text
     first, second = packs(stub)
     # The first answer was built on 3 oz, so the save-time check refused it; the retry read 4 oz throughout.
