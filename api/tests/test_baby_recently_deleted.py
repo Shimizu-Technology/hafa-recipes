@@ -420,6 +420,26 @@ async def test_paused_shared_recovery_refuses_without_disclosing_hidden_photos(f
     assert await listed(fam, reads(fam)["caregiver"]) == []
 
 
+async def test_paused_shared_recovery_covers_every_photo_capable_caregiver_delete(fam):
+    from app.domains.baby.access import CAREGIVER_KINDS, HIDDEN_PHOTO_KINDS
+    from app.domains.baby.schemas import DATA_MODELS
+
+    # A kind gaining photo support must protect even a hidden link before allowing caregiver deletes.
+    for kind in CAREGIVER_KINDS - trash.KEPT_KINDS:
+        if "attachment_ids" in DATA_MODELS[kind].model_fields:
+            assert kind in HIDDEN_PHOTO_KINDS
+
+    fam.api.settings.baby_shared_photo_holds_enabled = False
+    photo = await recheck.upload(fam.api, fam.family, "owner")
+    await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo]})
+    feed = {"method": "bottle", "amount": 60, "unit": "ml"}
+    pictured = await fam.c.post(f"{API}/records", headers=fam.h, json=shared.payload(
+        "feeding", data={**feed, "attachment_ids": [photo]}))
+    assert pictured.status_code == 422, pictured.text
+    plain = await save(fam, fam.h, "feeding", data=feed)
+    await delete(fam, fam.hc, plain)
+
+
 async def test_without_recovery_a_photographed_log_is_never_deleted(fam):
     await importlib.import_module("migrations.072_add_baby_recently_deleted").revert_migration(migration_engine=fam.api.engine)
     photo = await recheck.upload(fam.api, fam.family, "owner")
