@@ -318,6 +318,8 @@ async def test_shot_and_growth_match_the_clinic_day_until_their_time_is_edited(b
 
 
 @pytest.mark.parametrize("question", [
+    "When is my postpartum visit?", "When is my 36-week appointment?", "When is my follow-up appointment?",
+    "When is my ultrasound visit?", "When do I see my doctor?", "When is my next doctor’s appointment?",
     "What was my weight today?", "When is my next doctor appointment?", "When are my appointments?",
     "When was my OB visit?", "My last check-up?", "What did I weigh this morning?", "How much do I weigh now?",
     "Did my glucose test results come back today?", "What did the doctor say at my 36 week visit?",
@@ -388,6 +390,8 @@ async def test_unknown_clinic_zone_uses_the_profile_day():
 
 
 def test_child_and_parent_topics_are_resolved_independently():
+    assert permissions_for("What was my weight and Ana's weight?") == {"saved", "logs", "growth"}
+    assert permissions_for("When is my next appointment and Ana's next checkup?") == {"saved", "logs", "appointments"}
     assert permissions_for("Compare my weight and her weight") == {"saved", "logs", "growth"}
     assert permissions_for("When are my appointment and her next appointment?") == {"saved", "logs", "appointments"}
     assert permissions_for("When is my baby's next appointment?") == {"saved", "appointments"}

@@ -95,8 +95,12 @@ RECORD_TOPICS = {
 # Remove only the personal reference before matching child topics. A second reference to the
 # same kind of record ("my weight and her weight") must still offer both reads.
 PERSONAL_RECORD = re.compile(
-    r"\b(?:i (?:weigh|weighed)|my (?:(?:own|next|last|previous|doctor'?s?|ob|prenatal|blood|glucose|lab|"
-    r"\d+[- ]weeks?) )*(?:weight|measurements?|appointments?|visits?|check-?ups?|tests?(?: results?)?|results?))\b",
+    r"\b(?:i (?:weigh|weighed)|my "
+    # Allow descriptions like "36-week follow-up", without crossing a new subject or possessive.
+    r"(?:(?!(?:and|or|but|for|about|with|his|her|their|she|he|baby|child|daughter|son|little|newborn|"
+    r"infant|toddler|kid|girl|boy|babies|children)\b)[\w-]+ ){0,4}?"
+    r"(?:weight|measurements?|appointments?|visits?|check-?ups?|tests?(?: results?)?|results?|"
+    r"doctor(?:'s)?(?: appointment| visit)?|midwife|clinic|ultrasound(?: visit| appointment)?))\b",
     re.I,
 )
 JOURNAL_QUESTION = re.compile(
