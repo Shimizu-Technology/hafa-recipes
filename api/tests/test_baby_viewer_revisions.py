@@ -136,11 +136,11 @@ async def test_a_queued_caregiver_delete_lands_the_same_and_keeps_the_parents_ph
     # The latest photos, the hidden one too, are the parents' to recover; the caregiver sees nothing either way.
     items = (await c.get(f"{API}/trash", headers={**mine, "X-Baby-Client": "3"})).json()["items"]
     assert [(item["kind"], item["entry"]["kind"], item["entry"].get("deleted"), sorted(f["id"] for f in item["files"]))
-            for item in items] == [("file", "diaper", True, sorted(photos))]
-    assert "deleted_by" not in items[0]
+            for item in items] == [("file", "diaper", True, [photo]) for photo in photos]
+    assert all("deleted_by" not in item for item in items)
     assert (await c.get(f"{API}/trash", headers={**theirs, "X-Baby-Client": "3"})).json()["items"] == []
-    for photo in photos:
-        assert (await c.get(f"{API}/trash/{items[0]['id']}/files/{photo}", headers={**theirs, "X-Baby-Client": "3"})).status_code == 404
+    for item, photo in zip(items, photos, strict=True):
+        assert (await c.get(f"{API}/trash/{item['id']}/files/{photo}", headers={**theirs, "X-Baby-Client": "3"})).status_code == 404
     async with baby_api.sessions() as db:
         assert {(await db.get(BabyAttachment, photo)).state for photo in photos} == {"deleted"}
 

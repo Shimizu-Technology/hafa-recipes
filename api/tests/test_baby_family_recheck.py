@@ -343,20 +343,32 @@ async def test_race_attachment_deleted_during_copy(fam, monkeypatch):
     assert not await assert_staged_object_collectable(fam, done)
 
 
-async def test_race_other_reference_removed_during_copy(fam, monkeypatch):
+@pytest.mark.parametrize("erase_hold", [False, True])
+async def test_race_other_reference_removed_during_copy(fam, monkeypatch, erase_hold):
+    from app.domains.baby.trash import BabyTrash
+
     await enable_recovery(fam)
     asset, moving, other = await setup_shared_asset(fam)
     async def act():
         r = await fam.c.delete(f"{API}/records/{other['id']}?revision={other['revision']}", headers=fam.h)
         assert r.status_code in {200, 204}, r.text
+        # The original stays in the family until the last recovery item is explicitly erased.
+        async with fam.api.sessions() as db:
+            item = (await db.scalars(select(BabyTrash).where(BabyTrash.record_id == other["id"]))).one()
+            assert item.attachment_ids == [asset]
+        if erase_hold:
+            erased = await fam.c.delete(f"{API}/trash/{item.id}", headers=fam.h)
+            assert erased.status_code == 204, erased.text
     done = during_copy(monkeypatch, act)
     r = await fam.c.post(f"{API}/records/{moving['id']}/move", headers=fam.h, json={"space_id": str(fam.personal), "revision": moving["revision"]})
     assert r.status_code == 200, r.text
-    assert r.json()["data"]["attachment_ids"] == [asset], "file should move in place"
-    assert not await assert_staged_object_collectable(fam, done)
+    moved, = r.json()["data"]["attachment_ids"]
+    assert (moved == asset) == erase_hold
+    assert bool(await assert_staged_object_collectable(fam, done)) == (not erase_hold)
     async with fam.api.sessions() as db:
         row = await db.get(BabyAttachment, asset)
-        assert row.state == "ready" and str(row.space_id) == str(fam.personal)
+        assert row.state == "ready" and row.space_id == (fam.personal if erase_hold else fam.family)
+        assert (await db.get(BabyAttachment, moved)).space_id == fam.personal
     from app.domains.baby import storage
     assert storage.local_path(row.object_key).exists(), "cleanup hit the real object"
 
@@ -713,6 +725,7 @@ async def test_f4_referenced_by_other_parents_record_survives_leave(fam):
 
 
 async def enable_recovery(fam):
+    fam.api.settings.baby_shared_photo_holds_enabled = True
     # A saved post's photo is only deleted where Recently Deleted can keep it (072, #1241).
     async with fam.api.sessions() as db:
         for ddl in importlib.import_module("migrations.072_add_baby_recently_deleted").DDL:
