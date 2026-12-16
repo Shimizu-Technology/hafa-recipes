@@ -24,7 +24,8 @@ the worker erased the files within seconds, and S3 versioning is off.
   (and `parents` in a family). Restoring another entry can revive a photo under the same ID. Separate items
   keep any later Birth day protection limited to that photo. Photos still used by another entry or import
   stay there. With shared holds enabled, each also gets its own recovery item so a later Birth day link
-  cannot block recovery of other photos. With shared holds disabled, those photos get no recovery item.
+  cannot block recovery of other photos. With shared holds disabled, the API refuses the
+  entire delete if any photo would need a shared hold. It leaves the entry and all attachments intact.
   Only the family's parents or the personal owner see these items. A caregiver's delete returns the same
   response with or without hidden photos. The list marks each item
   `entry.deleted` and never says who deleted it. It comes back only as a separate private entry (`restricted`), never
@@ -336,7 +337,17 @@ and space) and `test_baby_family_legacy.py` (builds 32 and 61 to 75, flag on and
 ### Rolling out independent photo recovery
 
 Deploy the API and cleanup worker with `BABY_SHARED_PHOTO_HOLDS_ENABLED=false` (the default).
-This preserves the previous behavior for new removals while another entry still uses the photo.
+While the switch is off, removing a photo from an entry keeps the previous behavior. For deletes under #1241,
+the API checks for other live entries and queued or processing imports that will still need the photo. If any
+remain, it refuses the entire delete with `409 recovery_unavailable`. This includes mixed selections.
+An import cancelled by that same delete does not count. The API checks that every photo was accounted for
+again before committing. The app offers Retry in Sync.
+
+During this pause caregivers receive the same refusal on every otherwise permitted diaper or event delete,
+including entries without photos. A different response would reveal hidden photos. Parent-only actions
+still return 403. Caregiver deletes of feeds remain available. Before release, verify that the shared
+hold writer is enabled for normal caregiver deletion and that a queued delete can be retried after a pause.
+
 Enable creation only after all old cleanup workers have drained and restore permissions are verified.
 When a record moves between spaces, a recoverable photo stays in its original space through expiry.
 The moving record gets a copy. Records moving together during family creation share one copy.
