@@ -294,6 +294,31 @@ async def test_deleted_diaper_marks_birth_day_photos_as_original_only(fam, later
     assert await stored(fam, photo)
 
 
+@pytest.mark.parametrize("shared_holds", [False, True])
+async def test_late_birth_day_link_does_not_trap_other_deleted_diaper_photos(fam, shared_holds):
+    fam.api.settings.baby_shared_photo_holds_enabled = shared_holds
+    child = await child_named(fam, "K")
+    photo, other, only = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(3)]
+    await save(fam, fam.h, data={"moment": True, "attachment_ids": [photo, other]})
+    diaper = await save(fam, fam.h, "diaper", child_id=child, data={"type": "wet", "attachment_ids": [photo, only, other]})
+    await delete(fam, fam.h, diaper)
+    await save(fam, fam.h, child_id=child, data={"birth_step": "check", "check": {}, "attachment_ids": [photo]})
+    visible = await listed(fam, reads(fam)["owner"])
+    expected = {only: False, other: False, photo: True} if shared_holds else {only: False}
+    assert all(len(item["files"]) == 1 for item in visible)
+    assert {item["files"][0]["id"]: bool(item["entry"].get("original_only")) for item in visible} == expected
+    assert await listed(fam, reads(fam)["caregiver"]) == []
+    for item in await held(fam):
+        restored = await restore_photo(fam, item, to="restricted")
+        if item.attachment_ids == [photo]:
+            assert restored.status_code == 409 and restored.json()["detail"]["code"] == "stays_on_entry"
+        else:
+            assert restored.status_code == 200, restored.text
+            data = restored.json()["record"]["data"]
+            assert data["private_recovery"] and len(data["attachment_ids"]) == 1
+    assert await stored(fam, photo) and await stored(fam, other)
+
+
 async def test_a_deleted_visit_keeps_its_photos_and_its_papers_go_as_before(fam):
     photo, paper = [await recheck.upload(fam.api, fam.family, "owner") for _ in range(2)]
     async with fam.api.sessions() as db:

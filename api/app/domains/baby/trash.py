@@ -394,12 +394,17 @@ async def keep_photos(db, access, generation, row, snapshot, identifiers, *, unc
     linked.update(await retained_birth_photos(db, access.actor, row, photos, retired, at))
     family = space_kind(access, row.space_id) == "family"
     origin = {**file_snapshot(access, row, snapshot), "deleted_entry": True, **({"parents": True} if family else {})}
+    # A live photo can acquire a Birth day link later. Its protection must never block a sibling photo.
+    groups = [[file] for file in shared_files]
     for protected in (False, True):
-        group = sorted((file for file in retired + shared_files if (str(file.id) in linked) == protected),
+        group = sorted((file for file in retired if (str(file.id) in linked) == protected),
                        key=lambda file: order[str(file.id)])
         if group:
-            group_snapshot = {**origin, "protected_files": [str(file.id) for file in group]} if protected else origin
-            db.add(trash_row(access, row, "file", group, shared(group_snapshot, group), await hold(db, access.actor, group, at), at))
+            groups.append(group)
+    for group in groups:
+        snapshot_files = [str(file.id) for file in group if str(file.id) in linked]
+        group_snapshot = {**origin, "protected_files": snapshot_files} if snapshot_files else origin
+        db.add(trash_row(access, row, "file", group, shared(group_snapshot, group), await hold(db, access.actor, group, at), at))
     return True
 
 
