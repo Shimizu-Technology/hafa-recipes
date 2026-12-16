@@ -216,6 +216,27 @@ describe("the latest beside the one before", () => {
     expect(compare([row({ head: 35, head_unit: "cm" }, "2027-01-10T02:00:00.000Z")], "head")).toEqual(["Latest: 35 cm (2027-01-10, Logged)", "No earlier head circumference to compare with."]);
     expect(compare([], "head")).toBeUndefined();
   });
+  it("keeps the direction of changes smaller than the displayed precision", () => {
+    for (const [unit, start, end, text] of [["kg", 3.4, 3.404, "Up less than 0.01 kg"], ["lb", 8, 7.999, "Down less than 0.1 oz"]] as const) {
+      expect(compare([row({ weight: start, weight_unit: unit }, "2027-01-10T02:00:00Z"),
+        row({ weight: end, weight_unit: unit }, "2027-01-11T02:00:00Z")], "weight")!.at(-1)).toBe(text + " over 1 day");
+    }
+  });
+  it("keeps pre-birth entries out of the comparison beside a birth weight", () => {
+    const rows = [row({ weight: 3.3, weight_unit: "kg" }, "2026-12-09T02:00:00Z")];
+    expect(compare(rows, "weight", { weight_at_birth_g: 3400 })).toEqual([
+      "Latest: 3.4 kg (2026-12-10, At birth)", "No earlier weight to compare with."]);
+    expect(compare(rows, "weight")).toBeUndefined();
+  });
+  it("orders measurements and omitted values by the same clinic and profile calendar days", () => {
+    const visitInfo = () => ({ child_id: child.id, occurred_at: "2027-01-11T01:00:00Z", data: { completed_test: true, timezone: "America/Los_Angeles" } });
+    const entries = [row({ weight: 4, weight_unit: "kg", event_id: "visit" }, "2027-01-11T01:00:00Z"),
+      row({ weight: 5, weight_unit: "kg" }, "2027-01-10T23:00:00Z"),
+      row({ length: 55, length_unit: "cm", event_id: "visit" }, "2027-01-11T02:00:00Z")];
+    const points = measuredOn(entries, child, null, "weight", tz, undefined, visitInfo);
+    expect(latestChange(points, "weight", { child, entries, now, timeZone: tz, visitInfo, source: () => "", dateWords: day => day })?.lines)
+      .toEqual(["Latest: 5 kg (2027-01-11)", "Before: 4 kg (2027-01-10)", "Up 1 kg over 1 day"]);
+  });
   it("names a newer entry that left this measure out, rather than reading it as no change", () => {
     const rows = [row({ weight: 4, weight_unit: "kg", head: 35, head_unit: "cm" }, "2027-01-10T02:00:00.000Z"), row({ weight: 4.5, weight_unit: "kg", head: 36, head_unit: "cm" }, "2027-01-20T02:00:00.000Z"),
       row({ weight: 5, weight_unit: "kg" }, "2027-02-01T02:00:00.000Z")];

@@ -69,7 +69,7 @@ function AvailableGrowth() {
     // Setup's "At birth" is changed in Edit details. A caregiver can't, so they get the baby's page.
     parent = !!child && canChangeBaby(b.state.bootstrap, child);
   // The latest beside the one before, under the button so nothing above it moves when one is added (UI-07).
-  const change = child ? latestChange(points, measure, { child, entries: care.all, now, timeZone, source: (point) => point.atBirth ? "At birth" : point.goingHome ? "Going home" : visitTitle(point) || "Logged" }) : null;
+  const change = child ? latestChange(points, measure, { child, entries: care.all, now, timeZone, visitInfo, source: (point) => point.atBirth ? "At birth" : point.goingHome ? "Going home" : visitTitle(point) || "Logged" }) : null;
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;
   const chooser = <Section title="Which chart">
     <Copy kind="small" tone="muted">CDC’s charts are separate for boys and girls.</Copy>

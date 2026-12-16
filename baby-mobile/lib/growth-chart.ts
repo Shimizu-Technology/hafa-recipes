@@ -123,26 +123,30 @@ export function birthWords(child: { birth_date?: string | null; details?: AtBirt
   });
 }
 
+type VisitInfo = (id: string) => { child_id: BabyRecord["child_id"]; occurred_at: string; data: Pick<BabyRecord["data"], "completed_test" | "timezone"> } | undefined;
+
+// A measurement follows the clinic calendar until its date is edited.
+function measurementDay(record: BabyRecord, profileDay: string, timeZone?: string | null, visitInfo?: VisitInfo) {
+  const data = record.data, visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
+  if (data.visit_time_edited || !visit?.data.completed_test || visit.child_id !== record.child_id) return profileDay;
+  const zone = visit.data.timezone ?? timeZone, day = recordDay(record.occurred_at, zone);
+  return day === recordDay(visit.occurred_at, zone) ? day : profileDay;
+}
+
 /** This baby's measurements of one kind, oldest first. The value stays in the unit she entered, and is compared in CDC's. */
 export function measuredOn(rows: readonly BabyRecord[], child: { id: string; birth_date?: string | null; details?: AtBirth | null }, sex: ChartSex | null, measure: Measure, timeZone?: string | null, today?: string,
-  visitInfo?: (id: string) => { child_id: BabyRecord["child_id"]; occurred_at: string; data: Pick<BabyRecord["data"], "completed_test" | "timezone"> } | undefined) {
+  visitInfo?: VisitInfo) {
   const points: GrowthPoint[] = [];
   for (const record of rows) {
     const data = record.data as Record<string, unknown>, value = data[measure], unit = data[`${measure}_unit`] as ChartUnit | undefined;
     if (record.kind !== "growth" || record.child_id !== child.id || typeof value !== "number" || !(value > 0) || !Number.isFinite(value) || !unit || !unitsFor[measure].includes(unit) || !child.birth_date) continue;
-    // Age is a calendar-day difference. Keep the actual measurement instant
-    // intact. A date edited away from the checkup follows the profile calendar.
-    const visit = typeof data.event_id === "string" ? visitInfo?.(data.event_id) : undefined;
-    const profileDay = recordDay(record.occurred_at, timeZone);
-    const day = !data.visit_time_edited && visit?.data.completed_test && visit.child_id === child.id
-      && recordDay(record.occurred_at, visit.data.timezone ?? timeZone) === recordDay(visit.occurred_at, visit.data.timezone ?? timeZone)
-      ? recordDay(record.occurred_at, visit.data.timezone ?? timeZone) : profileDay;
+    const profileDay = recordDay(record.occurred_at, timeZone), day = measurementDay(record, profileDay, timeZone, visitInfo);
     // Age follows the clinic calendar. Compare the measurement and today in the same profile zone.
     const months = ageMonths(child.birth_date, day), metric = toMetric(value, unit), onChart = (!today || profileDay <= today) && months >= 0 && months <= lastMonth;
     points.push({ record, ...(isGoingHome(record) ? { goingHome: true } : {}), day, months, metric, shown: value, unit, onChart, text: measure === "weight" ? weightText(value, unit) : `${value} ${unit}`,
       percentile: sex && onChart ? percentile(sex, measure, months, metric) : null });
   }
-  points.sort((a, b) => a.months - b.months || a.record!.occurred_at.localeCompare(b.record!.occurred_at));
+  points.sort((a, b) => a.months - b.months || Date.parse(a.record!.occurred_at) - Date.parse(b.record!.occurred_at));
   const metric = birthMetric(child.details, measure);
   if (metric && child.birth_date && !points.some((point) => point.day === child.birth_date && !point.goingHome && !(point.record && isVisitMeasure(point.record)))) {
     const unit = points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
@@ -168,10 +172,10 @@ function changeText(latest: GrowthPoint, previous: GrowthPoint, measure: Measure
   const raw = previous.unit === latest.unit ? latest.shown - previous.shown : fromMetric(latest.metric - previous.metric, latest.unit);
   if (measure === "weight" && latest.unit === "lb") {
     const ounces = Math.round(Math.abs(raw) * 160) / 10;
-    return { sign: Math.sign(raw) * (ounces ? 1 : 0), text: ounces >= 16 ? weightText(ounces / 16, "lb") : `${ounces} oz` };
+    return { sign: Math.sign(raw), text: !ounces ? "less than 0.1 oz" : ounces >= 16 ? weightText(ounces / 16, "lb") : `${ounces} oz` };
   }
   const step = Math.round(Math.abs(raw) * 100) / 100;
-  return { sign: Math.sign(raw) * (step ? 1 : 0), text: `${step} ${latest.unit}` };
+  return { sign: Math.sign(raw), text: `${step || "less than 0.01"} ${latest.unit}` };
 }
 const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
@@ -181,14 +185,18 @@ const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { m
  * `entries` are the growth entries on hand, so a newer one of this baby's that left this measure out says so, rather
  * than reading as no change.
  */
-export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, source, dateWords = dayWords }: {
-  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string }) {
-  const happened = points.filter((point) => !point.record || Date.parse(point.record.occurred_at) <= now.getTime()), latest = happened[happened.length - 1];
+export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, visitInfo, source, dateWords = dayWords }: {
+  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; visitInfo?: VisitInfo; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string }) {
+  const happened = points.filter((point) => point.months >= 0 && (!point.record || Date.parse(point.record.occurred_at) <= now.getTime())), latest = happened[happened.length - 1];
   if (!latest) return null;
   const previous = happened[happened.length - 2] ?? null, name = measure === "head" ? "head circumference" : measureWords[measure].toLowerCase(),
     from = (point: GrowthPoint) => [dateWords(point.day), source(point)].filter(Boolean).join(", "),
-    skipped = entries.filter((row) => row.kind === "growth" && row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime() && !points.some((point) => point.record?.id === row.id)
-      && (latest.record ? row.occurred_at > latest.record.occurred_at : recordDay(row.occurred_at, timeZone) > latest.day)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0],
+    measured = new Set(points.map(point => point.record?.id)),
+    // Use the chart's day order, breaking same-day ties by the actual instant.
+    skipped = entries.filter(row => row.kind === "growth" && row.child_id === child.id && !measured.has(row.id) && Date.parse(row.occurred_at) <= now.getTime())
+      .map(row => ({ day: measurementDay(row, recordDay(row.occurred_at, timeZone), timeZone, visitInfo), at: Date.parse(row.occurred_at) }))
+      .filter(row => row.day > latest.day || (row.day === latest.day && latest.record && row.at > Date.parse(latest.record.occurred_at)))
+      .sort((a, b) => b.day.localeCompare(a.day) || b.at - a.at)[0],
     lines = [`Latest: ${latest.text} (${from(latest)})`];
   if (previous) {
     const converted = plottedIn(previous, latest.unit),
@@ -199,6 +207,6 @@ export function latestChange(points: readonly GrowthPoint[], measure: Measure, {
       over = days === 0 ? "on the same day" : `over ${days} day${days === 1 ? "" : "s"}`;
     lines.push(`Before: ${before} (${from(previous)})`, sign ? `${sign > 0 ? "Up" : "Down"} ${text} ${over}` : `No change ${over}`);
   } else lines.push(`No earlier ${name} to compare with.`);
-  if (skipped) lines.push(`The ${dateWords(recordDay(skipped.occurred_at, timeZone))} entry has no ${name}, so it isn’t compared.`);
+  if (skipped) lines.push(`The ${dateWords(skipped.day)} entry has no ${name}, so it isn’t compared.`);
   return { latest, previous, lines };
 }

@@ -811,6 +811,21 @@ describe("the visit page (D3a)", () => {
     expect(row("mine").props.detail).toBe("A parent’s note");
     expect(row("said").props.detail).toBeUndefined();
   });
+  it("moves the same question field and next steps across both midnight transitions", async () => {
+    at("2026-10-31");
+    setup([visit]);
+    const page = () => <VisitSections visit={visit}>{React.createElement("NextSteps")}</VisitSections>;
+    await mount(page());
+    const field = all("Field")[0], steps = all("NextSteps")[0];
+    expect(stages()[0]).toBe("Questions for the doctor");
+    for (const day of ["2026-11-01", "2026-11-02"]) {
+      vi.setSystemTime(new Date(day + "T02:00:00Z"));
+      await act(async () => renderer!.update(page()));
+      expect(stages()[0]).toBe(day.endsWith("01") ? "At the visit" : "From the visit");
+      expect(all("Field")[0]).toBe(field);
+      expect(all("NextSteps")[0]).toBe(steps);
+    }
+  });
   it("on the visit's day, leads with the buttons for what happens at it, then the questions to ask", async () => {
     // Nov 1 in Guam: the checkup's own day there, though it's still Oct 31 in UTC.
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-01T02:00:00Z"));

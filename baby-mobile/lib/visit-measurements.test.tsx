@@ -292,6 +292,35 @@ it("does not carry a measurement into a new sign-in for the same account", async
   expect(field("Pounds").props.value).toBe("");
 });
 
+it("refuses a cancelled first occurrence even though the series still starts on that date", async () => {
+  const event = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: isla.id,
+    occurred_at: visitAt, data: { category: "appointment", recurrence: { frequency: "weekly", interval: 1 } } }), revision: 1 };
+  const b = setup([isla], [event]);
+  await mount(event);
+  await act(async () => field("Pounds").props.onChange("11"));
+  b.state = { ...b.state, records: [{ ...event, data: { ...event.data,
+    exceptions: [{ original_start: visitAt, cancelled: true, overrides: null }] } }] };
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.state.outbox).toHaveLength(0);
+  expect(field("Pounds").props.value).toBe("11");
+  expect(all("Notice")[0].props.children).toContain("visit changed");
+});
+
+it("keeps a family draft through a personal reset but clears it for a new family generation", async () => {
+  const b = setup([isla]), visit = { id: "visit", child_id: isla.id, space_id: "fam" };
+  b.state.bootstrap.spaces = [{ id: "fam", kind: "family", generation: 1, access_version: 1, membership_key: "same", role: "parent" }];
+  await mount(visit);
+  await act(async () => field("Pounds").props.onChange("11"));
+  await act(async () => renderer!.unmount());
+  b.state.bootstrap.generation++;
+  await mount(visit);
+  expect(field("Pounds").props.value).toBe("11");
+  await act(async () => renderer!.unmount());
+  b.state.bootstrap.spaces[0].generation++;
+  await mount(visit);
+  expect(field("Pounds").props.value).toBe("");
+});
+
 it("refuses an appointment rescheduled while the measurement waits to save", async () => {
   const event = { ...optimisticRecord({ id: "visit", kind: "event", title: "Checkup", body: "", child_id: isla.id,
     occurred_at: visitAt, data: { category: "appointment" } }), revision: 1 };

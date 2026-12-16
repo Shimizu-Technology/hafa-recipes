@@ -35,12 +35,12 @@ function formsFor(session: object) {
 // Sharing changes elsewhere advance the access version without changing who owns this draft.
 function draftScope(state: DeviceState, id?: string) {
   const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
-  return [boot?.generation, id, generationOf(boot, id), space?.role, space?.kind === "family" ? birthGrant(state, id) : undefined];
+  return [id, generationOf(boot, id), space?.role, space?.kind === "family" ? birthGrant(state, id) : undefined];
 }
 
 function accessStamp(state: DeviceState, id?: string) {
   const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
-  return JSON.stringify([...draftScope(state, id),
+  return JSON.stringify([boot?.generation, ...draftScope(state, id),
     Math.max(space?.access_version ?? 0, id ? state.changes?.access?.[id] ?? 0 : 0)]);
 }
 
@@ -81,6 +81,9 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
       const latest = pendingRecords(state).find(row => row.id === visit.id);
       if (!latest && listed) return false;
       if (latest) {
+        // occurrenceAt falls back to the first date, even when that date was cancelled.
+        const selected = Date.parse(at ?? latest.occurred_at);
+        if (latest.data.exceptions?.some(item => item.cancelled && Date.parse(item.original_start) === selected)) return false;
         const shown = occurrenceAt(latest, at);
         if (latest.kind !== "event" || latest.space_id !== visit.space_id ||
             (when && Date.parse(shown.occurrence_start) !== Date.parse(when)) ||

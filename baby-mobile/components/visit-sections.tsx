@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
@@ -183,7 +183,7 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
   const summary = (child?: string) => router.push({ pathname: "/doctor-summary", params: { child, ...(detached ? { detached: "1" } : {}), ...(visitOnly ? { visitOnly: "1" } : {}), visit: visit.id, visitTitle: visit.title, at: visit.occurred_at, visitAt: returnAt, series: visit.data?.recurrence ? "1" : undefined, allDay: visit.data?.all_day ? "1" : undefined, ...(visit.data?.completed_test ? { completedTest: "1" } : {}), eventZone: visit.data?.timezone } });
   // A long list of saved questions waits behind one row, so it never buries what comes after it.
   const shownLoose = allSaved ? loose : loose.slice(0, 3);
-  const questions = <>
+  const questions = <Fragment key="questions">
     <View style={{ gap: 10 }}>
       <Copy kind="heading">{series ? "Questions for this repeating visit" : "Questions for the doctor"}</Copy>
       {series && <Copy kind="small" tone="muted">Questions and notes belong to every date of this repeating visit.</Copy>}
@@ -204,8 +204,8 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
         {loose.length > shownLoose.length && <Row title={`Show ${loose.length - shownLoose.length} more saved`} icon="chevron-down-outline" onPress={() => setAllSaved(true)} />}
       </Grouped>
     </View>}
-  </>;
-  const happened = <>
+  </Fragment>;
+  const happened = <Fragment key="visit">
     {event && <View style={{ gap: 10 }}>
       <Copy kind="heading">{stage === "after" ? "From the visit" : "At the visit"}</Copy>
       <VisitActions visit={visit} event={event} at={at} />
@@ -222,10 +222,11 @@ export function VisitSections({ visit, detached = false, children: nextSteps }: 
       </Grouped>}
     </View>}
     {event && <VisitPapers event={event} adding={false} />}
-  </>;
-  return stage === "before" ? <>{questions}{happened}{nextSteps}</>
-    : stage === "day" ? <>{happened}{questions}{nextSteps}</>
-      : <>{happened}{nextSteps}{questions}</>;
+  </Fragment>;
+  const steps = <Fragment key="steps">{nextSteps}</Fragment>;
+  return stage === "before" ? <>{questions}{happened}{steps}</>
+    : stage === "day" ? <>{happened}{questions}{steps}</>
+      : <>{happened}{steps}{questions}</>;
 }
 /** What's already on an event that's no longer an appointment. Changing its category doesn't take her words away. */
 export function VisitLinks({ visit }: { visit: Pick<BabyRecord, "id"> & Partial<Pick<BabyRecord, "data" | "occurred_at" | "child_id" | "space_id" | "created_by">> }) {
