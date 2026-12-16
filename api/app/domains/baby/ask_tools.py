@@ -57,13 +57,13 @@ NOT_IN_DAY_LOG = ("source", "collection", "journal")
 LOG_QUESTION = re.compile(
     r"\b(feed\w*|fed|ate|eat\w*|nurs\w*|breast\w*|bottle\w*|formula|pump\w*|sleep\w*|slept|nap\w*|woke|awake|diaper\w*|"
     r"poo\w*|pee\w*|wet|dirty|stool\w*|texture\w*|contraction\w*|kick\w*|medicine\w*|meds?|medication\w*|prescri\w*|antibiotic\w*|dose\w*|dosage|gave|given|"
-    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|log|logs|logged|"
+    r"tylenol|acetaminophen|paracetamol|ibuprofen|motrin|advil|vitamin\w*|prenatal\w*|supplement\w*|blood pressure|bp|temperature|growth|weight|"
     r"stats?|totals?|calendar|appointment\w*|visit\w*|event\w*|schedule\w*|birthday\w*|baptism|due|doctor)\b",
     re.I,
 )
 # Words about when or how much, which say what to read only beside something to read about.
 GENERAL_QUESTION = re.compile(
-    r"\b(count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
+    r"\b(log|logs|logged|count|how many|how much|how often|last time|when did|today|tonight|yesterday|morning|afternoon|"
     r"evening|week|weeks|month|months|day|days|date|dates|next|upcoming|happen\w*|going on|doing|update\w*|recap|"
     r"overview|everything|lately|recent\w*|how(?:'s| is| was| has| have))\b",
     re.I,
@@ -625,7 +625,7 @@ class ChildArguments(DomainModel):
 async def chosen_child(tools, db, owner, raw):
     """The child a care read is about. A chosen child's question never falls back to logs nobody was given."""
     child = await which_child(tools, db, owner, raw)
-    if nobodys_logs(tools, child):
+    if child is None:
         raise NotThisChild()
     return child
 

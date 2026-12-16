@@ -116,7 +116,10 @@ class WorldTools:
             self._entries(day["entries"])
             return day
         if name == "care_stats":
-            return actor["stats"].get(arguments.get("range"), {"error": "not_found"})
+            result = actor["stats"].get(arguments.get("range"), {"error": "not_found"})
+            self._entries([{"id": row["record_id"], "kind": row["kind"], "title": row["kind"].capitalize(),
+                            "excerpt": row["summary"]} for row in result.get("sources", {}).get("records", [])])
+            return result
         if name == "events":
             first, last = arguments.get("from_date", ""), arguments.get("to_date", "9999")
             shown = [item for item in actor["events"] if first <= item["occurrence_start"][:10] <= last]

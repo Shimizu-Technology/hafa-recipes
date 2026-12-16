@@ -114,6 +114,20 @@ async def test_care_fixture_citations_survive_answer_validation(tool):
     assert result["task_success"], result
 
 
+async def test_totals_cite_the_counted_logs_returned_as_sources():
+    identifier = "a0000000-0000-4000-8000-000000000093"
+    actor = DATASET["actors"][A]
+    stats = actor["stats"]
+    source = {"record_id": identifier, "kind": "diaper", "summary": "Dirty diaper"}
+    week = {**stats["7d"], "sources": {"records": [source]}}
+    dataset = {**DATASET, "actors": {A: {**actor, "stats": {**stats, "7d": week}}}}
+    case = {**case_named("totals_poos_week"), "required_citations": [identifier]}
+    provider = Scripted(call_reply("care_stats", range="7d", from_date=None, to_date=None, child_id=None),
+                        answer_reply("She had 9 poos logged in the past 7 days.", citation_ids=[identifier]))
+    result = await evaluation.evaluate_case(provider, case, dataset, "gpt-6-luna", "low", 1)
+    assert result["task_success"], result
+
+
 async def test_a_good_totals_answer_passes_with_the_right_tool():
     provider = Scripted(call_reply("care_stats", range="7d", from_date=None, to_date=None, child_id=None),
                         answer_reply("She had 9 poos logged in the past 7 days."))
