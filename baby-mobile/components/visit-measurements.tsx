@@ -1,19 +1,25 @@
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { growthWords } from "@/lib/care-format";
 import { messageFor } from "@/lib/models";
 import { dataFrom, startForm, type LogForm } from "@/lib/more-logs";
+import { pendingRecords } from "../lib/outbox";
 import { careWrite, logCare } from "@/lib/quick-care";
 import { bodyLimit, overBy, tooLongWords } from "@/lib/text-limits";
+import { generationOf } from "../lib/spaces";
 import { profileToday } from "@/lib/timing";
 import { dayKey, recordDay } from "@/lib/tracker";
 import { measuredAt, measuredBaby, checkupZone, visitDayOf, visitIsSeries, visitMeasurements, type Visit } from "@/lib/visits";
 import { Button, Copy, Field, Grouped, Notice, Row, tap, useToast } from "@/components/ui";
 import { LogFields } from "./log-fields";
 
-/** What she's typed in the Numbers sheet, by visit, so closing it for a moment doesn't lose it. In memory only. */
+/**
+ * What she's typed in the Numbers sheet, so closing it for a moment doesn't lose it. In memory only, and held by account,
+ * by the baby's space as this phone may see it now, by visit, by date of a series and by baby: a sign-in, a change in
+ * access, another date or another baby never brings back what was typed for the first, which waits for it instead.
+ */
 const heldForms = new Map<string, { form: LogForm; note: string }>();
 
 /**
@@ -29,15 +35,26 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     child = adding ? measuredBaby(b.state.bootstrap?.children ?? [], visit, visitDay, today) : undefined,
     series = visitIsSeries(visit, b.records),
     rows = visitMeasurements(b.records, visit.id).filter((row) => !series || recordDay(row.occurred_at, timeZone) === visitDay),
-    // By baby too: an appointment changed to another baby never brings back what was typed for the first.
-    key = `${b.owner}:${visit.id}:${visit.child_id ?? ""}`, held = heldForms.get(key),
-    [form, setTyped] = useState<LogForm | null>(() => held?.form ?? (child ? startForm("growth", b.records, child.id) : null)), [note, setWords] = useState(held?.note ?? ""),
-    setForm = (next: LogForm) => { setTyped(next); heldForms.set(key, { form: next, note }); }, setNote = (next: string) => { setWords(next); if (form) heldForms.set(key, { form, note: next }); },
+    // A series' date by the one it was opened for, which a moved date keeps. One visit is one, whatever its date.
+    occurrence = series ? at ?? when ?? "" : "",
+    key = child ? [b.owner, generationOf(b.state.bootstrap, child.space_id) ?? "", visit.id, occurrence, child.id].join(":") : "", held = heldForms.get(key),
+    // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
+    form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
+    [, redraw] = useReducer((n: number) => n + 1, 0),
+    setForm = (next: LogForm) => { heldForms.set(key, { form: next, note: heldForms.get(key)?.note ?? note }); redraw(); },
+    setNote = (next: string) => { if (form) heldForms.set(key, { form: heldForms.get(key)?.form ?? form, note: next }); redraw(); },
     [problem, setProblem] = useState(""), [busy, setBusy] = useState(false);
   if (adding) { if (!child || !form) return <Notice>Measurements can be added from the day of the visit, once the baby is born. Nothing has changed.</Notice>; }
   else if (!rows.length) return null;
   async function save() {
     if (!child || !form || busy) return;
+    // Who it's for, checked against what this phone holds now: the visit may have moved to another baby or gone since
+    // this sheet drew. Nothing is sent then, and what she typed stays with the baby it was typed for.
+    const now = b.latest(), latest = pendingRecords(now).find((row) => row.id === visit.id),
+      gone = !latest && b.records.some((row) => row.id === visit.id),
+      baby = gone ? undefined : measuredBaby(now.bootstrap?.children ?? [], latest ? { ...visit, child_id: latest.child_id, space_id: latest.space_id } : visit, visitDay, today);
+    if (!b.current() || !baby || baby.id !== child.id || generationOf(now.bootstrap ?? undefined, baby.space_id) !== generationOf(b.state.bootstrap, child.space_id))
+      return setProblem("This visit changed while the sheet was open, so nothing was saved. What you typed is kept.");
     let data;
     try { data = dataFrom("growth", form); } catch (e) { return setProblem(messageFor(e)); }
     if (overBy(note, bodyLimit)) return setProblem(tooLongWords("note", overBy(note, bodyLimit)));
@@ -56,7 +73,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     } catch (e) { setProblem(messageFor(e)); } finally { setBusy(false); }
   }
   if (adding) return <View style={{ gap: 12 }}>
-    <LogFields id="growth" start={form!} onChange={setForm} />
+    <LogFields key={key} id="growth" start={form!} onChange={setForm} />
     <Field label="Note (optional)" value={note} onChange={setNote} multiline placeholder="Optional note about these measurements" />
     <Button size="lg" title="Save measurements" busy={busy} onPress={() => void save()} />
     {/* Under the button, and kept until the next Save, so nothing moves when it shows or goes. */}

@@ -18,7 +18,11 @@ export interface LogForm {
   top: string; bottom: string;
   /** A saved weight and how it reads, so editing something else can't round it. */
   savedWeight?: { value: number; lb: string; oz: string };
+  /** What she typed before a unit change converted it, so changing back gives it back exactly rather than a rounded copy. */
+  typed?: { weight?: Converted<Pick<LogForm, "lb" | "oz" | "kg">>; length?: Converted<string>; head?: Converted<string> };
 }
+/** The text she typed and its unit, and what the conversion showed, which is only still hers while it's unchanged. */
+interface Converted<T> { unit: string; text: T; shown: T }
 const blank: LogForm = { side: "both", amount: "", amountUnit: "oz", minutes: "", name: "", dose: "", value: "", unit: "f", method: "",
   weightUnit: "lb", lb: "", oz: "", kg: "", length: "", lengthUnit: "in", head: "", headUnit: "in", label: "", myWeight: "", myWeightUnit: "lb", top: "", bottom: "" };
 
@@ -61,17 +65,48 @@ export function formFrom(id: string, data: RecordData, title = ""): LogForm {
 const decimal = (value: string) => { const typed = value.trim(); return typed && !/,\d{3}$/.test(typed) ? Number(typed.replace(",", ".")) : Number.NaN; };
 const kgInLb = 0.45359237;
 
-/** Changing between lb and kg carries the weight over, so nothing typed is lost to the field that's gone. */
+const cmInInch = 2.54, hundredth = (value: number) => String(Math.round(value * 100) / 100);
+const without = (typed: LogForm["typed"], field: keyof NonNullable<LogForm["typed"]>) => { const rest = { ...typed }; delete rest[field]; return rest; };
+const weightShown = (form: LogForm) => ({ lb: form.lb, oz: form.oz, kg: form.kg });
+const same = (a: Pick<LogForm, "lb" | "oz" | "kg">, b: Pick<LogForm, "lb" | "oz" | "kg">) => a.lb === b.lb && a.oz === b.oz && a.kg === b.kg;
+
+/**
+ * Changing between lb and kg converts the weight, so nothing typed is lost to the field that's gone. Changing back,
+ * untouched, gives back exactly what she typed. A number it can't read stays as typed, in its own unit.
+ */
 export function changeWeightUnit(form: LogForm, weightUnit: LogForm["weightUnit"]): LogForm {
   if (form.weightUnit === weightUnit) return form;
+  const before = form.typed?.weight, typed = without(form.typed, "weight");
+  if (before && before.unit === weightUnit && same(before.shown, weightShown(form))) return { ...form, ...before.text, weightUnit, typed };
+  const origin = before && same(before.shown, weightShown(form)) ? before : { unit: form.weightUnit, text: weightShown(form) };
   if (weightUnit === "kg") {
+    if (!form.lb.trim() && !form.oz.trim()) return { ...form, weightUnit, typed };
     const pounds = (form.lb.trim() ? decimal(form.lb) : 0) + (form.oz.trim() ? decimal(form.oz) : 0) / 16;
-    return { ...form, weightUnit, kg: pounds > 0 ? String(Math.round(pounds * kgInLb * 100) / 100) : "", lb: "", oz: "" };
+    if (!(pounds > 0)) return form;
+    const next = { lb: "", oz: "", kg: hundredth(pounds * kgInLb) };
+    return { ...form, ...next, weightUnit, typed: { ...typed, weight: { ...origin, shown: next } } };
   }
-  const kilos = form.kg.trim() ? decimal(form.kg) : 0;
-  if (!(kilos > 0)) return { ...form, weightUnit, kg: "" };
-  const ounces = Math.round(kilos / kgInLb * 160) / 10, pounds = Math.floor(ounces / 16);
-  return { ...form, weightUnit, lb: String(pounds), oz: String(Math.round((ounces - pounds * 16) * 10) / 10), kg: "" };
+  if (!form.kg.trim()) return { ...form, weightUnit, typed };
+  const kilos = decimal(form.kg);
+  if (!(kilos > 0)) return form;
+  const ounces = Math.round(kilos / kgInLb * 160) / 10, pounds = Math.floor(ounces / 16),
+    next = { lb: String(pounds), oz: String(Math.round((ounces - pounds * 16) * 10) / 10), kg: "" };
+  return { ...form, ...next, weightUnit, typed: { ...typed, weight: { ...origin, shown: next } } };
+}
+
+/**
+ * Length and head circumference each have their own unit, as a saved entry can, and changing one converts its number
+ * rather than relabelling it. Untouched, changing back gives back what she typed; a number it can't read stays as typed.
+ */
+export function changeLengthUnit(form: LogForm, field: "length" | "head", next: "in" | "cm"): LogForm {
+  const unitKey = field === "length" ? "lengthUnit" : "headUnit", text = form[field], before = form.typed?.[field], typed = without(form.typed, field);
+  if (form[unitKey] === next) return form;
+  if (!text.trim()) return { ...form, [unitKey]: next, typed };
+  if (before && before.shown === text && before.unit === next) return { ...form, [field]: before.text, [unitKey]: next, typed };
+  const value = decimal(text);
+  if (!(value > 0)) return form;
+  const shown = hundredth(next === "cm" ? value * cmInInch : value / cmInInch), origin = before && before.shown === text ? before : { unit: form[unitKey], text };
+  return { ...form, [field]: shown, [unitKey]: next, typed: { ...typed, [field]: { ...origin, shown } } };
 }
 
 const plainLabel = (label: string) => label.trim().toLowerCase().replace(/’/g, "'");

@@ -31,6 +31,7 @@ function setup(children: Child[], records: BabyRecord[] = []) {
     owner: expect.getState().currentTestName,
     state: { ...emptyState(), records, bootstrap: { generation: 1, active: true, ai_available: false, children, profile: { display_name: "", timezone: guam, ai_consent: false } } } as DeviceState,
     get records() { return [...account.state.records, ...account.state.outbox.map((change: Mutation) => (change as any).record).filter(Boolean)]; },
+    latest: () => account.state, current: () => true,
     commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { account.state = change(account.state); }),
     queue: vi.fn(async (change: Mutation) => { account.state = { ...account.state, outbox: [...account.state.outbox, change] }; }),
   };
@@ -54,7 +55,7 @@ it("saves what was measured, with a note about it, as a Growth entry linked to t
   await act(async () => { field("Pounds").props.onChange("11"); });
   await act(async () => { field("Ounces").props.onChange("8"); });
   await act(async () => { field("Length in in").props.onChange("23"); });
-  await act(async () => { field("Head around in in").props.onChange("15.5"); });
+  await act(async () => { field("Head circumference in in").props.onChange("15.5"); });
   // Her note about the numbers, never labelled as the doctor's words: those stay in her private Journal (#978 review).
   expect(field("Note (optional)").props.placeholder).toBe("Optional note about these measurements");
   await act(async () => { field("Note (optional)").props.onChange("Right on track"); });

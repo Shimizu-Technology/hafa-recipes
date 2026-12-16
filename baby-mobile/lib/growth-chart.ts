@@ -162,3 +162,43 @@ export function chartFromChild(child: { details?: { sex?: string | null } | null
 }
 /** The chart reads in the unit of her latest measurement, and pounds and inches until there is one. */
 export const chartUnit = (points: readonly GrowthPoint[], measure: Measure): ChartUnit => points[points.length - 1]?.unit ?? (measure === "weight" ? "lb" : "in");
+
+/** A difference in the latest one's unit, from the numbers as typed when both are in it, so nothing is rounded twice. */
+function changeText(latest: GrowthPoint, previous: GrowthPoint, measure: Measure) {
+  const raw = previous.unit === latest.unit ? latest.shown - previous.shown : fromMetric(latest.metric - previous.metric, latest.unit);
+  if (measure === "weight" && latest.unit === "lb") {
+    const ounces = Math.round(Math.abs(raw) * 160) / 10;
+    return { sign: Math.sign(raw) * (ounces ? 1 : 0), text: ounces >= 16 ? weightText(ounces / 16, "lb") : `${ounces} oz` };
+  }
+  const step = Math.round(Math.abs(raw) * 100) / 100;
+  return { sign: Math.sign(raw) * (step ? 1 : 0), text: `${step} ${latest.unit}` };
+}
+const dayWords = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * The latest of one measure beside the one before it, for this baby, in the latest one's unit, with each one's date and
+ * where it came from. Only what has happened counts. It says how much and over how long, and nothing about what that means.
+ * `entries` are the growth entries on hand, so a newer one of this baby's that left this measure out says so, rather
+ * than reading as no change.
+ */
+export function latestChange(points: readonly GrowthPoint[], measure: Measure, { child, entries, now, timeZone, source, dateWords = dayWords }: {
+  child: { id: string }; entries: readonly BabyRecord[]; now: Date; timeZone?: string | null; source: (point: GrowthPoint) => string; dateWords?: (day: string) => string }) {
+  const happened = points.filter((point) => !point.record || Date.parse(point.record.occurred_at) <= now.getTime()), latest = happened[happened.length - 1];
+  if (!latest) return null;
+  const previous = happened[happened.length - 2] ?? null, name = measure === "head" ? "head circumference" : measureWords[measure].toLowerCase(),
+    from = (point: GrowthPoint) => [dateWords(point.day), source(point)].filter(Boolean).join(", "),
+    skipped = entries.filter((row) => row.kind === "growth" && row.child_id === child.id && Date.parse(row.occurred_at) <= now.getTime() && !points.some((point) => point.record?.id === row.id)
+      && (latest.record ? row.occurred_at > latest.record.occurred_at : recordDay(row.occurred_at, timeZone) > latest.day)).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0],
+    lines = [`Latest: ${latest.text} (${from(latest)})`];
+  if (previous) {
+    const converted = plottedIn(previous, latest.unit),
+      before = previous.unit === latest.unit ? previous.text
+        : `${measure === "weight" ? weightText(latest.unit === "kg" ? Math.round(converted * 100) / 100 : converted, latest.unit) : `${Math.round(converted * 100) / 100} ${latest.unit}`}, saved as ${previous.text}`,
+      { sign, text } = changeText(latest, previous, measure),
+      days = Math.round((keyDate(latest.day).getTime() - keyDate(previous.day).getTime()) / 86_400_000),
+      over = days === 0 ? "on the same day" : `over ${days} day${days === 1 ? "" : "s"}`;
+    lines.push(`Before: ${before} (${from(previous)})`, sign ? `${sign > 0 ? "Up" : "Down"} ${text} ${over}` : `No change ${over}`);
+  } else lines.push(`No earlier ${name} to compare with.`);
+  if (skipped) lines.push(`The ${dateWords(recordDay(skipped.occurred_at, timeZone))} entry has no ${name}, so it isn’t compared.`);
+  return { latest, previous, lines };
+}

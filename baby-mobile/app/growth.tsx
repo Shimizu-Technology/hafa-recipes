@@ -3,7 +3,7 @@ import { useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
 import { dayKey, recordDay } from "../lib/tracker";
-import { chartFromChild, chartUnit, growthNotes, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
+import { chartFromChild, chartUnit, growthNotes, latestChange, measureWords, measuredOn, percentileWords, visibleGrowthNotes, type ChartSex, type GrowthPoint, type Measure } from "../lib/growth-chart";
 import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
@@ -68,6 +68,8 @@ function AvailableGrowth() {
   const ageOf = (point: GrowthPoint) => (visitOf(point) && !Math.round(point.months * 30.4375) ? "" : ageWords(point.months)),
     // Setup's "At birth" is changed in Edit details. A caregiver can't, so they get the baby's page.
     parent = !!child && canChangeBaby(b.state.bootstrap, child);
+  // The latest beside the one before, under the button so nothing above it moves when one is added (UI-07).
+  const change = child ? latestChange(points, measure, { child, entries: care.all, now, timeZone, source: (point) => point.atBirth ? "At birth" : point.goingHome ? "Going home" : visitTitle(point) || "Logged" }) : null;
   const summary = latest ? `${measureWords[measure]} chart. ${points.length} measurement${points.length === 1 ? "" : "s"}. The latest is ${latest.text}${latest.percentile === null ? "" : `, ${percentileWords(latest.percentile)}`}.` : `${measureWords[measure]} chart, with no measurements yet.`;
   const chooser = <Section title="Which chart">
     <Copy kind="small" tone="muted">CDC’s charts are separate for boys and girls.</Copy>
@@ -84,6 +86,9 @@ function AvailableGrowth() {
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
       {/* In its own sheet, so the chart and list stay where they are; the new dot is there when it closes, with Undo in the toast. */}
       <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => open(trackerRoute(tracker, { child: child.id }))} />
+      {!!change && <Section title="Since the one before">
+        {change.lines.map((line) => <Copy key={line} kind="small">{line}</Copy>)}
+      </Section>}
       {points.length ? <Grouped>
         {[...points].reverse().map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
           detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.goingHome ? "Going home" : point.months >= 0 && !point.atBirth ? ageOf(point) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}

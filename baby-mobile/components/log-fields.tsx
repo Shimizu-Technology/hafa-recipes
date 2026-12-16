@@ -1,7 +1,7 @@
 import { useState, type RefObject } from "react";
 import { View, useWindowDimensions, type TextInput } from "react-native";
 import { methodWords } from "../lib/care-format";
-import { changeWeightUnit, type LogForm } from "../lib/more-logs";
+import { changeLengthUnit, changeWeightUnit, type LogForm } from "../lib/more-logs";
 import { Chips, Field } from "@/components/ui";
 
 export const sideWords = { left: "Left", right: "Right", both: "Both" } as const;
@@ -49,8 +49,10 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
       <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
     </View> : <Field numeric label="Weight in kg" value={form.kg} onChange={(kg) => set({ kg })} />}
     {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => set(changeWeightUnit(form, next as LogForm["weightUnit"])), "Weight unit")}
+    {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
     <Field numeric label={`Length in ${form.lengthUnit}`} value={form.length} onChange={(length) => set({ length })} />
-    <Field numeric label={`Head around in ${form.headUnit}`} value={form.head} onChange={(head) => set({ head })} />
-    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => set({ lengthUnit: next as "in", headUnit: next as "in" }), "Length and head unit")}
+    {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "length", next as "in")), "Length unit")}
+    <Field numeric label={`Head circumference in ${form.headUnit}`} value={form.head} onChange={(head) => set({ head })} />
+    {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => set(changeLengthUnit(form, "head", next as "in")), "Head circumference unit")}
   </>;
 }
