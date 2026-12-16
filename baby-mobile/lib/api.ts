@@ -425,7 +425,7 @@ export function createBabyApi(
           if (detail.code === "feed_running")
             throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409, false, undefined, detail.code);
           if (detail.code === "recovery_unavailable")
-            throw new ApiError("Recently Deleted can’t keep this entry’s photos right now, so it wasn’t deleted. Try again later.", 409, false, undefined, detail.code);
+            throw new ApiError("Recently Deleted is unavailable. This entry wasn’t deleted. Try again later.", 409, false, undefined, detail.code);
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
           // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
