@@ -40,3 +40,23 @@ it("keeps manual corrections consistent and clears the previous timer end when l
   expect(changed.data.actions).toBeUndefined();
   expect(prepareFeed({ ...timed, feed_timing: { start, typed: "" } }, now).data).toMatchObject({ end_at: null, duration_minutes: null });
 });
+
+it("honors a saved hand correction even if the old timer end is still present", () => {
+  const fixed = { ...timed, data: { ...timed.data, actions: undefined } };
+  const input = timingForEdit(fixed);
+  expect(input).toEqual({ start, minutes: 15 });
+  const moved = prepareFeed({ ...fixed, feed_timing: { ...input, start: "2026-12-01T23:51Z" } }, now);
+  expect(moved.data.duration_minutes).toBe(15);
+  expect(moved.feed_end_at).toBe("2026-12-02T00:06:00.000Z");
+});
+
+it("allows a new end with exactly the previous active length", () => {
+  const corrected = prepareFeed({ ...timed, feed_timing: { start, end: "2026-12-02T00:05:00.000Z" } }, now);
+  expect(corrected.data.actions).toBeUndefined();
+  expect(feedEdit(corrected)).toMatchObject({ feed_end_at: "2026-12-02T00:05:00.000Z", data: { duration_minutes: 15 } });
+});
+
+it("anchors a just-ended correction at the tap even when the draft is saved later", () => {
+  const input = { start: null, endedNow: end, minutes: 20 };
+  expect(feedInterval(input, now)).toEqual({ start, length: 20, end, problem: "" });
+});

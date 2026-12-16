@@ -34,6 +34,7 @@ export function DateField({
   maximumDate,
   trailing,
   nudges,
+  hideUnavailableSteps,
   disabled,
 }: {
   label: string;
@@ -49,6 +50,7 @@ export function DateField({
   /** Something that belongs on the same row, as All day does. */
   trailing?: React.ReactNode;
   /** Offer the minute fixes, kept inside these bounds, read when one is pressed (now moves on). A care time only. */
+  hideUnavailableSteps?: boolean;
   nudges?: NudgeBounds | (() => NudgeBounds);
   /** Shown where it is, read only: a date already saved somewhere else. */
   disabled?: boolean;
@@ -70,6 +72,8 @@ export function DateField({
     setDraft(valid);
     setMode(m);
   }
+  const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
+  const showSteps = nudges && !dateOnly && value && (!hideUnavailableSteps || nudgeSteps.some(step => nudgeWorks(value, step, bounds())));
   return (
     <View style={{ gap: 8 }}>
       <Copy kind="small">{label}</Copy>
@@ -89,7 +93,7 @@ export function DateField({
           <Button
             secondary
             numeric
-            title={initialValue && !value ? "Choose time" : clockIn(valid, timeZone)}
+            title={initialValue !== undefined && !value ? "Choose time" : clockIn(valid, timeZone)}
             disabled={disabled}
             onPress={() => open("time")}
           />
@@ -97,9 +101,8 @@ export function DateField({
         {optional && !!value && <Button variant="ghost" title="Clear date" onPress={() => onChange("")} />}
         {trailing}
       </View>
-      {nudges && !dateOnly && !!value && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {showSteps && !!value && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {nudgeSteps.map((minutes) => {
-          const bounds = () => (typeof nudges === "function" ? nudges() : nudges);
           // One that can't move the time, or would make it one she can't save, isn't offered.
           return <View key={minutes} style={{ flexGrow: 1, minWidth: "46%", maxWidth: "100%" }}>
             <Button secondary numeric title={`${minutes < 0 ? "−" : "+"}${Math.abs(minutes)} min`} disabled={disabled || !nudgeWorks(value, minutes, bounds())}

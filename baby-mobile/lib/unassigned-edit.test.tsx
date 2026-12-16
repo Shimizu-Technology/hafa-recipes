@@ -456,10 +456,43 @@ it("edits the saved breastfeed by start and end on the same record without sendi
   expect(end().props.value).toBe("2026-12-01T01:05:00.000Z");
   await act(async () => end().props.onChange("2026-12-01T01:18:00.000Z"));
   expect(words()).toContain("18 min");
+  expect(all("Button").some(n => n.props.title === "Discard changes")).toBe(true);
   await save();
   expect(b.state.outbox).toHaveLength(1);
   const record = b.state.outbox[0].record;
   expect(record).toMatchObject({ id: "feed-1", revision: 4, occurred_at: older.occurred_at,
     child_id: "newborn", data: { method: "breast", side: "left", duration_minutes: 18 } });
   expect(record).not.toHaveProperty("feed_timing");
+});
+
+it("a just-logged Both can be corrected by length without a row of disabled durations", async () => {
+  const b = setup(), at = Date.now();
+  mock.params = { kind: "feeding", id: "feed-2" };
+  b.state.records = [{ ...older, id: "feed-2", kind: "feeding", title: "Feeding", child_id: "newborn",
+    occurred_at: new Date(at).toISOString(), data: { method: "breast", side: "both" } }];
+  await mount();
+  const preset = () => all("PressTarget").find(n => n.props.accessibilityLabel?.startsWith("15 minutes"));
+  expect(preset()).toBeUndefined();
+  await act(async () => all("Button").find(n => n.props.title === "It just ended")!.props.onPress());
+  await act(async () => preset()!.props.onPress());
+  await save();
+  const record = b.state.outbox[0].record;
+  expect(record.data.duration_minutes).toBe(15);
+  expect(Date.parse(record.occurred_at) + 15 * 60_000).toBeGreaterThanOrEqual(at);
+  expect(Date.parse(record.occurred_at) + 15 * 60_000).toBeLessThanOrEqual(Date.now());
+});
+
+it("moves an edited timer while keeping fractional minutes and queues the explicit new end", async () => {
+  const b = setup(), at = older.occurred_at, end = "2026-12-01T01:12:24.000Z";
+  mock.params = { kind: "feeding", id: "timer" };
+  b.state.records = [{ ...older, id: "timer", kind: "feeding", title: "Feeding", child_id: "newborn",
+    data: { method: "breast", side: "left", state: "finished", duration_minutes: 12.4, end_at: end,
+      actions: [{ id: "start", action: "start", at, side: "left" }, { id: "end", action: "finish", at: end }] } }];
+  await mount();
+  await act(async () => all("PressTarget").find(n => n.props.accessibilityLabel === "Duration")!.props.onPress());
+  expect(all("TextInput").find(n => n.props.accessibilityLabel === "Minutes, exact")!.props.value).toBe("");
+  await act(async () => renderer!.root.findByProps({ label: "Started" }).props.onChange("2026-12-01T01:05:00.000Z"));
+  await save();
+  expect(b.state.outbox[0].record).toMatchObject({ id: "timer", feed_end_at: "2026-12-01T01:17:24.000Z",
+    data: { duration_minutes: 12.4, end_at: "2026-12-01T01:17:24.000Z" } });
 });

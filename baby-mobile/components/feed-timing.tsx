@@ -30,15 +30,20 @@ export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded
     byEnd = input.end !== undefined && !input.showDuration,
     minutes = input.showDuration ? length : input.minutes,
     fits = (value: number) => !chosen || Date.parse(chosen) + value * minute <= now.getTime(),
+    recent = editor && !!chosen && !fits(5) && !byEnd,
     when = (iso: string) => friendlyTime(iso, now, timeZone),
     preview = !side ? "Choose a side."
       : !start ? `${word[side]} · when it started isn't known yet`
-      : end && length != null ? `${word[side]} · ${when(start)} to ${chosen ? when(end) : "now"} · ${duration(length)}${side === "both" ? " total" : ""}`
+      : length === 0 ? `${word[side]} · started ${when(start)} · 0 min`
+      : end && length != null ? `${word[side]} · ${when(start)} to ${chosen || input.endedNow ? when(end) : "now"} · ${duration(length)}${side === "both" ? " total" : ""}`
       : `${word[side]} · started ${when(start)} · length not known`;
   return <>
     {chosen !== null ? <>
       <DateField disabled={busy} label="Started" value={chosen || null} initialValue={now.toISOString()} timeZone={timeZone}
-        onChange={iso => change({ ...input, start: onMinute(iso) })} />
+        nudges={editor ? () => ({ latest: new Date() }) : undefined}
+        onChange={iso => change(input.showDuration
+          ? { start: onMinute(iso), minutes: length }
+          : { ...input, start: onMinute(iso) })} />
       <View accessibilityRole="radiogroup" accessibilityLabel="Enter by" style={{ flexDirection: "row", gap: 8 }}>
         {chip(busy, "Duration", !byEnd, false, "Duration", () => {
           if (byEnd) change(timed && !problem ? { ...input, showDuration: true } : { start: chosen, minutes: length && length > 0 && length <= 1440 ? length : undefined });
@@ -48,25 +53,26 @@ export function FeedTiming({ input, change, side, now, timeZone, busy, justEnded
         })}
       </View>
     </> : <>
-      <Button disabled={busy} secondary title="Set when it started" onPress={() => { tap(); change({ ...input, start: start ? onMinute(start) : "" }); }} />
+      <Button disabled={busy} secondary title="Set when it started" onPress={() => { tap(); change({ ...input, endedNow: undefined, start: start ? onMinute(start) : "" }); }} />
       <Copy kind="small">{length ? "Ended just now. It started that long ago." : "Ended just now? Choose how long. Otherwise set when it started."}</Copy>
     </>}
     {chosen === "" && <Copy kind="small">Choose when the feed started.</Copy>}
     {byEnd ? <DateField label="Ended" disabled={busy || !chosen} value={input.end || null} initialValue={chosen}
-      onChange={iso => change({ start: chosen && onMinute(chosen), end: onMinute(iso) })} timeZone={timeZone} /> : <>
+      onChange={iso => change({ start: chosen, end: onMinute(iso) })} timeZone={timeZone} /> : <>
     <Copy kind="small">{side === "both" ? "How long, both sides together?" : "How long?"}</Copy>
-    <View accessibilityRole="radiogroup" accessibilityLabel="How long" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    {recent ? <Button secondary disabled={busy} title="It just ended" onPress={() => change({ start: null, endedNow: new Date().toISOString() })} />
+      : <View accessibilityRole="radiogroup" accessibilityLabel="How long" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {feedLengths.map((value) => chip(busy, duration(value), !typed.trim() && minutes === value, minutes !== value && !fits(value),
         fits(value) ? `${value} minutes` : `${value} minutes, would end after now`,
-        () => { change({ start: chosen, minutes: minutes === value ? undefined : value }); }))}
-    </View>
-    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed || (minutes != null && !feedLengths.some(n => n === minutes) ? String(minutes) : "")} editable={!busy} onChangeText={(value) => { change({ start: chosen, typed: value }); }} placeholder="Or type minutes" placeholderTextColor={c.muted}
+        () => { change({ start: chosen, endedNow: input.endedNow, minutes: minutes === value ? undefined : value }); }))}
+    </View>}
+    <TextInput key={`m:${fontScale}`} accessibilityLabel="Minutes, exact" value={typed || (minutes != null && Number.isInteger(minutes) && !feedLengths.some(n => n === minutes) ? String(minutes) : "")} editable={!busy} onChangeText={(value) => { change({ start: chosen, endedNow: input.endedNow, typed: value }); }} placeholder={minutes != null && !Number.isInteger(minutes) ? "Replace with whole minutes" : "Or type minutes"} placeholderTextColor={c.muted}
       keyboardType="number-pad" maxLength={4} returnKeyType="done" inputAccessoryViewID="feed-length-done" selectionColor={c.accentText} maxFontSizeMultiplier={2}
       style={{ minHeight: 52, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: c.tile, color: c.text, fontFamily: fonts.regular, fontSize: 16, lineHeight: 21 }} />
     </>}
     {editor && !byEnd && <KeyboardDone id="feed-length-done" />}
     {timed && <Copy kind="small">Timer pauses are excluded. Entering a new duration or end replaces the timer history.</Copy>}
-    {!!start && !length && !problem && <Copy kind="small">Length not known: it's saved with its start only, never as zero.</Copy>}
+    {!!start && length == null && !problem && <Copy kind="small">Length not known: it's saved with its start only, never as zero.</Copy>}
     {!problem && <Copy kind="label" numeric>{preview}</Copy>}
     {!!problem && (!!start || !!typed) && <Notice error>{problem}</Notice>}
     {justEnded && chosen !== null && <Button disabled={busy} variant="ghost" title="It just ended" accessibilityLabel="It just ended: work out the start from the length" onPress={() => { tap(); change({ start: null, minutes: problem ? undefined : length }); }} />}

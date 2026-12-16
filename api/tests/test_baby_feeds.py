@@ -790,3 +790,29 @@ async def test_an_older_phones_edit_keeps_the_pauses_it_cannot_see(baby_api):
     assert len(next(item for item in listed if item["id"] == row["id"])["data"]["actions"]) == 5
     exported = (await baby_api.client.get(f"{API}/export")).json()["records"]
     assert len(next(item for item in exported if item["id"] == row["id"])["data"]["actions"]) == 5
+
+
+@needs_database
+async def test_explicit_interval_moves_both_times_without_changing_the_length(baby_api):
+    row = await create(baby_api)
+    url = f"{API}/records/{row['id']}"
+    data = {"method": "breast", "side": "left", "duration_minutes": 15}
+    patch = {"occurred_at": at(5), "feed_end_at": at(20), "data": data}
+    c = baby_api.client
+    assert (await c.patch(url, headers=READER, json={**patch, "revision": 1})).status_code == 422
+    assert (await tap(baby_api, row["id"], action("finish", 15))).status_code == 200
+    assert (await c.patch(url, headers=READER, json={**patch, "revision": 1})).status_code == 409
+    bad = {**patch, "revision": 2, "feed_end_at": at(4)}
+    assert (await c.patch(url, headers=READER, json=bad)).status_code == 422
+    moved = await c.patch(url, headers=READER, json={**patch, "revision": 2})
+    assert moved.status_code == 200, moved.text
+    saved = await stored(baby_api, row["id"])
+    assert datetime.fromisoformat(saved["occurred_at"]) == datetime.fromisoformat(at(5))
+    assert datetime.fromisoformat(saved["data"]["end_at"]) == datetime.fromisoformat(at(20))
+    assert saved["data"]["duration_minutes"] == 15 and not saved["data"].get("actions")
+    assert (await tap(baby_api, row["id"], action("finish", 25))).status_code == 409
+    cleared = await c.patch(url, headers=READER, json={
+        **patch, "revision": 3, "feed_end_at": None, "data": {**data, "duration_minutes": None},
+    })
+    assert cleared.status_code == 200
+    assert not cleared.json()["data"].get("end_at") and cleared.json()["data"].get("duration_minutes") is None

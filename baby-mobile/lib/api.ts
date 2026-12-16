@@ -663,7 +663,7 @@ export function createBabyApi(
       // A feed's actions only ever change through feed-action. An edit from an older copy must not put them back.
       if (revision && kind === "feeding") {
         const { actions: _a, state: _s, end_at: _e, ...edit } = payloadData;
-        return request<BabyRecord>(`/records/${id}`, "PATCH", { title, body, child_id, occurred_at, data: edit, revision }, g);
+        return request<BabyRecord>(`/records/${id}`, "PATCH", { title, body, child_id, occurred_at, data: edit, revision, feed_end_at: value.feed_end_at }, g);
       }
       // Only the header changes for a family birth step: the same id, child, body and fence go either way.
       return request<BabyRecord>(

@@ -1466,7 +1466,9 @@ export default function Edit() {
               { label: "Bottle", value: "bottle" },
               { label: "Other", value: "other" },
             ]}
-            onChange={(method) => data({ method: method as RecordData["method"] })}
+            onChange={(method) => {
+              if (method !== draft.data.method) change({ feed_timing: undefined, data: { ...draft.data, method: method as RecordData["method"] } });
+            }}
           />
           {draft.data.method === "breast" ? (
             <>
@@ -1482,7 +1484,7 @@ export default function Edit() {
                 onChange={(side) => data({ side: side as RecordData["side"] })}
               />
               {finishedBreast && <FeedTiming editor input={timingForEdit(draft)} side={draft.data.side ?? "both"}
-                change={feed_timing => { setError(""); change({ feed_timing, occurred_at: feed_timing.start! }); }}
+                change={feed_timing => { setError(""); change({ feed_timing, occurred_at: feed_timing.start || draft.occurred_at }); }}
                 busy={busy} now={new Date()} timeZone={b.state.bootstrap!.profile.timezone} timed={!!draft.data.actions?.length}
                 interval={feedInterval(timingForEdit(draft), new Date(), undefined, undefined, draft.data)} />}
             </>

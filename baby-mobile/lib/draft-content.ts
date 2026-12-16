@@ -40,7 +40,7 @@ function comparable({ kind, data }: Pick<BabyRecord, "kind" | "data">, files: re
 export function discardable(draft: EditorDraft, saved: BabyRecord | undefined, kept: readonly DraftFile[] = [],
   uploads: Record<string, string> = {}) {
   if (!draft.existing) return keepDraft(draft);
-  if (!saved) return true;
+  if (!saved || draft.feed_timing) return true;
   const partial = saved.kind === "source" && !!saved.cache_partial;
   return draft.title !== saved.title || draft.body !== saved.body || (draft.occurred_at !== saved.occurred_at &&
     Date.parse(draft.occurred_at) !== Date.parse(saved.occurred_at)) ||
