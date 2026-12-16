@@ -491,8 +491,32 @@ it("moves an edited timer while keeping fractional minutes and queues the explic
   await mount();
   await act(async () => all("PressTarget").find(n => n.props.accessibilityLabel === "Duration")!.props.onPress());
   expect(all("TextInput").find(n => n.props.accessibilityLabel === "Minutes, exact")!.props.value).toBe("");
+  await act(async () => all("Button").find(n => n.props.title === "Keep duration and move end")!.props.onPress());
   await act(async () => renderer!.root.findByProps({ label: "Started" }).props.onChange("2026-12-01T01:05:00.000Z"));
   await save();
   expect(b.state.outbox[0].record).toMatchObject({ id: "timer", feed_end_at: "2026-12-01T01:17:24.000Z",
     data: { duration_minutes: 12.4, end_at: "2026-12-01T01:17:24.000Z" } });
+});
+
+it("keeps the finish and pauses when changing only Started in Duration mode", async () => {
+  const b = setup(), start = "2026-11-30T23:50:00.000Z", end = "2026-12-01T00:10:00.000Z";
+  const earlier = "2026-11-30T23:45:00.000Z";
+  mock.params = { kind: "feeding", id: "paused" };
+  const actions = [
+    { id: "start", action: "start", at: start, side: "left" },
+    { id: "pause", action: "pause", at: "2026-11-30T23:55:00.000Z" },
+    { id: "resume", action: "resume", at: "2026-12-01T00:00:00.000Z" },
+    { id: "finish", action: "finish", at: end },
+  ] as const;
+  b.state.records = [{ ...older, id: "paused", kind: "feeding", title: "Feeding", child_id: "newborn",
+    occurred_at: start, data: { method: "breast", side: "left", state: "finished", duration_minutes: 15,
+      end_at: end, actions: [...actions] } }];
+  await mount();
+  await act(async () => all("PressTarget").find(n => n.props.accessibilityLabel === "Duration")!.props.onPress());
+  await act(async () => renderer!.root.findByProps({ label: "Started" }).props.onChange(earlier));
+  await save();
+  const record = b.state.outbox[0].record;
+  expect(record).not.toHaveProperty("feed_end_at");
+  expect(record).toMatchObject({ occurred_at: earlier, data: { end_at: end, duration_minutes: 20 } });
+  expect(record.data.actions).toEqual([{ ...actions[0], at: earlier }, ...actions.slice(1)]);
 });

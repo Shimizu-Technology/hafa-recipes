@@ -1485,7 +1485,7 @@ export default function Edit() {
               />
               {finishedBreast && <FeedTiming editor input={timingForEdit(draft)} side={draft.data.side ?? "both"}
                 change={feed_timing => { setError(""); change({ feed_timing, occurred_at: feed_timing.start || draft.occurred_at }); }}
-                busy={busy} now={new Date()} timeZone={b.state.bootstrap!.profile.timezone} timed={!!draft.data.actions?.length}
+                busy={busy} now={new Date()} timeZone={b.state.bootstrap!.profile.timezone} timerEnd={draft.data.actions?.length ? draft.data.end_at : undefined}
                 interval={feedInterval(timingForEdit(draft), new Date(), undefined, undefined, draft.data)} />}
             </>
           ) : (
