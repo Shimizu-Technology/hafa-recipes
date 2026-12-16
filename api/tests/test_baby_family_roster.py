@@ -19,8 +19,9 @@ CHILDREN = "/api/v1/baby/children"
 def enforce(baby_api, family, monkeypatch):
     monkeypatch.setattr("app.domains.baby.roster.get_settings", lambda: baby_api.settings)
 
-    def switch(on=True):
+    def switch(on=True, ui=False):
         baby_api.settings.baby_child_roster_review_enforced = on
+        baby_api.settings.baby_child_roster_review_ui_enabled = ui
 
     switch(False)
     return switch
@@ -67,6 +68,21 @@ async def test_roster_is_parent_only_and_bound_to_actor_and_access(baby_api, fam
     assert (await c.get(f"{CHILDREN}/roster", headers=records.headers(family, "other"))).status_code == 403
     malformed = await c.post(CHILDREN, headers=records.headers(family), json=child("Synthetic", roster="not-a-proof"))
     assert malformed.status_code == 422
+
+
+@pytest.mark.parametrize(("enforced", "ui"), [(False, False), (False, True), (True, False), (True, True)])
+async def test_phones_offer_the_reviewed_add_only_once_enforced_and_separately_enabled(baby_api, family, enforce,
+                                                                                      enforced, ui):
+    enforce(enforced, ui)
+    assert (await review(baby_api.client, family))["create_enabled"] is (enforced and ui)
+    # The switch only tells phones: the server checks a sent roster, and its absence when enforced, either way.
+    c, stale = baby_api.client, (await review(baby_api.client, family))["roster"]
+    bare = await c.post(CHILDREN, headers=records.headers(family), json=child("Synthetic"))
+    assert bare.status_code == (409 if enforced else 200)
+    if enforced:
+        assert (await c.post(CHILDREN, headers=records.headers(family), json=child("Synthetic", stale))).status_code == 200
+    refused = await c.post(CHILDREN, headers=records.headers(family), json=child("Synthetic", stale))
+    assert refused.status_code == 409 and code(refused) == "roster_changed"
 
 
 async def test_roster_does_not_read_photos_after_the_parent_snapshot(baby_api, family, enforce, monkeypatch):

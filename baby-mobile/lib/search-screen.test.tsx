@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNothingAboveMoves } from "./expect-ui07";
 import type { BabyRecord, RecordData, RecordPage } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, gone: new Set<string>(), push: vi.fn() }));
+const m = vi.hoisted(() => ({ baby: null as any, gone: new Set<string>(), push: vi.fn(), params: {} as Record<string, string> }));
 vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: m.push } }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: m.push }, useLocalSearchParams: () => m.params }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("../lib/use-gallery", () => ({
   settledRecords: (state: { records: BabyRecord[] }) => state.records,
@@ -38,6 +38,7 @@ async function type(words: string) {
   await act(async () => { await vi.advanceTimersByTimeAsync(400); });
 }
 beforeEach(() => {
+  m.params = {};
   vi.useFakeTimers({ now: new Date("2026-12-09T02:00:00Z") });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   m.gone = new Set();
@@ -120,6 +121,29 @@ describe("Search everything (D6)", () => {
     await type("dentist");
     await act(async () => all("Row")[0].props.onPress());
     expect(m.push).toHaveBeenLastCalledWith({ pathname: "/well-visits", params: { child: "first" } });
+  });
+
+  it("opens its places on the baby the page it came from shows, not Today's, and never on a sibling of one gone (#1206)", async () => {
+    m.baby.online = false;
+    m.baby.state.bootstrap.children = [{ id: "first", name: "A", birth_date: "2021-04-01" }, { id: "second", name: "B", birth_date: "2026-10-01" }];
+    m.baby.state.selectedChild = "first";
+    m.params = { child: "second" };
+    await act(async () => { renderer = create(<Search />); });
+    await type("journal");
+    expect(all("Row")[0].props.detail).toMatch(/^B · /);
+    await act(async () => all("Row")[0].props.onPress());
+    expect(m.push).toHaveBeenLastCalledWith({ pathname: "/journal", params: expect.objectContaining({ child: "second" }) });
+    await act(async () => renderer!.unmount());
+    // Opened from a Tracker on a baby since gone: nothing that opens on one baby is offered, so neither Journal nor Doctor
+    // summary can land on Today's A instead. What isn't anyone's still is.
+    m.params = { child: "gone" };
+    await act(async () => { renderer = create(<Search />); });
+    for (const words of ["journal", "doctor summary", "lists", "feeds"]) {
+      await type(words);
+      expect(all("Row"), words).toEqual([]);
+    }
+    await type("911");
+    expect(all("Row").map((n) => n.props.title)).toEqual(["Help"]);
   });
 
   it("keeps reading while pages come back short, then offers Load more", async () => {

@@ -4,10 +4,11 @@ import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import { useHistoryPage } from "../lib/use-history-page";
 import { careFilters } from "../lib/use-open-journal";
-import { Button, FilterChips, Grouped, Empty, Loading, Notice, QuietRow, Screen } from "@/components/ui";
+import { Button, Copy, FilterChips, Grouped, Empty, Loading, Notice, QuietRow, Screen } from "@/components/ui";
 import { HeaderSearch } from "@/components/header-search";
 import { RecordRow } from "@/components/record-row";
-import { ChildFilter } from "@/components/child-filter";
+import { ChildFilter, everyBaby } from "@/components/child-filter";
+import { assignmentLabel } from "../lib/spaces";
 import { SyncStatus } from "@/components/sync-status";
 import { CareActions, headerActions } from "@/components/tab-stack";
 
@@ -18,20 +19,22 @@ const empty: Record<string, string> = {
 export default function CareLogs() {
   const params = useLocalSearchParams<{ filter?: string; child?: string }>();
   const b = useBaby();
-  if (params.child && !b.state.bootstrap?.children.some(one => one.id === params.child)) {
+  if (params.child && params.child !== everyBaby && !b.state.bootstrap?.children.some(one => one.id === params.child)) {
     return <Screen title="Care logs" back>
       <Notice>That baby’s profile is no longer available. Open Care logs to see the profiles on this account.</Notice>
       <Button secondary title="Open Care logs" onPress={() => router.replace({ pathname: "/care-logs", params: { filter: params.filter } })} />
     </Screen>;
   }
-  return <AvailableCareLogs scoped={params.child || undefined} filter={params.filter} />;
+  // Everything, chosen on a page opened for one baby, stays everyone's here, whoever is selected elsewhere (#1206).
+  return <AvailableCareLogs scoped={params.child === everyBaby ? null : params.child || undefined} filter={params.filter} />;
 }
 
-function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string; filter?: string }) {
+function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string | null; filter?: string }) {
   const b = useBaby(),
     children = b.state.bootstrap?.children ?? [],
     selected = children.find(one => one.id === b.state.selectedChild)?.id,
-    child = scoped ?? selected ?? (children.length === 1 ? children[0].id : null),
+    child = scoped !== undefined ? scoped : selected ?? (children.length === 1 ? children[0].id : null),
+    shownBaby = children.length > 1 ? children.find(one => one.id === child) : undefined,
     [filter, setFilter] = useState(requested && careFilters.includes(requested) ? requested : "care"),
     [q, setQ] = useState("");
   useEffect(() => { if (requested && careFilters.includes(requested)) setFilter(requested); }, [requested]);
@@ -41,7 +44,9 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string; fil
       <Stack.Screen options={headerActions(<CareActions />)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search care logs" />
       <SyncStatus reserve />
-      <ChildFilter scroll only={scoped} onChoose={scoped ? (id) => router.setParams({ child: id }) : undefined} />
+      <ChildFilter scroll chosen={scoped} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
+      {/* Several babies: whose logs these are, or that they're every baby's. The same line either way, so a chip moves nothing. */}
+      {children.length > 1 && <Copy kind="small" tone="muted">{shownBaby ? `Care logs for ${assignmentLabel(shownBaby, b.state.bootstrap!)}.` : "Every baby’s care logs."}</Copy>}
       <FilterChips
         value={filter}
         label="Show"
@@ -55,7 +60,7 @@ function AvailableCareLogs({ scoped, filter: requested }: { scoped?: string; fil
         onChange={setFilter}
       />
       {/* The same page Tracker opens, for the baby shown here. Under the chips, so it never moves as they change. */}
-      <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: child ?? undefined } })} />
+      <QuietRow title="Doctor summary" detail="One page to bring to an appointment" onPress={() => router.push({ pathname: "/doctor-summary", params: !child && (scoped === null || children.length > 1) ? { choose: "1" } : { child: child ?? undefined } })} />
       {!!historyError && <>
         <Notice error>{historyError} Logs already on this device are shown below.</Notice>
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />

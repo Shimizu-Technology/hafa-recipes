@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Stack, router } from "expo-router";
+import { Stack, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
 import type { BabyRecord } from "@/lib/models";
@@ -40,6 +40,8 @@ export const slowSearchMs = 7000;
  */
 export default function Search() {
   const b = useBaby(), deleted = useDeleted(), bootstrap = b.state.bootstrap,
+    // The baby the page Search was opened from shows (Tracker's day), else Today's. One no longer here isn't swapped for a sibling (#1206).
+    { child: inView } = useLocalSearchParams<{ child?: string }>(),
     [q, setQ] = useState(""),
     [found, setFound] = useState<Found>(),
     [loading, setLoading] = useState(false),
@@ -102,7 +104,8 @@ export default function Search() {
     waiting = !!query && !onPhone && !answered,
     more = !onPhone && answered && found.more,
     // The screens her words name, above her entries, so "photos" or "doctor" goes somewhere (#909), for the baby Today shows. They're on the phone, so offline too.
-    places = query ? placesFor(query, bootstrap, timingChild(b.state, profileToday(new Date(), timezone))) : [],
+    placesChild = inView ? bootstrap?.children.find((one) => one.id === inView) : timingChild(b.state, profileToday(new Date(), timezone)),
+    places = query ? placesFor(query, bootstrap, placesChild, !!inView && !placesChild) : [],
     label = (day: string) => day.slice(0, 4) === today.slice(0, 4) ? dayTitle(day, today)
       : keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   return (

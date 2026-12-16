@@ -72,3 +72,8 @@ describe("Photos & papers", () => {
     expect(filterItems(items, "all", "milestone").map((item) => item.id)).toEqual(["milestone-file", "shown-milestone-file"]);
   });
 });
+
+it("excludes private recovery even when unassigned journal photos are included", () => {
+  const kept = row("private", "journal", { private_recovery: true }, { child_id: null });
+  expect(galleryItems([kept], undefined, "mia", new Set(), true)).toEqual([]);
+});

@@ -63,8 +63,11 @@ export function sectionOf(id: string): BagSection | "other" {
   const [prefix, section] = id.split(":");
   return prefix === "bag" && bagSections.some((one) => one.id === section) ? section as BagSection : "other";
 }
-/** Its own items say so, or (once she's removed every one of them) its title still does, so the bag never vanishes. */
-export const isBag = (record: BabyRecord) => record.kind === "routine" && record.data.routine_type === "checklist" &&
+/**
+ * Its own items say so, or (once she's removed every one of them) its title still does, so the bag never vanishes. The bag
+ * is for no baby in particular: a list kept for one baby, whatever it's called, is that baby's list (#1206).
+ */
+export const isBag = (record: BabyRecord) => record.kind === "routine" && record.data.routine_type === "checklist" && !record.child_id &&
   ((record.data.items ?? []).some((item) => item.id.startsWith("bag:")) || record.title === bagTitle);
 
 const fromStarter = (record: BabyRecord) => (record.data.items ?? []).some((item) => item.id.startsWith("bag:"));

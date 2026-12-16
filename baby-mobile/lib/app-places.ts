@@ -1,14 +1,14 @@
 import type { Href } from "expo-router";
 import type { Bootstrap, Child } from "./models";
 import { peopleEditable } from "./contacts";
-import { babyLabel, canChangeBaby, familyOpen, remindersOn } from "./spaces";
+import { assignmentLabel, babyLabel, canChangeBaby, everyBaby, familyOpen, remindersOn } from "./spaces";
 import { careLogs, journalHome } from "./use-open-journal";
 
 /** A screen Search can open, and the everyday words someone might type for it. */
 export interface AppPlace {
   title: string;
   detail: string;
-  /** Where it opens, as Today and Tracker open it; one that's per baby gets the baby Today shows (`child`), and is shown only with one. */
+  /** Where it opens, as Today and Tracker open it. A function is per baby, gets the baby Today shows (`child`), and is shown only with one. */
   href: Href | ((child: Child) => Href);
   /** Single words, matched by their start or a plain ending ("bottles"); a phrase only as typed ("sign out"). */
   words: readonly string[];
@@ -36,6 +36,7 @@ export const appPlaces: readonly AppPlace[] = [
   // A parent's to start for the baby Today shows; the list itself is in Lists & routines for everyone it's shared with.
   { title: "First week list", detail: "A starter list for coming home", href: (child) => ({ pathname: "/routines", params: { start: "first-week", child: child.id } }),
     words: ["first week", "coming home", "discharge papers", "checklist", "visitors"], shown: (bootstrap, child) => !!child && canChangeBaby(bootstrap, child) },
+  { title: "Lists & routines", detail: "Checklists, chosen plans and reminders", href: "/routines", words: ["lists", "routines", "checklists", "plans", "to do"] },
   { title: "Milestones", detail: "CDC’s list, and your keepsakes", href: "/milestones", words: ["milestones", "firsts", "smile", "rolling", "crawling", "walking"] },
   // As Today opens it, on all her writing, so her doctor questions are there too.
   { title: "Journal", detail: "Your entries and doctor questions", href: journalHome, words: ["journal", "notes", "diary", "questions", "concerns", "worries"] },
@@ -48,6 +49,13 @@ export const appPlaces: readonly AppPlace[] = [
   { title: "Settings", detail: "Your details, babies, family and privacy", href: "/settings", words: ["settings", "account", "profile", "privacy", "sign out", "log out"] },
 ];
 
+/**
+ * Places that show one baby at a time, opened from Search on the baby Today shows with their name on the row, so a sibling's
+ * page is never opened unannounced (#1206). Care logs, Journal and Lists also show everyone's, and say so with no baby.
+ */
+const perBaby = ["/photos", "/care-logs", "/doctor-summary", "/birth-record", "/well-visits", "/growth", "/routines", "/milestones", "/journal", "/what-shows"],
+  familyWide = ["/care-logs", "/routines", "/journal"];
+
 /** Lower case, letters and numbers only, one space between words. */
 const plain = (text: string) => text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
 
@@ -57,9 +65,10 @@ const endings = ["s", "es", "ing", "ed"];
 /**
  * The places she named, in the list's order, each with where it opens. A typed word of three letters or more names a place
  * when one of its words starts with it or is it with a plain ending. A phrase, or a title of several words, needs what she
- * typed as a whole, so "baby rash" or "how to burp" names nothing. One for a baby opens on `child`.
+ * typed as a whole, so "baby rash" or "how to burp" names nothing. One for a baby opens on `child`. `lost`: Search was opened
+ * for a baby this account no longer sees, so nothing that opens on one baby is offered, rather than opening a sibling's.
  */
-export function placesFor(query: string, bootstrap?: Bootstrap | null, child?: Child | null) {
+export function placesFor(query: string, bootstrap?: Bootstrap | null, child?: Child | null, lost = false) {
   const typed = plain(query), words = typed.split(" ").filter((word) => word.length >= 3);
   if (!words.length) return [];
   // Whole words only, so "design outfits" doesn't hold "sign out"; "sign o" is still on its way to it.
@@ -69,12 +78,18 @@ export function placesFor(query: string, bootstrap?: Bootstrap | null, child?: C
   return appPlaces.filter((place) => (!place.shown || place.shown(bootstrap, child))
     && [...place.words, place.title].map(plain).some(names))
     .map((place) => {
-      const href = typeof place.href === "function" ? place.href(child!) : place.href;
-      if (child && (href === "/well-visits" || href === "/doctor-summary" ||
-          (typeof href === "object" && href.pathname === "/birth-record"))) {
-        const detail = `${babyLabel(child, bootstrap)} · ${place.detail}`;
-        return { ...place, detail, href: typeof href === "object" ? href : { pathname: href, params: { child: child.id } } as Href };
-      }
-      return { ...place, href };
-    });
+      const href = typeof place.href === "function" ? place.href(child!) : place.href, path = typeof href === "string" ? href : href.pathname;
+      if (!perBaby.includes(path)) return { ...place, href };
+      if (lost) return undefined;
+      // Several babies and none to open it on: the pages that show everyone's say so and open on Everything, whoever Today
+      // shows, and the rest choose on the page.
+      if (!child) return familyWide.includes(path) && (bootstrap?.children?.length ?? 0) > 1
+        ? { ...place, detail: `Every baby · ${place.detail}`, href: { pathname: path, params: { ...(typeof href === "object" && href.params ? href.params : {}), child: everyBaby } } as Href }
+        : { ...place, href };
+      const name = bootstrap?.children?.length ? assignmentLabel(child, bootstrap) : babyLabel(child, bootstrap),
+        params = typeof href === "object" && href.params ? href.params : {};
+      return { ...place, detail: `${name} · ${place.detail}`,
+        // The birth record is the baby's own page, already opened by their id.
+        href: path === "/birth-record" ? href : { pathname: path, params: { ...params, child: child.id } } as Href };
+    }).filter((place) => place !== undefined);
 }

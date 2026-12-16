@@ -83,7 +83,7 @@ vi.mock("./care-widget", () => ({
     erase: vi.fn(async () => {}),
     adopt: vi.fn(async () => {}),
     activities: vi.fn(async () => {}),
-    stopped: vi.fn(() => false),
+    visibleFeeds: (_state: unknown, rows: unknown) => rows, stopped: vi.fn(() => false),
   }),
 }));
 vi.mock("./files", () => ({ clearFiles: vi.fn(async () => {}), removeLocal: vi.fn(async () => {}), uploadFile: vi.fn() }));

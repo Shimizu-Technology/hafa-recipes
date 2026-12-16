@@ -47,7 +47,7 @@ export const chosenFor = (bootstrap: Chosen | null | undefined, childId: string)
  * a diaper's or a health concern's, which stay in Photos & papers.
  */
 export const canShow = (item: Pick<GalleryItem, "id" | "source"> & Partial<Pick<GalleryItem, "record">>) =>
-  item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id) && !isLaborRecord(item.record);
+  item.source !== "diaper" && item.source !== "concern" && !isPaper(item) && !knownNotPhoto(item.id) && !item.record?.data.private_recovery && !isLaborRecord(item.record);
 
 type Shared = Partial<Pick<Bootstrap, "children" | "shared_today" | "spaces">>;
 /**
@@ -139,7 +139,7 @@ export function pendingStatus(state: Queue, pending: PendingToday):
     };
   }
   const row = pendingRecords(state as DeviceState).find((one) => one.id === pending.record);
-  if (isLaborRecord(row)) return "drop";
+  if (row?.data.private_recovery || isLaborRecord(row)) return "drop";
   const hidden = laborAttachmentIds(pendingRecords(state as DeviceState), state.outbox);
   // A confirmed photo missing from a later shared list was taken off.
   // Keep surviving confirmations in place as anchors for unfinished parts.
@@ -185,7 +185,7 @@ export function pendingGroups(state: Queue) {
 /** Whether an entry waiting to go on Today can: its entry is in the baby's own space, as this phone has it now, and not a labor entry. */
 export const pendingShares = (state: DeviceState, pending: PendingToday) => {
   const row = pendingRecords(state).find((one) => one.id === pending.record);
-  return !isLaborRecord(row) && sharesToday(state.bootstrap, pending.child, row?.space_id);
+  return !row?.data.private_recovery && !isLaborRecord(row) && sharesToday(state.bootstrap, pending.child, row?.space_id);
 };
 /** The caption on a photo on its way: with several, how far the uploads have got, so a long wait shows it's moving. */
 export function uploadingCaption(waiting: readonly Pick<LocalFile, "uploaded_id">[]) {

@@ -26,7 +26,7 @@ vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Icon: "Icon", Notice: "Notice", PressTarget: "PressTarget", Row: "Row", Screen: "Screen", Section: "Section",
   radii: {}, tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children, title }: { children: React.ReactNode; title: string }) => React.createElement("Disclosure", { title }, children) }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));
 vi.mock("@/components/care-glance", () => ({ useMinuteClock: () => new Date("2027-03-10T02:00:00Z") }));
@@ -78,6 +78,19 @@ describe("the list", () => {
 });
 
 describe("checking one off", () => {
+  it("opened for a baby this account no longer sees, saves nothing for a sibling and says so (#1206)", async () => {
+    m.others = [{ id: "sib", name: "Kai", birth_date: "2027-01-01", due_date: null }];
+    m.params = { child: "gone" };
+    await mount();
+    expect(renderer!.root.findAll((n) => String(n.type) === "Notice").map((n) => n.props.children).join("")).toContain("no longer available");
+    expect(renderer!.root.findAll((n) => String(n.type) === "PressTarget")).toEqual([]);
+    expect(words()).not.toContain("Isla");
+    expect(words()).not.toContain("Kai");
+    expect(m.logged).toEqual([]);
+    // Choosing again is hers: it clears the gone baby and lets the page choose, rather than picking one for her.
+    await act(async () => button("Open Milestones").props.onPress());
+    expect(m.setParams).toHaveBeenCalledWith({ child: undefined });
+  });
   it("saves a milestone record with its id, CDC's words and today's date, with Undo", async () => {
     await mount();
     await act(async () => row(first.text).props.onPress());

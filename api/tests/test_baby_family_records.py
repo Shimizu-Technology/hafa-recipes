@@ -1,4 +1,5 @@
 """Actual F4a endpoint journeys; synthetic members have unequal space generations."""
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -172,3 +173,37 @@ async def test_sessions_and_calendar_marks_use_membership_not_creator(baby_api, 
         link.status = "removed"
         await db.commit()
     assert (await c.post(path, headers=headers(family), json=action)).status_code == 403
+
+
+@pytest.mark.parametrize("offset", [timedelta(minutes=5), timedelta(minutes=5, microseconds=1), timedelta(minutes=7)])
+async def test_offline_finished_feed_cannot_displace_another_parents_timer(baby_api, family, monkeypatch, offset):
+    clock = datetime(2026, 10, 20, 10, 5, tzinfo=UTC)
+    monkeypatch.setattr("app.domains.baby.lifecycle.now", lambda: clock)
+    c = baby_api.client
+    mine, other = headers(family), headers(family, "other")
+    path = "/api/v1/baby/records"
+    child = str(uuid4())
+    response = await c.post("/api/v1/baby/children", headers=mine, json={"id": child, "name": "A"})
+    assert response.status_code == 200, response.text
+    start = "2026-10-20T10:00:00Z"
+    pending = shared.payload("feeding", child_id=child, occurred_at=(clock + offset).isoformat(),
+                             data={"method": "breast", "side": "both", "duration_minutes": 5})
+    live = shared.payload("feeding", child_id=child, occurred_at=start, data={
+        "method": "breast", "actions": [{"id": str(uuid4()), "action": "start", "at": start, "side": "left"}],
+    })
+    assert (await c.post(path, headers=other, json=live)).status_code == 200
+    refused = await c.post(path, headers=mine, json={**pending, "preserve_running_feed": True})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "feed_running"
+    assert (await c.get(f"{path}/{pending['id']}", headers=mine)).status_code == 404
+    # Once the fast phone's timestamp becomes eligible, another log must not end the live timer.
+    clock += timedelta(minutes=2)
+    bottle = shared.payload("feeding", child_id=child, occurred_at=clock.isoformat(),
+                            data={"method": "bottle", "amount": 2, "unit": "oz"})
+    assert (await c.post(path, headers=mine, json=bottle)).status_code == 200
+    earlier = {**pending, "preserve_running_feed": True, "occurred_at": "2026-10-20T09:45:00Z"}
+    for _ in range(2):
+        saved = await c.post(path, headers=mine, json=earlier)
+        assert saved.status_code == 200 and saved.json()["revision"] == 1
+    timer = (await c.get(f"{path}/{live['id']}", headers=other)).json()
+    assert timer["data"]["state"] == "running" and timer["revision"] == 1

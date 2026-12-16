@@ -121,7 +121,12 @@ from app.domains.baby.queries import (
     timing_bounds,
     timing_filter,
 )
-from app.domains.baby.roster import ROSTER_CHANGED, check_roster, roster_snapshot
+from app.domains.baby.roster import (
+    ROSTER_CHANGED,
+    check_roster,
+    roster_create_enabled,
+    roster_snapshot,
+)
 from app.domains.baby.schemas import (
     END_SET_EARLIER,
     LEGACY_TODAY_PHOTOS,
@@ -142,6 +147,7 @@ from app.domains.baby.schemas import (
     Profile,
     ProfilePatch,
     RecordCreate,
+    RecordCreateRequest,
     RecordPatch,
     SessionActionRequest,
     SetEndRequest,
@@ -175,7 +181,7 @@ from app.domains.baby.today import (
     shared,
     today_lists,
 )
-from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, keep_entry, keep_files
+from app.domains.baby.trash import TRASH_DAYS, entry_snapshot, file_snapshot, keep_entry, keep_files
 from app.domains.baby.trash import available as trash_available
 from app.domains.baby.trash import router as trash_router
 from app.domains.baby.viewer_revisions import before as before_change
@@ -571,7 +577,8 @@ def with_files(access):
     readable = access.condition(BabyRecord, photos=True)
     if access.enabled and access.own_assets:
         readable = or_(readable, and_(BabyRecord.kind == "milestone", ids.has_any(array(sorted(access.own_assets)))))
-    return [ids[0].isnot(None), readable, ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
+    return [ids[0].isnot(None), readable, ~BabyRecord.data.contains({"private_recovery": True}),
+            ~labor_record_condition(BabyRecord), has_non_labor_attachment(BabyRecord)]
 
 
 def revision_matches(row, revision):
@@ -1008,7 +1015,7 @@ async def child_roster(user: User, db: Database, access: Access = None):
         raise HTTPException(403, "Only a parent can create a child profile")
     rows, proof = await roster_snapshot(db, access)
     return {"space_id": access.target.id, "generation": access.target.generation, "roster": proof,
-            "items": [child_response(row, access) for row in rows]}
+            "items": [child_response(row, access) for row in rows], "create_enabled": roster_create_enabled()}
 
 
 @router.post("/children")
@@ -1379,6 +1386,7 @@ async def records(
     occurred_to: AwareDatetime | None = None,
     event_id: UUID | None = None,
     files: bool = False,
+    unassigned: bool = False,
     limit: Limit = 30,
     offset: Offset = 0,
     access: Access = None,
@@ -1387,6 +1395,13 @@ async def records(
     conditions, order, extra = occurred_between(occurred_from, occurred_to), None, None
     if files:
         conditions.extend(with_files(access))
+    if unassigned:
+        if child_id is not None:
+            raise HTTPException(422, "Choose a child or No child assigned, not both")
+        # No child assigned (#1207): entries on no baby, read past the phone's cache. A note or a visit counts only with
+        # its photos or papers. Additive: an older API ignores it, and the phone filters the same way.
+        conditions.extend([BabyRecord.child_id.is_(None), or_(BabyRecord.kind.not_in(("journal", "event")),
+                                                               and_(*with_files(access)))])
     if event_id is not None:
         # What's on it in the spaces she's a parent of: a caregiver never reads a row's visit link, so no list of
         # them by visit either.
@@ -1666,7 +1681,7 @@ async def visit_defaults(user: User, db: Database, generation: Generation, acces
 
 @router.post("/records")
 async def create_record(
-    body: RecordCreate,
+    body: RecordCreateRequest,
     request: Request,
     user: User,
     db: Database,
@@ -1677,10 +1692,11 @@ async def create_record(
     # A private birth-day step from Build 85 becomes its author's own, once labor writes are on (#1114).
     if (replied := await build85_create(db, access, generation, body, request)) is not None:
         return replied
-    return await save_record(db, body, user.id, generation, client, access)
+    return await save_record(db, body, user.id, generation, client, access, preserve_running=body.preserve_running_feed)
 
 
-async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False, *, replay_only=False):
+async def save_record(db, body, actor, generation, client, access, bound_child=None, widget=False, *,
+                      replay_only=False, preserve_running=False):
     """A new record, idempotent by its ID. The care token's log route saves through this too.
 
     A care token passes its child: a retry then returns the row only while it is still that child's and the token
@@ -1776,7 +1792,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
     await touch(row, access.target)
     await refresh_labor_media_access(db, row)
     if row.kind == "feeding":
-        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id)
+        backfill = row if preserve_running and row.data.get("method") == "breast" else None
+        await settle_running_feeds(db, access, generation, row.child_id, changed=row.id, backfill=backfill)
     await db.commit()
     return await record_reply(db, row, access)
 
@@ -1800,10 +1817,18 @@ async def patch_record(
 async def edit_record(db, access, generation, client, identifier, body, relocked=False):
     access.check_generation(generation)
     row = visible_to(await owned(db, BabyRecord, access, generation, identifier), client)
+    if row.data.get("private_recovery"):
+        raise HTTPException(403, "Recovered photos stay private")
     # Before the revision, so a caregiver's queued edit from an older build is refused for good, not sent to refresh.
     if parents_visit(row, access):
         raise HTTPException(403, PARENTS_VISIT)
     await check_revision(db, row, body.revision, access)
+    # An older log may have been assigned offline before the sender lost
+    # parent access. Check the current grant under the write lock.
+    if (access.enabled and row.child_id is None and body.child_id is not None
+            and row.kind in {"feeding", "sleep", "diaper", "pumping", "medicine", "temperature", "growth", "milestone", "custom", "journal"}
+            and access.grant(row).role != "parent"):
+        raise HTTPException(403, "Only a parent can assign an older entry to a child")
     no_event_link_from_legacy(client, body.data)
     values = {key: deepcopy(getattr(row, key)) for key in RecordCreate.model_fields}
     values.update(body.model_dump(exclude_unset=True, exclude={"revision"}))
@@ -1965,6 +1990,9 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         ).values(access_version=BabySpaceMember.access_version + 1))
     previous_media = labor_media_ids(row)
     previous = before_change(row)
+
+    # Where a removed photo was, taken before this save can give the entry another baby or audience (#1239).
+    before = file_snapshot(access, row) if removed_attachments and access.enabled else None
     for key in ("title", "body", "child_id", "occurred_at", "data"):
         setattr(row, key, getattr(valid, key))
     row.revision, row.updated_at = row.revision + 1, now()
@@ -1979,7 +2007,7 @@ async def edit_record(db, access, generation, client, identifier, body, relocked
         await let_go_of_visit(db, access, row, generation,
                               BabyRecord.child_id.is_not(None), BabyRecord.child_id != row.child_id)
     # Files taken off an entry go to Recently Deleted, each on its own.
-    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, unchanged=unchanged):
+    if removed_attachments and not await keep_files(db, access, generation, row, removed_attachments, before, unchanged=unchanged):
         await retire_unreferenced_attachments(db, access, generation, removed_attachments, unchanged=unchanged)
     if row.kind == "feeding":
         for child_id in {previous_child, row.child_id}:

@@ -7,6 +7,7 @@ import { postpartumBloodPressureLine } from "./medical-wording";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ account: null as any, toast: vi.fn(), push: vi.fn() }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Platform: { OS: "ios" }, Linking: { openURL: async () => undefined },
   TextInput: Object.assign(() => null, { State: { currentlyFocusedInput: () => null } }),

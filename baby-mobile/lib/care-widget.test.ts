@@ -1,5 +1,6 @@
+import { withRecordAction } from "./feed-reducer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CareSessionState, FeedActivities, PendingCareTap } from "../modules/hafa-baby-care/src";
+import type { CareSessionState, FeedActivities, FeedChange, PendingCareTap } from "../modules/hafa-baby-care/src";
 import { ApiError } from "./api";
 import { accessConfirmed } from "./family-access";
 import { backoffBase, backoffMax, buildCareSnapshot, careBinding, careSpaceLive, careTapCount, feedActivities, careTapLabel, createCareWidget, renewalDue, renewalWindow, revokeCareToken, type CareBinding, type IssuedCareToken } from "./care-widget";
@@ -95,6 +96,7 @@ function fakeNative(initial: { session?: CareSessionState; taps?: FakeTap[] } = 
     pendingCareTaps: vi.fn((owner: string): PendingCareTap[] | null => (store.unreadable ? null : store.taps.filter((tap) => tap.owner === owner))),
     flushCareTaps: vi.fn(async (_owner: string) => { calls.push("flush"); return null; }),
     // As the Swift store: another account's session, queue and taps go; this account's stay.
+    feedChanges: vi.fn((_owner: string): FeedChange[] => []),
     feedStoppedOutsideApp: vi.fn((recordId: string): boolean | null => recordId === "stopped-on-lock-screen"),
     reconcileFeedActivities: vi.fn(async (desired: FeedActivities) => { calls.push(`activities ${desired.feeds.map((one) => one.record_id).join(",")}`); return true; }),
     evictForeignCare: vi.fn((owner: string) => {
@@ -526,6 +528,37 @@ describe("the feed Live Activity (M4)", () => {
       side_started_at: "2026-12-06T03:09:00Z", left_seconds: 240, right_seconds: 0, stale_at: "2026-12-06T04:05:00.000Z", child_label: "",
       action_ids: ["c1", "c2"] }]);
   });
+  it("freezes both totals at pause, then opens the same side with a later active-hour deadline", () => {
+    const feed = mineRunning("leon"), at = "2026-12-06T03:10:00Z",
+      snapshot = () => buildCareSnapshot(state(), [feed], binding, { ...options, confirmedAt: now }).running[0],
+      activity = () => feedActivities(state(), [feed], options).feeds[0];
+    feed.data.actions!.push({ id: "p", action: "pause", at });
+    expect(snapshot()).toMatchObject({ paused: true, current_side: "right" });
+    expect(snapshot().segments?.at(-1)?.ended_at).toBe(at);
+    expect(activity()).toMatchObject({ paused: true, started_at: feed.occurred_at, side_started_at: at,
+      left_seconds: 240, right_seconds: 60, action_ids: ["c1", "c2", "p"] });
+    feed.data.actions!.push({ id: "r", action: "resume", at: now.toISOString() });
+    expect(snapshot()).not.toHaveProperty("paused");
+    expect(activity()).not.toHaveProperty("paused");
+    expect(activity()).toMatchObject({ side: "right", side_started_at: now.toISOString(), left_seconds: 240,
+      right_seconds: 60, stale_at: "2026-12-06T04:07:00.000Z" });
+    expect(careTapLabel({ kind: "feed_action", body: { action: "pause" } })).toBe("Feed paused");
+    expect(careTapLabel({ kind: "feed_action", body: { action: "resume" } })).toBe("Feed resumed");
+  });
+  it("keeps the full elapsed time after the snapshot drops older segments", () => {
+    const feed = mineRunning("leon");
+    const at = (seconds: number) => new Date(Date.parse("2026-12-06T03:09:00Z") + seconds * 1000).toISOString();
+    for (let i = 0; i < 12; i++) {
+      feed.data.actions!.push({ id: `pause-${i}`, action: "pause", at: at(10 * i + 5) });
+      if (i < 11) feed.data.actions!.push({ id: `resume-${i}`, action: "resume", at: at(10 * i + 10) });
+    }
+    const running = buildCareSnapshot(state(), [feed], binding, { ...options, confirmedAt: now }).running[0];
+    expect(running.segments).toHaveLength(10);
+    expect(running.paused).toBe(true);
+    expect(feedActivities(state(), [feed], options).feeds[0]).toMatchObject({
+      paused: true, left_seconds: 240, right_seconds: 60, side_started_at: at(115),
+    });
+  });
   it("lists every feed of the last day the rows have as known, running or not, sorted, so a Lock Screen tap they lack stays", () => {
     const old = row("f0", "feeding", "2026-12-05T03:11:00Z", { method: "breast", side: "left" });
     // In an order that isn't sorted: the list still comes back sorted, so the same rows always send the same list.
@@ -560,6 +593,39 @@ describe("the feed Live Activity (M4)", () => {
   });
   it("names the baby only with the setting on, first name only", () => {
     expect(feedActivities(state(), [...rows, mineRunning("leon")], { ...options, showChildName: true }).feeds[0].child_label).toBe("Mia");
+  });
+  it("shows a native pause offline only on the matching feed without changing the saved row", () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    const row = mineRunning("leon");
+    const change = { ...binding, record_id: row.id, id: "p1", action: "pause" as const, at: now.toISOString() };
+    native.feedChanges.mockReturnValue([change, change, { ...change, generation: 3, id: "old" }]);
+    const shown = widget.visibleFeeds(state(), [row], "leon");
+    expect(shown[0].data.actions?.map(action => action.id)).toEqual(["c1", "c2", "p1"]);
+    expect(row.data.actions).toHaveLength(2);
+    const provisional = { ...row, revision: 0, generation: undefined };
+    expect(widget.visibleFeeds(state(), [provisional], "leon")[0].data.actions?.map(a => a.id)).toEqual(["c1", "c2", "p1"]);
+    expect(widget.visibleFeeds(state({ active: false }), [row], "leon")).toEqual([row]);
+  });
+  it("combines native Pause with offline app Done or Resume before drawing every surface", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    const feed = mineRunning("leon"), pause = { ...binding, record_id: feed.id, id: "p1", action: "pause" as const, at: "2026-12-06T03:10:00Z" };
+    native.feedChanges.mockReturnValue([pause]);
+    const stopped = withRecordAction(feed, { id: "done", action: "finish", at: "2026-12-06T03:20:00Z" });
+    expect(widget.visibleFeeds(state(), [stopped], "leon")[0].data.duration_minutes).toBe(5);
+    const resumed = withRecordAction(feed, { id: "r1", action: "resume", at: now.toISOString() });
+    await widget.activities(state(), [resumed], "leon");
+    expect(native.reconcileFeedActivities.mock.calls[0][0]).toMatchObject({
+      observed: [], projections: [{ included: ["p1"], latest: "r1", paused: false, side: "right" }],
+      feeds: [{ left_seconds: 240, right_seconds: 60, action_ids: ["c1", "c2", "p1", "r1"] }],
+    });
+    const synced = withRecordAction(resumed, pause);
+    await widget.activities({ ...state(), records: [synced] }, [synced], "leon");
+    expect(native.reconcileFeedActivities.mock.calls[1][0]).toMatchObject({ observed: ["p1"] });
+  });
+  it("releases native controls after the app start lands even when the card looks the same", async () => {
+    const { native } = fakeNative({ session: liveSession(binding) }), { widget } = fixture(native);
+    for (const revision of [0, 1]) await widget.activities(state(), [{ ...mineRunning("leon"), revision }], "leon");
+    expect(native.reconcileFeedActivities.mock.calls.map(([sent]) => sent.local)).toEqual([["f3"], []]);
   });
   it("sends the list after a change, not again while it's the same, and nothing after sign-out", async () => {
     const { native, calls } = fakeNative({ session: liveSession(binding) });

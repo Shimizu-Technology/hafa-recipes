@@ -7,7 +7,7 @@ import { mergeChildToday, sharedToday, withToday } from "./child-today";
 
 /** A row as `/changes` sends it, or just its id once it's gone. */
 export type ChangeItem = { id: string; seq: number } & (
-  | { removed: true; entity?: undefined }
+  | { removed: true; entity?: string }
   | ({ entity: "record"; removed?: undefined } & BabyRecord)
   | ({ entity: "child"; removed?: undefined } & Child)
   | { entity: "attachment" | "import" | "conversation" | "message" | "capture" | "credential"; removed?: undefined; [key: string]: unknown }
@@ -96,8 +96,8 @@ function mergeFeedChild(state: DeviceState, children: Child[], item: Extract<Cha
 /** A delayed page may predate a local Journal restore or deletion. Do
  * not advance its cursor, but honor removals for unchanged records.
  * Whole Birth events cannot be restored, even when their papers can. */
-export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer) {
-  const removed = new Map<string, ChangesPage>();
+export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer: ChangesAnswer, kept?: Set<string>) {
+  const removed = new Map<string, ChangesPage>(), deletedRecords = new Set<string>();
   let children = state.bootstrap?.children ?? [];
   for (const page of answer.spaces) {
     if (page.reset || !state.bootstrap?.spaces?.some(space => space.id === page.id && space.generation === page.generation)) continue;
@@ -107,10 +107,12 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
       // sides of a move, even when holding back the record cursor.
       if (item.removed) {
         removed.set(key, page);
+        if (item.entity === "record") deletedRecords.add(key);
         if (children.some(child => child.id === item.id && spaceOf(child, state.bootstrap?.personal_space_id) === page.id))
           children = children.filter(child => child.id !== item.id);
       } else {
         removed.delete(key);
+        deletedRecords.delete(key);
         if (item.entity === "child") children = mergeFeedChild(state, children, item);
       }
     }
@@ -132,7 +134,8 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
     if (!page) return true;
     if (row.kind === "event" && row.data.birth_record === true) terminal.add(key);
     const prior = before.get(row.id);
-    const unchanged = !page.has_more && prior && prior.space_id === row.space_id && prior.generation === row.generation &&
+    const unchanged = (!page.has_more || deletedRecords.has(key)) && prior &&
+      prior.space_id === row.space_id && prior.generation === row.generation &&
       prior.revision === row.revision;
     if ((unchanged || terminal.has(key)) &&
         (row.generation === undefined || page.generation === row.generation)) return false;
@@ -144,11 +147,12 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
   // ambiguous move. The next ordered pull still owns the cursor.
   let ambiguous = false;
   for (const [key, page] of removed) {
-    if (page.has_more && !terminal.has(key)) {
+    if (page.has_more && !terminal.has(key) && !deletedRecords.has(key)) {
       removed.delete(key);
       ambiguous = true;
     }
   }
+  for (const key of removed.keys()) kept?.add(key);
   const retained = [...(state.removed ?? []).filter(key => !removed.has(key)), ...removed.keys()];
   return { ...state, records, removed: retained.slice(-removedKept),
     laborArrivalVersion: (state.laborArrivalVersion ?? 0) + 1,
@@ -157,6 +161,45 @@ export function keepBirthRemovals(start: DeviceState, state: DeviceState, answer
   };
 }
 const removalKey = (space: string, id: string) => `${space}:${id}`;
+// A direct editor read can outlive the bounded removal history. Notify open
+// editors only after a page commits, scoped to this account session.
+type RemovalListener = (page: ChangesPage, kept?: ReadonlySet<string>) => void;
+const listeners = new WeakMap<object, Set<RemovalListener>>();
+export function observeRemovals(api: object, id: string, invalidate: (space: string) => void) {
+  const active = listeners.get(api) ?? new Set<RemovalListener>();
+  // A move out can be followed by a move back on the next page of a reset.
+  // Only the last event in the completed pass settles this record's absence.
+  const pending = new Set<string>();
+  const listener: RemovalListener = (page, kept) => {
+    if (page.reset) {
+      pending.delete(page.id);
+      return;
+    }
+    if (kept) {
+      if (kept.has(removalKey(page.id, id))) invalidate(page.id);
+      return;
+    }
+    for (const item of page.items) {
+      if (item.id !== id) continue;
+      if (item.removed && item.entity === "record") {
+        // A deleted record is definitive even when the next page never arrives.
+        pending.delete(page.id);
+        invalidate(page.id);
+      } else if (item.removed && !item.entity) pending.add(page.id);
+      else if (!item.removed && item.entity === "record") pending.delete(page.id);
+    }
+    if (!page.has_more && pending.delete(page.id)) invalidate(page.id);
+  };
+  listeners.set(api, active);
+  active.add(listener);
+  return () => { active.delete(listener); };
+}
+export function reportRemovals(api: object, answer: ChangesAnswer, kept?: ReadonlySet<string>) {
+  const active = listeners.get(api);
+  if (!active?.size) return;
+  for (const page of answer.spaces) for (const listener of active) listener(page, kept);
+}
+
 /** Whether the API said this row was removed from this space. A move out of another one says nothing about this one. */
 export const removedFrom = (state: Pick<DeviceState, "removed">, space: string | undefined, id: string) => !!space && !!state.removed?.includes(removalKey(space, id));
 

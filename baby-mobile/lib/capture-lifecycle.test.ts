@@ -24,6 +24,7 @@ vi.mock("expo-router", () => ({ useNavigation: () => ({ addListener: (_: string,
   router: { push: scope.push, dismissTo: scope.dismiss, back: vi.fn() } }));
 vi.mock("expo-crypto", () => { let id = 0; return { randomUUID: () => `fixture-${++id}` }; });
 vi.mock("expo-document-picker", () => ({}));
+vi.mock("../components/photo-preview", () => ({ PhotoPreview: "PhotoPreview" }));
 vi.mock("expo-image-picker", () => ({}));
 vi.mock("expo-share-intent", () => ({ useShareIntentContext: () => ({ ...scope.stock, resetShareIntent: scope.reset }) }));
 vi.mock("@/lib/models", () => import("./models"));
@@ -481,6 +482,11 @@ it("lets an older general care entry be reassigned to the baby and saves that ch
   expect(chips().props.options.map((option: { value: string }) => option.value)).toEqual(["", "baby-1"]);
   await act(async () => chips().props.onChange("baby-1"));
   await press("Save changes");
+  // Giving an entry on no baby to one asks first (#1207); nothing is queued until she confirms.
+  expect(account.state.outbox).toEqual([]);
+  const confirm = scope.alerts.at(-1)!;
+  expect(confirm.title).toMatch(/^Save this to /);
+  await act(async () => { (confirm.buttons as { onPress: () => void }[])[1].onPress(); });
   await act(async () => { await account.drain(); });
   const saved = account.state.outbox[0];
   expect(saved.type === "save" && saved.record.child_id).toBe("baby-1");

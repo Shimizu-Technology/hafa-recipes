@@ -27,7 +27,7 @@ vi.mock("@/components/ui", () => ({
   Button: "Button", Card: "Card", Copy: "Copy", Empty: "Empty", Field: "Field", Grouped: "Grouped", Loading: "Loading", Notice: "Notice", PressTarget: "PressTarget", QuietRow: "QuietRow", Row: "Row", Screen: "Screen", Section: "Section",
   tap: () => undefined, useColors: () => ({}), useToast: () => m.toast,
 }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/date-field", () => ({ DateField: "DateField" }));
 vi.mock("@/components/disclosure", () => ({ Disclosure: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/components/medical-source", () => ({ MedicalSource: "MedicalSource" }));

@@ -869,6 +869,8 @@ No new record kinds and no new journal shapes. Every combination D writes is a s
   - Settings lists every baby, a caregiver's too, and doesn't ask a caregiver to add dates.
 - A file that turns out not to be a photo drops out of the overview's frame, and the next photo shows.
 
+**Each child's home (#1205, Dec 15):** with two or more profiles, the overview names every sibling in a switch at the top. A switch changes the route's `id` only, so back and reload stay on that child and the baby Today shows doesn't change. Under the cards, the same page opens Visits & results, Care logs and Doctor summary for this child. Journal and Lists & routines need their own child filters before linking from here (#1206). From the second birthday an older child's page leads with Next visit, Shots, Visits & results and Doctor summary; growth, firsts (titled "Firsts & memories"), the Birth record and care logs from their baby years stay below. Nothing is inferred: shots are only those recorded, and growth is the last measurement with its date. A build made with `EXPO_PUBLIC_BABY_CHILD_HOMES=off` keeps the D7 overview as it was.
+
 ### D0: the API (additive, only where A hasn't done it)
 
 D0 is one API PR, merged and deployed before the mobile slices that need it (D3b's Me numbers and Next steps). It deploys to production on merge, so the lead checks API and Recipes health afterwards.

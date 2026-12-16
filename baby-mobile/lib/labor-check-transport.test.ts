@@ -133,6 +133,21 @@ describe("sendLaborCheck (#1114)", () => {
     expect(second[1]?.body).toBe(first[1]?.body);
   });
 
+  it.each(["record", "check"])("clears an intervening refusal when %s starts a fresh retry", async kind => {
+    const phone = await ready(), queued = queue(phone.state);
+    let release!: (response: Response) => void;
+    const first = new Promise<Response>(resolve => { release = resolve; });
+    const started = vi.fn(() => first);
+    phone.answer(started, json({}, 401), json({}, 401), json(kind === "check" ? reply(queued) : { id: recordId }));
+    const pending = kind === "check" ? phone.send(queued) : phone.api.record(recordId);
+    await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+    await expect(phone.api.record(recordId)).rejects.toMatchObject({ status: 401 });
+    expect(phone.signIn).toHaveBeenLastCalledWith(true);
+    release(new Response(null, { status: 401 }));
+    await pending;
+    expect(phone.signIn).toHaveBeenLastCalledWith(false);
+  });
+
   it("retries a 401 with a fresh token and the same text", async () => {
     const phone = await ready();
     const queued = queue(phone.state);

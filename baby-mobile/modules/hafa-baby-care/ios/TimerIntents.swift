@@ -51,12 +51,47 @@ struct SwitchFeedSideIntent: LiveActivityIntent {
   @Parameter(title: "Feed")
   var recordId: String
 
+  @Parameter(title: "Current side") var fromSide: String?
+
   init() {}
-  init(recordId: String) { self.recordId = recordId }
+  init(recordId: String, from side: String) {
+    self.recordId = recordId
+    fromSide = side
+  }
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.switchSide(recordId)
+    await BabyTimerTaps.switchSide(recordId, from: fromSide)
+    #endif
+    return .result()
+  }
+}
+
+/// Send the state the button promised, never a toggle against a newer card.
+struct SetFeedPausedIntent: LiveActivityIntent {
+  static let title: LocalizedStringResource = "Pause or resume a feed"
+  static let isDiscoverable = false
+  static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+  @Parameter(title: "Feed") var recordId: String
+  @Parameter(title: "Pause") var pause: Bool
+  @Parameter(title: "Space") var spaceId: String
+  @Parameter(title: "Baby") var childId: String
+  @Parameter(title: "Generation") var generation: Int
+
+  init() {}
+  init(recordId: String, pause: Bool, binding: BabyCareBinding) {
+    self.recordId = recordId
+    self.pause = pause
+    spaceId = binding.spaceId
+    childId = binding.childId
+    generation = binding.generation
+  }
+
+  func perform() async throws -> some IntentResult {
+    #if !HAFA_BABY_CARE_EXTENSION
+    await BabyTimerTaps.setPaused(recordId, pause: pause,
+      expected: BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation))
     #endif
     return .result()
   }
@@ -136,11 +171,12 @@ enum BabyTimerTaps {
     await afterHold(started.recordId)
   }
 
-  static func switchSide(_ recordId: String, now: Date = Date()) async {
+  static func switchSide(_ recordId: String, from displayed: String?, now: Date = Date()) async {
     let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
     if current?.endedAt != nil { return }
-    let side = current.map { other($0.side) } ?? runningSide(store, recordId).flatMap(other)
-    guard let side else { return reload() }
+    if current?.isPaused == true { return reload() }
+    let liveSide = current?.side ?? runningSide(store, recordId)
+    guard let side = BabyTimerRequests.switchDestination(from: displayed, current: liveSide) else { return reload() }
     let tap: BabyCarePendingTap?
     do {
       tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, sideBefore: current?.side,
@@ -158,6 +194,28 @@ enum BabyTimerTaps {
     }
     reload()
     await afterHold(recordId)
+  }
+
+  static func setPaused(_ recordId: String, pause: Bool, expected: BabyCareBinding, now: Date = Date()) async {
+    let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
+    if let live = BabyTimerActivities.binding(for: recordId), live != expected { return reload() }
+    if let current, current.endedAt != nil || current.isPaused == pause { return reload() }
+    do {
+      guard try store.enqueueFeedAction(recordId: recordId, action: pause ? "pause" : "resume",
+        sideBefore: current?.side, expected: expected, now: now) != nil else { return reload() }
+    } catch BabyCareError.notBorn {
+      return reload()
+    } catch BabyCareError.wrongBinding {
+      return await noteOtherBaby(recordId, current)
+    } catch {
+      return await noteReconnect(recordId, current)
+    }
+    if let current {
+      await BabyTimerActivities.update(recordId, current.settingPaused(pause, at: now))
+    }
+    reload()
+    // Resume and Stop must be available immediately, even during a short break.
+    await afterHold(recordId, held: false)
   }
 
   /// The activity shows the ended feed with Undo; it ends once the Undo has run out and the Stop has gone.
@@ -208,8 +266,6 @@ enum BabyTimerTaps {
     reload()
   }
 
-  private static func other(_ side: String) -> String? { side == "left" ? "right" : side == "right" ? "left" : nil }
-
   private static func runningSide(_ store: BabyCareStore, _ recordId: String) -> String? {
     (try? store.state())?.snapshot?.running.first { $0.recordId == recordId }?.currentSide
   }
@@ -237,10 +293,10 @@ enum BabyTimerTaps {
   /// since the app was launched in the background just for the tap and may be suspended as soon as it does. If iOS
   /// stops it early anyway, the tap waits in the queue for the widget's timeline or the app, and the activity's Undo goes
   /// stale on its own.
-  private static func afterHold(_ recordId: String) async {
+  private static func afterHold(_ recordId: String, held: Bool = true) async {
     let background = await BackgroundTime.begin()
     Task.detached {
-      try? await Task.sleep(nanoseconds: UInt64((BabyCareShared.undoShown + 0.5) * 1_000_000_000))
+      if held { try? await Task.sleep(nanoseconds: UInt64((BabyCareShared.undoShown + 0.5) * 1_000_000_000)) }
       await settle(recordId)
       await background.end()
     }

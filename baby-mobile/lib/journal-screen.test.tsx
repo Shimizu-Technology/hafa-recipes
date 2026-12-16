@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ baby: { owner: "me", state: { outbox: [], drafts: {}, selectedChild: null, bootstrap: { generation: 1, children: [] } }, api: {}, sync: async () => undefined, current: () => true } }));
 vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
+vi.mock("expo-router", () => ({ Stack: { Screen: () => null }, router: { push: vi.fn(), setParams: vi.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({}) }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/models", () => ({ messageFor: String }));
 vi.mock("@/lib/outbox", () => ({ replaceRecord: vi.fn() }));
@@ -16,7 +16,7 @@ vi.mock("../lib/concerns", () => ({ concernLabel: String, isConcern: () => false
 vi.mock("../lib/moments", () => ({ isMoment: () => false, momentLabel: String }));
 vi.mock("../lib/spaces", () => ({ babyLabel: String }));
 vi.mock("@/components/record-row", () => ({ RecordRow: "RecordRow" }));
-vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter" }));
+vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
 vi.mock("@/components/sync-status", () => ({ SyncStatus: "SyncStatus" }));
 vi.mock("@/components/visit-sections", () => ({ LinkQuestions: "LinkQuestions" }));
 vi.mock("@/components/tab-stack", () => ({ CareActions: "CareActions", headerActions: () => ({}) }));

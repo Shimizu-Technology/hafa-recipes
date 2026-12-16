@@ -107,6 +107,8 @@ export interface RecordFilters {
   event_id?: string;
   /** Only records holding a file this account may open (#990). */
   files?: boolean;
+  /** Only entries on no baby: logs, and notes or visits with photos or papers (#1207). An older API ignores it. */
+  unassigned?: boolean;
 }
 export class ApiError extends Error {
   constructor(
@@ -115,7 +117,9 @@ export class ApiError extends Error {
     readonly local = false,
     readonly reason?: "related_space" | "parents_visit",
     /** The API's own `detail.code`, for the answers a screen acts on (Recently Deleted's, `trashRefusals`). */
-    readonly code?: string
+    readonly code?: string,
+    /** For a Recently Deleted question (`restoreQuestion`), the API's `detail`, which that screen reads field by field. */
+    readonly detail?: unknown
   ) {
     super(message);
   }
@@ -129,9 +133,18 @@ export const trashRefusals: Record<string, string> = {
   erased: "This was already erased.",
   already_back: "This is already back.",
   entry_gone: "Its milestone was deleted, so this photo can’t go back.",
-  entry_full: "That milestone is full. Remove a photo from it first.",
+  entry_full: "That entry is full. Remove a file from it first.",
   not_yours: "Only a parent can erase this.",
+  confirm_destination: "Its entry changed. Check where this photo will go.",
+  restricted_only: "This photo can’t go back on its entry.",
+  needs_parent: "Its entry changed. A parent needs to restore this photo.",
+  unverified_origin: "We can’t verify this older photo’s privacy settings. It stays in Recently Deleted until its expiry date.",
+  stays_on_entry: "This file can only go back on its original entry.",
 };
+/** The API's refusals of a new family baby (#1203): never answered by refreshing the list on her behalf. */
+export const rosterChanged = "roster_changed", rosterReviewRequired = "roster_review_required";
+export const rosterRefusal = (failure: unknown) =>
+  failure instanceof ApiError && failure.status === 409 && (failure.code === rosterChanged || failure.code === rosterReviewRequired);
 /** The row isn't in the space this write named. `moved` says where it went, so the write can follow it. */
 export class MovedError extends ApiError {
   constructor(readonly moved: Moved) {
@@ -217,6 +230,18 @@ export function createBabyApi(
    * naming a space at an `access_version` below one already seen at its generation, is stopped like an older account.
    */
   let bootstrapsSent = 0, newestBootstrap = 0, fencedThrough = 0;
+
+  // A response still decoding when sign-in fails cannot clear that failure.
+  let refusals = 0;
+  function signInReporter() {
+    const atStart = refusals;
+    return (required: boolean) => {
+      if (required) refusals++;
+      else if (atStart !== refusals) return;
+      onSignInRequired(required);
+    };
+  }
+
   const bootstrapOrder = new WeakMap<object, number>(), accessVersions = new Map<string, number>();
   // Scope newer Check replies to this client without rejecting a bootstrap that is still catching up.
   const checkVersions = new Map<string, number>();
@@ -243,6 +268,7 @@ export function createBabyApi(
     check();
     // A bootstrap under way may take back what the last one granted, so writes wait for its answer.
     if (path === "/bootstrap") laborWrites = undefined;
+    let reportSignIn = signInReporter();
     const captured = epoch, sent = path === "/bootstrap" ? ++bootstrapsSent : 0,
       generation = typeof fence === "object" ? fence.generation : fence,
       held = known(),
@@ -268,7 +294,7 @@ export function createBabyApi(
         assertLease(captured);
         // Clerk refusing the session outright isn't being offline: she needs to sign in again, and Settings and Sync only offer that then.
         if (clerkRefused(error)) {
-          onSignInRequired(true);
+          reportSignIn(true);
           throw new ApiError("Sign in again to continue.", 401);
         }
         throw offline();
@@ -276,7 +302,7 @@ export function createBabyApi(
       check();
       assertLease(captured);
       if (token === null) {
-        onSignInRequired(true);
+        reportSignIn(true);
         throw new ApiError("Sign in again to continue.", 401);
       }
       // A bootstrap can change the grant while either token request is pending.
@@ -295,6 +321,7 @@ export function createBabyApi(
             ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }),
             // Bootstrap asks as 3 to hear what's on. A credential asks as 3 so this build is never counted as an old phone: the API treats a client below 3 asking as one, and takes back its readiness.
             "X-Baby-Client": String(live || path === "/bootstrap" || path === "/share/session" ? familyClient : babyClient),
+            ...(!path.startsWith("/api/") ? { "X-Baby-Feed-Pause": "1" } : {}),
             ...(space ? { "X-Baby-Space": space } : {}),
             ...(generation === undefined ? {} : { "X-Baby-Generation": String(generation) }),
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
@@ -314,14 +341,15 @@ export function createBabyApi(
       // A stale token or a temporary signing-key outage can both return 401.
       if (response.status === 401) {
         clearTimeout(timer);
+        reportSignIn = signInReporter();
         response = await send({ skipCache: true });
       }
       if (!response.ok) {
-        if (response.status === 401) onSignInRequired(true);
+        if (response.status === 401) reportSignIn(true);
         // Only this exact server-owned code selects a fixed local message.
         // Never reflect arbitrary backend/provider detail into private screens.
         let dailyLimit = false, relatedSpace = false, parentsVisit = false,
-          known = "", refusal = "", code = "";
+          known = "", refusal = "", code = "", question: unknown;
         const trash = path.startsWith("/trash/") && [403, 409, 410, 429].includes(response.status);
         if (trash) {
           try {
@@ -330,6 +358,7 @@ export function createBabyApi(
             assertLease(captured);
             code = typeof error?.detail?.code === "string" && Object.hasOwn(trashRefusals, error.detail.code) ? error.detail.code : "";
             refusal = trashRefusals[code] ?? "";
+            if (code === "confirm_destination" || code === "restricted_only") question = error.detail;
           } catch (failure) {
             if (failure instanceof ApiError) throw failure;
           }
@@ -393,8 +422,13 @@ export function createBabyApi(
           if (detail.code === "moved" && detail.space_id && detail.generation !== undefined && detail.record)
             throw new MovedError({ space_id: detail.space_id, generation: detail.generation, revision: detail.revision ?? null, record: detail.record });
           if (detail.code === "phones_not_ready") throw new PhonesNotReady({ ready: false, phones: detail.phones ?? [], older_client_at: detail.older_client_at });
+          if (detail.code === "feed_running")
+            throw new ApiError("A feed is running for this baby. Your earlier feed is saved on this phone. Check the times before retrying.", 409, false, undefined, detail.code);
           if (detail.code === "not_born") throw new NotBornYet();
           if (detail.code === "contacts_changed") throw new ContactsChanged(detail as unknown as ConstructorParameters<typeof ContactsChanged>[0]);
+          // A new family baby checked against a list that changed, or sent without one: she reviews the family again.
+          if (path === "/children" && method === "POST" && (detail.code === rosterChanged || detail.code === rosterReviewRequired))
+            throw new ApiError("Your family’s babies changed. Check them again before saving.", 409, false, undefined, detail.code);
           if (detail.code === "family_exit_required") throw new ApiError("Leave your family first. Your family’s data isn’t erased from here.", 409);
         }
         const safe = refusal || (
@@ -421,16 +455,16 @@ export function createBabyApi(
                               ? "Håfa Baby could not upload this attachment. It is safe on this phone. Retry the upload later."
                               : "Håfa Baby could not save this change. It is safe on this phone. Retry later."
                             : "Håfa Baby could not accept this change. Review its details before retrying.");
-        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined);
+        throw new ApiError(safe, response.status, false, relatedSpace ? "related_space" : parentsVisit ? "parents_visit" : undefined, code || undefined, question);
       }
       if (response.status === 204) {
-        onSignInRequired(false);
+        reportSignIn(false);
         return undefined as T;
       }
       const value = (await response.json()) as T;
       check();
       assertLease(captured);
-      onSignInRequired(false);
+      reportSignIn(false);
       if (path === "/bootstrap" || path === "/enroll") {
         const answer = value as Bootstrap, generation = answer.generation, stale = new ApiError("An older account response was stopped.", 410, true);
         if (knownGeneration !== undefined && generation < knownGeneration) throw stale;
@@ -571,13 +605,20 @@ export function createBabyApi(
       request<CareContacts>("/profile/contacts", "PATCH", value, g, undefined, { "X-Baby-Contacts-Destination": destination }),
     /** Only at an API that sent `care_contacts`. One rolled back has no such route and turns it down, so nothing is half-saved. */
     careContacts: (value: CareContactsChange, g: Fence) => request<CareContactsState>("/care-contacts", "PATCH", value, g),
-    child: (value: Partial<Child>, g: Fence) =>
+    /** `roster` goes only with a new baby, as the proof of the family list a parent reviewed (#1204). */
+    child: (value: Partial<Child>, g: Fence, roster?: string) =>
       request<Child>(
         value.revision !== undefined ? `/children/${value.id}` : "/children",
         value.revision !== undefined ? "PATCH" : "POST",
-        Object.fromEntries(Object.entries(value).filter(([key]) => key !== "space_id" && key !== "generation" && (value.revision === undefined || key !== "id"))),
+        {
+          ...Object.fromEntries(Object.entries(value).filter(([key]) => key !== "space_id" && key !== "generation" && (value.revision === undefined || key !== "id"))),
+          ...(roster && value.revision === undefined ? { roster } : {}),
+        },
         g
       ),
+    /** A family's babies as its parent reviews them before adding one, read for that family alone. */
+    childRoster: (space: string) =>
+      request<unknown>("/children/roster", "GET", undefined, undefined, undefined, { "X-Baby-Space": space }),
     /**
      * Adds and takes off photos on one baby's shared Today, at an API with `shared_today`: only these change, so the other
      * parent's change made meanwhile stays. Sending it again changes nothing more. The answer is the baby, with its list.
@@ -630,7 +671,8 @@ export function createBabyApi(
         revision ? "PATCH" : "POST",
         revision
           ? { title, body, child_id, occurred_at, data: payloadData, revision }
-          : { id, kind, title, body, child_id, occurred_at, data: payloadData },
+          : { id, kind, title, body, child_id, occurred_at, data: payloadData,
+            ...(kind === "feeding" && value.preserve_running_feed ? { preserve_running_feed: true } : {}) },
         g,
         undefined,
         undefined,
@@ -650,7 +692,7 @@ export function createBabyApi(
     },
     feedAction: (recordId: string, value: FeedAction, g: Fence) =>
       request<BabyRecord>(`/records/${recordId}/feed-action`, "POST",
-        { action_id: value.id, action: value.action, at: value.at, ...(value.side ? { side: value.side } : {}) }, g),
+        { action_id: value.id, action: value.action, at: value.at, ...((value.action === "switch" || value.action === "start") && value.side ? { side: value.side } : {}) }, g),
     sessionAction: (recordId: string, value: SessionAction, g: Fence) =>
       request<BabyRecord>(`/records/${recordId}/session-action`, "POST",
         { action_id: value.id, action: value.action, at: value.at, ...(value.target ? { target: value.target } : {}), ...(value.base ? { base: value.base } : {}) }, g),
@@ -737,7 +779,7 @@ export function createBabyApi(
     laborCheck: (queued: QueuedLaborCheck, state: Parameters<typeof sendLaborCheck>[2], author: string) =>
       sendLaborCheck({
         url: base ? `${base.replace(/\/$/, "")}/api/v1/baby/labor/checks` : "",
-        getToken, current, transport, lease, clerkRefused, onSignInRequired,
+        getToken, current, transport, lease, clerkRefused, signInReporter,
         writable: canWriteLaborCheck,
         rejectedGrants: rejectedCheckGrants,
         refusals: checkRefusals,
@@ -798,12 +840,17 @@ export function createBabyApi(
       return request<unknown>(`/data?generation=${g}`, "DELETE", undefined, g);
     },
     deleteAccount: () => request<unknown>("/api/users/me", "DELETE"),
-    /** What she deleted in the last 30 days, newest first. Only at an API that sends `recently_deleted`. */
-    trash: () => request<{ items: TrashItem[]; days: number }>("/trash"),
+    /** What she deleted in the last 30 days, newest first, a page at a time. Only at an API that sends `recently_deleted`.
+     * `next` starts the following page; an API without paging sends none and its one page is everything. */
+    trash: (page: { limit?: number; before?: string } = {}) => {
+      const query = [page.limit ? `limit=${page.limit}` : "", page.before ? `before=${encodeURIComponent(page.before)}` : ""].filter(Boolean).join("&");
+      return request<{ items: TrashItem[]; days: number; next?: string | null }>(query ? `/trash?${query}` : "/trash");
+    },
     trashFileUrl: (item: string, file: string) => `${base.replace(/\/$/, "")}/api/v1/baby/trash/${encodeURIComponent(item)}/files/${encodeURIComponent(file)}`,
     /** Back where it was, in its own space: the entry as it reads now. */
-    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
-      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore`, "POST", {}, g),
+    /** `to: "restricted"` keeps a photo apart; `confirm` is the token a `confirm_destination` answer gave (#1239). */
+    restoreTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence, choice: { to?: "original" | "restricted" | "preview"; confirm?: string } = {}) =>
+      request<{ record: BabyRecord }>(`/trash/${encodeURIComponent(item.id)}/restore${choice.confirm || choice.to === "restricted" || choice.to === "preview" ? "-choice" : ""}`, "POST", choice, g),
     /** Gone for good, now. */
     deleteTrash: (item: Pick<TrashItem, "id" | "space_id">, g: Fence) =>
       request<void>(`/trash/${encodeURIComponent(item.id)}`, "DELETE", undefined, g),

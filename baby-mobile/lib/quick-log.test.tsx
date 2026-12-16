@@ -6,7 +6,11 @@ import { pendingRecords } from "./outbox";
 import { expectNothingAboveMoves } from "./expect-ui07";
 
 const scope = vi.hoisted(() => ({ reader: false, readerAnswer: undefined as Promise<boolean> | undefined, account: null as any, toast: vi.fn(), taps: [] as string[], fontScale: 1, announced: [] as string[], details: true, thumbReach: false, settle: 0, width: 390, snapshots: false, blurs: new Set<() => void>(), arrivals: undefined as number | undefined }));
+const historyRead = vi.hoisted(() => vi.fn((_options: any) => ({ all: [] as BabyRecord[], loading: false, error: "", incomplete: false })));
+vi.mock("@/lib/today-care", () => ({ useTodayCare: historyRead }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" }, KeyboardAvoidingView: "KeyboardAvoidingView", Modal: "Modal",
   View: "View", Text: "Text", Pressable: "Pressable", TextInput: "TextInput", ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: scope.fontScale, height: 667, width: scope.width }),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   Alert: { alert() {} },
@@ -38,17 +42,17 @@ vi.mock("@/lib/quick-care", () => import("./quick-care"));
 vi.mock("@/lib/outbox", () => import("./outbox"));
 vi.mock("@/lib/api", () => ({ get sendsCareDetails() { return scope.details; } }));
 vi.mock("../components/date-field", () => ({ DateField: "DateField" }));
-vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "KeyboardDone", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", easeOut: () => 0,
+vi.mock("../components/ui", () => ({ PressTarget: "Pressable", KeyboardDone: "KeyboardDone", Icon: "Icon", Button: "Button", Card: "Card", Copy: "Copy", Notice: "Notice", easeOut: () => 0,
   Chips: ({ label, options, value, onChange }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (value: string) => void }) =>
     React.createElement("View", { accessibilityLabel: label }, options.map((option) =>
       React.createElement("Pressable", { key: option.value, accessibilityLabel: option.label, accessibilityState: { selected: value === option.value }, onPress: () => onChange(option.value) }))),
-  get undoSettle() { return scope.settle; }, fonts: {}, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
+  get undoSettle() { return scope.settle; }, fonts: {}, sectionHeadingLimit: 2, radii: {}, typeScale: { footnote: { fontSize: 14 } }, useColors: () => ({}), useToast: () => scope.toast, tap: (kind = "select") => scope.taps.push(kind) }));
 vi.mock("../components/motion", () => ({ useReducedMotion: () => false }));
 import { QuickLog, quickTarget, statusTextLimit, twoAcrossTextLimit } from "../components/quick-log";
 import type { Tracker } from "./trackers";
 import { amendCare, careWrite } from "./quick-care";
 import { router } from "expo-router";
-import { boundFeed, couldntCheckLockScreen, feedWrite, finishFeed, finishTimer, startFeed, stoppedOutsideApp, switchFeed, undoWindow } from "./running-feed";
+import { boundFeed, couldntCheckLockScreen, queueFeedTap, feedWrite, finishFeed, finishTimer, startFeed, stoppedOutsideApp, switchFeed, undoWindow } from "./running-feed";
 import { CareGlance } from "../components/care-glance";
 import { runningFeed, runningLimit } from "./feed-reducer";
 
@@ -142,6 +146,152 @@ it("saves Both finished, with no duration and no running card", async () => {
 });
 
 const feedActions = () => scope.account.state.outbox.filter((m: Mutation) => m.type === "feed_action") as Extract<Mutation, { type: "feed_action" }>[];
+
+it.each([["Switch to Right", "Switching…", "switch"], ["Pause", "Pausing…", "pause"], ["Done", "Stopping…", "finish"]])(
+  "acknowledges %s before the reader check and ignores repeat taps", async (button, pending, kind) => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + 60_000);
+    const at = new Date().toISOString();
+    let release!: (on: boolean) => void;
+    scope.readerAnswer = new Promise(resolve => { release = resolve; });
+    const pressOnce = target(button)!.props.onPress;
+    await act(async () => { pressOnce(); pressOnce(); });
+    expect(texts()).toContain(pending);
+    expect(target(pending)?.props.accessibilityState.busy).toBe(true);
+    expect(feedActions()).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    if (kind === "pause") expect(texts()).toContain("Left · 01:00");
+    await act(async () => release(true));
+    await refresh();
+    expect(texts()).not.toContain(pending);
+    expect(feedActions()).toHaveLength(1);
+    expect(feedActions()[0].action).toMatchObject({ action: kind, at });
+  }
+);
+
+it("freezes on pause, acknowledges a delayed Resume once and counts only active time offline", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Left");
+  const minute = (m: number) => new Date(start.getTime() + m * 60_000);
+  vi.setSystemTime(minute(3));
+  await press("Pause");
+  expect(feedActions()[0].action).toEqual({ id: feedActions()[0].id, action: "pause", at: minute(3).toISOString() });
+  expect(target("Switch to Right")?.props.disabled).toBe(true);
+  await press("Switch to Right");
+  expect(feedActions()).toHaveLength(1);
+  expect(target("Done")?.props.disabled).toBe(false);
+  expect(texts()).toContain("Left · 03:00");
+  vi.setSystemTime(minute(10));
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  const resume = target("Resume")!.props.onPress;
+  await act(async () => { resume(); resume(); });
+  expect(target("Resuming…")?.props.accessibilityState).toEqual({ busy: true, disabled: true });
+  expect(target("Done")?.props.disabled).toBe(true);
+  expect(target("Switch to Right")?.props.disabled).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(6000); release(true); });
+  await refresh();
+  expect(feedActions()).toHaveLength(2);
+  expect(feedActions()[1].action).toEqual({ id: feedActions()[1].id, action: "resume", at: minute(10).toISOString() });
+  expect(Date.parse(feedActions()[1].hold_until!) - Date.now()).toBe(undoWindow(true));
+  expect(texts()).toContain("Left · 03:06");
+  vi.setSystemTime(minute(12));
+  await press("Switch to Right");
+  vi.setSystemTime(new Date(minute(16).getTime() - 1000));
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  expect(texts()).toEqual(expect.arrayContaining(["Feeding · Left 05:00 · Total 09:00", "Right · 04:00"]));
+  await press("Done");
+  expect(b.records[0].data).toMatchObject({ side: "both", state: "finished", duration_minutes: 9, end_at: minute(16).toISOString() });
+  expect(target("Undo Breastfeeding · Both sides · 9 min")).toBeDefined();
+});
+
+it("keeps Undo for pause, resume and a paused stop, even after a long gap and a remount", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Right");
+  vi.setSystemTime(start.getTime() + 3 * 60_000);
+  await press("Pause");
+  await press("Undo Feed paused");
+  expect(target("Pause")).toBeDefined();
+  await press("Pause");
+  vi.setSystemTime(start.getTime() + 180 * 60_000);
+  await act(async () => renderer!.unmount());
+  await mount();
+  expect(texts()).toContain("Right · 03:00");
+  expect(texts()).not.toContain("Still feeding?");
+  await press("Resume");
+  expect(texts()).not.toContain("Still feeding?");
+  await press("Undo Feed resumed");
+  expect(target("Resume")).toBeDefined();
+  await press("Done");
+  expect(b.records[0].data).toMatchObject({ side: "right", state: "finished", duration_minutes: 3, end_at: new Date().toISOString() });
+  await press("Undo Breastfeeding · Right side · 3 min");
+  expect(target("Resume")).toBeDefined();
+  const running = runningFeed(b.records, child.id)!;
+  await act(async () => renderer!.update(<CareGlance child={child} rows={b.records} now={new Date()} running={running} />));
+  expect(texts()).toContain("Feed paused");
+  expect(target("Feed paused")?.props.accessibilityLabel).toContain("3 min active");
+});
+
+it("makes other save controls visibly unavailable while a feed ends, then enables them", async () => {
+  const b = setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("Done")!.props.onPress(); });
+  expect(target("End")?.props.disabled).toBe(true);
+  await press("Diaper");
+  expect(target("Pee")?.props.accessibilityState.disabled).toBe(true);
+  await act(async () => { vi.advanceTimersByTime(6000); release(false); });
+  await refresh();
+  expect(target("End")?.props.disabled).toBe(false);
+  expect(target("Pee")?.props.disabled).toBe(false);
+  await press("End");
+  expect(pendingRecords(b.state).find(row => row.kind === "sleep")?.data.end_at).toBeDefined();
+  expect(feedActions()).toHaveLength(1);
+});
+
+it("releases the pending button on a failed Stop and lets the parent retry", async () => {
+  const b = setup();
+  await mount();
+  await press("Breastfeed");
+  await press("Left");
+  vi.setSystemTime(start.getTime() + 60_000);
+  b.queue.mockRejectedValueOnce(Error("Could not save"));
+  await press("Done");
+  expect(scope.toast).toHaveBeenCalled();
+  expect(feedActions()).toHaveLength(0);
+  expect(target("Done")?.props.accessibilityState.disabled).toBe(false);
+  await press("Done");
+  expect(feedActions()).toHaveLength(1);
+});
+
+it("shows a pending sleep end before the device answers", async () => {
+  setup();
+  await mount();
+  await press("Sleep");
+  await press("Start");
+  await press("Sleeping");
+  let release!: (on: boolean) => void;
+  scope.readerAnswer = new Promise(resolve => { release = resolve; });
+  await act(async () => { target("End")!.props.onPress(); });
+  expect(target("Ending…")?.props.accessibilityState).toMatchObject({ busy: true, disabled: true });
+  await act(async () => release(false));
+  await refresh();
+  expect(target("Ending…")).toBeUndefined();
+  expect(pendingRecords(scope.account.state)[0].data.end_at).toBeDefined();
+});
 
 it("switches and finishes through durable actions behind the record: both sides, a duration only once finished", async () => {
   const b = setup();
@@ -265,9 +415,9 @@ it("past the hour asks whether the feed ended, offers ending it now with its len
   expect(button("It ended at…").props.secondary).toBe(false);
   await act(async () => button("It ended at…").props.onPress());
   const copy = () => renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => [n.props.children].flat().join(""));
-  expect(copy()).toContain("That makes a 20 min feed.");
+  expect(copy()).toContain("Feed length: 20 min");
   await act(async () => renderer!.root.findAll((node) => String(node.type) === "DateField")[0].props.onChange(new Date(start.getTime() + 45 * 60_000).toISOString()));
-  expect(copy()).toContain("That makes a 45 min feed.");
+  expect(copy()).toContain("Feed length: 45 min");
   await act(async () => button("Still feeding / Cancel").props.onPress());
   await press("Done — ended now");
   expect(feedActions()).toMatchObject([{ action: { action: "finish", at: new Date(Date.now()).toISOString() } }]);
@@ -820,16 +970,64 @@ describe("logging another day", () => {
     await tapPast("Sleep"); await tapPast("2 hr");
     expect(b.state.outbox).toEqual([]);
   });
-  it("saves a left feed on that day with no running card, and no start action", async () => {
+  const saveButton = () => renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "Save feed")[0];
+  it("saves a left feed on that day with no running card, and no start action, once she says Save", async () => {
     const b = setup();
     await mountPast();
     await tapPast("Breastfeed");
     await tapPast("12 PM");
     await tapPast("Left");
+    // The side opens the finished feed: how long is asked, never guessed, and nothing is saved yet.
+    expect(b.state.outbox).toEqual([]);
+    expect(target("Left")?.props.accessibilityState.selected).toBe(true);
+    expect(saveButton().props.disabled).toBe(false);
+    await act(async () => saveButton().props.onPress());
+    await act(async () => renderer!.update(past()));
     expect(lastSave()).toMatchObject({ occurred_at: noon, data: { method: "breast", side: "left" } });
     expect(lastSave().data.actions).toBeUndefined();
+    expect(lastSave().data.duration_minutes).toBeUndefined();
     expect(target("Done")).toBeUndefined();
     expect(runningFeed(pendingRecords(b.state), "baby", new Date("2026-11-01T02:30:00.000Z"))).toBeUndefined();
+  });
+  it("checks the next day for an overnight Tracker overlap and removes keyboard Save", async () => {
+    setup();
+    await mountPast();
+    await tapPast("Breastfeed");
+    await tapPast("11 PM");
+    await tapPast("Left");
+    const field = renderer!.root.findAll(n => String(n.type) === "DateField")[0];
+    await act(async () => field.props.onChange("2026-11-01T13:50:00.000Z"));
+    const input = renderer!.root.findAll(n => n.props.accessibilityLabel === "Minutes, exact")[0];
+    historyRead.mockReturnValueOnce({ all: [breast("next", "left", "2026-11-01T14:05:00.000Z")], loading: false, error: "", incomplete: false });
+    await act(async () => input.props.onChangeText("30"));
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: false, occurred_to: "2026-11-02T14:00:00.000Z" }));
+    expect(renderer!.root.findByProps({ id: "feed-length-done" }).props.save).toBeNull();
+    expect(renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Save anyway")).toHaveLength(1);
+  });
+
+  it("warns about a feed on the selected day outside the recent care window", async () => {
+    setup();
+    await mountPast();
+    await tapPast("Breastfeed");
+    await tapPast("12 PM");
+    await tapPast("Left");
+    expect(saveButton()).toBeDefined();
+    await act(async () => renderer!.update(React.cloneElement(past(), { dayRows: [breast("older", "left", noon)] })));
+    expect(saveButton()).toBeUndefined();
+    expect(renderer!.root.findAll(n => String(n.type) === "Button" && n.props.title === "Save anyway")).toHaveLength(1);
+  });
+
+  it("saves a 30-minute right feed on that day, from the time she chose, never ending now", async () => {
+    setup();
+    await mountPast();
+    await tapPast("Breastfeed");
+    await tapPast("8 PM");
+    await tapPast("Right");
+    expect(renderer!.root.findAll((n) => String(n.type) === "Button" && n.props.title === "It just ended")).toEqual([]);
+    await tapPast("30 minutes");
+    await act(async () => saveButton().props.onPress());
+    expect(lastSave()).toMatchObject({ occurred_at: "2026-11-01T10:00:00.000Z", data: { method: "breast", side: "right", duration_minutes: 30 } });
+    expect(lastSave().data.actions).toBeUndefined();
   });
   it("logs a sleep whole, with how long instead of Start and End", async () => {
     setup();
@@ -1265,6 +1463,8 @@ describe("the Undo window", () => {
     const stopped = Object.assign(b, { careStopped: (id: string) => id === feed.record.id });
     await expect(finishFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
     await expect(switchFeed(stopped as never, feed)).rejects.toThrow(stoppedOutsideApp);
+    await expect(queueFeedTap(stopped as never, feed, "pause", new Date(), 0)).rejects.toThrow(stoppedOutsideApp);
+    await expect(queueFeedTap(stopped as never, { ...feed, paused: true }, "resume", new Date(), 0)).rejects.toThrow(stoppedOutsideApp);
     expect(feedActions()).toEqual([]);
     // The Lock Screen's taps couldn't be read: neither goes, and she's asked to try again.
     stopped.careStopped = (() => null) as never;
@@ -1917,6 +2117,21 @@ describe("a Switch never pushes down the card it was tapped on (UI-07)", () => {
     expect(order(area()).slice(0, card())).toEqual(above);
     expect(before(order(area()), /^Feeding, right side/, /^Undo Switched to Right/)).toBe(true);
   });
+  it.each([3, 65])("keeps the same controls above Pause and Resume at %i active minutes", async (minutes) => {
+    scope.fontScale = 1.6;
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Left");
+    vi.setSystemTime(start.getTime() + minutes * 60_000);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    const toggle = () => target("Pause") ?? target("Resume");
+    await expectNothingAboveMoves(renderer!, toggle, () => press("Pause"));
+    expect(target("Resume")).toBeDefined();
+    vi.setSystemTime(Date.now() + 60_000);
+    await expectNothingAboveMoves(renderer!, toggle, () => press("Resume"));
+    expect(target("Pause")).toBeDefined();
+  });
   it("keeps the sides so far to one line on the card, so a second Switch can't grow it and push Switch down", async () => {
     scope.fontScale = 2;
     setup();
@@ -2010,4 +2225,330 @@ it.each([
     expect(amount).toHaveLength(1);
     expect(amount[0].props.maxFontSizeMultiplier).toBe(statusTextLimit);
   }
+});
+
+describe("a finished breastfeed", () => {
+  const minutes = (n: number) => new Date(start.getTime() - n * 60_000).toISOString();
+  const button = (title: string) => renderer!.root.findAll((node) => String(node.type) === "Button" && node.props.title === title)[0];
+  const words = (type: string) => renderer!.root.findAll((n) => String(n.type) === type).map((n) => [n.props.children].flat().join(""));
+  const picker = () => renderer!.root.findAll((n) => String(n.type) === "DateField")[0];
+  async function open(rows: BabyRecord[] = []) { await mount(rows); await press("Breastfeed", rows); await press("Log a finished feed", rows); }
+  async function tapButton(title: string, rows: BabyRecord[] = []) { await act(async () => button(title).props.onPress()); await refresh(rows); }
+  async function pick(iso: string, rows: BabyRecord[] = []) { await act(async () => picker().props.onChange(iso)); await refresh(rows); }
+  const running = (id: string, childId: string, at: string) => ({ ...breast(id, "left", at), child_id: childId,
+    data: { method: "breast", side: "left", state: "running", actions: [{ id: `${id}-a`, action: "start", at, side: "left" }] } }) as BabyRecord;
+
+  it("just finished, Left, 15 minutes: ends now, the start worked out and shown, no timer", async () => {
+    const b = setup();
+    await open();
+    expect(b.state.outbox).toEqual([]);
+    expect(button("Save feed").props.disabled).toBe(true);
+    await press("Left");
+    await press("15 minutes");
+    expect(words("Copy")).toContain("Left · 2:45 AM to now · 15 min");
+    await tapButton("Save feed");
+    expect(saves()).toHaveLength(1);
+    expect(lastSave()).toMatchObject({ kind: "feeding", child_id: "baby", occurred_at: minutes(15), data: { method: "breast", side: "left", duration_minutes: 15 } });
+    expect(lastSave().data.actions).toBeUndefined();
+    expect(targets().some((n) => /^Feeding, left side/.test(String(n.props.accessibilityLabel)))).toBe(false);
+    expect(target("Undo Breastfeeding · Left side · 15 min")).toBeDefined();
+    expect(b.state.feedTimer).toBeUndefined();
+  });
+
+  it("with no length, asks when it started instead of saving zero or inventing a start", async () => {
+    setup();
+    await open();
+    await press("Right");
+    expect(button("Save feed").props.disabled).toBe(true);
+    expect(words("Notice")).not.toContain("Choose how long it lasted, or when it started.");
+    await tapButton("Set when it started");
+    await pick(minutes(40));
+    expect(words("Copy")).toContain("Length not known: it's saved with its start only, never as zero.");
+    await tapButton("Save feed");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(40), data: { method: "breast", side: "right" } });
+    expect("duration_minutes" in lastSave().data).toBe(false);
+  });
+
+  it("keeps the form scrollable with the keyboard and lets her clear a length after moving the start", async () => {
+    setup();
+    await open();
+    const sheet = renderer!.root.findAll(n => String(n.type) === "KeyboardAvoidingView")[0];
+    const scroll = sheet.findAll(n => String(n.type) === "ScrollView")[0];
+    expect(scroll.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(scroll.findAll(n => n.props.title === "Save feed").length).toBeGreaterThan(0);
+    await press("Left");
+    await press("10 minutes");
+    await tapButton("Set when it started");
+    await pick(minutes(3));
+    expect(button("Save feed").props.disabled).toBe(true);
+    expect(target("10 minutes, would end after now")?.props.disabled).toBe(false);
+    await press("10 minutes, would end after now");
+    await tapButton("Save feed");
+    expect(lastSave().data.duration_minutes).toBeUndefined();
+  });
+
+  it("checks the day picked inside the form, including an old feed outside recent care", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    const at = "2026-11-01T02:00:00.000Z";
+    historyRead.mockReturnValueOnce({ all: [breast("older", "left", at)], loading: false, error: "", incomplete: false });
+    await act(async () => picker().props.onChange(at));
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ child: "baby", skip: false,
+      occurred_from: "2026-10-30T14:00:00.000Z", occurred_to: "2026-11-02T14:00:00.000Z" }));
+    expect(button("Save anyway")).toBeDefined();
+  });
+
+  it("from a start she chose, greys a length that would end after now, and takes an exact one typed", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    await pick(minutes(12));
+    expect(target("15 minutes, would end after now")?.props.disabled).toBe(true);
+    expect(target("10 minutes")?.props.disabled).toBe(false);
+    const type = async (text: string) => {
+      const field = renderer!.root.findAll((n) => String(n.type) === "TextInput" && n.props.accessibilityLabel === "Minutes, exact")[0];
+      await act(async () => field.props.onChangeText(text));
+    };
+    await type("0");
+    expect(words("Notice")).toContain("Enter at least 1 minute, or leave it blank.");
+    await type("13");
+    expect(words("Notice")).toContain("That would end after now. Choose a shorter length or an earlier start.");
+    expect(button("Save feed").props.disabled).toBe(true);
+    await type("11");
+    expect(words("Copy")).toContain("Left · 2:48 AM to 2:59 AM · 11 min");
+    await tapButton("Save feed");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(12), data: { side: "left", duration_minutes: 11 } });
+  });
+
+  it("starts from the earlier time she already chose, and the timer sides say they'd time from then", async () => {
+    setup();
+    await mount();
+    await press("Breastfeed");
+    await press("Change time");
+    await press("30 min ago");
+    expect(target("Left")?.props.accessibilityLabel).toBe("Left, Timer from 2:30 AM");
+    expect(target("Both")?.props.accessibilityLabel).toBe("Both");
+    await press("Log a finished feed");
+    expect(picker().props.value).toBe(minutes(30));
+    await press("Right");
+    await press("20 minutes");
+    await tapButton("Save feed");
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(30), data: { side: "right", duration_minutes: 20 } });
+  });
+
+  it("Both is one total", async () => {
+    setup();
+    await open();
+    await press("Both");
+    await press("30 minutes");
+    expect(words("Copy")).toContain("How long, both sides together?");
+    expect(words("Copy")).toContain("Both · 2:30 AM to now · 30 min total");
+    await tapButton("Save feed");
+    expect(lastSave().data).toEqual({ method: "breast", side: "both", duration_minutes: 30 });
+  });
+
+  it.each(["loading", "offline", "incomplete"])("lets her save across midnight with %s history", async status => {
+    vi.setSystemTime(new Date("2026-11-04T14:10:00.000Z"));
+    setup();
+    await open();
+    await press("Left");
+    historyRead.mockReturnValueOnce({ all: [], loading: status === "loading", error: status === "offline" ? "offline" : "", incomplete: status === "incomplete" });
+    await act(async () => target("30 minutes")!.props.onPress());
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: false }));
+    expect(button("Save feed").props.disabled).toBe(false);
+    if (status !== "loading") expect(words("Notice").join(" ")).toContain("Some feeds may be missing");
+    await tapButton("Save feed");
+    expect(lastSave().occurred_at).toBe("2026-11-04T13:40:00.000Z");
+  });
+
+  it("skips history for a future date", async () => {
+    setup();
+    await open();
+    await press("Left");
+    await tapButton("Set when it started");
+    await pick("2027-01-01T02:00:00.000Z");
+    expect(historyRead).toHaveBeenLastCalledWith(expect.objectContaining({ skip: true }));
+    expect(button("Save feed").props.disabled).toBe(true);
+  });
+
+  it("across midnight, a feed that just ended starts yesterday", async () => {
+    vi.setSystemTime(new Date("2026-11-04T14:10:00.000Z")); // 12:10 AM, Nov 5, in Guam.
+    setup();
+    await open();
+    await press("Left");
+    await press("30 minutes");
+    expect(words("Copy")).toContain("Left · Yesterday 11:40 PM to now · 30 min");
+    await tapButton("Save feed");
+    expect(lastSave().occurred_at).toBe("2026-11-04T13:40:00.000Z");
+  });
+
+  it("never ends this baby's running feed, and only warns where it overlaps", async () => {
+    setup();
+    const rows = [running("live", "baby", minutes(10))];
+    await mount(rows);
+    // The tile says a feed is running; it still opens the sides and the finished feed.
+    const tile = targets().find((n) => n.props.accessibilityLabel === "Feeding")!;
+    await act(async () => tile.props.onPress());
+    await refresh(rows);
+    await press("Log a finished feed", rows);
+    await press("Left", rows);
+    await press("5 minutes", rows);
+    // Ending now, it would start after the running feed and become the newest, ending it.
+    expect(words("Notice")[0]).toMatch(/^A feed is running since 2:50 AM/);
+    expect(button("Save feed").props.disabled).toBe(true);
+    // Starting earlier, it's saved beside it, with a warning.
+    await press("15 minutes", rows);
+    expect(words("Notice")).toEqual(["Already logged: Breastfeeding · Left side, 2:50 AM. Save only if this is a different feed."]);
+    await tapButton("Save anyway", rows);
+    expect(lastSave()).toMatchObject({ occurred_at: minutes(15), data: { duration_minutes: 15 } });
+    expect(runningFeed([...pendingRecords(scope.account.state), ...rows], "baby", new Date())?.record.id).toBe("live");
+  });
+
+  it("warns on the same feed logged twice, and ignores another baby's feeds and timer", async () => {
+    setup();
+    const rows = [running("theirs", "twin", minutes(5)), { ...breast("same", "left", minutes(17)), data: { method: "breast", side: "left", duration_minutes: 15 } } as BabyRecord];
+    await open(rows);
+    await press("Left", rows);
+    await press("15 minutes", rows);
+    expect(words("Notice")).toEqual(["Already logged: Breastfeeding · Left side · 15 min, 2:43 AM. Save only if this is a different feed."]);
+    const theirs = rows.slice(0, 1);
+    await refresh(theirs);
+    expect(words("Notice")).toEqual([]);
+    await tapButton("Save feed", theirs);
+    expect(lastSave()).toMatchObject({ child_id: "baby", occurred_at: minutes(15) });
+    expect(runningFeed(theirs, "twin", new Date())?.record.id).toBe("theirs");
+  });
+
+  it("Cancel goes back to the sides with nothing saved; a double tap on Save saves once; Undo takes it back", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await tapButton("Cancel");
+    expect(target("Log a finished feed")).toBeDefined();
+    expect(b.state.outbox).toEqual([]);
+    await press("Log a finished feed");
+    expect(target("Left")?.props.accessibilityState.selected).toBe(false);
+    await press("Left");
+    await press("10 minutes");
+    await act(async () => { button("Save feed").props.onPress(); button("Save feed").props.onPress(); });
+    await refresh();
+    expect(saves()).toHaveLength(1);
+    await press("Undo Breastfeeding · Left side · 10 min");
+    expect(pendingRecords(b.state)).toEqual([]);
+  });
+
+  it("cannot cancel, edit or replace a finished feed while storage is busy", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await press("10 minutes");
+    let release!: () => void;
+    b.commit.mockImplementationOnce(async change => {
+      await new Promise<void>(resolve => { release = resolve; });
+      b.state = change(b.state);
+    });
+    await act(async () => { void button("Save feed").props.onPress(); });
+    expect(button("Save feed").props.busy).toBe(true);
+    expect(target("Right")?.props.disabled).toBe(true);
+    expect(button("Cancel").props.disabled).toBe(true);
+    await act(async () => { button("Cancel").props.onPress(); });
+    expect(button("Save feed").props.busy).toBe(true);
+    await act(async () => { release(); });
+    expect(saves()).toHaveLength(1);
+  });
+
+  it("keyboard Save uses the previewed interval even when the clock advances across a duplicate boundary", async () => {
+    setup();
+    const rows = [breast("both", "both", new Date(start.getTime() + 5000).toISOString())];
+    await open(rows);
+    await press("Left", rows);
+    const input = renderer!.root.findAll(n => n.props.accessibilityLabel === "Minutes, exact")[0];
+    await act(async () => input.props.onChangeText("5"));
+    vi.setSystemTime(start.getTime() + 20000);
+    await act(async () => renderer!.root.findByProps({ id: "feed-length-done" }).props.save.onPress());
+    expect(lastSave().occurred_at).toBe(minutes(5));
+  });
+
+  it.each([false, true])("ignores only the exact timer missing from a complete care read (replaced: %s)", async replaced => {
+    const b = setup(), old = running("deleted", "baby", minutes(10));
+    await open();
+    await press("Left");
+    await press("5 minutes");
+    b.state.records = [old];
+    await act(async () => renderer!.update(<QuickLog child={child} rows={[]} now={new Date()} absentFeeds={new WeakSet([old])} />));
+    if (replaced) b.state.records = [{ ...old, revision: 2 }];
+    await act(async () => button("Save feed").props.onPress());
+    expect(saves()).toHaveLength(replaced ? 0 : 1);
+    if (!replaced) expect(lastSave().preserve_running_feed).toBe(true);
+  });
+
+  it("keeps a timer visible when it arrives after an offline finished feed was queued", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await press("5 minutes");
+    await tapButton("Save feed");
+    expect(lastSave().preserve_running_feed).toBe(true);
+    b.state.records = [running("other-phone", "baby", minutes(10))];
+    expect(runningFeed(pendingRecords(b.state), "baby")?.record.id).toBe("other-phone");
+  });
+
+  it("checks again in the write: a feed another phone started since won't be ended by it", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    await press("5 minutes");
+    b.state = { ...b.state, records: [running("other-phone", "baby", minutes(10))] };
+    await tapButton("Save feed");
+    expect(saves()).toEqual([]);
+    expect(words("Notice")).toContain("A feed is running for this baby. Log this one before it started, or end that one first.");
+    expect(scope.announced).toContain("A feed is running for this baby. Log this one before it started, or end that one first.");
+  });
+
+  it("shows a storage failure inside the sheet and retries the same feed once", async () => {
+    const b = setup();
+    await open();
+    await press("Right");
+    await press("15 minutes");
+    b.commit.mockRejectedValueOnce(new Error("Storage is busy. Try again."));
+    await tapButton("Save feed");
+    expect(saves()).toHaveLength(0);
+    expect(words("Notice")).toContain("Storage is busy. Try again.");
+    expect(button("Save feed").props.busy).toBe(false);
+    expect(target("Right")?.props.accessibilityState.selected).toBe(true);
+    expect(target("15 minutes")?.props.accessibilityState.selected).toBe(true);
+    await tapButton("Save feed");
+    expect(saves()).toHaveLength(1);
+    expect(lastSave().data).toMatchObject({ side: "right", duration_minutes: 15 });
+  });
+
+  it("is held on this phone while Undo shows, as every quick log is", async () => {
+    const b = setup();
+    await open();
+    await press("Right");
+    await press("20 minutes");
+    await tapButton("Save feed");
+    expect(saves()[0]).toMatchObject({ held_create: true, hold_until: expect.any(String) });
+  });
+
+  it("goes away when the baby changes, so a form open for one never saves for the other", async () => {
+    const b = setup();
+    await open();
+    await press("Left");
+    const twin = { id: "twin", name: "Ana", revision: 1, birth_date: "2026-11-01" };
+    await act(async () => renderer!.update(<QuickLog child={twin} rows={[]} now={new Date()} />));
+    expect(button("Save feed")).toBeUndefined();
+    expect(b.state.outbox).toEqual([]);
+  });
+
+  it("keeps night-size targets and half-width choices at the largest text", async () => {
+    setup();
+    scope.fontScale = 3;
+    await open();
+    for (const label of ["Left", "Right", "Both", "5 minutes", "45 minutes"]) expect(target(label)!.props.style.minHeight, label).toBeGreaterThanOrEqual(quickTarget);
+    expect(target("Left")!.props.style.flexBasis).toBe("45%");
+  });
 });

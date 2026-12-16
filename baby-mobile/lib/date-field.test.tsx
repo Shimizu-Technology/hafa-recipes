@@ -109,6 +109,19 @@ describe("minute fixes on a log's time", () => {
   });
 });
 
+describe("exact minute fixes", () => {
+  const at = "2026-12-08T13:40:00.000Z", start = new Date(Date.parse(at) - 69_000);
+  it("are offered only where they move the time by exactly what they say", () => {
+    const bounds = { earliest: start, latest: new Date(at), exact: true };
+    // 69 seconds into a timer, ending now: every fix would stop short at the start or at now.
+    for (const minutes of [-30, -15, -5, 5]) expect(nudgeWorks(at, minutes, bounds), String(minutes)).toBe(false);
+    expect(nudgeWorks(at, -5, { earliest: new Date(Date.parse(at) - 20 * 60_000), latest: new Date(at), exact: true })).toBe(true);
+    expect(nudgeWorks(at, -30, { earliest: new Date(Date.parse(at) - 20 * 60_000), latest: new Date(at), exact: true })).toBe(false);
+    // Without `exact`, a fix still stops at the bound, as Edit's do.
+    expect(nudgeWorks(at, -30, { earliest: start, latest: new Date(at) })).toBe(true);
+  });
+});
+
 describe("minute fixes on a time that's already wrong", () => {
   it("bring a time ahead of now back to now, never further ahead, even when its start is ahead too", () => {
     const now = new Date("2026-12-08T13:40:00.000Z"), ahead = new Date(now.getTime() + 10 * 60_000);

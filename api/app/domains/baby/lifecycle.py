@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import ARRAY, Text, cast, delete, select, text
 
 from app.domains.baby.models import (
     BabyAttachment,
@@ -194,6 +194,12 @@ async def space_relations(db, access, child_id, data, *, record_id, kind):
         from app.domains.baby.access import touch
 
         await touch(row, access.grant(row))
+    if data.get("attachment_ids") and await db.scalar(select(BabyRecord.id).where(
+            BabyRecord.space_id == target.id, BabyRecord.generation == target.generation,
+            BabyRecord.deleted_at.is_(None), BabyRecord.data.contains({"private_recovery": True}),
+            BabyRecord.data["attachment_ids"].op("?|")(cast(list(map(str, data["attachment_ids"])), ARRAY(Text)))
+    ).limit(1)):
+        raise HTTPException(403, "Recovered photos stay private")
     for identifier in data.get("record_ids", []):
         if str(identifier) == str(record_id):
             raise HTTPException(422, "A collection cannot contain itself")
@@ -280,7 +286,7 @@ async def own_visit(db, access, data, stored=None, *, kind, child_id=None, edite
 FEED_START_TOLERANCE = timedelta(minutes=5)
 
 
-async def settle_running_feeds(db, owner, generation, child_id, *, changed=None):
+async def settle_running_feeds(db, owner, generation, child_id, *, changed=None, backfill=None):
     """Per child, only the newest breastfeed can be running; ties go to the higher record ID.
 
     Worked out from the live feeds each time, so arrival order cannot matter and undoing the
@@ -300,9 +306,17 @@ async def settle_running_feeds(db, owner, generation, child_id, *, changed=None)
         .order_by(BabyRecord.occurred_at.desc(), BabyRecord.id.desc())
         .limit(1)
     )
+    if newest is None and backfill is None:
+        return
+    running = (await db.scalars(feeds.where(BabyRecord.data["state"].as_string() == "running"))).all()
+    # A fast phone's backfill can become eligible later without another write.
+    # Use the same ordering as settlement, even outside the current clock window.
+    if backfill is not None and any(
+        (backfill.occurred_at, backfill.id) > (row.occurred_at, row.id) for row in running
+    ):
+        raise HTTPException(409, {"code": "feed_running"})
     if newest is None:
         return
-    running = await db.scalars(feeds.where(BabyRecord.data["state"].as_string() == "running"))
     for row in {item.id: item for item in (*running, newest)}.values():
         if row.occurred_at > latest:
             continue

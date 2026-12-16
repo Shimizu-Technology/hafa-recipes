@@ -1,11 +1,11 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Child } from "./models";
+import type { Child, ChildDraft } from "./models";
 
 const f = vi.hoisted(() => ({
   params: {} as { id?: string; stage?: string; edit?: string },
-  back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), refresh: vi.fn(async () => {}), alert: vi.fn(),
+  back: vi.fn(), toast: vi.fn(), child: vi.fn(), request: vi.fn(), roster: vi.fn(), refreshProfiles: vi.fn(async () => true), refresh: vi.fn(async () => {}), alert: vi.fn(),
   children: [] as unknown[],
   generation: 3, commits: 0, spaces: undefined as unknown, commitError: undefined as Error | undefined,
   drafts: undefined as Record<string, unknown> | undefined,
@@ -16,11 +16,13 @@ vi.mock("react-native", () => ({ Alert: { alert: f.alert }, View: "View", useWin
 vi.mock("expo-router", () => ({ router: { back: f.back, push: f.push }, useLocalSearchParams: () => f.params }));
 vi.mock("@/lib/today-care", () => ({ useTodayCare: () => ({ all: f.growth, read: f.read, error: f.careError }) }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "new-id" }));
+const accountApi = { child: f.child, request: f.request, childRoster: f.roster, deleteChild: async () => undefined };
 vi.mock("@/lib/context", () => ({ useBaby: () => ({
   state: { bootstrap: { generation: f.generation, profile: { timezone: "Pacific/Guam" }, children: f.children, ...(f.contacts ? { contacts: f.contacts } : {}), ...(f.spaces ? { personal_space_id: "p", spaces: f.spaces } : {}) }, childDrafts: f.drafts },
-  records: [], refresh: f.refresh,
+  latest: () => ({ bootstrap: { generation: f.generation, children: f.children, personal_space_id: "p", spaces: f.spaces } }),
+  records: [], refresh: f.refresh, refreshProfiles: f.refreshProfiles,
   commit: async (update: (s: any) => any) => { if (f.commitError) throw f.commitError; f.commits++; f.drafts = update({ bootstrap: { generation: f.generation, children: f.children }, childDrafts: f.drafts }).childDrafts; },
-  api: { child: f.child, request: f.request, deleteChild: async () => undefined },
+  api: accountApi,
 }) }));
 vi.mock("@/components/ui", () => ({
   Button: "Button", Chips: "Chips", Copy: "Copy", Field: "Field", Notice: "Notice", Row: "Row", Screen: "Screen", useToast: () => f.toast,
@@ -188,6 +190,403 @@ it("has no baby's doctor boxes, which People to call holds now, and a save leave
   await type("Name or nickname", "Mia Rose");
   await save();
   expect(f.child.mock.calls[0][0]).toEqual({ id: "kid", name: "Mia Rose", revision: 4 });
+});
+
+describe("a new baby in a family is checked against the family's babies first (#1204)", () => {
+  const family = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "parent", generation: 5, access_version: 1 }];
+  const proof = (n: number) => String(n).repeat(64);
+  const list = (n: number, items: Child[] = [], open = true) => ({ space_id: "f", generation: 5, roster: proof(n), items, create_enabled: open });
+  const bean = { id: "bean", name: "Bean", birth_date: "2026-11-05", revision: 1, space_id: "f", generation: 5 };
+  const addButton = () => view.root.findAll((n) => (n.type as unknown) === "Button" && /as a new baby$/.test(n.props.title));
+  const add = () => act(async () => { addButton()[0].props.onPress(); for (let n = 0; n < 40; n++) await Promise.resolve(); });
+  const rows = () => view.root.findAll((n) => (n.type as unknown) === "Row").map((n) => n.props);
+  const text = () => JSON.stringify(view.toJSON());
+  const refused = (code: string) => new ApiError("x", 409, false, undefined, code);
+  const ready = async (name = "Bean") => {
+    f.spaces = family; f.params = { stage: "here" };
+    await open();
+    await type("Name or nickname", name);
+  };
+  const reset = () => {
+    vi.clearAllMocks(); f.roster.mockReset(); f.child.mockReset(); f.drafts = undefined;
+    f.child.mockImplementation(async (write: Partial<Child>) => ({ revision: 1, ...write }));
+  };
+  beforeEach(reset);
+  afterEach(() => { f.spaces = undefined; });
+
+  it("shows the family's babies on Save, writes nothing, and adds only on her tap, with that list's proof", async () => {
+    f.roster.mockResolvedValueOnce(list(1));
+    await ready();
+    const where = view.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title).indexOf("Save profile");
+    await save();
+    expect(f.roster).toHaveBeenCalledWith("f");
+    expect(f.child).not.toHaveBeenCalled();
+    expect(text()).toMatch(/No babies in your family yet/);
+    // Save stays where it was: the list opens under it.
+    expect(view.root.findAll((n) => (n.type as unknown) === "Button").map((n) => n.props.title).indexOf("Save profile")).toBe(where);
+    expect(addButton()[0].props.title).toBe("Add Bean as a new baby");
+    await add();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledWith({ id: "new-id", name: "Bean", birth_date: "2026-11-05", due_date: null }, { generation: 5, space_id: "f" }, proof(1));
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it("saved second: keeps the draft, never reads the list again by itself, and asks her to check it, in both save orders", async () => {
+    // This phone's save lands first in the first pass, and second, behind the other parent's, in the next.
+    for (const second of [false, true]) {
+      reset();
+      f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
+      if (second) {
+        f.child.mockRejectedValueOnce(refused("roster_changed"));
+        f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean, { ...bean, id: "personal", space_id: "p", name: "Private" }]; return true; });
+      }
+      await ready("Peanut");
+      await save();
+      await add();
+      if (!second) {
+        expect(f.child).toHaveBeenCalledOnce();
+        expect(f.back).toHaveBeenCalledOnce();
+        act(() => view.unmount());
+        continue;
+      }
+      expect(f.back).not.toHaveBeenCalled();
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.roster).toHaveBeenCalledOnce();
+      expect(f.refreshProfiles).toHaveBeenCalledOnce();
+      expect(rows().map(row => row.title)).toEqual(["Bean"]);
+      expect(shown("Notice").flat()).toEqual(["Your family’s babies changed on another phone. What you typed is kept. Tap Save profile to check them again."]);
+      expect(field("Name or nickname").props.value).toBe("Peanut");
+      expect(addButton()).toEqual([]);
+      await act(async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); });
+      expect(f.drafts?.new).toMatchObject({ creation_id: "new-id", attempted: true });
+      expect((f.drafts?.new as ChildDraft | undefined)?.roster).toBeUndefined();
+      // Her next Save reads the family afresh and still writes nothing until she taps.
+      await save();
+      expect(f.roster).toHaveBeenCalledTimes(2);
+      expect(f.child).toHaveBeenCalledOnce();
+      expect(rows().map((row) => row.title)).toEqual(["Bean"]);
+      await add();
+      expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ id: "new-id", name: "Peanut" }), { generation: 5, space_id: "f" }, proof(2));
+      expect(f.back).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("waits for the same conflict refresh after reopening Add", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    act(() => view.unmount());
+    await open();
+    await save();
+    expect(f.roster).toHaveBeenCalledOnce();
+    await act(async () => { f.children = [bean]; finish(true); });
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("shows a newer sync even when the conflict refresh loses the race (sync first %s)", async first => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    const sync = async () => act(async () => { f.children = [bean]; view.update(<ChildEditor />); });
+    if (first) await sync();
+    await act(async () => finish(false));
+    if (!first) {
+      expect(JSON.stringify(view.toJSON())).not.toContain("No babies in your family yet.");
+      await sync();
+    }
+    expect(rows().map(row => row.title)).toEqual(["Bean"]);
+    expect(addButton()).toEqual([]);
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.drafts?.new).toMatchObject({ creation_id: "new-id", attempted: true });
+    expect((f.drafts?.new as ChildDraft | undefined)?.roster).toBeUndefined();
+  });
+
+  it("keeps a discarded draft reset when the conflict refresh finishes", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    await act(async () => button("Discard what you typed")[0].props.onPress());
+    await act(async () => f.alert.mock.lastCall![2][1].onPress());
+    await act(async () => { f.children = [bean]; finish(true); });
+    expect(rows()).toEqual([]);
+    expect(field("Name or nickname").props.value).toBe("");
+    expect(f.drafts?.new).toBeUndefined();
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+  });
+
+  it("finishes the conflict refresh before a parent can review and retry", async () => {
+    let finish!: (merged: boolean) => void;
+    f.refreshProfiles.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2, [bean]));
+    f.child.mockRejectedValueOnce(refused("roster_changed"));
+    await ready("Peanut");
+    await save();
+    await add();
+    await save();
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.drafts?.new).toMatchObject({ creation_id: "new-id", attempted: true });
+    await act(async () => { f.children = [bean]; finish(true); });
+    await save();
+    await add();
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it("an older phone's refusal (no list sent) asks for the same check, and is never turned into an edit", async () => {
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(refused("roster_review_required"));
+    await ready();
+    await save();
+    await add();
+    expect(f.request).not.toHaveBeenCalled();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(shown("Notice").flat()[0]).toMatch(/Tap Save profile to check them again/);
+  });
+
+  it("lets her add a different baby with the same name and birthday, pointing out the look-alike and merging nothing", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready("bean ");
+    await save();
+    expect(shown("Notice").flat()).toEqual(["Bean is already in your family with these details. Open their profile above, or add a new baby only if this is a different child."]);
+    await add();
+    expect(f.child).toHaveBeenCalledWith(expect.objectContaining({ id: "new-id", name: "bean", birth_date: "2026-11-05" }), { generation: 5, space_id: "f" }, proof(1));
+  });
+
+  it("opens a baby already there on their own profile, and keeps what she typed", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready();
+    await save();
+    f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean]; return true; });
+    await act(async () => rows()[0].onPress());
+    expect(f.refreshProfiles).toHaveBeenCalledOnce();
+    expect(f.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "bean" } });
+    // Leaving, or a reload, keeps the draft on its own route.
+    act(() => view.unmount());
+    await act(async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); });
+    expect((f.drafts?.new as ChildDraft | undefined)?.form.name).toBe("Bean");
+    expect(f.child).not.toHaveBeenCalled();
+    f.params = { id: "bean" };
+    await open();
+    expect(view.root.findByType("BabyOverview" as never).props.child.id).toBe("bean");
+    act(() => view.unmount());
+    f.params = {};
+    await open();
+    expect(field("Name or nickname").props.value).toBe("Bean");
+  });
+
+  it("keeps a listed profile openable after a failed refresh", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready();
+    await save();
+    f.refreshProfiles.mockRejectedValueOnce(new ApiError("offline", 0));
+    await act(async () => rows()[0].onPress());
+    expect(text()).toContain("Couldn’t refresh the family");
+    expect(f.push).not.toHaveBeenCalled();
+    expect(field("Name or nickname").props.value).toBe("Bean");
+    f.refreshProfiles.mockImplementationOnce(async () => { f.children = [bean]; return true; });
+    await act(async () => rows()[0].onPress());
+    expect(f.push).toHaveBeenCalledWith({ pathname: "/child", params: { id: "bean" } });
+  });
+
+  it("requires a new review when Today changes the stage of an offline draft", async () => {
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(2));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0));
+    await ready();
+    await save();
+    await add();
+    act(() => view.unmount());
+    f.params = { stage: "expecting" };
+    await open();
+    await save();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Bean", birth_date: null }), expect.anything(), proof(2));
+  });
+
+  it("stays on the draft if the listed profile disappeared during refresh", async () => {
+    f.roster.mockResolvedValueOnce(list(1, [bean]));
+    await ready();
+    await save();
+    await act(async () => rows()[0].onPress());
+    expect(f.push).not.toHaveBeenCalled();
+    expect(text()).toContain("This profile isn’t available");
+  });
+
+  it("fails closed when the API doesn't open the add, or answers without saying", async () => {
+    for (const answer of [list(1, [], false), { ...list(1), create_enabled: undefined }]) {
+      reset();
+      f.roster.mockResolvedValueOnce(answer);
+      await ready();
+      await save();
+      expect(addButton()).toEqual([]);
+      expect(shown("Notice").flat()).toEqual(["Adding a baby to your family isn’t open on this phone yet. What you typed is kept here."]);
+      expect(f.child).not.toHaveBeenCalled();
+      act(() => view.unmount());
+    }
+    await open();
+  });
+
+  it("stale access: a list for another generation or family, or a refused read, shows nothing to add", async () => {
+    for (const answer of [{ ...list(1), generation: 4 }, { ...list(1), space_id: "g" }, { ...list(1), roster: "x" }]) {
+      reset();
+      f.roster.mockResolvedValueOnce(answer);
+      await ready();
+      await save();
+      expect(addButton()).toEqual([]);
+      expect(shown("Notice").flat()).toEqual(["Your family changed. Sync, then try again. What you typed is kept."]);
+      act(() => view.unmount());
+    }
+    reset();
+    f.roster.mockRejectedValueOnce(new ApiError("This action is unavailable.", 403));
+    await ready();
+    await save();
+    expect(addButton()).toEqual([]);
+    expect(shown("Notice").flat()).toEqual(["Couldn’t check your family’s babies. What you typed is kept. Try again."]);
+    expect(f.child).not.toHaveBeenCalled();
+  });
+
+  it("offline: keeps the list she confirmed with the draft and sends the same one when she's back, without reading it again", async () => {
+    f.roster.mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0));
+    await ready();
+    await save();
+    await add();
+    await act(async () => { for (let n = 0; n < 40; n++) await Promise.resolve(); });
+    expect((f.drafts?.new as ChildDraft | undefined)?.roster).toEqual({ space_id: "f", generation: 5, roster: proof(1) });
+    act(() => view.unmount());
+    vi.setSystemTime(new Date("2026-11-06T00:00:00Z"));
+    await open();
+    expect(field("Name or nickname").props.value).toBe("Bean");
+    await save();
+    expect(f.child.mock.calls[1][0]).toEqual(f.child.mock.calls[0][0]);
+    expect(f.roster).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenLastCalledWith(expect.objectContaining({ id: "new-id", name: "Bean" }), { generation: 5, space_id: "f" }, proof(1));
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it("a list from before the family's generation changed is put away, and adds nothing", async () => {
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce({ ...list(2), generation: 6 });
+    await ready();
+    await save();
+    expect(addButton()).toHaveLength(1);
+    f.spaces = [family[0], { ...family[1], generation: 6 }];
+    await act(async () => { view.update(<ChildEditor />); });
+    expect(addButton()).toEqual([]);
+    await save();
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    await add();
+    expect(f.child).toHaveBeenCalledOnce();
+    expect(f.child).toHaveBeenCalledWith(expect.objectContaining({ id: "new-id" }), { generation: 6, space_id: "f" }, proof(2));
+  });
+
+  it("offline while reading the family: says so and keeps the draft", async () => {
+    f.roster.mockRejectedValueOnce(new ApiError("offline", 0));
+    await ready();
+    await save();
+    expect(shown("Notice").flat()).toEqual(["You’re offline, so this isn’t saved yet. What you typed is still here. Try again when you’re connected."]);
+    expect(f.child).not.toHaveBeenCalled();
+  });
+
+  it("changing the name after confirming asks her to check the family again", async () => {
+    f.roster.mockResolvedValueOnce(list(1)).mockResolvedValueOnce(list(1));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0));
+    await ready();
+    await save();
+    await add();
+    await type("Name or nickname", "Bean Two");
+    await save();
+    expect(f.roster).toHaveBeenCalledTimes(2);
+    expect(f.child).toHaveBeenCalledOnce();
+  });
+
+  it("a confirmed list for another family, or a legacy draft with none, needs a fresh review", async () => {
+    const draft = { form: { stage: "here", name: "Bean", birth: "2026-11-05", due: "", weeks: "", days: "", sex: "", unit: "imperial", grams: null, lb: "", oz: "", kg: "", cm: null, length: "", weeksAtBirth: "", feeding: "", doctorName: "", doctorPhone: "" },
+      touched: ["stage", "name"], attempted: false, since: [], creation_id: "old-id", generation: 3 };
+    for (const roster of [{ space_id: "g", generation: 5, roster: proof(9) }, { space_id: "f", generation: 4, roster: proof(9) }, undefined]) {
+      reset();
+      f.roster.mockResolvedValueOnce(list(1));
+      f.spaces = family; f.params = { stage: "here" }; f.drafts = { new: { ...draft, ...(roster ? { roster } : {}) } };
+      await open();
+      await save();
+      expect(f.roster).toHaveBeenCalledOnce();
+      expect(f.child).not.toHaveBeenCalled();
+      await add();
+      expect(f.child).toHaveBeenCalledWith(expect.objectContaining({ id: "old-id", name: "Bean" }), { generation: 5, space_id: "f" }, proof(1));
+      act(() => view.unmount());
+    }
+    await open();
+  });
+
+  it("an upgraded phone's earlier save that landed finishes as the same baby, even with the add closed", async () => {
+    // Build 88 tried this create, and its answer was lost. After the upgrade, the family list has it by its id.
+    const draft = { form: { stage: "expecting", name: "Mia", birth: "", due: "", weeks: "", days: "", sex: "", unit: "imperial", grams: null, lb: "", oz: "", kg: "", cm: null, length: "", weeksAtBirth: "", feeding: "", doctorName: "", doctorPhone: "" },
+      touched: ["stage", "name"], attempted: true, since: [], creation_id: "old-id", generation: 3 };
+    f.spaces = family; f.params = { stage: "expecting" }; f.drafts = { new: draft };
+    f.roster.mockResolvedValueOnce(list(3, [{ id: "old-id", name: "Mia", revision: 1, space_id: "f", generation: 5 }], false));
+    await open();
+    await save();
+    expect(rows().map((row) => row.detail)).toEqual(["Saved from this phone"]);
+    expect(addButton()).toEqual([]);
+    await act(async () => { button("Finish saving")[0].props.onPress(); for (let n = 0; n < 40; n++) await Promise.resolve(); });
+    // The identical replay: the server answers with the row it already has.
+    expect(f.child).toHaveBeenCalledWith({ id: "old-id", name: "Mia", birth_date: null, due_date: null }, { generation: 5, space_id: "f" }, proof(3));
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it("never patches yesterday's landed birth date after upgrading and retrying offline", async () => {
+    const landed = { ...bean, id: "old-id", birth_date: "2026-11-04" };
+    f.spaces = family;
+    f.drafts = { new: { form: { stage: "here", name: "Bean", birth: "", due: "", unit: "imperial" },
+      touched: ["stage", "name"], attempted: true, since: [], creation_id: landed.id, generation: 3 } };
+    f.roster.mockResolvedValueOnce(list(1, [landed]));
+    f.child.mockRejectedValueOnce(new ApiError("offline", 0)).mockRejectedValueOnce(new ApiError("conflict", 409));
+    f.request.mockResolvedValueOnce({ items: [landed] });
+    await open();
+    await save();
+    await act(async () => { button("Finish saving")[0].props.onPress(); });
+    act(() => view.unmount());
+    await open();
+    await save();
+    expect(f.request).toHaveBeenCalledWith("/children");
+    expect(f.child).toHaveBeenCalledTimes(2);
+    expect(f.back).toHaveBeenCalledOnce();
+  });
+
+  it("personal creates and ordinary edits never read the family", async () => {
+    f.spaces = [family[0]]; f.params = { stage: "expecting" };
+    await open();
+    await type("Name or nickname", "Mia");
+    await save();
+    expect(f.child).toHaveBeenCalledWith({ id: "new-id", name: "Mia", birth_date: null, due_date: null }, { generation: 3, space_id: "p" });
+    act(() => view.unmount());
+    reset();
+    f.spaces = family; f.children = [bean]; f.params = { edit: "1", id: "bean" };
+    await open();
+    await type("Name or nickname", "Bean Rose");
+    await save();
+    expect(f.roster).not.toHaveBeenCalled();
+    expect(f.child).toHaveBeenCalledWith({ id: "bean", name: "Bean Rose", revision: 1 }, { generation: 5, space_id: "f" });
+    f.children = [];
+  });
 });
 
 describe("a draft from a build that still had the baby's doctor boxes", () => {
@@ -571,6 +970,14 @@ it("keeps the profile-removal flow, and removing a profile takes its draft with 
 describe("as a caregiver", () => {
   const helper = [{ id: "p", kind: "personal", role: "parent", generation: 3, access_version: 1 }, { id: "f", kind: "family", role: "caregiver", generation: 1, access_version: 1 }];
   afterEach(() => { f.spaces = undefined; f.params = {}; f.children = []; });
+  it("explains a removed sibling link even when a caregiver cannot create profiles", async () => {
+    f.spaces = helper;
+    f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
+    f.params = { id: "removed-sibling" };
+    await open();
+    expect(shown("Notice").flat().join(" ")).toMatch(/removed/);
+    expect(button("Save profile")).toHaveLength(0);
+  });
   it("can't rename or delete a baby, and doesn't get the form to try", async () => {
     f.spaces = helper;
     f.children = [{ id: "baby", name: "Mia", revision: 2, space_id: "f", generation: 1 }];
@@ -741,4 +1148,23 @@ it("saves her half-typed profile at once when Clerk is about to reload under it 
   f.commitError = Error("disk full");
   await expect(save()).rejects.toThrow("disk full");
   f.commitError = undefined;
+});
+
+describe("switching between child homes (#1205)", () => {
+  const update = async () => { await act(async () => { view.update(<ChildEditor />); }); };
+  const overview = () => view.root.findAll((n) => (n.type as unknown) === "BabyOverview");
+  it("draws the sibling the route names, afresh, and a sibling removed meanwhile can't become a new profile", async () => {
+    const mia = saved({ id: "mia", birth_date: "2026-10-01" }), kai = saved({ id: "kai", name: "Kai", birth_date: "2020-06-10" });
+    f.children = [mia, kai]; f.params = { id: "mia" };
+    await open();
+    expect(overview().map((n) => n.props.child.id)).toEqual(["mia"]);
+    f.params = { id: "kai" }; await update();
+    expect(overview().map((n) => n.props.child.id)).toEqual(["kai"]);
+    // Removed on the other phone, then opened by an old link, back or reload: never a blank new baby.
+    f.children = [mia]; await update();
+    expect(overview()).toHaveLength(0);
+    expect(shown("Notice").flat().join(" ")).toMatch(/removed/);
+    expect(button("Save profile")).toHaveLength(0);
+    expect(f.child).not.toHaveBeenCalled();
+  });
 });

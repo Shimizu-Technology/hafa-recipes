@@ -222,6 +222,7 @@ async def test_every_endpoint_with_legacy_client(baby_api, family, legacy_client
     assert hidden["id"] not in {row["id"] for row in exported["records"]}
     await call("DELETE", f"/api/v1/baby/records/{feed['id']}?revision=2", expected=204)
     await call("DELETE", f"/api/v1/baby/children/{child_id}?revision=2", expected=204)
+    await call("POST", f"/api/v1/baby/trash/{kept}/restore-choice", expected=404, json={"to": "restricted"})
     for method, path in (("GET", "/api/v1/baby/trash"), ("GET", f"/api/v1/baby/trash/{kept}/files/{photo}"),
                          ("POST", f"/api/v1/baby/trash/{kept}/restore"), ("DELETE", f"/api/v1/baby/trash/{kept}")):
         await call(method, path, expected=404)

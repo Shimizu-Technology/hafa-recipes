@@ -52,11 +52,16 @@ def is_labor_record(record) -> bool:
     return isinstance(data, dict) and any(data.get(key) not in (None, "") for key in LABOR_DATA_KEYS)
 
 
+def excluded_from_ask(record):
+    return is_labor_record(record) or (getattr(record, "data", None) or {}).get("private_recovery") is True
+
+
 def not_labor_condition():
-    """SQL predicate excluding Birth day / labor journal records from BabyRecord queries."""
+    """Keep Birth day journals and private photo recoveries out of Ask, including context rechecks."""
     return or_(
         BabyRecord.kind != "journal",
         and_(
+            BabyRecord.data["private_recovery"].astext.is_distinct_from("true"),
             *(
                 or_(
                     BabyRecord.data[key].astext.is_(None),

@@ -13,6 +13,7 @@ import { removedWarning, waitingShareCount, useWaitingShareCount } from "@/lib/w
 import { peopleEditable } from "../lib/contacts";
 import { babyDetailLine } from "@/lib/child-setup";
 import { careTapCount } from "@/lib/care-widget";
+import { unassignedCount, unassignedEntries, unassignedLine } from "../lib/unassigned";
 import { babyLabel, canAddBaby, canChangeBaby, familyOpen, familySpaces, remindersOn, startsShared } from "../lib/spaces";
 
 /** Her initials, in the same blush tile as the icons on the rows under it. */
@@ -74,6 +75,9 @@ export default function Settings() {
           />
         ))}
         {addable && <Row title="Add a baby profile" icon="add" onPress={() => router.push("/child")} />}
+        {/* Older photos and care on no baby, for a parent to give each one a baby (#1207). Before and after a sibling. */}
+        {addable && babies.length > 0 && <Row title="No child assigned" numericDetail detail={unassignedLine(unassignedCount(unassignedEntries(b.state.bootstrap, b.records)))}
+          icon="help-circle-outline" onPress={() => router.push("/unassigned")} />}
       </SettingsGroup>}
       {/* Hers alone: the other parent sets their own (#989). Only where the write screen starts, so nothing saved moves. */}
       {familySpaces(b.state.bootstrap)[0]?.role === "parent" && <View accessibilityRole="radiogroup" style={{ gap: 10 }}>

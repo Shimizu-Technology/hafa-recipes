@@ -4,7 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
-import { newestFirst } from "./feed-reducer";
+import { instant, newestFirst, runningFeed } from "./feed-reducer";
 import { pendingRecords, replaceRecord } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
@@ -71,7 +71,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; absentFeeds?: WeakSet<BabyRecord>; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -84,6 +84,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     const account = latest.current,
       arrivalVersion = account.state.laborArrivalVersion,
       capturedKey = key,
+      // Only use an unfiltered time range to rule out cached feeds. Capture exact
+      // objects before the request so a concurrent sync or queued edit still wins.
+      cachedFeeds = childId && !occurred_from && !occurred_to && kinds.includes("feeding")
+        ? account.state.records.filter(row => row.kind === "feeding" && row.child_id === childId && !queuedSave(account.state, row.id))
+        : undefined,
       ticket = ++request.current,
       lease = account.api.lease(),
       generation = account.state.bootstrap?.generation,
@@ -99,6 +104,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     }
     try {
       const items: BabyRecord[] = [], seen = new Set<string>();
+      let firstBoundary: BabyRecord | undefined;
       let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, onePage = false;
       do {
         response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
@@ -106,7 +112,11 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         if (!valid()) return;
         // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
         // Only one page answering the whole read says what's gone: pages read one after another can shift as another phone writes between them.
-        if (!fetched) { serverAt = serverNow(response.server_now); onePage = !response.has_more; }
+        if (!fetched) {
+          serverAt = serverNow(response.server_now);
+          onePage = !response.has_more;
+          firstBoundary = response.items.at(-1);
+        }
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
@@ -161,8 +171,37 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       if (valid()) {
         // Gone from this answer means gone: another phone deleted it, and it mustn't stay as the last dose.
         for (const id of settled) if (!queuedSave(latest.current.state, id)) local.current.ids.delete(id);
-        setPage({ key: capturedKey, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq: ++answers.current, serverAt });
+        // /records orders by occurred_at DESC, UUID ASC. Even with more pages,
+        // a missing feed before the first page's last row would have been returned.
+        // Do not extend that boundary across separately fetched pages.
+        const edge = firstBoundary;
+        const missingFeeds = cachedFeeds?.filter(row => !answered.has(row.id) && !local.current.ids.has(row.id)) ?? [];
+        const outside = (row: BabyRecord) => {
+          if (onePage || !edge) return false;
+          const difference = instant(row.occurred_at) - instant(edge.occurred_at);
+          return difference < 0 || (difference === 0 && row.id.toLowerCase() > edge.id.toLowerCase());
+        };
+        // A timer outside this page may have ended or been deleted. Only a confirmed
+        // timer should block a backfill locally. The guarded POST still checks under
+        // lock if the phone goes offline or the parent saves before this read returns.
+        const uncertain = new Set(missingFeeds.filter(row => outside(row) && runningFeed([row], childId))),
+          candidate = runningFeed([...items, ...uncertain], childId)?.record,
+          excluded = missingFeeds.filter(row => !outside(row) || uncertain.has(row)),
+          absentFeeds = cachedFeeds && (onePage || edge) ? new WeakSet(excluded) : undefined,
+          seq = ++answers.current;
+        setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq, serverAt });
         setStaleFor(null);
+        if (candidate && uncertain.has(candidate)) {
+          void account.api.record(candidate.id).then(live => {
+            if (!valid() || live.id !== candidate.id || live.revision !== candidate.revision || live.data.state !== "running" ||
+                !runningFeed([live], childId)) return;
+            setPage(current => current?.seq === seq
+              ? { ...current, absentFeeds: new WeakSet(excluded.filter(row => row !== candidate)) }
+              : current);
+          }).catch(() => {
+            // Neither a missing row nor an unavailable lookup proves the cached timer is live.
+          });
+        }
       }
     } catch (failure) {
       if (valid() && quiet) setStaleFor(capturedKey);
@@ -171,7 +210,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         setError(messageFor(failure));
       }
     } finally {
-      if (valid() && !quiet) setLoading(false);
+      // A quiet sync can supersede the initial read. Only the newest request can clear its spinner.
+      if (valid()) setLoading(false);
     }
   }
   useEffect(() => {
@@ -205,11 +245,21 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     // Skipped, it reads and works out nothing: the timer's older-days read sits skipped on every render until she asks.
     merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
     all = merged.slice(0, limit);
+  let absentFeeds = page?.key === key ? page.absentFeeds : undefined;
+  // On offline open or refocus there is no server page. Only the displayed care
+  // window can establish a local timer. An older cached copy may have been deleted.
+  // Exclude exact cache objects only, so a new sync or pending local write still wins.
+  if (!skip && !ids && childId && !occurred_from && !occurred_to && kinds.includes("feeding") && merged.length > limit) {
+    const visible = new Set(all.map(row => row.id));
+    absentFeeds = new WeakSet(b.state.records.filter(row =>
+      row.child_id === childId && row.kind === "feeding" && !visible.has(row.id)));
+  }
   return {
     rows: all.slice(0, 3),
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    absentFeeds,
     /**
      * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,
      * or null from an API too old to send one. Nothing here leans on the phone's clock.

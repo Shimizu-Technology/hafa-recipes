@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { Redirect, Stack, router, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 import { useBaby } from "@/lib/context";
@@ -8,28 +8,59 @@ import { HeaderSearch } from "@/components/header-search";
 import { firstWords, writtenTitle } from "../lib/journal-title";
 import { concernLabel, isConcern } from "../lib/concerns";
 import { isMoment, momentLabel } from "../lib/moments";
-import { babyLabel } from "../lib/spaces";
+import { assignmentLabel } from "../lib/spaces";
+import { writeFor, type EditRoute } from "../lib/entry-shape";
 import { RecordRow } from "@/components/record-row";
-import { ChildFilter } from "@/components/child-filter";
+import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { LinkQuestions } from "@/components/visit-sections";
 import { headerActions } from "@/components/tab-stack";
 import { careFilters } from "../lib/use-open-journal";
+import { keepSearch, pruneSearches, searchScope, typedSearch } from "../lib/journal-search";
 /** Journal is her writing only (D5). Care logs are their own page, in Tracker. */
 const writingFilters = ["timeline", "writing", "journal", "question"];
 export function JournalContent() {
-  const params = useLocalSearchParams<{ filter?: string; at?: string }>();
-  const b = useBaby(),
-    [filter, setFilter] = useState(params.filter && writingFilters.includes(params.filter) ? params.filter : "journal"),
-    [q, setQ] = useState("");
+  const params = useLocalSearchParams<{ filter?: string; at?: string; child?: string }>(), b = useBaby();
+  // A child's home opens it on that child (#1206). One whose profile has gone, or who this account no longer sees, isn't guessed at.
+  if (params.child && params.child !== everyBaby && !b.state.bootstrap?.children.some((one) => one.id === params.child)) {
+    return <Screen title="Journal" back>
+      <Notice>That baby’s profile is no longer available. Open Journal to see the entries you can still read.</Notice>
+      <Button secondary title="Open Journal" onPress={() => router.replace({ pathname: "/journal", params: params.filter ? { filter: params.filter } : {} })} />
+    </Screen>;
+  }
+  // Everything, chosen on a page opened for one baby, stays everyone's here, whoever is selected elsewhere.
+  return <AvailableJournal scoped={params.child === everyBaby ? null : params.child || undefined} />;
+}
+
+function AvailableJournal({ scoped }: { scoped?: string | null }) {
+  const params = useLocalSearchParams<{ filter?: string; at?: string; child?: string }>();
+  const b = useBaby(), boot = b.state.bootstrap,
+    // The baby this page shows: the one it was opened for, none when that's Everything, or the one selected everywhere.
+    shown = scoped === undefined ? boot?.children.find((one) => one.id === b.state.selectedChild)?.id ?? null : scoped,
+    // What she typed is kept for this account, session and scope (lib/journal-search.ts), so another baby's page, or this
+    // one after its access changed, reads with its own search from its first render, not a step behind (#1206).
+    scope = searchScope(b.owner, boot, shown, scoped === null, b.state.changes?.access),
+    [, refreshSearch] = useReducer((revision: number) => revision + 1, 0),
+    q = typedSearch(b.api, scope),
+    [filter, setFilter] = useState(params.filter === "all" ? "writing" : params.filter && writingFilters.includes(params.filter) ? params.filter : "journal"),
+    setQ = (text: string) => { keepSearch(b.api, scope, text); refreshSearch(); },
+    // The filter goes in the route, so a reload or back finds it; it says nothing private.
+    chooseFilter = (next: string) => { setFilter(next); router.setParams({ filter: next }); };
   useEffect(() => {
     if (params.filter === "all") setFilter("writing");
     else if (params.filter && writingFilters.includes(params.filter)) setFilter(params.filter);
   }, [params.filter, params.at]);
-  const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q);
-  // With one baby there's nothing else she could be looking at.
-  const shownBaby = (b.state.bootstrap?.children.length ?? 0) > 1 ? b.state.bootstrap!.children.find((child) => child.id === b.state.selectedChild) : undefined;
-  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: filter === "question" ? { kind: "question" } : { kind: "journal", mode: "note" } })} />;
+  useEffect(() => { pruneSearches(b.api, b.owner, boot, b.state.changes?.access); }, [b.api, b.owner, boot, b.state.changes?.access]);
+  const { records, loading, historyError, refresh, more, retry, loadMore } = useHistoryPage(filter, q, shown);
+  // With one baby there's nothing else she could be looking at. With several, the page says whose it is, or that it's everyone's.
+  const babies = boot?.children ?? [], several = babies.length > 1,
+    shownBaby = babies.find((child) => child.id === shown),
+    whose = shownBaby ? `Entries for ${assignmentLabel(shownBaby, boot!)}, and those for no baby in particular.` : "Every baby’s entries, and those for no baby in particular.",
+    // Write starts for the baby shown, and a draft already kept stays with the baby it was for.
+    // Everything chosen on this page (null) says so to Write, so it doesn't start on the one Today shows.
+    about = scoped !== undefined ? scoped : several ? shownBaby?.id ?? null : undefined,
+    writing = (): EditRoute => writeFor<EditRoute>(filter === "question" ? { kind: "question" } : { kind: "journal", mode: "note" }, about);
+  const write = <HeaderAction title="Write" onPress={() => router.push({ pathname: "/edit", params: { ...writing() } })} />;
   return (
     <Screen
       title="Journal"
@@ -41,7 +72,7 @@ export function JournalContent() {
       <Stack.Screen options={headerActions(write)} />
       <HeaderSearch value={q} onChange={setQ} placeholder="Search notes and questions" />
       <SyncStatus reserve />
-      <ChildFilter scroll />
+      <ChildFilter scroll chosen={shown} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
       <FilterChips
         value={filter}
         label="Show"
@@ -51,14 +82,15 @@ export function JournalContent() {
           { label: "Notes", value: "journal" },
           { label: "Doctor questions", value: "question" },
         ]}
-        onChange={setFilter}
+        onChange={chooseFilter}
       />
       <Row title="Bring in pregnancy notes" detail="Paste, review, then save" icon="document-text-outline" onPress={() => router.push("/paste-visits")} />
-      {/* A baby's page here still holds what she wrote for no baby in particular, and that's easy to miss. */}
-      {!!shownBaby && <Copy kind="small" tone="muted">{`${shownBaby.name.trim() || "This baby"}’s entries, and those for no baby in particular.`}</Copy>}
+      {/* A baby's page here still holds what she wrote for no baby in particular, and that's easy to miss. Always there with several, so a chip moves nothing. */}
+      {several && <Copy kind="small" tone="muted">{whose}</Copy>}
       {filter === "question" && <Row title="Doctor summary" detail="One page with your questions, notes and daily totals"
-        icon="document-text-outline" onPress={() => router.push({ pathname: "/doctor-summary", params: { child: b.state.selectedChild ?? undefined } })} />}
-      {filter === "question" && <LinkQuestions rows={records} />}
+        icon="document-text-outline" onPress={() => router.push({ pathname: "/doctor-summary", params: !shownBaby && (scoped === null || several) ? { choose: "1" } : { child: shownBaby?.id } })} />}
+      {/* The next visit for the baby this page shows, or anyone's with Everything, as the chips change. */}
+      {filter === "question" && <LinkQuestions rows={records} child={shownBaby?.id ?? null} />}
       {!!historyError && <>
         <Notice error>{historyError} Entries already on this device are shown below.</Notice>
         <Button secondary title="Try loading again" busy={loading} onPress={retry} />
@@ -67,12 +99,14 @@ export function JournalContent() {
         .filter(([key, d]) => !key.startsWith("chat:") && (d.kind === "journal" || d.kind === "question"))
         .map(([key, d]) => {
           // A concern's draft is one per baby, so it says whose, ahead of what she wrote. It's usually shared, not private.
-          const baby = isConcern(d) ? b.state.bootstrap?.children.find((child) => child.id === d.child_id) : undefined,
+          // With several babies, every draft says whose it is, since it opens for that baby whichever this page shows.
+          const baby = isConcern(d) || several ? babies.find((child) => child.id === d.child_id) : undefined,
+            whoseDraft = several && !isConcern(d) ? baby ? assignmentLabel(baby, boot!) : d.child_id ? "Profile no longer available" : "For me" : undefined,
             words = writtenTitle(d) || firstWords(d.body);
           return <Row
             key={key}
-            title={isConcern(d) ? [concernLabel, baby && babyLabel(baby, b.state.bootstrap)].filter(Boolean).join(" · ") : isMoment(d) ? momentLabel : words || "Continue writing"}
-            detail={isConcern(d) || isMoment(d) ? [words, "Unfinished draft"].filter(Boolean).join(" · ") : "Unfinished draft"}
+            title={isConcern(d) ? [concernLabel, baby ? assignmentLabel(baby, boot!) : d.child_id ? "Profile no longer available" : undefined].filter(Boolean).join(" · ") : isMoment(d) ? momentLabel : words || "Continue writing"}
+            detail={isConcern(d) || isMoment(d) ? [words, whoseDraft, "Unfinished draft"].filter(Boolean).join(" · ") : [whoseDraft, "Unfinished draft"].filter(Boolean).join(" · ")}
             icon="pencil-outline"
             onPress={() => router.push({ pathname: "/edit", params: { draft: key, kind: d.kind } })}
           />;
@@ -103,6 +137,6 @@ export function JournalContent() {
 
 /** An old link to Journal's care logs (`/journal?filter=care`, a feed or diaper filter) lands on Care logs. */
 export default function Journal() {
-  const { filter } = useLocalSearchParams<{ filter?: string }>();
-  return filter && careFilters.includes(filter) ? <Redirect href={{ pathname: "/care-logs", params: { filter } }} /> : <JournalContent />;
+  const { filter, child } = useLocalSearchParams<{ filter?: string; child?: string }>();
+  return filter && careFilters.includes(filter) ? <Redirect href={{ pathname: "/care-logs", params: { filter, ...(child ? { child } : {}) } }} /> : <JournalContent />;
 }

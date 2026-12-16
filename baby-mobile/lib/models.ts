@@ -130,6 +130,14 @@ export interface ChildDraft extends ChildEdits {
   creation_id: string;
   generation: number;
   space_generation?: number;
+  /** The family list a parent reviewed and confirmed this new baby against (#1204). Only ever set by her tap. */
+  roster?: ChildRosterReview;
+}
+/** Proof of the family's babies as a parent saw them, for that family at that generation. It grants nothing. */
+export interface ChildRosterReview {
+  space_id: string;
+  generation: number;
+  roster: string;
 }
 export interface Child {
   id: string;
@@ -230,6 +238,7 @@ export interface CareContactsChange {
   people?: People;
 }
 export interface Attachment {
+  private_recovery?: boolean;
   id: string;
   name: string;
   mime_type: string;
@@ -279,7 +288,7 @@ export interface SuggestedCategory {
 }
 export interface FeedAction {
   id: string;
-  action: "start" | "switch" | "finish";
+  action: "start" | "switch" | "pause" | "resume" | "finish";
   at: string;
   side?: "left" | "right";
   /** The revision this tap made, set by the API. A retry can't be told from the row alone, so this is the proof. */
@@ -389,6 +398,7 @@ export interface LaborAssociation {
   time_precision: LaborTimePrecision;
 }
 export interface RecordData {
+  private_recovery?: boolean;
   medical_visit?: boolean;
   /** This event is the baby's birth record, which holds the hospital papers (#986). Set once, and kept by the API. */
   completed_test?: boolean;
@@ -497,6 +507,8 @@ export interface RecordData {
   [key: string]: unknown;
 }
 export interface BabyRecord {
+  /** Local finished-feed create only. A pending backfill must not hide a live timer. */
+  preserve_running_feed?: true;
   cache_partial?: boolean;
   id: string;
   kind: Kind;
@@ -520,7 +532,7 @@ export interface BabyRecord {
   /** Optional author-only labor association projection for capable readers (#1114). Never sent in generic `RecordWrite`. */
   labor_association?: LaborAssociation | null;
 }
-export type RecordWrite = Pick<BabyRecord, "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
+export type RecordWrite = Pick<BabyRecord, "preserve_running_feed" | "id" | "kind" | "title" | "body" | "child_id" | "occurred_at" | "data"> & {
   revision?: number;
   space_id?: string;
   generation?: number;
@@ -692,6 +704,8 @@ export type Mutation = {
       record: RecordWrite;
       files: LocalFile[];
       base?: SaveBase;
+      /** A parent confirmed attribution of a previously unassigned entry. */
+      assignment?: boolean;
       /** A category chosen on the share sheet, filed once this lands. Best effort: it's saved either way. */
       file_into?: string;
       /** Waiting to try again after the service said not yet, or held on this phone while Undo shows. */

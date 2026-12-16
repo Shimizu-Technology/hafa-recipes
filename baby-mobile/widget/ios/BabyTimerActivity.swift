@@ -40,14 +40,24 @@ struct BabyTimerActivity: Widget {
               .lineLimit(1)
               .minimumScaleFactor(0.7)
           } else {
-            TimerControls(context: context, ink: ink)
+            VStack(spacing: 2) {
+              if let note = context.state.note {
+                Text(note)
+                  .font(.caption)
+                  .foregroundStyle(ink.muted)
+                  .lineLimit(2)
+                  .minimumScaleFactor(0.8)
+                  .accessibilityHidden(true) // The heading already speaks the note.
+              }
+              TimerControls(context: context, ink: ink).careActionFeedback(ink.text)
+            }
           }
         }
       } compactLeading: {
-        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+        TimerMark(state: context.state)
           .font(.headline)
           .foregroundStyle(ink.accentText)
-          .accessibilityLabel("\(BabyTimerWords.side(context.state.side)) side")
+          .accessibilityLabel(BabyTimerWords.islandHeading(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context)))
       } compactTrailing: {
         TimerText(state: context.state, ink: ink)
           .font(.subheadline.weight(.semibold))
@@ -55,12 +65,27 @@ struct BabyTimerActivity: Widget {
           .minimumScaleFactor(0.7)
           .frame(maxWidth: 52)
       } minimal: {
-        Text(String(BabyTimerWords.side(context.state.side).prefix(1)))
+        TimerMark(state: context.state)
           .font(.headline)
           .foregroundStyle(ink.accentText)
           .accessibilityLabel(BabyTimerWords.spoken(context.state, stale: stillFeeding(context), undoOpen: undoOpen(context), at: .now))
       }
       .widgetURL(timerTodayURL)
+    }
+  }
+}
+
+// Keep the side while running. A frozen clock alone is easy to mistake for a running feed.
+private struct TimerMark: View {
+  let state: BabyTimerAttributes.ContentState
+
+  var body: some View {
+    if state.endedAt != nil {
+      Image(systemName: "stop.fill")
+    } else if state.isPaused {
+      Image(systemName: "pause.fill")
+    } else {
+      Text(String(BabyTimerWords.side(state.side).prefix(1)))
     }
   }
 }
@@ -72,7 +97,7 @@ private let timerTodayURL = URL(string: "hafababy://")
 /// one is the running feed's "Still feeding?".
 private func undoOpen(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool { context.state.undo != nil && !context.isStale }
 private func stillFeeding(_ context: ActivityViewContext<BabyTimerAttributes>) -> Bool {
-  context.isStale && context.state.undo == nil && context.state.endedAt == nil
+  context.isStale && !context.state.isPaused && context.state.undo == nil && context.state.endedAt == nil
 }
 
 /// The elapsed time, counting with no updates while running, and the feed's length once it's ended. VoiceOver reads the
@@ -83,11 +108,13 @@ private struct TimerText: View {
 
   var body: some View {
     Group {
-      if let ended = state.endedAt {
-        Text(BabyTimerWords.length(ended.timeIntervalSince(state.startedAt)))
-          .accessibilityLabel(BabyTimerWords.spokenLength(ended.timeIntervalSince(state.startedAt)))
+      if state.endedAt != nil {
+        Text(BabyTimerWords.length(state.activeSeconds))
+          .accessibilityLabel(BabyTimerWords.spokenLength(state.activeSeconds))
+      } else if state.isPaused {
+        Text(BabyTimerWords.frozen(state.activeSeconds))
       } else {
-        Text(timerInterval: state.startedAt...Date.distantFuture, countsDown: false)
+        Text(timerInterval: state.activeStart...Date.distantFuture, countsDown: false)
       }
     }
     .monospacedDigit()
@@ -125,7 +152,7 @@ private struct BabyTimerLockScreen: View {
         Spacer(minLength: 8)
         TimerText(state: state, ink: ink).font(.title.weight(.semibold))
       }
-      TimerControls(context: context, ink: ink)
+      TimerControls(context: context, ink: ink).careActionFeedback(ink.text)
     }
     .padding(16)
     .activityBackgroundTint(ink.background)
@@ -153,12 +180,22 @@ private struct TimerControls: View {
         }
       }
     } else if context.state.endedAt == nil && !stillFeeding(context) {
-      HStack(spacing: 10) {
-        Button(intent: SwitchFeedSideIntent(recordId: context.attributes.recordId)) {
-          TimerButtonFace(title: BabyTimerWords.switchTitle(context.state), strong: false, ink: ink)
+      let attributes = context.attributes
+      let binding = BabyCareBinding(spaceId: attributes.spaceId, childId: attributes.childId, generation: attributes.generation)
+      let paused = context.state.isPaused
+      HStack(spacing: 6) {
+        if !paused {
+          Button(intent: SwitchFeedSideIntent(recordId: attributes.recordId, from: context.state.side)) {
+            TimerButtonFace(title: "Switch", strong: false, ink: ink)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(BabyTimerWords.switchTitle(context.state))
+        }
+        Button(intent: SetFeedPausedIntent(recordId: attributes.recordId, pause: !paused, binding: binding)) {
+          TimerButtonFace(title: paused ? "Resume" : "Pause", strong: false, ink: ink)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(BabyTimerWords.switchTitle(context.state))
+        .accessibilityLabel(paused ? "Resume the feed" : "Pause the feed")
         Button(intent: StopFeedIntent(recordId: context.attributes.recordId)) {
           TimerButtonFace(title: BabyTimerWords.stop, strong: true, ink: ink)
         }

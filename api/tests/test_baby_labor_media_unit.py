@@ -117,7 +117,7 @@ def test_with_files_and_attachment_visibility_compile_for_caregiver():
         condition=lambda model, photos=False: model.space_id == space_id,
     )
     file_conditions = router.with_files(fake_access)
-    assert len(file_conditions) == 4
+    assert any(value == {"private_recovery": True} for value in select(BabyRecord.id).where(*file_conditions).compile(dialect=dialect).params.values())
     full_query = select(BabyRecord.id).where(*file_conditions)
     files_sql = str(full_query.compile(dialect=dialect))
     assert "FROM baby_records AS baby_records_1" in files_sql

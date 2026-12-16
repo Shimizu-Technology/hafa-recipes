@@ -51,7 +51,7 @@ export function galleryItems(rows: readonly BabyRecord[], bootstrap: Pick<Bootst
   const caregiverSpaces = new Set(familySpaces(bootstrap).filter((space) => space.role === "caregiver").map((space) => space.id)),
     laborIds = laborAttachmentIds(rows),
     seen = new Set<string>(), items: GalleryItem[] = [];
-  const sorted = rows.filter((row) => !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
+  const sorted = rows.filter((row) => !row.data.private_recovery && !isLaborRecord(row) && (row.child_id === childId || (unassigned && !row.child_id)))
     .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at)
       || subMillisecond(b.occurred_at) - subMillisecond(a.occurred_at));
   for (const record of sorted) {

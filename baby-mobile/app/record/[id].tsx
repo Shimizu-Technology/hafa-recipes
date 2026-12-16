@@ -1,3 +1,4 @@
+import { PhotoPreview } from "../../components/photo-preview";
 import { toggleChecklistItem } from "../../lib/checklist-toggle";
 import { FeedEnded } from "../../components/feed-ended";
 import { sourceTitle } from "@/lib/source-title";
@@ -12,7 +13,8 @@ import { careSummary, duration, friendlyTime, isCare, summaryHoldsTitle } from "
 import { contractionDetail, contractionLimit, isContractionTiming, lasted, ownContractions, restBefore, secondsWords } from "../../lib/contractions";
 import { holdLonger, queueSessionAction, queueSleepEnds, sleepsChanged, takeBack } from "../../lib/quick-care";
 import { undoGrace, undoShown } from "../../lib/running-feed";
-import { feedOverdue, feedProgress } from "@/lib/feed-reducer";
+import { feedOverdue, feedProgress, feedTotals, reduceFeed, runningFeedLabel } from "@/lib/feed-reducer";
+import { clockText } from "../../lib/feed-timer";
 import { kindName, messageFor, type BabyRecord } from "@/lib/models";
 import { moreKinds } from "../../lib/more-logs";
 import { shotTimeZone, useVisitInfo } from "../../lib/visit-titles";
@@ -41,6 +43,16 @@ import { concernLabel, isConcern, photoCount, waitingFiles } from "../../lib/con
 import { isMoment, momentLabel } from "../../lib/moments";
 import { isBirthStep } from "../../lib/hospital-visit";
 import { paperProblems, visitPapers, withoutWaitingPaper } from "../../lib/visit-papers";
+import { useDeleteEntry } from "../../components/delete-entry";
+
+function PrivateRecovery({ id }: { id: string }) {
+  const deletion = useDeleteEntry(id, undefined, () => router.canGoBack() ? router.back() : router.replace("/"));
+  return <>
+    <Notice>This recovered photo stays private to this space. It won’t appear in Today or Ask.</Notice>
+    {deletion && <Button secondary icon="trash-outline" title="Delete recovered photo" onPress={deletion.ask} />}
+  </>;
+}
+
 export default function RecordDetail() {
   const { id } = useLocalSearchParams<{ id: string }>(),
     b = useBaby(),
@@ -180,6 +192,10 @@ export default function RecordDetail() {
     child = b.state.bootstrap!.children.find((c) => c.id === record.child_id),
     title = record.kind === "source" ? sourceTitle(record) : record.kind === "journal" ? writtenTitle(record) : record.title,
     data = record.data,
+    progress = record.kind === "feeding" ? feedProgress(record, b.records) : undefined,
+    feed = progress ? reduceFeed(data.actions) : undefined,
+    breakdown = feed && (feed.paused && progress === "running" || progress === "finished" && feed.duration_minutes === data.duration_minutes && feed.side === data.side)
+      ? feedTotals(feed.segments) : undefined,
     // Care and the timers read on the family's clock, as they do in Tracker. Everything else keeps the phone's.
     clock = isCare(record.kind) || record.kind === "contraction" || record.kind === "kick_session" || moreKinds.includes(record.kind) ? b.state.bootstrap?.profile.timezone : undefined,
     dateOnly = datedOnly(record),
@@ -199,12 +215,12 @@ export default function RecordDetail() {
       numericSubtitle
       subtitle={source ? undefined : (dateOnly ? keyDate(recordDay(record.occurred_at, shot ? shotTimeZone(record, visitInfo, b.state.bootstrap!.profile.timezone) : b.state.bootstrap?.profile.timezone)).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })
         : friendlyTime(record.occurred_at, undefined, clock)) + (child ? " · " + babyLabel(child, b.state.bootstrap) : "")}
-      floating={!isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton
+      floating={!data.private_recovery && !isCaregiver(b.state.bootstrap) && !isBirthStep(record) && <AskButton
         hint={record.kind === "collection" ? "Opens Ask about the posts in this category, with a switch to everything" : "Opens Ask about this entry, with a switch to everything"}
         onPress={() => router.push({ pathname: "/ask-entry", params: { record_id: record.id } })} />}
     >
       {/* Edit at the top right opens the editor, where Delete is; a saved post's organize and share sit beside it under More actions. Ask floats at the bottom right. */}
-      <RecordMenu record={record} title={heading} onError={fail} />
+      {!data.private_recovery && <RecordMenu record={record} title={heading} onError={fail} />}
       {source ? <SourceHero record={record} title={title} topic={tipTopic(record, b.records.filter((row) => row.kind === "collection"))}
         distance={timingDistance(data.relevance, child ?? timingChild(b.state), profileToday(new Date(), b.state.bootstrap?.profile.timezone))} />
         : !!title && !summaryHoldsTitle(record.kind, title, summary) && title !== (data.label ?? kindName[record.kind]) && <Copy kind="heading">{title}</Copy>}
@@ -222,9 +238,13 @@ export default function RecordDetail() {
       {record.kind === "feeding" && (
         <Card tone="hero">
           <Copy kind="heading">{careSummary("feeding", data, record.occurred_at)}</Copy>
-          {feedProgress(record, b.records) === "running" && <Copy tone="muted">{feedOverdue(record) ? "Still feeding? Say when it ended." : "Feeding now"}</Copy>}
-          {feedProgress(record, b.records) === "no_end" && <Copy tone="muted">No end time</Copy>}
-          {["running", "no_end"].includes(feedProgress(record, b.records) ?? "") && <FeedEnded record={record} timeZone={clock} strong={feedOverdue(record)} />}
+          {progress === "running" && <Copy tone="muted">{runningFeedLabel(record, "Still feeding? Say when it ended.")}</Copy>}
+          {breakdown && <Copy numeric>{[
+            feed?.side !== "right" && `Left ${clockText(breakdown.left * 1000)}`,
+            feed?.side !== "left" && `Right ${clockText(breakdown.right * 1000)}`,
+          ].filter(Boolean).join(" · ")}</Copy>}
+          {progress === "no_end" && <Copy tone="muted">No end time</Copy>}
+          {(progress === "running" || progress === "no_end") && <FeedEnded record={record} timeZone={clock} strong={feedOverdue(record)} />}
         </Card>
       )}
       {record.kind === "sleep" && (
@@ -345,13 +365,15 @@ export default function RecordDetail() {
           {localFiles.map((file) => (
             <Card key={file.id}>
               {file.mime_type.startsWith("image/") && (
-                <Image
-                  source={{ uri: file.uri }}
-                  accessibilityLabel={file.name}
-                  cachePolicy="none"
-                  contentFit="contain"
-                  style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }}
-                />
+                <PhotoPreview photo={{ key: file.id, file, caption: file.name }}>
+                  <Image
+                    source={{ uri: file.uri }}
+                    accessibilityLabel={file.name}
+                    cachePolicy="none"
+                    contentFit="contain"
+                    style={{ width: "100%", aspectRatio: 4 / 3, borderRadius: 14 }}
+                  />
+                </PhotoPreview>
               )}
               <Copy kind="small">{file.name}</Copy>
               {/* A refused photo says why, and comes off here, so it can't hold up every later change to this entry (#988). */}
@@ -364,7 +386,7 @@ export default function RecordDetail() {
             </Card>
           ))}
           {(data.attachment_ids ?? []).map((attachmentId) => (
-            <PrivateAttachment key={attachmentId} id={attachmentId} />
+            <PrivateAttachment key={attachmentId} id={attachmentId} viewOnly={data.private_recovery} />
           ))}
         </Section>
       )}
@@ -376,7 +398,7 @@ export default function RecordDetail() {
       {(record.kind === "journal" || record.kind === "question") && <Grouped><Row title="Your journal" detail="Your entries and doctor questions" icon="book-outline" onPress={() => openJournal(record.kind)} /></Grouped>}
       {record.kind === "growth" && !!record.child_id && <Grouped><Row title="Growth chart" detail="Your measurements on CDC’s WHO charts" icon="trending-up-outline"
         onPress={() => router.push({ pathname: "/growth", params: { child: record.child_id! } })} /></Grouped>}
-      {source ? <SourceMore record={record} onError={fail} onTiming={(relevance) => void update({ ...data, relevance })} /> : <ShareToggle record={record} />}
+      {source ? <SourceMore record={record} onError={fail} onTiming={(relevance) => void update({ ...data, relevance })} /> : data.private_recovery ? <PrivateRecovery id={record.id} /> : <ShareToggle record={record} />}
       {/* Said to the parents, who chose it in Edit. A caregiver reading it already knows. */}
       {data.caregivers === true && !isCaregiver(b.state.bootstrap) && familySpaces(b.state.bootstrap).some((space) => space.id === record.space_id) && <Copy kind="small" tone="muted">{record.kind === "milestone" ? "Caregivers can see its photos too." : "Caregivers can see this too."}</Copy>}
       <View style={{ height: 20 }} />

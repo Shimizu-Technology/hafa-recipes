@@ -8,23 +8,42 @@ import type { BabyRecord } from "@/lib/models";
 import { messageFor } from "@/lib/models";
 import { Button, HeaderAction, Card, Choice, Copy, Empty, Notice, Row, Screen, Section } from "@/components/ui";
 import { friendlyTime } from "@/lib/care-format";
-import { ChildFilter } from "@/components/child-filter";
+import { ChildFilter, everyBaby } from "@/components/child-filter";
 import { SyncStatus } from "@/components/sync-status";
 import { FirstWeekSheet } from "@/components/first-week-sheet";
 import { findBag, isBag, packedLine } from "../lib/hospital-bag";
 import { doneLine, findFirstWeek, isFirstWeek, startableBabies } from "../lib/first-week";
+import { writeFor } from "../lib/entry-shape";
+import { assignmentLabel } from "../lib/spaces";
 export default function Routines() {
+  const b = useBaby(), params = useLocalSearchParams<{ start?: string; child?: string }>();
+  // A child's home opens it on that child (#1206). One whose profile has gone, or who this account no longer sees, isn't guessed at.
+  if (params.child && params.child !== everyBaby && !b.state.bootstrap?.children.some((one) => one.id === params.child)) {
+    return <Screen title="Lists & routines" back>
+      <Notice>That baby’s profile is no longer available. Open Lists & routines to see the lists you can still use.</Notice>
+      <Button secondary title="Open Lists & routines" onPress={() => router.replace("/routines")} />
+    </Screen>;
+  }
+  // Everything, chosen on a page opened for one baby, stays everyone's here, whoever is selected elsewhere.
+  return <AvailableRoutines scoped={params.child === everyBaby ? null : params.child || undefined} />;
+}
+
+function AvailableRoutines({ scoped }: { scoped?: string | null }) {
   const b = useBaby(), params = useLocalSearchParams<{ start?: string; child?: string }>(),
     [error, setError] = useState(""),
     // Search opens it straight on the preview, for the baby Today showed; nothing is saved until she says so.
     [startingWeek, setStartingWeek] = useState(params.start === "first-week"),
     // The hospital bag has its own screen, grouped the way it's packed; here it's one row.
     bag = findBag(b.records),
+    // A baby's lists are those for that baby and those for no baby in particular, as Journal shows them.
+    shown = scoped === undefined ? b.state.selectedChild : scoped,
     routines = b.records.filter(
-      (r) => r.kind === "routine" && !isBag(r) && (!b.state.selectedChild || !r.child_id || r.child_id === b.state.selectedChild)
+      (r) => r.kind === "routine" && !isBag(r) && (!shown || !r.child_id || r.child_id === shown)
     ),
-    // The list for the baby in view: the one Search named, the one filtered to, or the only one.
-    weekChild = (startingWeek && params.start === "first-week" ? params.child : undefined) ?? b.state.selectedChild ?? (b.state.bootstrap?.children.length === 1 ? b.state.bootstrap.children[0].id : null),
+    babies = b.state.bootstrap?.children ?? [], shownBaby = babies.length > 1 ? babies.find((one) => one.id === shown) : undefined,
+    // The list for the baby in view: the one Search or a child's home named, the one filtered to, or the only one.
+    weekChild = shown ?? (babies.length === 1 ? babies[0].id : null),
+    create = () => router.push({ pathname: "/edit", params: writeFor({ kind: "routine" }, scoped === undefined && babies.length > 1 && !shown ? null : scoped) }),
     week = weekChild ? findFirstWeek(b.records, weekChild) : undefined,
     canStartWeek = startableBabies(b.state.bootstrap).length > 0;
   async function toggle(record: BabyRecord, id: string) {
@@ -37,6 +56,11 @@ export default function Routines() {
       setError(messageFor(e));
     }
   }
+  function routineSubject(r: BabyRecord) {
+    if (!r.child_id) return "No child assigned";
+    const child = babies.find(one => one.id === r.child_id);
+    return child ? assignmentLabel(child, b.state.bootstrap!) : "Profile no longer available";
+  }
   return (
     <Screen
       title="Lists & routines"
@@ -46,25 +70,30 @@ export default function Routines() {
       action={
         routines.length > 0 && <HeaderAction
           title="Create"
-          onPress={() => router.push({ pathname: "/edit", params: { kind: "routine" } })}
+          onPress={create}
         />
       }
     >
       {/* What needs her stays up top; the quiet line is at the end, so ticking an item never moves the list. */}
       <SyncStatus only="alerts" />
-      <ChildFilter />
+      {/* One row that scrolls, as on Journal and Care logs, so long or dated names never wrap the list down (UI-01). */}
+      <ChildFilter scroll chosen={scoped} onChoose={scoped !== undefined ? (id) => router.setParams({ child: id || everyBaby }) : undefined} />
+      {/* Several babies: whose lists these are, or that they're everyone's. The same line either way, so a chip moves nothing. */}
+      {babies.length > 1 && <Copy kind="small" tone="muted">{shownBaby ? `Lists for ${assignmentLabel(shownBaby, b.state.bootstrap!)}, and those for no baby in particular.` : "Every baby’s lists, and those for no baby in particular."}</Copy>}
       {!!error && <Notice error>{error}</Notice>}
-      <Row title="Hospital bag" numericDetail detail={bag ? packedLine(bag) : "A starter list to pack from"} icon="bag-handle-outline"
+      {/* The bag is for no baby in particular, and says so with several. */}
+      <Row title="Hospital bag" numericDetail detail={[babies.length > 1 && "No child assigned", bag ? packedLine(bag) : "A starter list to pack from"].filter(Boolean).join(" · ")} icon="bag-handle-outline"
         onPress={() => router.push("/hospital-bag")} />
       {week ? <Row title="First week" numericDetail detail={doneLine(week)} icon="home-outline"
         onPress={() => router.push({ pathname: "/record/[id]", params: { id: week.id } })} />
         : canStartWeek && <Row title="First week" detail="A starter list for coming home" icon="home-outline" onPress={() => setStartingWeek(true)} />}
-      {startingWeek && canStartWeek && <FirstWeekSheet child={weekChild} onClose={() => { setStartingWeek(false); if (params.start) router.setParams({ start: undefined, child: undefined }); }} />}
+      {startingWeek && canStartWeek && <FirstWeekSheet child={weekChild} onClose={() => { setStartingWeek(false); if (params.start) router.setParams({ start: undefined }); }} />}
       {routines.length ? (
         <Section title="Your routines">
           {routines.map((r) => (
             <Card key={r.id}>
               <Copy kind="heading">{r.title}</Copy>
+              {babies.length > 1 && <Copy kind="small" tone="muted">{routineSubject(r)}</Copy>}
               {!!r.body && <Copy tone="muted">{r.body}</Copy>}
               {isFirstWeek(r) && <Copy kind="small" tone="muted">{doneLine(r)}</Copy>}
               {(r.data.items ?? []).map((i) => (
@@ -94,7 +123,7 @@ export default function Routines() {
             <Button
               secondary
               title="Create your first routine"
-              onPress={() => router.push({ pathname: "/edit", params: { kind: "routine" } })}
+              onPress={create}
             />
           }
         />

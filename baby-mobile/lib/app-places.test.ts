@@ -106,4 +106,53 @@ describe("Search's places in the app (#909)", () => {
     expect(new Set(appPlaces.map((place) => place.title)).size).toBe(appPlaces.length);
     for (const place of appPlaces) expect(place.words.length, place.title).toBeGreaterThan(2);
   });
+
+  describe("with siblings (#1206)", () => {
+    const ana = { id: "ana", name: "Ana", space_id: "f", birth_date: "2026-11-01" } as Child, kai = { id: "kai", name: "Kai", space_id: "f", birth_date: "2024-03-01" } as Child,
+      family = { personal_space_id: "me", spaces: [{ id: "f", kind: "family", role: "parent" }], children: [ana, kai] } as unknown as Bootstrap;
+    const place = (query: string, child: Child | null, bootstrap = family) => placesFor(query, bootstrap, child)[0];
+
+    it("opens every per-baby place on the baby Today shows, with their name on the row", () => {
+      expect(place("feeds", kai)).toMatchObject({ detail: "Kai · Every feed, diaper and sleep", href: { pathname: "/care-logs", params: { filter: "care", child: "kai" } } });
+      expect(place("weight", kai)).toMatchObject({ detail: "Kai · Weight, length and head size", href: { pathname: "/growth", params: { child: "kai" } } });
+      expect(place("crawling", kai)).toMatchObject({ detail: "Kai · CDC’s list, and your keepsakes", href: { pathname: "/milestones", params: { child: "kai" } } });
+      expect(place("photos", kai)).toMatchObject({ detail: "Kai · Every photo and paper, in one place", href: { pathname: "/photos", params: { child: "kai" } } });
+      expect(place("routines", kai)).toMatchObject({ detail: "Kai · Checklists, chosen plans and reminders", href: { pathname: "/routines", params: { child: "kai" } } });
+      const journal = place("diary", ana).href as { pathname: string; params: Record<string, string> };
+      expect(journal.pathname).toBe("/journal");
+      expect(journal.params).toMatchObject({ filter: "all", child: "ana" });
+    });
+
+    it("says a family-wide page is everyone's when there's no baby to open it on, and opens it on Everything, not Today's", () => {
+      expect(place("feeds", null)).toMatchObject({ detail: "Every baby · Every feed, diaper and sleep", href: { pathname: "/care-logs", params: { filter: "care", child: "all" } } });
+      expect(place("lists", null)).toMatchObject({ detail: "Every baby · Checklists, chosen plans and reminders", href: { pathname: "/routines", params: { child: "all" } } });
+      expect((place("journal", null).href as { params: Record<string, string> }).params).toMatchObject({ filter: "all", child: "all" });
+      // With one baby there's nobody else it could be.
+      expect(place("feeds", null, { ...family, children: [ana] }).detail).toBe("Every feed, diaper and sleep");
+    });
+
+    it("tells two babies with the same name apart", () => {
+      const twin = { ...ana, id: "twin", birth_date: "2026-11-02" } as Child, twins = { ...family, children: [ana, twin] } as Bootstrap;
+      expect(place("feeds", twin, twins).detail).toBe("Ana · Born 2026-11-02 · Every feed, diaper and sleep");
+      expect(place("summary", ana, twins).detail).toBe("Ana · Born 2026-11-01 · One page to bring to an appointment");
+    });
+
+    it("names the baby on Buttons & cards, told apart from a same-named sibling", () => {
+      expect(place("buttons", kai)).toMatchObject({ detail: "Kai · Choose what’s on Today and Tracker", href: { pathname: "/what-shows", params: { child: "kai" } } });
+      const twin = { ...ana, id: "twin" } as Child, twins = { ...family, children: [ana, twin] } as Bootstrap;
+      expect(place("buttons", twin, twins).detail).toMatch(/^Ana · Born 2026-11-01 · Profile \d · /);
+      expect(place("buttons", twin, twins).detail).not.toBe(place("buttons", ana, twins).detail);
+    });
+
+    it("offers nothing that opens on one baby when the baby it was asked for is gone", () => {
+      for (const words of ["feeds", "summary", "journal", "lists", "photos", "weight", "hospital papers"])
+        expect(placesFor(words, family, undefined, true).filter((one) => typeof one.href === "object" && "params" in one.href && one.href.params && "child" in one.href.params), words).toEqual([]);
+      expect(placesFor("summary", family, undefined, true)).toEqual([]);
+      expect(placesFor("911", family, undefined, true).map((one) => one.title)).toEqual(["Help"]);
+    });
+
+    it("keeps the birth record opened by the baby's id", () => {
+      expect(placesFor("hospital papers", family, ana).find((one) => one.title === "Birth record")!.href).toEqual({ pathname: "/birth-record", params: { id: "ana" } });
+    });
+  });
 });
