@@ -23,8 +23,8 @@ export const entryNoun = (kind: Kind) => kind === "feeding" ? "feed" : kindWord(
 export function keptPhotosNote(kind: Kind, days: number, saved: number, photos: number, family: boolean) {
   if (!saved) return "";
   const who = family ? "A parent" : "You";
-  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. Birth day photos can only return to their original entry. ` +
-    `${who} can recover photos saved only here from Recently Deleted for ${days} days.` +
+  return `The ${entryNoun(kind)} is deleted for good. Photos used elsewhere stay there. ` +
+    `${who} can recover unprotected photos saved only here from Recently Deleted for ${days} days.` +
     (photos === saved ? "" : " Other files are deleted with it.");
 }
 
@@ -37,7 +37,7 @@ export function trashWhen(item: TrashItem, now: number, timeZone?: string | null
 export function trashNote(item: TrashItem, now: number, timeZone?: string | null) {
   const when = trashWhen(item, now, timeZone);
   if (item.kind !== "file" || !item.entry.deleted) return when;
-  if (item.entry.original_only) return `The ${entryNoun(item.entry.kind)} was deleted. Protected photos can only return to their original entry.\n${when}`;
+  if (item.entry.original_only) return `The ${entryNoun(item.entry.kind)} was deleted. Protected photos can’t be recovered as a separate entry.\n${when}`;
   const these = item.files.length === 1 ? "this photo" : "these photos";
   return `The ${entryNoun(item.entry.kind)} was deleted. You can still recover ${these} as a private entry.\n${when}`;
 }

@@ -84,7 +84,7 @@ describe("Recently Deleted", () => {
       entry: { kind: "diaper", occurred_at: null, child_id: null, deleted: true, original_only: true } })] });
     await mount();
     await act(async () => { tiles()[0].props.onPress(); });
-    expect(sheet().props.message).toContain("Protected photos can only return to their original entry");
+    expect(sheet().props.message).toContain("Protected photos can’t be recovered as a separate entry");
     expect(sheet().props.actions.map((one: { title: string }) => one.title)).toEqual(["Delete now"]);
   });
   it("offers a deleted diaper's photos back only as a private entry, with its date and no deleter (#1241)", async () => {
