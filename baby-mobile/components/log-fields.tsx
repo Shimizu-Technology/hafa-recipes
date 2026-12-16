@@ -2,7 +2,7 @@ import { useState, type RefObject } from "react";
 import { View, useWindowDimensions, type TextInput } from "react-native";
 import { methodWords } from "../lib/care-format";
 import { changeLengthUnit, changeWeightUnit, type LogForm } from "../lib/more-logs";
-import { Chips, Field, Notice } from "@/components/ui";
+import { Chips, Copy, Field, Notice } from "@/components/ui";
 
 export const sideWords = { left: "Left", right: "Right", both: "Both" } as const;
 
@@ -49,16 +49,17 @@ export function LogFields({ id, start, autoFocus, focusRef, onChange }: { id: st
     <View style={{ flex: 1 }}><Field numeric label="Bottom number" value={form.bottom} onChange={(bottom) => set({ bottom })} /></View>
   </View>;
   return <>
+    <Copy kind="small" tone="muted">Choose units first. Changing units converts the numbers you’ve entered.</Copy>
+    {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => convert(form.weightUnit, next, changeWeightUnit(form, next as LogForm["weightUnit"]), "weight"), "Weight unit")}
     {form.weightUnit === "lb" ? <View style={pair}>
       <View style={half}><Field numeric label="Pounds" value={form.lb} onChange={(lb) => set({ lb })} /></View>
       <View style={half}><Field numeric label="Ounces" value={form.oz} onChange={(oz) => set({ oz })} /></View>
     </View> : <Field numeric label="Weight in kg" value={form.kg} onChange={(kg) => set({ kg })} />}
-    {unit(form.weightUnit, [["lb", "lb & oz"], ["kg", "kg"]], (next) => convert(form.weightUnit, next, changeWeightUnit(form, next as LogForm["weightUnit"]), "weight"), "Weight unit")}
     {/* Each its own unit, as a saved entry can be, and changing one converts the number rather than relabelling it. */}
-    <Field numeric label={`Length (${form.lengthUnit})`} value={form.length} onChange={(length) => set({ length })} />
     {unit(form.lengthUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.lengthUnit, next, changeLengthUnit(form, "length", next as LogForm["lengthUnit"]), "length"), "Length unit")}
-    <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => set({ head })} />
+    <Field numeric label={`Length (${form.lengthUnit})`} value={form.length} onChange={(length) => set({ length })} />
     {unit(form.headUnit, [["in", "in"], ["cm", "cm"]], (next) => convert(form.headUnit, next, changeLengthUnit(form, "head", next as LogForm["headUnit"]), "head circumference"), "Head circumference unit")}
+    <Field numeric label={`Head circumference (${form.headUnit})`} value={form.head} onChange={(head) => set({ head })} />
     {!!unitProblem && <Notice error>{unitProblem}</Notice>}
   </>;
 }

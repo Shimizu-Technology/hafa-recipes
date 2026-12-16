@@ -26,7 +26,8 @@ const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[
   ahead ? "Weight, length, head circumference and shots open on the visit day."
     : stage === "after" ? "Add anything you missed. Tap anything saved below to check or change it."
       : parts.includes("shots") ? "At the visit, save weight, length, head circumference and shots as they happen."
-        : "At the visit, save what they said or a photo of a paper.";
+        : parts.includes("numbers") ? "Save your measurements, what they said or a photo of a paper."
+          : "At the visit, save what they said or a photo of a paper.";
 
 /**
  * The visit's buttons in the order things happen at one, as a fixed grid: two across, or one under another at large

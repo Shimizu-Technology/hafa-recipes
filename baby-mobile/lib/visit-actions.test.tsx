@@ -146,6 +146,7 @@ it("says what the grid is for by the visit's day, never anything a doctor would 
   // Her own visit still to come: nothing turned off, since nothing of hers waits for the day.
   await mount({ ...checkup, child_id: null, occurred_at: "2026-12-20T00:00:00Z", data: { ...checkup.data, for_member: "leon" }, created_by: "leon" });
   expect(all("Button").every((n) => !n.props.disabled)).toBe(true);
+  expect(all("Copy")[0].props.children).toContain("your measurements");
 });
 it("opening a sheet, a paper's choices or a camera problem moves nothing on the page above what's under the grid (UI-07)", async () => {
   await mount();

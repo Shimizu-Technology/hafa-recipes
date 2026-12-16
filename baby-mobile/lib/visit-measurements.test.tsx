@@ -324,3 +324,32 @@ it("names the baby and explains a refused unit change without losing the origina
   expect(field("Weight in kg")).toBeDefined();
   expect(all("Notice")).toHaveLength(0);
 });
+
+it("keeps the numbers and note after an unrelated access update but refuses the stale save", async () => {
+  const b = setup([isla]), visit = { id: "visit", child_id: isla.id, space_id: "fam" };
+  await mount(visit);
+  await act(async () => field("Pounds").props.onChange("11"));
+  await act(async () => field("Note (optional)").props.onChange("With clothes"));
+  b.state = { ...b.state, changes: { ...b.state.changes, access: { fam: 2 } } };
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.state.outbox).toHaveLength(0);
+  expect(field("Pounds").props.value).toBe("11");
+  await act(async () => renderer!.unmount());
+  await mount(visit);
+  expect(field("Note (optional)").props.value).toBe("With clothes");
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.state.outbox[0].record.data.weight).toBe(11);
+});
+
+it("offers each unit before its field so a clinic reading can be entered directly in cm", async () => {
+  const b = setup([isla]);
+  await mount({ id: "visit", child_id: isla.id, space_id: "fam" });
+  const labels = renderer!.root.findAll(n => ["Chips", "Field"].includes(String(n.type))).map(n => n.props.label);
+  expect(labels.slice(0, 7)).toEqual(["Weight unit", "Pounds", "Ounces", "Length unit", "Length (in)", "Head circumference unit", "Head circumference (in)"]);
+  for (const [name, value] of [["Length", "50"], ["Head circumference", "35"]]) {
+    await act(async () => all("Chips").find(n => n.props.label === name + " unit")!.props.onChange("cm"));
+    await act(async () => field(name + " (cm)").props.onChange(value));
+  }
+  await act(async () => button("Save measurements")!.props.onPress());
+  expect(b.state.outbox[0].record.data).toMatchObject({ length: 50, length_unit: "cm", head: 35, head_unit: "cm" });
+});

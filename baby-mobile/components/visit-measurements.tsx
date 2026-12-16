@@ -31,9 +31,15 @@ function formsFor(session: object) {
   return forms;
 }
 
+// Sharing changes elsewhere advance the access version without changing who owns this draft.
+function draftScope(state: DeviceState, id?: string) {
+  const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
+  return [boot?.generation, id, generationOf(boot, id), space?.role, space?.membership_key];
+}
+
 function accessStamp(state: DeviceState, id?: string) {
   const boot = state.bootstrap, space = boot?.spaces?.find(s => s.id === id);
-  return JSON.stringify([boot?.generation, id, generationOf(boot, id), space?.role, space?.membership_key,
+  return JSON.stringify([...draftScope(state, id),
     Math.max(space?.access_version ?? 0, id ? state.changes?.access?.[id] ?? 0 : 0)]);
 }
 
@@ -56,7 +62,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
     occurrence = series ? at ?? when ?? "" : "",
     // What this sheet drew with, for Save to check against what the phone holds by then.
     access = accessStamp(b.state, child?.space_id), listed = b.records.some(row => row.id === visit.id) || !!visit.data?.category,
-    key = child ? JSON.stringify([b.owner, access, visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
+    key = child ? JSON.stringify([b.owner, ...draftScope(b.state, child.space_id), visit.id, occurrence, child.id]) : "", held = heldForms.get(key),
     // Read from what's held on each render, so a change of baby, date or access shows that one's and never carries this one over.
     form = held?.form ?? (child ? startForm("growth", b.records, child.id) : null), note = held?.note ?? "",
     [, redraw] = useReducer((n: number) => n + 1, 0),
