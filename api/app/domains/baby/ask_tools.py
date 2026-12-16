@@ -37,7 +37,14 @@ from app.domains.baby.queries import (
     row_scope,
 )
 from app.domains.baby.schemas import DomainModel
-from app.domains.baby.stats import care_stats, custom_days, day_start, last_days, rolling_24h
+from app.domains.baby.stats import (
+    CARE_KINDS,
+    care_stats,
+    custom_days,
+    day_start,
+    last_days,
+    rolling_24h,
+)
 
 NOT_AVAILABLE = "not_available_for_this_question"
 NOT_THIS_CHILD = "only_the_chosen_child"
@@ -48,6 +55,7 @@ BRIEF_EXCERPT, FULL_EXCERPT = 1500, 7000
 LIST_LIMIT, DAY_LIMIT, EVENT_LIMIT = 12, 60, 60
 QUERY_INPUT_CHARS = 600
 RECORD_FIELD_CHARS = 120
+CHILD_LOGS = (*CARE_KINDS, "milestone")
 SAVED_KINDS = ("source", "collection", "question", "routine", "milestone", "custom")
 # Saved posts and journal entries have their own tools; a day's log is what was recorded that day.
 NOT_IN_DAY_LOG = ("source", "collection", "journal")
@@ -377,7 +385,12 @@ async def child_list(tools, db, owner, *, scoped=False):
 
 def in_focus(tools, query):
     """A chosen child's question reads that child and general entries: never a sibling or an unassigned log."""
-    return query.where(record_condition(tools.focus)) if tools.focus.scoped else query
+    if tools.focus.scoped:
+        return query.where(record_condition(tools.focus))
+    # With no readable profiles, saved search and category expansion must not surface orphaned milestones.
+    if tools.family:
+        return query.where(or_(BabyRecord.child_id.is_not(None), BabyRecord.kind.not_in(CHILD_LOGS)))
+    return query
 
 
 def child_item(tools, child):
@@ -475,6 +488,8 @@ class EntryArguments(DomainModel):
 )
 async def open_entry(tools, db, owner, arguments):
     row = await owned(db, BabyRecord, owner, tools.generation, arguments.record_id)
+    if tools.family and row.child_id is None and row.kind in CHILD_LOGS:
+        return unavailable("not_found")
     if excluded_from_ask(row) or not allows(tools.focus, row):
         return unavailable("not_found")
     if row.id != tools.focus_id and permission_for_kind(row.kind) not in tools.permissions:

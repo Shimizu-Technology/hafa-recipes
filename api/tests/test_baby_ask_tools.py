@@ -181,11 +181,14 @@ async def test_day_log_asks_which_child_when_there_is_a_choice(baby_api):
     assert focused["child_id"] == second
 
 
-async def test_day_log_can_read_logs_with_no_child_and_future_days_are_empty(baby_api):
+async def test_day_log_keeps_unassigned_logs_out_of_family_ask_and_future_days_empty(baby_api):
     await add_child(baby_api, HEADERS)
     loose = await add(baby_api, HEADERS, kind="diaper", title="Loose", occurred_at=f"{TODAY}T09:00:00+10:00", data={"type": "wet"})
     result = await run(baby_api, make_tools(), "day_log", date=TODAY, child_id="none")
-    assert [item["id"] for item in result["entries"]] == [loose]
+    if baby_api.settings.baby_family_enabled:
+        assert result["entries"] == [] and result["totals"] is None
+    else:
+        assert [item["id"] for item in result["entries"]] == [loose]
     assert (await run(baby_api, make_tools(), "day_log", date="2099-01-01", child_id=None))["entries"] == []
 
 

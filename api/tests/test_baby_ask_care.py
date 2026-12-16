@@ -473,3 +473,8 @@ async def test_a_family_with_no_child_profile_reads_no_unassigned_care_through_a
     assert outputs[3]["totals"] is None and outputs[3]["entries"] == []
     seen = provider_saw(stub)
     assert "UNASSIGNED_SECRET" not in seen and not any(identifier in seen for identifier in loose)
+    tools = make_tools(personal=mine, family_on=True, question=QUESTION)
+    assert (await run(baby_api, tools, "search_saved", query="firsts"))["entries"] == []
+    for identifier in loose:
+        assert await run(baby_api, tools, "open_entry", record_id=identifier) == {"error": "not_found"}
+    assert not tools.citable
