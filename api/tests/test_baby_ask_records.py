@@ -397,3 +397,27 @@ def test_child_and_parent_topics_are_resolved_independently():
     assert permissions_for("When is my baby's next appointment?") == {"saved", "appointments"}
     assert permissions_for("What should I pack for the hospital?") == {"saved"}
     assert permissions_for("List her shots") == {"saved", "shots"}
+
+
+@pytest.mark.parametrize(("question", "topic"), [
+    ("When is my daughters next appointment?", "appointments"),
+    ("When is my sons next checkup?", "appointments"),
+    ("What did my babys checkup show?", "appointments"),
+    ("When are my kids appointments?", "appointments"),
+    ("my newborns weight", "growth"),
+    ("my 2 month olds weight", "growth"),
+    ("my twins measurements", "growth"),
+    ("my grandsons 36-week visit", "appointments"),
+    ("my little girls glucose test results", "appointments"),
+])
+def test_child_references_without_apostrophes_keep_the_child_lookup(question, topic):
+    assert permissions_for(question) == {"saved", topic}
+
+
+@pytest.mark.parametrize("question", [
+    "When is my appointment and when does Ana see the doctor?",
+    "When is my checkup and when does she see the doctor?",
+    "When does she see the doctor and when is my checkup?",
+])
+def test_parent_visit_does_not_remove_the_childs_doctor_question(question):
+    assert permissions_for(question) == {"saved", "logs", "appointments"}

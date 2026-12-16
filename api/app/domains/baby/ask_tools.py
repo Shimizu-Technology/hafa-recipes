@@ -95,12 +95,13 @@ RECORD_TOPICS = {
 # Remove only the personal reference before matching child topics. A second reference to the
 # same kind of record ("my weight and her weight") must still offer both reads.
 PERSONAL_RECORD = re.compile(
-    r"\b(?:i (?:weigh|weighed)|my "
-    # Allow descriptions like "36-week follow-up", without crossing a new subject or possessive.
-    r"(?:(?!(?:and|or|but|for|about|with|his|her|their|she|he|baby|child|daughter|son|little|newborn|"
-    r"infant|toddler|kid|girl|boy|babies|children)\b)[\w-]+ ){0,4}?"
+    r"\b(?:i (?:weigh|weighed)|(?:the doctor (?:say|said) (?:at|during|about) )?my\s+"
+    # Only known descriptions can qualify a parent's record. "My daughters next appointment"
+    # is still a child's visit even when the parent skips the apostrophe.
+    r"(?:(?:own|next|last|previous|first|latest|upcoming|recent|ob|ob-?gyn|prenatal|postpartum|"
+    r"follow[ -]?up|glucose|blood|lab|anatomy|ultrasound|doctor(?:'?s)?|midwife|clinic|\d+[- ]weeks?)\s+){0,4}"
     r"(?:weight|measurements?|appointments?|visits?|check-?ups?|tests?(?: results?)?|results?|"
-    r"doctor(?:'s)?(?: appointment| visit)?|midwife|clinic|ultrasound(?: visit| appointment)?))\b",
+    r"doctor(?:'?s)?|midwife|clinic|ultrasound))\b",
     re.I,
 )
 JOURNAL_QUESTION = re.compile(
@@ -180,8 +181,6 @@ def permissions_for(question):
     text = (question or "").replace("\u2019", "'")
     milestone = bool(MILESTONE_QUESTION.search(text))
     remaining, personal = PERSONAL_RECORD.subn(" ", text)
-    if personal:
-        remaining = re.sub(r"\b(?:the|my) doctor\b", " ", remaining, flags=re.I)
     # "List her shots" is a request for shots, not a saved checklist.
     remaining = re.sub(r"^\s*(?:please )?list\s+", "", remaining, flags=re.I)
     topics = {name for name, pattern in RECORD_TOPICS.items() if pattern.search(remaining)}
