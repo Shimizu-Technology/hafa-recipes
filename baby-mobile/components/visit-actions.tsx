@@ -30,7 +30,7 @@ const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[
           : "At the visit, save what they said or a photo of a paper.";
 
 /**
- * The visit's buttons in the order things happen at one, as a fixed grid: two across, or one under another at large
+ * The visit's buttons in the order things happen at one, as a fixed grid: two across, or one under another on narrow screens or at large
  * text. Which ones show depends on whom the visit is for, never on what's saved, so a save never moves them; what's
  * saved is listed below. A baby's checkup still to come shows Measurements and Shots in their place, turned off, and
  * the line over the grid says they open on the visit day, so she can see what's coming and nothing moves when it does.
@@ -38,11 +38,13 @@ const stageLine = (stage: VisitStage, ahead: boolean, parts: readonly VisitPart[
  * and files are offered. A caregiver gets none.
  */
 export function VisitActions({ visit, event, at }: { visit: Visit; event: BabyRecord; at?: string }) {
-  const b = useBaby(), { fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
+  const b = useBaby(), { width, fontScale } = useWindowDimensions(), [sheet, setSheet] = useState(false), papers = useVisitPapers(event),
     timeZone = b.state.bootstrap?.profile.timezone ?? "", today = dayKey(profileToday(new Date(), checkupZone(visit.data, timeZone))),
     when = visit.occurred_at ?? at, day = when ? visitDayOf(when, visit.data, timeZone) : today, stage = visitStage(day, today),
     { ahead, parts } = visitParts(b.state.bootstrap?.children ?? [], visit, day, today, b.owner),
-    stacked = fontScale >= 1.5;
+    // Allow for gutters and gap (42), then padding, icon and gap (68 per button).
+    // Measurements needs about 130 points at the default text size.
+    stacked = fontScale >= 1.5 || width < 42 + 2 * (68 + 130 * fontScale);
   if (papers.caregiver) return null;
   // Turned off until the visit day, still in sight: a checkup's numbers and shots come from the checkup.
   const waits = (part: VisitPart) => ahead && (part === "numbers" || part === "shots");

@@ -3,8 +3,8 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { optimisticRecord, type BabyRecord, type Child } from "./models";
 
-const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), add: vi.fn(), fontScale: 1, papers: { busy: false, error: "", caregiver: false } }));
-vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ fontScale: m.fontScale }) }));
+const m = vi.hoisted(() => ({ baby: null as any, push: vi.fn(), add: vi.fn(), width: 480, fontScale: 1, papers: { busy: false, error: "", caregiver: false } }));
+vi.mock("react-native", () => ({ View: "View", useWindowDimensions: () => ({ width: m.width, fontScale: m.fontScale }) }));
 vi.mock("expo-router", () => ({ router: { push: m.push } }));
 vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("@/lib/timing", () => import("./timing"));
@@ -29,7 +29,7 @@ const Below = "Below", below = (root: ReactTestInstance) => root.findAll((n) => 
 const page = (visit: BabyRecord = checkup, at = visit.occurred_at) => <><VisitActions visit={visit} event={visit} at={at} />{React.createElement(Below)}</>;
 const mount = (visit?: BabyRecord, at?: string) => act(async () => { renderer = create(page(visit, at)); });
 // Dec 8, 2026 in Guam, a week after the checkup.
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.fontScale = 1; m.papers = { busy: false, error: "", caregiver: false }; setup(); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T00:00:00Z")); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks(); m.width = 480; m.fontScale = 1; m.papers = { busy: false, error: "", caregiver: false }; setup(); });
 afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("decides the buttons by whom the visit is for: a born baby's from the birth day, otherwise what they said and papers", () => {
@@ -54,8 +54,9 @@ it("shows a baby's checkup four buttons in the order things happen, two across, 
   await act(async () => { all("Button")[1].props.onPress(); });
   expect(m.push).toHaveBeenCalledWith({ pathname: "/visit/[part]", params: { part: "shots", id: "visit", at: checkup.occurred_at } });
 });
-it("stacks them one under another at large text", async () => {
-  m.fontScale = 1.5;
+it.each([[375, 1], [390, 1], [480, 1.25], [768, 1.5]])("keeps Measurements together at width %i and scale %s", async (width, scale) => {
+  m.width = width;
+  m.fontScale = scale;
   await mount();
   expect(all("View").filter((n) => n.props.style?.flexDirection).map((n) => n.props.style.flexDirection)).toEqual(["column", "column"]);
 });

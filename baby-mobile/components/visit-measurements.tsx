@@ -124,7 +124,7 @@ export function VisitMeasurements({ visit, at, adding = false, onSaved }: { visi
   </View>;
   return <View style={{ gap: 10 }}>
     <Copy kind="heading">Measurements</Copy>
-    <Grouped>{rows.map((row) => <Row key={row.id} numericTitle title={measurementLabels(row.data as Record<string, unknown>)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
+    <Grouped>{rows.map((row) => <Row key={row.id} wrap numericTitle title={measurementLabels(row.data as Record<string, unknown>)} detail={row.body.trim().split("\n")[0] || undefined} icon="trending-up-outline"
       onPress={() => router.push({ pathname: "/record/[id]", params: { id: row.id, fromVisit: visit.id, ...(at ? { visitAt: at } : {}) } })} />)}</Grouped>
   </View>;
 }
