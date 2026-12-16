@@ -97,15 +97,16 @@ RECORD_TOPICS = {
 PARENT_PROVIDER = r"(?:doctor|midwife|ob(?:[-/ ]?gyn)?)(?:'?s)?"
 # Stop a personal description at another subject, including phone typing without
 # apostrophes ("my daughters", "my 2 month olds"). The specialty itself can be anything.
-SUBJECT_BREAK = (
-    r"and|or|but|then|for|about|with|my|his|her|their|she|he|our|your|little|children|babies|"
+CHILD_SUBJECT = (
+    r"his|her|their|she|he|little|children|babies|"
     r"(?:baby|child|newborn|infant|toddler|kid|girl|boy|twin|(?:[\w-]+-)?old|youngest|eldest|"
     r"(?:grand|step)?(?:daughter|son|child))s?"
 )
+SUBJECT_BREAK = rf"and|or|but|then|for|about|with|my|our|your|{CHILD_SUBJECT}"
 PERSONAL_RECORD = re.compile(
     r"\b(?:i (?:weigh|weighed)|"
     r"(?:the doctor (?:(?:say|said|tell me|call) )?(?:at|during|about|for) )?my\s+"
-    rf"(?:(?!(?:{SUBJECT_BREAK})\b)(?:[\w/-]+|{PARENT_PROVIDER})\s+){{0,6}}"
+    rf"(?:(?!(?:{SUBJECT_BREAK})\b)(?:[\w/-]+(?:'s)?|{PARENT_PROVIDER})\s+){{0,6}}"
     r"(?:weight|measurements?|appointments?|visits?|check-?ups?|follow[ -]?ups?|"
     rf"(?:tests?|labs?)(?: results?)?|results?|{PARENT_PROVIDER}|clinic|ultrasound)"
     rf"(?: with (?:the |my )?{PARENT_PROVIDER})?)\b",
@@ -132,6 +133,8 @@ TOOL_GUIDE = (
     "A status of none_logged means nothing was logged, never zero and never that it didn't happen; "
     "in_progress is still going; end_not_usable is a sleep logged without a usable end; not_logged means that detail "
     "wasn't entered. Say what coverage says is missing, and if daily_detail is not full, that the days were shortened. "
+    "For family visits and other calendar events use events. For a parent's weight use day_log with child_id "
+    "'none'. Never substitute child records for a parent's or family records. Ask who they mean if unclear. "
     "For a child's shots use shots, for weight, length and head use growth, for doctor visits and tests use "
     "appointments and for the child's checklists use lists. They hold only what was saved for that child: never say a "
     "shot is due, late or missing, never compare a measurement with a chart, estimate one or convert its unit, and "
@@ -205,8 +208,27 @@ def permissions_for(question):
     }
 
 
+def general_reads(question, child_names, permissions):
+    """Keep ambiguous calendar and weight reads available without attaching all care context."""
+    if "logs" in permissions or not question:
+        return set()
+    text = question.replace("’", "'")
+    if re.search(rf"\b(?:{CHILD_SUBJECT})\b", text, re.I) or any(
+        re.search(rf"\b{re.escape(part)}\b", text, re.I) for name in child_names for part in name.split()
+    ):
+        return set()
+    reads = set()
+    if "appointments" in permissions and re.search(r"\b(?:appointments?|visits?|doctor)\b", text, re.I):
+        reads.add("calendar")
+    if "growth" in permissions and re.search(r"\bweigh\w*\b", text, re.I):
+        reads.add("parent_weight")
+    return reads
+
+
 def offered(name, permissions):
     """A care question can also reach milestones; a milestone question reaches only those."""
+    if (name == "events" and "calendar" in permissions) or (name == "day_log" and "parent_weight" in permissions):
+        return True
     permission = TOOL_PERMISSIONS.get(name, "saved")
     return permission in permissions or (permission == "milestones" and "logs" in permissions)
 
@@ -222,9 +244,16 @@ def tool_fields(may_use_tools, forced, permissions):
     choice = "auto" if may_use_tools else "none"
     if may_use_tools and forced:
         choice = {"type": "function", "name": forced.pop(0)}
+    descriptions = {}
+    if "logs" not in permissions:
+        descriptions = {
+            "events": "General calendar events only. Use appointments for child visits. Pass null for child_id.",
+            "day_log": "Only parent weight entries for this date. Pass 'none' for child_id. No other logs or totals.",
+        }
     return {
         "tools": [
-            {"type": "function", "name": name, "strict": True, **tool.schema}
+            {"type": "function", "name": name, "strict": True, **tool.schema,
+             "description": descriptions.get(name, tool.schema["description"])}
             for name, tool in TOOLS.items()
             if offered(name, permissions)
         ],
@@ -245,6 +274,7 @@ class AskTools:
         self.question, self.focus_id = question, focus_id
         self.child_names = tuple(child_names)
         self.permissions = permissions_for(question)
+        self.permissions.update(general_reads(question, self.child_names, self.permissions))
         self.citable, self.displays, self.logged, self.notes = {}, {}, {}, {}
         self.read_chars = 0
         self.provider = provider
@@ -582,11 +612,16 @@ def day_totals(stats):
     permission="logs",
 )
 async def day_log(tools, db, owner, arguments):
+    weight_only = "logs" not in tools.permissions and "parent_weight" in tools.permissions
+    if weight_only and arguments.child_id != "none":
+        return unavailable(NOT_AVAILABLE)
     at = now()
     if arguments.date > at.astimezone(tools.zone).date():
         return {"date": arguments.date.isoformat(), "entries": [], "note": "This day has not happened yet."}
     child = await which_child(tools, db, owner, arguments.child_id)
     query = in_focus(tools, records_query(owner, tools.generation))
+    if weight_only:
+        query = query.where(BabyRecord.kind == "custom", BabyRecord.data["label"].astext == "My weight")
     if nobodys_logs(tools, child) and not tools.focus.scoped:
         query = query.where(record_condition(tools.focus))
     query = query.where(
@@ -600,7 +635,7 @@ async def day_log(tools, db, owner, arguments):
     found = await entries(tools, db, owner, rows[:DAY_LIMIT])
     # With no child, the app's totals would be logs nobody assigned: not hers, and not the chosen child's.
     read = {"records": {}}
-    stats = None if nobodys_logs(tools, child) else await care_stats(
+    stats = None if weight_only or nobodys_logs(tools, child) else await care_stats(
         db, owner, tools.generation, child, tools.zone,
         custom_days(arguments.date, arguments.date, tools.zone, at), tracked=read, checkup=True,
     )
@@ -830,7 +865,7 @@ class EventArguments(DomainModel):
     permission="logs",
 )
 async def events_tool(tools, db, owner, arguments):
-    from app.domains.baby.events import check_range, occurrences, window_for
+    from app.domains.baby.events import MAX_OCCURRENCES, check_range, occurrences, window_for
 
     try:
         check_range(arguments.from_date, arguments.to_date)
@@ -846,11 +881,15 @@ async def events_tool(tools, db, owner, arguments):
     found, complete = await occurrences(
         db, owner, tools.generation, child, window_for(arguments.from_date, arguments.to_date, tools.zone)
     )
+    complete = complete and len(found) <= MAX_OCCURRENCES
     if tools.focus.scoped:
         # Deleted children can leave a visit behind with no child.
         found = [item for item in found if not tools.focus.source_id and (
             (item.row.child_id is not None and item.row.child_id == tools.focus.child_id) or general_event(item.row)
         )]
+    if "calendar" in tools.permissions and "logs" not in tools.permissions:
+        # The separate appointments tool handles child medical events.
+        found = [item for item in found if item.row.child_id is None]
     shown = found[:EVENT_LIMIT]
     rows = list(await db.scalars(select(BabyRecord).where(
         BabyRecord.id.in_({item.row.id for item in shown}),
@@ -861,7 +900,7 @@ async def events_tool(tools, db, owner, arguments):
     revisions = {row.id: row.revision for row in rows if allows(tools.focus, row)}
     if any(revisions.get(item.row.id) != item.row.revision for item in shown):
         return unavailable(NOT_AVAILABLE)
-    await entries(tools, db, owner, rows, limit=300, total=len(rows) * 300)
+    await entries(tools, db, owner, rows, limit=300, total=None)
     for item in shown:
         tools.names.update(item.changes.get("attendees", item.event.attendees) or [])
     return {

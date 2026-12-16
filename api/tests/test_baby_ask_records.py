@@ -463,3 +463,66 @@ def test_parent_calendar_does_not_require_a_known_specialty(description):
 ])
 def test_the_doctor_refers_to_the_parent_in_the_same_question(question):
     assert permissions_for(question) == {"saved", "logs"}
+
+
+@pytest.mark.parametrize("question", [
+    "When is Grandma's visit?", "When is our next family visit?", "When is the vet appointment?",
+    "When is the car seat check appointment?", "Any appointments this week?",
+])
+def test_family_calendar_remains_available_without_child_care(question):
+    names = offered(question)
+    assert {"events", "appointments"} <= names
+    assert not {"day_log", "latest_care", "care_stats"} & names
+
+
+@pytest.mark.parametrize("description", ["dentist's appointment", "therapist’s appointment", "husband's doctor appointment"])
+def test_possessive_provider_is_still_a_personal_visit(description):
+    assert permissions_for(f"When is my {description}?") == {"saved", "logs"}
+
+
+@pytest.mark.parametrize("question", ["What was Sam's weight this morning?", "How much does Sam weigh?",
+                                      "What's mom's weight this week?", "What was my wife's weight today?"])
+def test_parent_weight_is_reachable(question):
+    assert "day_log" in offered(question)
+
+
+@needs_database
+async def test_general_reads_do_not_include_child_care_or_unrelated_parent_logs(baby_api, family):
+    mine, shared, ana, _ = await siblings(baby_api, family)
+    baby_api.settings.baby_new_kinds_enabled = True
+    at = "2026-10-02T12:00:00+10:00"
+    weight = await add(baby_api, shared, kind="custom", title="Weight", occurred_at=at,
+                       data={"label": "My weight", "value": 61, "unit": "kg"})
+    await add(baby_api, shared, kind="custom", title="OTHER_LOG", occurred_at=at, data={"label": "Blood pressure"})
+    await add(baby_api, shared, kind="feeding", child_id=ana, title="FEED", occurred_at=at, data={"method": "breast"})
+    for child, title, category in [(None, "FAMILY", "other"), (ana, "CHILD_VISIT", "appointment")]:
+        await add(baby_api, shared, kind="event", title=title, occurred_at=at, child_id=child,
+                  data={"category": category, "timezone": "Pacific/Guam", "all_day": False})
+    tools = chosen(make_tools(personal=mine, family_on=True, question="What was Sam's weight?"), ana, mine)
+    day = await run(baby_api, tools, "day_log", child_id="none", date="2026-10-02")
+    assert day["totals"] is None
+    assert [item["id"] for item in day["entries"]] == [weight]
+    assert (await run(baby_api, tools, "day_log", child_id=ana, date="2026-10-02"))["error"] == NOT_AVAILABLE
+    tools = chosen(make_tools(personal=mine, family_on=True, question="When is Grandma's visit?"), ana, mine)
+    result = await run(baby_api, tools, "events", child_id=None, from_date="2026-10-01", to_date="2026-10-03")
+    assert "FAMILY" in json.dumps(result) and "CHILD_VISIT" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("question", ["When is her visit?", "What was my babys weight?", "When is my son's appointment?"])
+def test_explicit_child_reads_do_not_offer_general_calendar_or_weight(question):
+    assert not {"events", "day_log", "latest_care", "care_stats"} & offered(question)
+
+
+def test_general_tool_descriptions_match_the_limited_reads():
+    tools = make_tools(question="What was Sam's weight and when is Grandma's visit?")
+    descriptions = {item["name"]: item["description"] for item in tools.request_fields(True)["tools"]}
+    assert "Only parent weight" in descriptions["day_log"]
+    assert "General calendar events only" in descriptions["events"]
+    assert "latest_care" not in descriptions
+
+
+def test_named_child_does_not_trigger_a_parent_read():
+    from app.domains.baby.ask_tools import general_reads
+
+    question = "What was Ana’s weight at the last visit?"
+    assert not general_reads(question, ["Ana"], permissions_for(question))
