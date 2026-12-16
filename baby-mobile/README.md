@@ -358,3 +358,10 @@ Renewed exceptions (same **2027-01-15T00:00:00Z** expiry):
 
 Reviewed baby-mobile lock SHA-256: `756e6b7679d21f674ee4d057b0f6bef9a85053e09672a027a3530093427fde08`.
 Fresh audit: 13 inherited findings, 5 reviewed advisories, 0 critical, 0 unexpected.
+
+## semver update (2026-12-16)
+
+The lockfile now resolves semver to 6.3.2 and 7.8.6. The package paths and dependency edges
+are unchanged. The runtime audit no longer reports 1253088 or 1253089. All remaining findings
+match the previously reviewed dependency paths. The exceptions still expire on January 15, 2027.
+The reviewed lockfile SHA-256 is `880dee7732916c4c0b34d2428f849e19ebc931857e8dd2e972c26672e4ccd4c6`.
