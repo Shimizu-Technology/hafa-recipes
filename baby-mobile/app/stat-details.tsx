@@ -1,0 +1,48 @@
+import { useState } from "react";
+import { useLocalSearchParams } from "expo-router";
+import { useBaby } from "@/lib/context";
+import { useTodayCare } from "@/lib/today-care";
+import { assignmentLabel } from "../lib/spaces";
+import { recordDay, keyDate, clockIn } from "../lib/tracker";
+import { sleepLookback, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
+import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
+import { trackers } from "../lib/trackers";
+import { RecordRow } from "@/components/record-row";
+
+export default function StatDetails() {
+  const { kind, start, end, child, filter } = useLocalSearchParams<{ kind: StatKind; start: string; end: string; child: string; filter?: string }>();
+  const b = useBaby(), boot = b.state.bootstrap, baby = boot?.children.find(c => c.id === child);
+  const range = statWindow({ start, end });
+  if (!range || !Object.hasOwn(statTitles, kind) || (!baby && child !== "none")) {
+    return <Screen title="Stats" back><Notice>Open Stats again to choose a profile and date range.</Notice></Screen>;
+  }
+  return <Entries key={JSON.stringify([kind, start, end, child, filter])} kind={kind} range={range} child={baby?.id ?? null}
+    name={baby && boot ? assignmentLabel(baby, boot) : "No child assigned"} initial={filter} />;
+}
+
+function Entries({ kind, range, child, name, initial }: {
+  kind: StatKind; range: { from: number; to: number }; child: string | null; name: string; initial?: string;
+}) {
+  const b = useBaby(), zone = b.state.bootstrap?.profile.timezone;
+  const choices = kind === "diaper" || kind === "feeding" ? statFilters[kind] : kind === "custom" ? ["All", ...trackers.flatMap(t => t.about === "her" && t.dataLabel ? [t.dataLabel] : [])] : [];
+  const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
+  const [limit, show] = useState(40);
+  const care = useTodayCare({ kinds: [kind], child: kind === "custom" ? null : child, poll: false, pages: 50, limit: 5000,
+    occurred_from: new Date(range.from - (kind === "sleep" ? sleepLookback : 0)).toISOString(), occurred_to: new Date(range.to).toISOString() });
+  const rows = statRows(care.all, kind, child, b.owner, range, filter);
+  const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return <Screen title={statTitles[kind]} back onRefresh={care.refresh}>
+    {kind !== "custom" && <Copy kind="label">{name}</Copy>}
+    <Copy kind="small" tone="muted">{date(range.from)} {clockIn(new Date(range.from), zone)} – {date(range.to)} {clockIn(new Date(range.to), zone)}</Copy>
+    {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: value, value }))}
+      onChange={value => { choose(value); show(40); }} />}
+    {!!care.error && <Notice error>{care.error} Only logs on this phone are shown.</Notice>}
+    {care.incomplete && <Notice>Some entries may be missing. Try a shorter range in Stats.</Notice>}
+    {!care.read && !care.error ? <Loading label="Loading logs…" /> : rows.length ? <>
+      <Copy kind="small">{rows.length} {rows.length === 1 ? "entry" : "entries"} · Newest first</Copy>
+      <Grouped>{rows.slice(0, limit).map(record => <RecordRow key={record.id} record={record} wrap
+        pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>
+      {rows.length > limit && <Button secondary title="Show older entries" onPress={() => show(limit + 40)} />}
+    </> : <Copy>No matching entries in this range.</Copy>}
+  </Screen>;
+}

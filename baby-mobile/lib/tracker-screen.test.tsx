@@ -246,13 +246,12 @@ describe("Stats", () => {
     expect(mock.statsAsks.at(-1)).toEqual([{ range: "7d" }, "baby"]);
     expect(stats().props.childId).toBe("baby");
   });
-  it("a bar opens its day, and coming back finds the same range", async () => {
+  it("leaving Stats and coming back finds the same range", async () => {
     await mount();
     await act(async () => views().props.onChange("stats"));
     await act(async () => stats().props.onChoose({ range: "30d" }));
-    await act(async () => stats().props.onOpen("2026-10-30"));
+    await act(async () => views().props.onChange("day"));
     expect(views().props.value).toBe("day");
-    expect(renderer!.root.findAll((n) => String(n.type) === "Copy").map((n) => n.props.children).join()).toContain("Oct 30");
     await act(async () => views().props.onChange("stats"));
     expect(mock.statsAsks.at(-1)![0]).toEqual({ range: "30d" });
   });
