@@ -378,7 +378,12 @@ async def test_race_other_reference_removed_during_copy(fam, monkeypatch, erase_
         result = await fam.c.post(f"{API}/trash/{held.id}/restore-choice", headers=fam.h, json={"to": "restricted"})
         assert result.status_code == 200, result.text
         data = result.json()["record"]["data"]
-        assert data["private_recovery"] and data["attachment_ids"] == [asset]
+        recovered, = data["attachment_ids"]
+        assert data["private_recovery"] and recovered not in {asset, moved}
+        async with fam.api.sessions() as db:
+            copy = await db.get(BabyAttachment, recovered)
+            assert copy.space_id == fam.family and copy.state == "ready"
+            assert storage.local_path(copy.object_key).read_bytes() == storage.local_path(row.object_key).read_bytes()
 
 
 async def test_race_new_reference_added_during_inplace_prepare(fam, monkeypatch):
