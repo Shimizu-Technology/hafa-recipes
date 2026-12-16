@@ -1150,6 +1150,8 @@ async def answer_chat(body, user, db, generation, client, access, *, retries=2):
                 BabyMessage.app_user_id == user.id,
                 BabyMessage.generation == generation,
                 BabyMessage.conversation_id == conversation.id,
+                # The current question has no answer yet. Keep all six completed pairs in the window.
+                BabyMessage.id != body.request_id if history_marker is not None else True,
             )
             .order_by(BabyMessage.created_at.desc())
             .limit(12)

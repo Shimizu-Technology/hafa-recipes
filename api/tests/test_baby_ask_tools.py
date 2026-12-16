@@ -730,6 +730,9 @@ async def test_ask_v2_excludes_birth_steps_from_tools_and_direct_chat_even_with_
 
 
 async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visible_history(baby_api, stub):  # noqa: F811
+    from uuid import NAMESPACE_URL, uuid5
+
+    from app.domains.baby.ask_child import CHILD_SCOPE_KEY, HISTORY_RECORDS
     from app.domains.baby.chat import LABOR_SAFE_HISTORY_KEY
     from app.domains.baby.models import BabyConversation, BabyMembership, BabyMessage
 
@@ -752,13 +755,16 @@ async def test_ask_v2_excludes_old_uncited_assistant_history_while_keeping_visib
             role="assistant", content={"message": "Check showed 4 cm dilation: OLD_UNCITED_DB_SECRET", "citations": []},
             created_at=now_at - timedelta(minutes=3),
         ))
+        question = uuid4()
         db.add(BabyMessage(
-            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            id=question, app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
             role="user", content={"message": "How are feeds going?"}, created_at=now_at - timedelta(minutes=2),
         ))
         db.add(BabyMessage(
-            id=uuid4(), app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
-            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True},
+            id=uuid5(NAMESPACE_URL, f"hafa-baby-answer:owner:1:{question}"),
+            app_user_id="owner", space_id=space, generation=1, conversation_id=convo_id,
+            role="assistant", content={"message": "SAFE_DB_FOLLOWUP_REPLY", "citations": [], LABOR_SAFE_HISTORY_KEY: True,
+                                       CHILD_SCOPE_KEY: "unscoped", HISTORY_RECORDS: {}},
             created_at=now_at - timedelta(minutes=1),
         ))
         await db.commit()
