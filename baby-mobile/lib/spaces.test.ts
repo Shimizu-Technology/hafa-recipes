@@ -524,3 +524,13 @@ describe("where new entries start (#989)", () => {
     expect(shareDestination(justMe())).toBe(personal);
   });
 });
+
+it("only releases a locked SecureStore read, preserving timer identity and review holds", () => {
+  const error = "ExpoSecureStore.getValueWithKeyAsync rejected: User interaction is not allowed.";
+  const tap: Mutation = { id: "finish", type: "feed_action", generation: 2, record_id: "feed",
+    action: { id: "finish", action: "finish", at: "2026-11-05T00:00:00Z" }, sent: true, error };
+  const held = [{ ...tap, conflict: true }, { ...tap, localOnly: true },
+    { ...tap, error: "User interaction is not allowed." }, { ...tap, error: "ExpoSecureStore.getValueWithKeyAsync: unknown failure" }];
+  const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [tap, ...held] }));
+  expect(next.outbox).toEqual([{ ...tap, error: undefined }, ...held]);
+});

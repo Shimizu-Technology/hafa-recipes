@@ -8,7 +8,7 @@ import { importFinished } from "./import-status";
 import { instant, reduceFeed, withRecordAction } from "./feed-reducer";
 import { endSetKnows, withSessionAction } from "./session-actions";
 import { endFollowsStops, withTimerEnd } from "./contractions";
-import { birthSyncedFor, deviceVersion, careKinds, pendingChanges } from "./models";
+import { lockedKeychainRead, birthSyncedFor, deviceVersion, careKinds, pendingChanges } from "./models";
 import { trackedKinds } from "./trackers";
 import { caregiverCanWrite, familySpaces, remindersOn, generationOf, goneBabyMessage, spaceForNew, spacesLive, stuckTapMessage, unavailableMessage } from "./spaces";
 import { purgeFamilyContacts } from "./contacts";
@@ -628,7 +628,15 @@ function quarantineEditorSaves(saved: DeviceState): DeviceState {
 }
 /** Recheck provenance even on the current version: an older reader may have erased departure flags. */
 export function upgradedState(saved: DeviceState): DeviceState {
-  const next = quarantineEditorSaves(saved);
+  const checked = quarantineEditorSaves(saved);
+  // Older builds persisted the native exception as a permanent failure. Keep the
+  // original IDs and sent flags, and never lift a conflict or a sharing restriction.
+  const blocked = (m: Mutation) => !m.localOnly && !m.left_space && !m.conflict && !m.draft_only &&
+    (m.type === "feed_action" || (m.type === "save" && m.record.kind === "feeding" && !m.gone)) &&
+    !!m.error && lockedKeychainRead(m.error);
+  const next = checked.outbox.some(blocked)
+    ? { ...checked, outbox: checked.outbox.map(m => blocked(m) ? { ...m, error: undefined } : m) }
+    : checked;
   return (saved.version ?? 1) >= deviceVersion ? next : { ...retryUnavailable(next), version: deviceVersion };
 }
 /** A late editor cleanup can arrive after its family was removed. It is recovery content too. */

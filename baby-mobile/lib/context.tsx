@@ -25,6 +25,7 @@ import { secret } from "./device-secret";
 import {
   emptyState,
   messageFor,
+  lockedKeychainRead,
   type BabyRecord,
   type BabySpace,
   type Bootstrap,
@@ -1095,6 +1096,9 @@ export function BabyProvider({ children }: PropsWithChildren) {
           // A reopened offline draft may still reference them while its ancestor is syncing.
         } catch (e) {
           if (!current() || reauthenticating.current) return;
+          // The phone can lock during a send or the vault write after it. Stop this pass
+          // without writing another failure to the locked vault or blocking the next sync.
+          if (e instanceof Error && !(e instanceof ApiError) && lockedKeychainRead(e.message)) return;
           if (e instanceof ApiError && e.local) break;
           if (e instanceof MovedError && next.type === "save" && next.sleep_end) {
             // A sleep that's moved isn't this End's to finish, as for a 409 that finds it elsewhere (`withEndReread`).

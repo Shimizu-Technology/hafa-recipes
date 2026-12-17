@@ -20,6 +20,7 @@ const mock = vi.hoisted(() => ({
   identityWrite: vi.fn(async (_: unknown) => undefined),
   identityRead: vi.fn(async (): Promise<unknown> => null),
   failWrites: false,
+  failNextWrite: null as Error | null,
   alert: vi.fn(),
   scheduled: [] as unknown[],
   copies: vi.fn(async () => undefined),
@@ -68,6 +69,11 @@ vi.mock("./device-vault", () => ({
   createDeviceVault: () => ({
     read: async () => mock.saved,
     write: async (s: DeviceState) => {
+      if (mock.failNextWrite) {
+        const failure = mock.failNextWrite;
+        mock.failNextWrite = null;
+        throw failure;
+      }
       if (mock.failWrites) throw Error("Device storage unavailable");
       mock.state = s;
     },
@@ -828,6 +834,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mock.saved = null;
   mock.state = null;
+  mock.failNextWrite = null;
   mock.user = "user";
   mock.lease = 1;
   mock.reconcile.mockReset().mockResolvedValue(undefined);
@@ -1262,6 +1269,43 @@ describe("a care log behind a backlog of photos, with the other phone reading th
       sends.push(`upload ${f.id}`);
       return new Promise((done) => landing.set(f.id, () => done({ id: `server-${f.id}` } as never)));
     });
+  });
+  const lockedRead = "FunctionCallException: Calling the 'getValueWithKeyAsync' function has failed.\n→ Caused by: KeyChainException: User interaction is not allowed. (at ExpoSecureStore/SecureStoreModule.swift:168)";
+  it("keeps a feed eligible for the next sync when secure storage locks during a send", async () => {
+    const record = feed();
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;
+    mock.api.save.mockRejectedValueOnce(Error(lockedRead));
+    await mount(); await flush();
+    expect(baby.error).toBe("");
+    expect(baby.state.outbox[0].error).toBeUndefined();
+    await act(async () => { await baby.sync(); await settle(); });
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual([record.id, record.id]);
+    expect(baby.state.outbox).toEqual([]);
+    expect(baby.error).toBe("");
+  });
+  it("replays the same feed when the vault locks after the server accepted it", async () => {
+    const record = feed();
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1, files: [], record }] } as unknown as DeviceState;
+    mock.api.save.mockImplementationOnce(async (r: BabyRecord) => {
+      const saved = { ...r, revision: 1, created_at: r.occurred_at, updated_at: r.occurred_at };
+      server.set(r.id, saved);
+      mock.failNextWrite = Error(lockedRead);
+      return saved;
+    });
+    await mount(); await flush();
+    expect(baby.state.outbox[0].id).toBe("queued");
+    expect(baby.state.outbox[0].error).toBeUndefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); await settle(); });
+    expect(mock.api.save.mock.calls.map(([r]: any[]) => r.id)).toEqual([record.id, record.id]);
+    expect(server.size).toBe(1);
+    expect(baby.state.outbox).toEqual([]);
+  });
+  it("resumes a feeding blocked by an older build without asking for a new entry", async () => {
+    mock.saved = { ...emptyState(), bootstrap, outbox: [{ id: "queued", type: "save", generation: 1,
+      files: [], record: feed(), error: lockedRead, sent: true }] } as unknown as DeviceState;
+    await mount(); await flush();
+    expect(sends).toEqual(["save feed"]);
+    expect(baby.state.outbox).toEqual([]);
   });
   it("retries a refused finished feed with its original ID and timer protection after the timer ends", async () => {
     const record = { ...careWrite("feeding", null, { method: "breast", side: "left", duration_minutes: 5 }),

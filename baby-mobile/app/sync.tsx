@@ -8,7 +8,7 @@ import * as Crypto from "expo-crypto";
 import { useBaby } from "@/lib/context";
 import { ApiError } from "@/lib/api";
 import { friendlyDate } from "@/lib/care-format";
-import { messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
+import { lockedKeychainRead, unlockDeviceMessage, messageFor, pendingChanges, type BabyRecord, type Mutation } from "@/lib/models";
 import { canSendHeldToFamily, measureLinkMessage, measuresWithoutVisit, shotLinkMessage, personalRecovery, keepVisitInPersonal, keepHeldDraft, latestHeldSave, sendHeldToFamily, heldDraftWarning, laterChangesNotice, queuedChain, retryMutation, waitingForEarlier, waitingForImport, withoutOwnVisit } from "@/lib/outbox";
 import { exportDeviceBackup } from "@/lib/files";
 import { PrivateAttachment } from "@/components/private-attachment";
@@ -192,7 +192,7 @@ export default function Sync() {
                   {m.record.data?.false_alarm === true && <Copy kind="small">{falseAlarmLine}</Copy>}
                 </>
               )}
-              {m.error && <Notice error>{m.error}</Notice>}
+              {m.error && <Notice error>{lockedKeychainRead(m.error) ? unlockDeviceMessage : m.error}</Notice>}
               {m.type === "save" && !m.gone && (m.error === measureLinkMessage && m.record.kind === "growth" || m.error === shotLinkMessage && m.record.kind === "custom") && <Button secondary title="Keep without the visit link" disabled={b.syncing || busy} onPress={() => void run(async () => {
                 await b.commit((s) => { const held = s.outbox.find((row) => row.id === m.id); return held ? measuresWithoutVisit(s, held) : s; });
                 toast(m.record.kind === "custom" ? "Kept in Well visits & shots, without the visit link." : "Kept in Growth, without the visit link.");
