@@ -105,7 +105,7 @@ export function BabyOverview({ child }: { child: Child }) {
     { key: "visit", title: "Next visit", icon: "medkit-outline", lines: 2,
       detail: visit ? `${visit.title}\n${eventWhen(visit, todayKey, timeZone)}` : "No visit booked\nAdd a visit",
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
-    { key: "growth", title: "Last growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
+    { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitTitle) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
     { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
       open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },

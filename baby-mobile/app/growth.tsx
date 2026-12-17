@@ -1,4 +1,5 @@
 import { HealthNote } from "../components/health-note";
+import { View } from "react-native";
 import { useState } from "react";
 import { router, useLocalSearchParams } from "expo-router";
 import { useBaby } from "@/lib/context";
@@ -8,7 +9,7 @@ import { trackerById, trackerRoute } from "@/lib/trackers";
 import { profileToday, timingChild, todayStage } from "@/lib/timing";
 import { useTodayCare } from "@/lib/today-care";
 import { keyDate } from "../lib/tracker";
-import { Button, Chips, Copy, Empty, FilterChips, Grouped, Notice, Row, Screen, Section } from "@/components/ui";
+import { Button, Chips, Copy, Empty, PressTarget, useColors, Grouped, Notice, Row, Screen, Section } from "@/components/ui";
 import { ChildFilter } from "@/components/child-filter";
 import { useMinuteClock } from "@/components/care-glance";
 import { MedicalSource } from "@/components/medical-source";
@@ -33,7 +34,11 @@ export default function Growth() {
   return <AvailableGrowth />;
 }
 
+const measures = ["weight", "length", "head"] as const;
+const dateLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
 function AvailableGrowth() {
+  const colors = useColors();
   const b = useBaby(), now = useMinuteClock(), timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(now, timeZone),
     // Opened from a baby's growth log or record, it's that baby's chart, whoever Today shows.
     params = useLocalSearchParams<{ child?: string }>(),
@@ -54,9 +59,14 @@ function AvailableGrowth() {
       const visit = visitInfo(row.data.event_id);
       return visit?.child_id === child.id && visit.data.completed_test && recordDay(visit.occurred_at, visit.data.timezone ?? timeZone) >= child.birth_date;
     })),
-    points = child ? measuredOn(care.all, child, sex, measure, timeZone, dayKey(today), visitInfo) : [],
+    // A visit may only record weight. Each measurement keeps its own date and unit.
+    history = (one: Measure) => child ? measuredOn(care.all, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo) : [],
+    series = { weight: history("weight"), length: history("length"), head: history("head") },
+    points = series[measure],
     unit = chartUnit(points, measure),
-    latest = points[points.length - 1],
+    latestFor = (one: Measure) => [...series[one]].reverse().find(p => p.months >= 0 && (!p.record || Date.parse(p.record.occurred_at) <= now.getTime())),
+    latest = latestFor(measure),
+    partial = care.incomplete || care.stale || !!care.error,
     { cdc } = growthNotes;
   // Measured at a checkup, it says which, so the birth, the visits and what she logs read as one timeline.
   const visitOf = (point: GrowthPoint) => point.record?.data.event_id as string | null | undefined,
@@ -79,10 +89,31 @@ function AvailableGrowth() {
   return <Screen title="Growth" subtitle={child?.name} back>
     <ChildFilter only={childId ?? undefined} onChoose={params.child ? (id) => router.setParams({ child: id || undefined }) : undefined} />
     {!child || !born ? <Empty icon="trending-up-outline" title="These start after birth" body="Add the birth date in Settings when your baby arrives." /> : <>
-      <FilterChips label="Measurement" value={measure} onChange={(next) => setMeasure(next as Measure)} options={(["weight", "length", "head"] as const).map((one) => ({ value: one, label: measureWords[one] }))} />
+      <Section title={partial ? "Latest measurements on this phone" : "Latest measurements"}>
+        <Grouped separatorInset={16}>
+          {measures.map(one => {
+            const point = latestFor(one), selected = measure === one,
+              label = one === "head" ? "Head circumference" : measureWords[one],
+              value = point?.text ?? (care.loading ? "Loading…" : partial ? "Unavailable" : "Not recorded"),
+              date = point ? dateLabel(point.day) : "";
+            return <PressTarget key={one} accessibilityRole="radio" accessibilityState={{ checked: selected }}
+              accessibilityLabel={[label, value, date].filter(Boolean).join(", ")} accessibilityHint="Shows the measurement history below"
+              onPress={() => setMeasure(one)}
+              style={{ paddingHorizontal: 16, paddingVertical: 10, minHeight: 48, borderLeftWidth: 4,
+                borderLeftColor: selected ? colors.accent : "transparent", flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <View style={{ flexGrow: 1, flexShrink: 1 }}>
+                <Copy kind="label" tone={selected ? "accent" : undefined}>{label}</Copy>
+                {!!date && <Copy kind="small" numeric tone="muted">{date}</Copy>}
+              </View>
+              <Copy numeric kind="label">{selected ? "✓ " : ""}{value}</Copy>
+            </PressTarget>;
+          })}
+        </Grouped>
+      </Section>
+      <Copy kind="heading">{measure === "head" ? "Head circumference" : measureWords[measure]} history</Copy>
       {/* One place for it: picking here adds the chart under it, and nothing she tapped moves. With the profile's answer it waits at the bottom. */}
       {!profileSex && chooser}
-      {!!care.error && <Notice>Showing what’s on this phone. {care.error}</Notice>}
+      {partial && <Notice>Some measurements may be missing. {care.error}</Notice>}
       {sex && <GrowthChart sex={sex} measure={measure} unit={unit} points={points} label={summary} />}
       {/* In its own sheet, so the chart and list stay where they are; the new dot is there when it closes, with Undo in the toast. */}
       <Button secondary size="lg" icon="add" title="Add a measurement" onPress={() => open(trackerRoute(tracker, { child: child.id }))} />
@@ -91,7 +122,7 @@ function AvailableGrowth() {
       </Section>}
       {points.length ? <Grouped>
         {[...points].reverse().map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
-          detail={[point.atBirth && "At birth", keyDate(point.day).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), point.goingHome ? "Going home" : point.months >= 0 && !point.atBirth ? ageOf(point) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
+          detail={[point.atBirth && "At birth", dateLabel(point.day), point.goingHome ? "Going home" : point.months >= 0 && !point.atBirth ? ageOf(point) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
           icon="trending-up-outline" onPress={() => router.push(point.record ? { pathname: "/record/[id]", params: { id: point.record.id } } : { pathname: "/child", params: { id: child.id, ...(parent ? { edit: "1" } : {}) } })} />)}
       </Grouped> : <Copy kind="small" tone="muted">Measurements you log show up here, and on that day in Tracker.</Copy>}
       {!!profileSex && chooser}

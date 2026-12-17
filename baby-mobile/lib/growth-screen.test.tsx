@@ -16,7 +16,7 @@ vi.mock("@/lib/models", () => import("./models"));
 vi.mock("@/lib/growth-chart", () => import("./growth-chart"));
 vi.mock("@/lib/timing", () => import("./timing"));
 vi.mock("@/lib/trackers", () => import("./trackers"));
-const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", FilterChips: "FilterChips", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
+const ui = vi.hoisted(() => ({ undoSettle: 0, Button: "Button", Chips: "Chips", Copy: "Copy", Empty: "Empty", PressTarget: "PressTarget", Grouped: "Grouped", Notice: "Notice", Row: "Row", Screen: "Screen", Section: "Section", fonts: {}, tap: () => undefined, useColors: () => ({ muted: "m", accent: "a", outline: "o", surface: "s" }) }));
 vi.mock("@/components/ui", () => ui);
 vi.mock("../components/ui", () => ui);
 vi.mock("@/components/child-filter", () => ({ ChildFilter: "ChildFilter", everyBaby: "all" }));
@@ -45,6 +45,24 @@ it("draws no chart and gives no percentile until a chart is chosen, and still li
   expect(renderer!.root.findAll((n) => String(n.type) === "Svg")).toEqual([]);
   expect(rows()[0].title).toBe("7 lb 8 oz");
   expect(rows()[0].detail).not.toContain("percentile");
+});
+
+it("shows the last known value per measure before choosing a chart and keeps siblings and future rows out", async () => {
+  setup();
+  m.rows = [
+    row({ length: 48, length_unit: "cm" }, "2026-12-17T02:00:00Z"),
+    row({ weight: 2.87, weight_unit: "kg" }, "2027-01-10T02:00:00Z"),
+    { ...row({ length: 80, length_unit: "cm" }, "2027-01-11T02:00:00Z"), child_id: "other" },
+    row({ weight: 6, weight_unit: "kg" }, "2027-04-10T02:00:00Z"),
+  ];
+  await mount();
+  const choices = renderer!.root.findAllByProps({ accessibilityRole: "radio" });
+  expect(choices.map(n => n.props.accessibilityLabel)).toEqual([
+    expect.stringMatching(/^Weight, 2.87 kg, .*2027/), expect.stringMatching(/^Length, 48 cm, .*2026/), "Head circumference, Not recorded",
+  ]);
+  await act(async () => choices[1].props.onPress());
+  expect(rows().map(r => r.title)).toEqual(["48 cm"]);
+  expect(choices[1].props.accessibilityState.checked).toBe(true);
 });
 
 it("opens the baby a growth log or record names, whoever Today shows", async () => {
@@ -88,7 +106,7 @@ it("compares the latest of the chosen measure with the one before, in one unit, 
   const compared = () => renderer!.root.findAll((n) => String(n.type) === "Section" && n.props.title === "Change since last measurement").flatMap((n) => n.findAll((c) => String(c.type) === "Copy").map((c) => c.props.children));
   const day = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   expect(compared()).toEqual([`Latest: 4.2 kg (${day("2027-01-24")}, Logged)`, `Before: 3.9 kg (${day("2027-01-10")}, Logged)`, "Up 0.3 kg over 14 days"]);
-  await act(async () => renderer!.root.findByType("FilterChips" as never).props.onChange("head"));
+  await act(async () => renderer!.root.findByProps({ accessibilityLabel: `Head circumference, 14 in, ${day("2027-01-10")}` }).props.onPress());
   expect(compared()).toEqual([`Latest: 14 in (${day("2027-01-10")}, Logged)`, `Before: 13.78 in, saved as 35 cm (${day("2026-12-20")}, Logged)`, "Up 0.22 in over 21 days",
     `The ${day("2027-01-24")} entry has no head circumference, so it isn’t compared.`]);
 });

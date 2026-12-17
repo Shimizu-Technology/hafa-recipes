@@ -75,7 +75,7 @@ it("shows a born baby's photo, next visit, last growth, shots, firsts and Birth 
   expect(rows().map((row) => [row.title, row.detail])).toEqual([
     // Her own visit on no baby isn't the baby's.
     ["Next visit", expect.stringMatching(/^2-week checkup\n/)],
-    ["Last growth", "7 lb 4 oz · 1-week checkup, Dec 5"],
+    ["Measurements & growth", "7 lb 4 oz · 1-week checkup, Dec 5"],
     ["Shots", "1 shot · latest Hep B, Dec 1"],
     ["Firsts", "1 first · latest First smile, Dec 7"],
     ["Birth record", "Born Dec 1 · 7 lb 8 oz"],
@@ -129,7 +129,7 @@ it("before the birth, keeps every card with a line saying when it starts", async
   setup(expecting);
   await mount(expecting);
   expect(rows().map((row) => [row.title, row.detail])).toEqual([
-    ["Next visit", "No visit booked\nAdd a visit"], ["Last growth", "Starts once Mia is here"], ["Shots", "Starts once Mia is here"], ["Firsts", "Starts once Mia is here"]]);
+    ["Next visit", "No visit booked\nAdd a visit"], ["Measurements & growth", "Starts once Mia is here"], ["Shots", "Starts once Mia is here"], ["Firsts", "Starts once Mia is here"]]);
   expect(renderer!.root.findByType("Screen" as never).props.subtitle).toBeUndefined();
 });
 
@@ -139,7 +139,7 @@ describe("a caregiver", () => {
     setup(theirs, caregiverSpaces); filled();
     await mount(theirs);
     expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
-    expect(rows().map((row) => row.title)).toEqual(["Next visit", "Last growth", "Shots", "Firsts"]);
+    expect(rows().map((row) => row.title)).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts"]);
   });
   it("sees only a photo a parent showed them as the latest, never a parent-only one or the hospital's papers", () => {
     const at = (day: number) => `2026-12-0${day}T02:00:00Z`,
@@ -159,7 +159,7 @@ describe("At birth", () => {
     setup(child);
     m.care = { growth: [record("home", "growth", "2026-12-01T02:00:00Z", { weight: 3.2, weight_unit: "kg" }, goingHomeTitle)] };
     await mount(child);
-    expect(line("Last growth")).toBe("3.2 kg · Going home, Dec 1");
+    expect(line("Measurements & growth")).toBe("3.2 kg · Going home, Dec 1");
     // Setup's 3402 g, in the unit of her newest measurement, as the Growth chart shows it.
     expect(line("Birth record")).toBe("Born Dec 1 · 3.4 kg");
   });
@@ -251,7 +251,7 @@ describe("each child's home (#1205)", () => {
   it("a newborn's page leads with growth and firsts, then every other place, each for this baby", async () => {
     setup(mia()); filled();
     await mount(mia());
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Birth record", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
     for (const title of ["Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
     // Journal and lists open on this child too (#1206), so nothing she writes from them starts for a sibling.
     expect(m.push.mock.calls.map(([to]) => to)).toEqual([
@@ -274,13 +274,13 @@ describe("each child's home (#1205)", () => {
       milestone: [hers(brother, "bike", "milestone", "2026-11-20T02:00:00Z", { custom: true }, "Rode a bike")],
     };
     await mount(brother);
-    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Last growth", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Shots", "Visits & results", "Doctor summary", "Measurements & growth", "Firsts & memories", "Birth record", "Care logs", "Journal", "Lists & routines"]);
     expect(line("Shots")).toBe("1 shot · latest DTaP, Aug 10, 2020");
     // His last measurement is from when he was a baby: shown as that, never carried forward.
-    expect(line("Last growth")).toBe("11 lb 0 oz · Aug 10, 2020");
+    expect(line("Measurements & growth")).toBe("11 lb 0 oz · Aug 10, 2020");
     expect(line("Firsts & memories")).toBe("1 first · latest Rode a bike, Nov 20");
     expect(line("Care logs")).toBe("Feeds, diapers and sleep from earlier, all kept");
-    for (const title of ["Firsts & memories", "Last growth", "Care logs"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
+    for (const title of ["Firsts & memories", "Measurements & growth", "Care logs"]) await act(async () => rows().find((row) => row.title === title)!.onPress());
     expect(m.push.mock.calls.map(([to]) => to)).toEqual([{ pathname: "/milestones", params: { child: "kai" } }, { pathname: "/growth", params: { child: "kai" } },
       { pathname: "/care-logs", params: { filter: "care", child: "kai" } }]);
   });
@@ -291,14 +291,14 @@ describe("each child's home (#1205)", () => {
     await mount(theirs);
     expect(renderer!.root.findByType("Screen" as never).props.action).toBeUndefined();
     expect(chips()).toHaveLength(1);
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Visits & results", "Care logs", "Doctor summary", "Journal", "Lists & routines"]);
   });
 
   it("an expecting sibling has the cards that start at birth, and only the family's places below", async () => {
     const expecting = mia({ id: "bean", name: "Bean", birth_date: null, due_date: "2027-01-20", details: {} });
     setup(expecting); m.baby.state.bootstrap.children.push(kai());
     await mount(expecting);
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts"]);
   });
 
   it("a sibling gone from the profiles leaves the switch at once", async () => {
@@ -328,7 +328,7 @@ describe("each child's home (#1205)", () => {
     setup(mia()); m.baby.state.bootstrap.children.push(kai()); filled();
     await mount(mia());
     expect(chips()).toHaveLength(0);
-    expect(titles()).toEqual(["Next visit", "Last growth", "Shots", "Firsts", "Birth record"]);
+    expect(titles()).toEqual(["Next visit", "Measurements & growth", "Shots", "Firsts", "Birth record"]);
     expect(renderer!.root.findAll((n) => String(n.type) === "Grouped")).toHaveLength(1);
   });
 });

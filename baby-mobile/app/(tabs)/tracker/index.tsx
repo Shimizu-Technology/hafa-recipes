@@ -128,6 +128,8 @@ function TrackerDay({ pushed, linkedChild }: { pushed: boolean; linkedChild?: st
         <SyncStatus reserve />
         <Segmented label="Tracker view" value={view} onChange={setView} options={[{ label: "Day", value: "day" }, { label: "Calendar", value: "month" }, { label: "Stats", value: "stats" }]} />
       </View>
+      {logging && child && view !== "stats" && <QuietRow title="Measurements & growth" detail="Latest weight, length and head circumference"
+        onPress={() => router.push({ pathname: "/growth", params: { child: child.id } })} />}
       {view !== "stats" && <QuietRow title="Doctor summary" detail="One page to bring to an appointment"
         onPress={() => router.push({ pathname: "/doctor-summary", params: { child: scope ?? undefined } })} />}
       {view === "month" ? <>
