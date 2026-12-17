@@ -106,11 +106,12 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       setError("");
     }
     try {
-      const items: BabyRecord[] = [], seen = new Set<string>();
+      const items: BabyRecord[] = [], seen = new Set<string>(), accepted = new Set<string>();
       let firstBoundary: BabyRecord | undefined;
       let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, onePage = false;
       do {
-        response = await account.api.records({ kinds, child_id: childId, include_general: !accepts, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
+        response = await account.api.records({ kinds, child_id: childId, include_general: !accepts,
+          unassigned: accepts && childId === null ? true : undefined, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
         // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
@@ -123,9 +124,10 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
-          if (accepts && !accepts(row)) continue;
           if (seen.has(row.id)) overlapped = true;
-          else { seen.add(row.id); items.push(row); }
+          seen.add(row.id);
+          if (accepts && !accepts(row)) continue;
+          if (!accepted.has(row.id)) { accepted.add(row.id); items.push(row); }
         }
       } while (response.has_more && response.items.length && fetched < pages * glanceLimit);
       // Without change-fetching nothing else tells this phone another phone deleted a contraction. A complete answer (nothing more to read)

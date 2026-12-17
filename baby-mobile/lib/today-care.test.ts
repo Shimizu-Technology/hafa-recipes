@@ -666,3 +666,31 @@ it("keeps only matching Stats rows in the vault and flags a paged read even with
   expect(account.state.records.map(row => row.id).sort()).toEqual(["first", "last"]);
   expect(result.multiPage).toBe(true);
 });
+
+it("requests only unassigned records for Stats even with a selected child", async () => {
+  const transport = vi.fn(async (_url: string) => page([care("mine"), care("other", "a")]));
+  const account = setup(transport);
+  account.state.selectedChild = "a";
+  function Stats() {
+    result = useTodayCare({ child: null, accepts: row => !row.child_id, poll: false });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(Stats)); });
+  const params = new URL(transport.mock.calls[0][0]).searchParams;
+  expect(params.get("unassigned")).toBe("true");
+  expect(params.has("child_id")).toBe(false);
+  expect(result.all.map(row => row.id)).toEqual(["mine"]);
+});
+
+it("keeps cached logs when a failed background sync overtakes the initial read", async () => {
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  const account = setup(vi.fn(async () => new Response(null, { status: 503 })).mockImplementationOnce(() => pending));
+  account.state.records = [care("cached")];
+  await mount();
+  Object.assign(account, { changeTick: 1 });
+  await render();
+  await act(async () => finish(page([care("late")])));
+  expect(result).toMatchObject({ stale: true, read: false, loading: false });
+  expect(result.all.map(row => row.id)).toEqual(["cached"]);
+});

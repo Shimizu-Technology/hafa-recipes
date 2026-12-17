@@ -49,3 +49,13 @@ it("warns about gaps when another phone can change a paged result", async () => 
   expect(accepts({ ...row, child_id: "a" })).toBe(true);
   expect(accepts({ ...row, child_id: null })).toBe(false);
 });
+
+it("shows cached entries and a warning after the background request superseding initial load fails", async () => {
+  mock.care.mockReturnValue({ read: false, stale: true, loading: false, error: "", all: [
+    { id: "cached", kind: "diaper", child_id: "a", occurred_at: mock.params.start, data: { type: "both" } },
+  ] });
+  await act(async () => { screen = create(<StatDetails />); });
+  expect(JSON.stringify(screen.toJSON())).toContain("Only logs on this phone");
+  expect(screen.root.findAll(n => String(n.type) === "Loading")).toHaveLength(0);
+  expect(screen.root.find(n => String(n.type) === "RecordRow").props.record.id).toBe("cached");
+});

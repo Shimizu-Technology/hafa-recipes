@@ -20,7 +20,7 @@ const nothing = "–";
 
 function Tile({ label, value, note, open }: { open: () => void; label: string; value: string; note?: string }) {
   const c = useColors(), { fontScale } = useWindowDimensions();
-  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${label}: ${value}`, note].filter(Boolean).join(", ")} style={{ minHeight: 44, flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 }}>
+  return <Pressable accessibilityRole="button" onPress={open} accessibilityLabel={[`${label}: ${value}`, note].filter(Boolean).join(", ")} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, minHeight: 44, flexGrow: 1, flexBasis: "40%", minWidth: 124 * Math.min(fontScale, 2), gap: 1 })}>
     <Copy kind="small" tone="muted">{label}</Copy>
     <Text key={fontScale} maxFontSizeMultiplier={0} style={{ fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, color: c.text, fontVariant: ["tabular-nums"] }}>{value}</Text>
     {!!note && <Copy numeric kind="small" tone="muted">{note}</Copy>}
@@ -47,7 +47,9 @@ function PooDetails({ days, count, open }: { days: StatsDay[]; count: number; op
       return n ? [`${label} ${n}`] : [];
     }).join(" · ");
   const colors = counts(diaperColorSwatches, "color_counts"), textures = counts(textureOptions, "texture_counts");
-  return <Pressable accessibilityRole="button" onPress={open} style={{ gap: 6, minHeight: 44, justifyContent: "center" }}>
+  return <Pressable accessibilityRole="button" onPress={open}
+    accessibilityLabel={[`View poo entries, ${count}`, colors && `Color, ${colors}`, textures && `Texture, ${textures}`].filter(Boolean).join(". ")}
+    style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, gap: 6, minHeight: 44, justifyContent: "center" })}>
     <Copy kind="label">{`View poo entries (${count}) ›`}</Copy>
     {!!colors && <Copy numeric kind="small">Color · {colors}</Copy>}
     {!!textures && <Copy numeric kind="small">Texture · {textures}</Copy>}
@@ -207,7 +209,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
           {/* The newest word for word, and how many. Nothing here reads a number or compares it to anything. */}
           {[...ownLogs].sort((x, y) => ownOrder.indexOf(x.label) - ownOrder.indexOf(y.label)).map((log) => {
             const name = trackers.find((tracker) => tracker.dataLabel === log.label)?.label ?? log.label, latest = `Latest: ${ownLatest(log)}, ${labels(log.latest_at.slice(0, 10))[1]}`, count = words(log.count, "entry", "entries");
-            return <Pressable key={log.label} accessibilityRole="button" onPress={() => open("custom", undefined, log.label)} accessible accessibilityLabel={`${name}: ${count}. ${latest}`} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 }}>
+            return <Pressable key={log.label} accessibilityRole="button" onPress={() => open("custom", undefined, log.label)} accessible accessibilityLabel={`${name}: ${count}. ${latest}`} style={({ pressed }) => ({ minHeight: 44, opacity: pressed ? 0.6 : 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 12 })}>
               <View style={{ flexShrink: 1 }}>
                 <Copy kind="label">{name}</Copy>
                 <Copy numeric kind="small" tone="muted">{latest}</Copy>
