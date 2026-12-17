@@ -1,6 +1,8 @@
 import React from "react";
 import TestRenderer, { act, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { replaceRecord } from "./outbox";
+import { currentListRows } from "./changes";
 import { createBabyApi } from "./api";
 import { emptyState, optimisticRecord, type DeviceState } from "./models";
 import { carePollMs, todayCareRows, useTodayCare } from "./today-care";
@@ -693,4 +695,15 @@ it("keeps cached logs when a failed background sync overtakes the initial read",
   await act(async () => finish(page([care("late")])));
   expect(result).toMatchObject({ stale: true, read: false, loading: false });
   expect(result.all.map(row => row.id)).toEqual(["cached"]);
+});
+
+it("merges a page once while preserving newer revisions and equal-time ordering", async () => {
+  const newer = { ...care("prior"), revision: 4 };
+  const incoming = [care("one"), care("two"), { ...newer, revision: 2 }];
+  const account = setup(async () => page(incoming));
+  account.state.records = [newer, care("older", null, "2026-10-18T00:00:00Z")];
+  const expected = currentListRows(account.state, incoming, account.state.laborArrivalVersion).reduce(replaceRecord, account.state.records);
+  await mount();
+  expect(account.state.records).toEqual(expected);
+  expect(account.state.records.find(row => row.id === "prior")?.revision).toBe(4);
 });

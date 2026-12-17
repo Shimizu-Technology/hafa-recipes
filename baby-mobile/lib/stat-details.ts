@@ -24,8 +24,11 @@ export function statWindow(range: { start: string; end: string }, day?: string, 
 // Same overlap rule as care_rows in the API.
 export const sleepLookback = 48 * 3600000;
 
+export type StatRange = { from: number; to: number; statsFrom?: number };
+export const sleepStart = (range: StatRange) => (range.statsFrom ?? range.from) - sleepLookback;
+
 export function matchesStat(row: BabyRecord, kind: StatKind, child: string | null, owner: string,
-  range: { from: number; to: number }, filter: string) {
+  range: StatRange, filter: string) {
   const at = Date.parse(row.occurred_at), d = row.data;
   if (row.kind !== kind || !Number.isFinite(at) || at >= range.to) return false;
   if (kind === "custom") {
@@ -33,13 +36,13 @@ export function matchesStat(row: BabyRecord, kind: StatKind, child: string | nul
       && trackerFor(row)?.about === "her" && (filter === "All" || d.label === filter);
   }
   if ((row.child_id ?? null) !== child) return false;
-  if (at < range.from) return kind === "sleep" && at >= range.from - sleepLookback && (!d.end_at || Date.parse(d.end_at) > range.from);
+  if (at < range.from) return kind === "sleep" && at >= sleepStart(range) && (!d.end_at || Date.parse(d.end_at) > range.from);
   if (filter === "All") return true;
   if (kind === "diaper") return filter === "Poo" ? hasPoo(d.type) : filter === "Pee" ? d.type === "wet" || d.type === "both" : d.type === "dry";
   return kind === "feeding" && d.method === filter.toLowerCase();
 }
 
 export function statRows(rows: readonly BabyRecord[], kind: StatKind, child: string | null, owner: string,
-  range: { from: number; to: number }, filter: string) {
+  range: StatRange, filter: string) {
   return rows.filter(row => matchesStat(row, kind, child, owner, range, filter));
 }

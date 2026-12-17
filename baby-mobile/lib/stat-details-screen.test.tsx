@@ -59,3 +59,17 @@ it("shows cached entries and a warning after the background request superseding 
   expect(screen.root.findAll(n => String(n.type) === "Loading")).toHaveLength(0);
   expect(screen.root.find(n => String(n.type) === "RecordRow").props.record.id).toBe("cached");
 });
+
+it("looks back from the original Stats start for sleep overlapping a later day", async () => {
+  mock.params = { kind: "sleep", child: "a", statsStart: "2026-10-01T00:00:00Z",
+    start: "2026-10-04T00:00:00Z", end: "2026-10-05T00:00:00Z" };
+  const sleep = { id: "long", kind: "sleep", child_id: "a", occurred_at: "2026-10-01T12:00:00Z",
+    data: { end_at: "2026-10-04T12:00:00Z" } };
+  mock.care.mockReturnValue({ read: true, all: [sleep] });
+  await act(async () => { screen = create(<StatDetails />); });
+  const request = mock.care.mock.calls[0][0];
+  expect(request.occurred_from).toBe("2026-09-29T00:00:00.000Z");
+  expect(request.accepts(sleep)).toBe(true);
+  expect(request.accepts({ ...sleep, data: { end_at: mock.params.start } })).toBe(false);
+  expect(screen.root.find(n => String(n.type) === "RecordRow").props.record.id).toBe("long");
+});

@@ -112,7 +112,7 @@ export function TrackerStats({ answer, choice, onChoose, today, childId, on, now
     const range = stats && statWindow(stats.range, day, timezone);
     if (!range) return;
     router.push({ pathname: "/stat-details", params: { kind, child: childId ?? "none", start: new Date(range.from).toISOString(),
-      end: new Date(range.to).toISOString(), ...(filter ? { filter } : {}) } });
+      end: new Date(range.to).toISOString(), ...(kind === "sleep" && day && stats ? { statsStart: stats.range.start } : {}), ...(filter ? { filter } : {}) } });
   }
   const logged = stats ? stats.feeding.count + stats.diapers.count + stats.sleep.total_minutes + stats.sleep.open.length + stats.contractions.count + stats.kicks.sessions + (stats.own?.count ?? 0) > 0 : false,
     ownLogs = stats?.own?.logs ?? [], ownOrder = trackers.filter((tracker) => tracker.about === "her").map((tracker) => tracker.dataLabel),

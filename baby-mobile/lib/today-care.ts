@@ -5,7 +5,7 @@ import { currentListRows } from "./changes";
 import { useBaby } from "./context";
 import { careKinds, messageFor, type BabyRecord, type DeviceState, type Kind, type RecordPage } from "./models";
 import { instant, newestFirst, runningFeed } from "./feed-reducer";
-import { pendingRecords, replaceRecord } from "./outbox";
+import { pendingRecords } from "./outbox";
 import { spacesLive } from "./spaces";
 import { ApiError } from "./api";
 
@@ -164,13 +164,19 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       await account.commit((state) => {
         account.api.assertLease(lease);
         if (!valid() || state.bootstrap?.generation !== generation) return state;
-        const records = currentListRows(state, [...items, ...moved], arrivalVersion).reduce((rows, row) => {
-          // A read begun before a local sync must not restore its older revision
-          // or resurrect a delete that has already left the durable outbox.
-          const prior = rows.find((item) => item.id === row.id);
-          return local.current.deleted.has(row.id) || (prior && prior.revision > row.revision)
-            ? rows : replaceRecord(rows, row);
-        }, state.records);
+        // Merge a whole window once. Preserve replaceRecord's newest insertion first for equal times.
+        const cached = new Map(state.records.map(row => [row.id, row]));
+        const updates = new Map<string, BabyRecord>();
+        for (const row of currentListRows(state, [...items, ...moved], arrivalVersion)) {
+          const prior = updates.get(row.id) ?? cached.get(row.id);
+          if (local.current.deleted.has(row.id) || (prior && prior.revision > row.revision)) continue;
+          updates.delete(row.id);
+          updates.set(row.id, row);
+        }
+        const records = updates.size
+          ? [...Array.from(updates.values()).reverse(), ...state.records.filter(row => !updates.has(row.id))]
+            .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
+          : state.records;
         const kept = sweeps(state) ? records.filter((row) => !(missing(state, row) && (onePage || confirmed.has(row.id)))) : records;
         return { ...state, records: kept };
       });
