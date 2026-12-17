@@ -642,3 +642,27 @@ it("reads nothing while skipped, then a page before the time it's given, kept in
   expect(result.all.map((row) => row.id)).toEqual(["old-contraction"]);
   expect(account.state.records.map((row) => row.id)).toContain("old-contraction");
 });
+
+it("clears the initial offline error when a quiet sync succeeds", async () => {
+  setup(vi.fn(async () => page([care("fresh")])).mockResolvedValueOnce(new Response(null, { status: 503 })));
+  await mount();
+  expect(result.error).toBeTruthy();
+  await act(async () => { await result.refresh({ quiet: true }); });
+  expect(result.error).toBe("");
+  expect(result.rows.map(row => row.id)).toEqual(["fresh"]);
+});
+
+it("keeps only matching Stats rows in the vault and flags a paged read even without duplicates", async () => {
+  const transport = vi.fn(async (url: string) => new URL(url).searchParams.has("offset")
+    ? page([care("last", "a")])
+    : Response.json({ items: [care("first", "a"), care("general"), care("other", "b")], total: 5, has_more: true }));
+  const account = setup(transport);
+  function Stats() {
+    result = useTodayCare({ child: "a", accepts: row => row.child_id === "a", pages: 2, poll: false });
+    return null;
+  }
+  await act(async () => { renderer = TestRenderer.create(React.createElement(Stats)); });
+  expect(new URL(transport.mock.calls[0][0]).searchParams.get("include_general")).not.toBe("true");
+  expect(account.state.records.map(row => row.id).sort()).toEqual(["first", "last"]);
+  expect(result.multiPage).toBe(true);
+});

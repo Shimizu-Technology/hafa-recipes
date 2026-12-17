@@ -19,7 +19,8 @@ export function todayCareRows(
   retainedLocal: readonly string[] = [],
   retainedDeleted: readonly string[] = [],
   limit = 3,
-  kinds: readonly Kind[] = careKinds
+  kinds: readonly Kind[] = careKinds,
+  accepts?: (row: BabyRecord) => boolean
 ) {
   const remote = ids === null ? null : new Set(ids),
     deleted = new Set(retainedDeleted),
@@ -28,7 +29,7 @@ export function todayCareRows(
       ...state.outbox.flatMap((change) => (change.type === "save" ? [change.record.id] : [])),
     ]);
   return pendingRecords(state)
-    .filter((row) => kinds.includes(row.kind))
+    .filter((row) => kinds.includes(row.kind) && (!accepts || accepts(row)))
     .filter((row) => !deleted.has(row.id))
     .filter((row) => !childId || !row.child_id || row.child_id === childId)
     .filter((row) => remote === null || remote.has(row.id) || local.has(row.id))
@@ -45,14 +46,16 @@ export const carePollMs = 15_000;
 
 const noRows: BabyRecord[] = [];
 /** Today's latest care by default. Tracker asks for a day's window instead, of every kind, over more pages, for one baby. */
-export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, skip = false }: {
+export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pages = 1, limit = glanceLimit, poll = true, child, accepts, skip = false }: {
   kinds?: readonly Kind[]; occurred_from?: string; occurred_to?: string; pages?: number; limit?: number; poll?: boolean; child?: string | null;
   /** Reads nothing until it's false: a read only some taps ask for (the contraction timer's earlier days). */
   skip?: boolean;
+  /** Stats uses its exact profile and time window for cache admission and offline reads. */
+  accepts?: (row: BabyRecord) => boolean;
 } = {}) {
   const b = useBaby(),
     childId = child === undefined ? b.state.selectedChild : child,
-    key = JSON.stringify([b.owner, b.state.bootstrap?.generation, b.api.lease(), childId, occurred_from, occurred_to, poll, kinds, skip]),
+    key = JSON.stringify([b.owner, b.state.bootstrap?.generation, b.api.lease(), childId, occurred_from, occurred_to, poll, kinds, skip, !!accepts]),
     // With change-fetching, the provider's own pass says when there's something to read.
     timed = poll && !spacesLive(b.state.bootstrap),
     tick = b.changeTick ?? 0;
@@ -71,7 +74,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     if (change.type === "save") local.current.ids.add(change.record.id);
     if (change.type === "delete") local.current.deleted.add(change.record.id);
   }
-  const [page, setPage] = useState<{ key: string; ids: string[]; absentFeeds?: WeakSet<BabyRecord>; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
+  const [page, setPage] = useState<{ key: string; ids: string[]; absentFeeds?: WeakSet<BabyRecord>; multiPage: boolean; incomplete: boolean; seq: number; serverAt: string | null } | null>(null),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     /** The last quiet look failed. What's on screen stays, and a panel showing a "Last" can say it may be behind. */
@@ -107,7 +110,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       let firstBoundary: BabyRecord | undefined;
       let response: RecordPage, fetched = 0, overlapped = false, serverAt: string | null = null, onePage = false;
       do {
-        response = await account.api.records({ kinds, child_id: childId, include_general: true, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
+        response = await account.api.records({ kinds, child_id: childId, include_general: !accepts, limit: Math.min(limit, glanceLimit), offset: fetched || undefined, occurred_from, occurred_to });
         account.api.assertLease(lease);
         if (!valid()) return;
         // The first page's: what it holds is everything logged before then, by the server's clock. Nothing else stands in for it.
@@ -120,6 +123,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
         fetched += response.items.length;
         // Another phone writing between pages shifts them, so one can come back twice (and another be skipped).
         for (const row of response.items) {
+          if (accepts && !accepts(row)) continue;
           if (seen.has(row.id)) overlapped = true;
           else { seen.add(row.id); items.push(row); }
         }
@@ -129,7 +133,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
       // retraction depends on it, #979.)
       const cutoff = serverAt ? Date.parse(serverAt) : NaN, window = (row: BabyRecord) => (!occurred_from || Date.parse(row.occurred_at) >= Date.parse(occurred_from)) && (!occurred_to || Date.parse(row.occurred_at) < Date.parse(occurred_to)),
         answered = new Set(items.map((row) => row.id)),
-        sweeps = (state: DeviceState) => !overlapped && !response.has_more && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction"),
+        sweeps = (state: DeviceState) => !accepts && !overlapped && !response.has_more && Number.isFinite(cutoff) && typeof childId === "string" && !spacesLive(state.bootstrap) && kinds.includes("contraction"),
         missing = (state: DeviceState, row: BabyRecord) => row.kind === "contraction" && row.child_id === childId && window(row) && !answered.has(row.id) && !local.current.ids.has(row.id) && !queuedSave(state, row.id) && Date.parse(row.updated_at) <= cutoff,
         // Pages read one after another can shift as another phone writes between them, so a contraction they don't have may only
         // have been skipped. Each is asked about by itself, a few a read, and goes once the API says it doesn't exist (#991). One
@@ -189,7 +193,8 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
           excluded = missingFeeds.filter(row => !outside(row) || uncertain.has(row)),
           absentFeeds = cachedFeeds && (onePage || edge) ? new WeakSet(excluded) : undefined,
           seq = ++answers.current;
-        setPage({ key: capturedKey, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq, serverAt });
+        setError("");
+        setPage({ key: capturedKey, multiPage: !onePage, absentFeeds, ids: items.map((row) => row.id), incomplete: response.has_more || overlapped, seq, serverAt });
         setStaleFor(null);
         if (candidate && uncertain.has(candidate)) {
           void account.api.record(candidate.id).then(live => {
@@ -243,7 +248,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
   const ids = page?.key === key ? page.ids : null,
     // One past the limit shows whether this phone's own unsent rows pushed a read row off the end.
     // Skipped, it reads and works out nothing: the timer's older-days read sits skipped on every render until she asks.
-    merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds),
+    merged = skip ? noRows : todayCareRows(b.state, childId, ids, [...local.current.ids], [...local.current.deleted], limit + 1, kinds, accepts),
     all = merged.slice(0, limit);
   let absentFeeds = page?.key === key ? page.absentFeeds : undefined;
   // On offline open or refocus there is no server page. Only the displayed care
@@ -259,6 +264,7 @@ export function useTodayCare({ kinds = careKinds, occurred_from, occurred_to, pa
     all,
     /** The API has answered for this view. Before that, `all` is only what this phone had. */
     read: page?.key === key,
+    multiPage: page?.key === key && page.multiPage,
     absentFeeds,
     /**
      * The API's latest answer for this view: `seq` goes up with each one, and `serverAt` is the server's `server_now` for it,

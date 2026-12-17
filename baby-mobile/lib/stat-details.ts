@@ -24,19 +24,22 @@ export function statWindow(range: { start: string; end: string }, day?: string, 
 // Same overlap rule as care_rows in the API.
 export const sleepLookback = 48 * 3600000;
 
+export function matchesStat(row: BabyRecord, kind: StatKind, child: string | null, owner: string,
+  range: { from: number; to: number }, filter: string) {
+  const at = Date.parse(row.occurred_at), d = row.data;
+  if (row.kind !== kind || !Number.isFinite(at) || at >= range.to) return false;
+  if (kind === "custom") {
+    return at >= range.from && !row.child_id && (row.created_by === owner || row.created_by === undefined)
+      && trackerFor(row)?.about === "her" && (filter === "All" || d.label === filter);
+  }
+  if ((row.child_id ?? null) !== child) return false;
+  if (at < range.from) return kind === "sleep" && at >= range.from - sleepLookback && (!d.end_at || Date.parse(d.end_at) > range.from);
+  if (filter === "All") return true;
+  if (kind === "diaper") return filter === "Poo" ? hasPoo(d.type) : filter === "Pee" ? d.type === "wet" || d.type === "both" : d.type === "dry";
+  return kind === "feeding" && d.method === filter.toLowerCase();
+}
+
 export function statRows(rows: readonly BabyRecord[], kind: StatKind, child: string | null, owner: string,
   range: { from: number; to: number }, filter: string) {
-  return rows.filter(row => {
-    const at = Date.parse(row.occurred_at), d = row.data;
-    if (row.kind !== kind || !Number.isFinite(at) || at >= range.to) return false;
-    if (kind === "custom") {
-      return at >= range.from && !row.child_id && (row.created_by === owner || row.created_by === undefined)
-        && trackerFor(row)?.about === "her" && (filter === "All" || d.label === filter);
-    }
-    if ((row.child_id ?? null) !== child) return false;
-    if (at < range.from) return kind === "sleep" && at >= range.from - sleepLookback && (!d.end_at || Date.parse(d.end_at) > range.from);
-    if (filter === "All") return true;
-    if (kind === "diaper") return filter === "Poo" ? hasPoo(d.type) : filter === "Pee" ? d.type === "wet" || d.type === "both" : d.type === "dry";
-    return kind === "feeding" && d.method === filter.toLowerCase();
-  });
+  return rows.filter(row => matchesStat(row, kind, child, owner, range, filter));
 }

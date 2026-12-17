@@ -39,3 +39,13 @@ it("does not fall back to another baby after removal", async () => {
   expect(mock.care).not.toHaveBeenCalled();
   expect(JSON.stringify(screen.toJSON())).toContain("Open Stats again");
 });
+
+it("warns about gaps when another phone can change a paged result", async () => {
+  mock.care.mockReturnValue({ read: true, multiPage: true, all: [] });
+  await act(async () => { screen = create(<StatDetails />); });
+  expect(JSON.stringify(screen.toJSON())).toContain("Pull down to refresh");
+  const accepts = mock.care.mock.calls[0][0].accepts;
+  const row = { kind: "diaper", occurred_at: mock.params.start, data: { type: "wet" } };
+  expect(accepts({ ...row, child_id: "a" })).toBe(true);
+  expect(accepts({ ...row, child_id: null })).toBe(false);
+});

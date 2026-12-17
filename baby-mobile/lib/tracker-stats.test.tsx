@@ -353,6 +353,11 @@ it("opens all diapers or just poo for this baby and the exact rolling window, wi
   buttons.find(n => n.props.accessibilityLabel === "View all Diapers")!.props.onPress();
   const params = { kind: "diaper", child: "baby", start: "2026-11-03T10:00:00.000Z", end: "2026-11-04T10:00:00.000Z" };
   expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params });
+  const total = buttons.find(n => n.props.accessibilityLabel === "Diapers: 3")!;
+  expect(total.props.accessibilityRole).toBe("button");
+  mock.push.mockClear();
+  total.props.onPress();
+  expect(mock.push).toHaveBeenCalledWith({ pathname: "/stat-details", params });
   renderer!.root.find(n => String(n.type) === "Copy" && n.props.children === "View poo entries (2) ›").parent!.props.onPress();
   expect(mock.push).toHaveBeenLastCalledWith({ pathname: "/stat-details", params: { ...params, filter: "Poo" } });
 });

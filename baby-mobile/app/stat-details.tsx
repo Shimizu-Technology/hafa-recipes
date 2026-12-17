@@ -4,7 +4,7 @@ import { useBaby } from "@/lib/context";
 import { useTodayCare } from "@/lib/today-care";
 import { assignmentLabel } from "../lib/spaces";
 import { recordDay, keyDate, clockIn } from "../lib/tracker";
-import { sleepLookback, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
+import { matchesStat, sleepLookback, statFilters, statRows, statTitles, statWindow, type StatKind } from "../lib/stat-details";
 import { Button, Copy, FilterChips, Grouped, Loading, Notice, Screen } from "@/components/ui";
 import { trackers } from "../lib/trackers";
 import { RecordRow } from "@/components/record-row";
@@ -28,6 +28,7 @@ function Entries({ kind, range, child, name, initial }: {
   const [filter, choose] = useState(initial && choices.includes(initial) ? initial : "All");
   const [limit, show] = useState(40);
   const care = useTodayCare({ kinds: [kind], child: kind === "custom" ? null : child, poll: false, pages: 50, limit: 5000,
+    accepts: row => matchesStat(row, kind, child, b.owner, range, "All"),
     occurred_from: new Date(range.from - (kind === "sleep" ? sleepLookback : 0)).toISOString(), occurred_to: new Date(range.to).toISOString() });
   const rows = statRows(care.all, kind, child, b.owner, range, filter);
   const date = (at: number) => keyDate(recordDay(new Date(at).toISOString(), zone)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -37,7 +38,8 @@ function Entries({ kind, range, child, name, initial }: {
     {!!choices.length && <FilterChips label="Show" value={filter} options={choices.map(value => ({ label: value, value }))}
       onChange={value => { choose(value); show(40); }} />}
     {!!care.error && <Notice error>{care.error} Only logs on this phone are shown.</Notice>}
-    {care.incomplete && <Notice>Some entries may be missing. Try a shorter range in Stats.</Notice>}
+    {care.incomplete ? <Notice>Some entries may be missing. Refresh or try a shorter range in Stats.</Notice>
+      : care.multiPage && <Notice>Changes on another phone during loading can leave gaps in this list. Pull down to refresh.</Notice>}
     {!care.read && !care.error ? <Loading label="Loading logs…" /> : rows.length ? <>
       <Copy kind="small">{rows.length} {rows.length === 1 ? "entry" : "entries"} · Newest first</Copy>
       <Grouped>{rows.slice(0, limit).map(record => <RecordRow key={record.id} record={record} wrap
