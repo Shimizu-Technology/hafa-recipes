@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addMutation, deviceVersion, draftsBeforeFamily, fencedState, pendingRecords, retiredSpaces, retryUnavailable, upgradedState, withKnownSpaces } from "./outbox";
 import { babiesFor, caregiverKeeps, fittingChild, familyOpen, babyLabel, stampedDraft, canAddBaby, canChangeBaby, choiceFor, fenceOf, generationOf, holdsFamilyWork, isCaregiver, spaceForNew, startsShared, unavailableMessage } from "./spaces";
 import { shareDestination } from "./share-scope";
-import { emptyState, optimisticRecord, type BabySpace, type Bootstrap, type DeviceState, type Kind, type Mutation, type RecordData } from "./models";
+import { unlockDeviceMessage, emptyState, optimisticRecord, type BabySpace, type Bootstrap, type DeviceState, type Kind, type Mutation, type RecordData } from "./models";
 
 const personal = "personal-space", family = "family-space";
 const own: BabySpace = { id: personal, kind: "personal", role: "parent", generation: 2, access_version: 1 },
@@ -532,5 +532,6 @@ it("only releases a locked SecureStore read, preserving timer identity and revie
   const held = [{ ...tap, conflict: true }, { ...tap, localOnly: true },
     { ...tap, error: "User interaction is not allowed." }, { ...tap, error: "ExpoSecureStore.getValueWithKeyAsync: unknown failure" }];
   const next = upgradedState(state(boot(), { version: deviceVersion, outbox: [tap, ...held] }));
-  expect(next.outbox).toEqual([{ ...tap, error: undefined }, ...held]);
+  expect(next.outbox).toEqual([{ ...tap, error: undefined },
+    { ...held[0], error: unlockDeviceMessage }, { ...held[1], error: unlockDeviceMessage }, ...held.slice(2)]);
 });
