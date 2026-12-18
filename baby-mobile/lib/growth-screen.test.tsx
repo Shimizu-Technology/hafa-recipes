@@ -363,3 +363,17 @@ it("refreshes an uncached checkup after a successful lookup when the clinician d
   await act(async () => renderer!.update(<Growth />));
   expect(rows()[0].detail).toContain("Dec 19, 2026");
 });
+
+it("keeps a pre-birth reading available to correct without treating it as the latest weight", async () => {
+  setup();
+  m.account.state.bootstrap.children[0].details = { weight_at_birth_g: 3400 };
+  const early = row({ weight: 3.3, weight_unit: "kg" }, "2026-12-09T02:00:00Z");
+  m.rows = [early];
+  await mount();
+  expect(rows().map(r => r.title)).toEqual(["3.4 kg", "3.3 kg"]);
+  expect(rows()[1].detail).toContain("Outside this chart");
+  expect(words()).toContain("Weight, 3.4 kg");
+  expect(words()).toContain("No earlier weight to compare with.");
+  await act(async () => rows()[1].onPress());
+  expect(m.push).toHaveBeenCalledWith({ pathname: "/record/[id]", params: { id: early.id } });
+});

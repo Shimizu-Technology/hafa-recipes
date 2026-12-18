@@ -61,11 +61,14 @@ function AvailableGrowth() {
     })),
     // A visit may only record weight. Each measurement keeps its own date and unit.
     recorded = care.all.filter(row => Date.parse(row.occurred_at) <= now.getTime()),
-    history = (one: Measure) => child ? measuredOn(recorded, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo).filter(point => point.months >= 0) : [],
+    history = (one: Measure) => child ? measuredOn(recorded, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo) : [],
     series = { weight: history("weight"), length: history("length"), head: history("head") },
-    points = series[measure],
+    // Keep entries dated before birth reachable for correction, below the chart history.
+    sinceBirth = (one: Measure) => series[one].filter(point => point.months >= 0),
+    points = sinceBirth(measure),
+    listed = [...series[measure].filter(point => point.months < 0), ...points].reverse(),
     unit = chartUnit(points, measure),
-    latestFor = (one: Measure) => series[one].at(-1),
+    latestFor = (one: Measure) => sinceBirth(one).at(-1),
     latest = latestFor(measure),
     partial = care.incomplete || care.stale || !!care.error,
     { cdc } = growthNotes;
@@ -121,8 +124,8 @@ function AvailableGrowth() {
       {!!change && <Section title="Change since last measurement">
         {change.lines.map((line) => <Copy key={line} kind="small">{line}</Copy>)}
       </Section>}
-      {points.length ? <Grouped>
-        {[...points].reverse().map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
+      {listed.length ? <Grouped>
+        {listed.map((point) => <Row key={point.record?.id ?? "birth"} numericTitle numericDetail title={point.text}
           detail={[point.atBirth && "At birth", dateLabel(point.day), point.goingHome ? "Going home" : point.months >= 0 && !point.atBirth ? ageOf(point) : "", visitTitle(point), point.percentile !== null ? percentileWords(point.percentile) : point.onChart ? "" : "Outside this chart"].filter(Boolean).join(" · ")}
           icon="trending-up-outline" onPress={() => router.push(point.record ? { pathname: "/record/[id]", params: { id: point.record.id } } : { pathname: "/child", params: { id: child.id, ...(parent ? { edit: "1" } : {}) } })} />)}
       </Grouped> : <Copy kind="small" tone="muted">Measurements you log show up here, and on that day in Tracker.</Copy>}
