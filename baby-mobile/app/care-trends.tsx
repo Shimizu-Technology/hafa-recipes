@@ -75,7 +75,7 @@ function Report({ child, name }: { child: string; name: string }) {
           if (!days) return "No logs";
           const coverageNote = days < size ? ` · ${days} of ${size} days logged` : "";
           return `${n} logged · ${perDay(n, days)} per day${coverageNote}`;
-        }, !note ? countChange(periods, label) : null))}
+        }, !note && answer.queueCurrent ? countChange(periods, label) : null))}
         {feeding && periods.some(p => p.bottles) && card("Bottle amounts", "Bottle", p => p.bottles || "No amount logged")}
         {feeding && periods.some(p => p.nursing) && card("Breastfeeding time", "Breast", p => p.nursing ? duration(p.nursing) : "No time logged")}
         <Copy kind="small" tone="muted">{feeding ? "Amounts and times include only what was recorded." : "A mixed diaper counts once in Diapers and appears in both Pee and Poo."}</Copy>

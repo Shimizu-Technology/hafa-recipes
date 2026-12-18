@@ -21,10 +21,10 @@ export function milkMix(rows: BabyRecord[]) {
     const ml = bottleMl(row);
     if (ml === null) { missing++; continue; }
     if (unit === "oz") converted = true;
-    values[contents === "breast_milk" ? 0 : contents === "formula" ? 1 : 2] += ml;
+    values[contents === "formula" ? 0 : contents === "breast_milk" ? 1 : 2] += ml;
   }
   const total = values.reduce((a, b) => a + b, 0);
-  const items = ["Breast milk", "Formula", "Not marked"].flatMap((name, i) => {
+  const items = ["Formula", "Breast milk", "Not marked"].flatMap((name, i) => {
     if (!total || (i === 2 && !values[i])) return [];
     const pct = Math.round(1000 * values[i] / total) / 10;
     return [`${name} · ${Math.round(values[i] * 10) / 10} mL · ${pct}%`];
@@ -60,5 +60,5 @@ export function byTime(rows: BabyRecord[], zone?: string | null) {
 export function peak(groups: ReturnType<typeof byTime>, metric: "count" | "median") {
   const score = (group: typeof groups[number]) => metric === "count" ? group.records.length : group.median ?? 0;
   const [first, next] = [...groups].sort((a, b) => score(b) - score(a));
-  return first && next && (metric === "count" ? first.days : first.bottleDays) >= 2 && score(first) > score(next) ? first.label : null;
+  return first && next && score(next) > 0 && (metric === "count" ? first.days : first.bottleDays) >= 2 && score(first) > score(next) ? first.label : null;
 }

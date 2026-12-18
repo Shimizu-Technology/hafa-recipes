@@ -106,3 +106,12 @@ it("keeps the period on the correct child when changing size, and opens bottle l
   expect(m.read).toHaveBeenLastCalledWith(trendRange(today, 7), "b");
   expect(JSON.stringify(screen.toJSON())).not.toContain("70 mL");
 });
+
+it("waits for the post-sync totals before comparing days", async () => {
+  m.read.mockReturnValue({ stats: sample(), queueCurrent: false });
+  await mount();
+  expect(JSON.stringify(screen.toJSON())).not.toContain("7 more logged");
+  m.read.mockReturnValue({ stats: sample(), queueCurrent: true });
+  await act(async () => screen.update(<CareTrends />));
+  expect(JSON.stringify(screen.toJSON())).toContain("7 more logged");
+});

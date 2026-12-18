@@ -25,14 +25,15 @@ const b = feed("2027-01-02T17:59:59Z", { amount: 30, unit: "ml", contents: "form
 const c = feed("2027-01-02T18:00:00Z", { amount: 10 });
 it("counts measured volume, keeps unmarked milk in the denominator and never estimates nursing", () => {
   const mix = milkMix([a,b,c,feed("d"),feed("e", { amount: 0 }),feed("f", { method: "breast", duration_minutes: 25 })]);
-  expect(mix).toMatchObject({ values: [60,30,10], missing: 2, nursing: 1, converted: true });
-  expect(mix.items).toEqual(["Breast milk · 60 mL · 60%", "Formula · 30 mL · 30%", "Not marked · 10 mL · 10%"]);
+  expect(mix).toMatchObject({ values: [30,60,10], missing: 2, nursing: 1, converted: true });
+  expect(mix.items).toEqual(["Formula · 30 mL · 30%", "Breast milk · 60 mL · 60%", "Not marked · 10 mL · 10%"]);
   expect(milkMix([feed("d")]).items).toEqual([]);
 });
 it("uses local four-hour boundaries, median sizes and separate peaks", () => {
   const bins = byTime([a,b,c,feed("2027-01-02T19:00:00Z",{amount:100}),feed("2027-01-03T19:00:00Z",{amount:90}),
     feed("2027-01-02T15:00:00Z"),feed("2027-01-02T16:00:00Z")], "Pacific/Guam");
   expect(bins[0]).toMatchObject({ days: 2, median: 45, total: 90 });
+  expect(peak(byTime([a,b],"Pacific/Guam"),"median")).toBeNull();
   expect(peak(bins,"count")).toBe("Midnight – 4 am");
   expect(peak(bins,"median")).toBe("4 am – 8 am");
   expect(peak(byTime([a,c],"UTC"),"count")).toBeNull();
@@ -77,6 +78,8 @@ it.each(["stale","incomplete","error"])("withholds conclusions when the read is 
   await mount();
   expect(all("Notice")).toHaveLength(1);
   expect(all("SplitBar")).toHaveLength(0);
+  expect(all("Button")[0].props.title).toBe("Try again");
+  if (flag === "incomplete") expect(JSON.stringify(screen.toJSON())).toContain("shorter range");
 });
 it("filters timing without changing the full bottle mix and collapses the previous logs", async () => {
   const nursing = feed("2027-01-03T14:12:00Z", { method: "breast" });
@@ -85,7 +88,7 @@ it("filters timing without changing the full bottle mix and collapses the previo
   await act(async () => all("QuietRow")[0].props.onPress());
   await act(async () => all("FilterChips")[2].props.onChange("Breast"));
   expect(all("RecordRow")).toHaveLength(0);
-  expect(all("SplitBar")[0].props.values).toEqual([60,30,0]);
+  expect(all("SplitBar")[0].props.values).toEqual([30,60,0]);
   await act(async () => all("QuietRow")[0].props.onPress());
   expect(all("RecordRow").map(row => row.props.record)).toEqual([nursing]);
 });

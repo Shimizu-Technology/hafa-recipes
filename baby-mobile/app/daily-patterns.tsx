@@ -37,7 +37,10 @@ function Report({ child, name }: { child: string; name: string }) {
     <FilterChips wrap label="Activity" options={topics} value={kind} onChange={value => choose(value as PatternKind)} />
     <FilterChips wrap label="Full days" options={sizes} value={size} onChange={resize} />
     <Copy kind="small" tone="muted">{date(first)} – {date(addDays(today, -1))} · Full days in {zone || "local time"}</Copy>
-    {partial ? <Notice>Some logs may be missing. Pull down to refresh before comparing times.</Notice>
+    {partial ? <>
+      <Notice>{care.error || "Some logs may be missing."}{care.incomplete && size !== "3" ? " Try a shorter range." : ""}</Notice>
+      <Button secondary title="Try again" onPress={() => void care.refresh()} />
+    </>
       : !care.read ? <Loading label="Loading logs…" />
       : !care.all.length ? <Copy>No entries logged on these days.</Copy>
       : <>
@@ -71,15 +74,16 @@ function TimeReport({ rows, kind, child, from, to }: {
     <Copy kind="heading">Time of day</Copy>
     {kind !== "sleep" && <FilterChips wrap label="Show by time" value={filter} onChange={setFilter}
       options={statFilters[kind].map(value => ({ value, label: value === "Breast" ? "Nursing" : value }))} />}
-    {selected.length ? <Times key={filter} rows={selected} kind={kind} /> : <Copy>No matching entries on these days.</Copy>}
+    {selected.length ? <Times key={filter} filter={filter} rows={selected} kind={kind} /> : <Copy>No matching entries on these days.</Copy>}
   </>;
 }
 
-function Times({ rows, kind }: { rows: BabyRecord[]; kind: PatternKind }) {
+function Times({ rows, kind, filter }: { filter: string; rows: BabyRecord[]; kind: PatternKind }) {
   const b = useBaby(), [open, setOpen] = useState(""), [limit, show] = useState(10);
   const groups = byTime(rows, b.state.bootstrap!.profile.timezone), busiest = peak(groups, "count");
   const biggest = kind === "feeding" && peak(groups, "median");
-  const noun = kind === "feeding" ? "feeds" : kind === "sleep" ? "sleep starts" : "diapers";
+  const labels: Record<string, string> = { Breast: "nursing sessions", Bottle: "bottles", Other: "other feeds", Pee: "pee diapers", Poo: "poo diapers", Dry: "dry diapers" };
+  const noun = labels[filter] ?? (kind === "feeding" ? "feeds" : kind === "sleep" ? "sleep starts" : "diapers");
   return <>
     {!!busiest && <Copy>Most {noun} logged · {busiest}</Copy>}
     {!!biggest && <Copy>Largest typical bottle · {biggest}</Copy>}
@@ -94,9 +98,10 @@ function Times({ rows, kind }: { rows: BabyRecord[]; kind: PatternKind }) {
         details.push(amounts.length === 1 ? "1 bottle of " + ml(total) :
           `${ml(total)} across ${amounts.length} bottles · Typical ${ml(median)} (${ml(amounts[0])} to ${ml(amounts[amounts.length - 1])})`);
       }
-      const expanded = open === label && n > 0;
+      if (!n) return <Card key={label}><Copy>{label} · None logged</Copy></Card>;
+      const expanded = open === label;
       return <Card key={label}>
-        <QuietRow title={label} disabled={!n} detail={n ? details.join(" · ") + (expanded ? " · Hide logs" : " · View logs") : "None logged"}
+        <QuietRow title={label} detail={details.join(" · ") + (expanded ? " · Hide logs" : " · View logs")}
           onPress={() => { setOpen(expanded ? "" : label); show(10); }} />
         {expanded && <Grouped>{records.slice(0, limit).map(record => <RecordRow key={record.id} record={record} wrap
           pending={b.state.outbox.some(m => m.type === "save" && m.record.id === record.id)} />)}</Grouped>}
