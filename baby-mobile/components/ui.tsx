@@ -166,7 +166,7 @@ export const PressTarget = forwardRef<View, PressableProps>(function PressTarget
     ? props.accessibilityState?.checked : undefined;
   // VoiceOver's double-tap runs the press itself instead of touching the control's centre, so a control partly under a
   // docked bar can't hand the tap to the bar. A press handler never reads its event here.
-  const onAccessibilityTap = props.onAccessibilityTap ?? (props.onPress && !disabled
+  const onAccessibilityTap = props.onAccessibilityTap ?? (props.onPress && !disabled && props.accessible !== false
     ? () => props.onPress?.({} as GestureResponderEvent) : undefined);
   return <AnimatedPressable aria-checked={checked} {...props} ref={ref} disabled={disabled} onAccessibilityTap={onAccessibilityTap}
     onPressIn={event => { if (!disabled) { setPressed(true); respond(true); } onPressIn?.(event); }}
@@ -538,6 +538,8 @@ export function Screen({
               width: "100%", maxWidth: 720, alignSelf: "center" }}>{lead}</View>}
             {content}
           </ScrollView>
+        ) : footerBelow ? (
+          <View style={{ flex: 1 }}>{content}</View>
         ) : (
           content
         )}
