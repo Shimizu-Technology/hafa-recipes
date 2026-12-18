@@ -159,6 +159,7 @@ export function Routes({ retry, resume, pace }: { retry: (resume: boolean) => vo
         <Stack.Screen name="care-history" />
         <Stack.Screen name="care-logs" />
         <Stack.Screen name="stat-details" />
+        <Stack.Screen name="care-trends" />
         <Stack.Screen name="search" />
         <Stack.Screen name="journal" />
         <Stack.Screen name="day" />
