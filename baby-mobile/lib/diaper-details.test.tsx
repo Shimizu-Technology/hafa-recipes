@@ -120,6 +120,8 @@ it("shows photos, colour, texture and notes with no toggle, then saves the diape
   expect(button("Hide optional notes")).toBeUndefined();
   expect(button("Take photo")).toBeDefined();
   expect(button("Choose photos")).toBeDefined();
+  // Save takes its own room below the page, so Choose photos can never sit half under it.
+  expect(all("Screen")[0].props.footerBelow).toBe(true);
   expect(field("Notes")).toBeDefined();
   // For the baby she logged for, said, not a choice that could move it.
   expect(chips("Who is this for?")).toBeUndefined();

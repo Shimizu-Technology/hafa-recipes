@@ -17,6 +17,7 @@ import {
   View,
   useColorScheme,
   useWindowDimensions,
+  type GestureResponderEvent,
   type PressableProps,
   type TextInputProps,
   type TextStyle,
@@ -163,7 +164,11 @@ export const PressTarget = forwardRef<View, PressableProps>(function PressTarget
   // React Native Web forwards aria-checked but ignores the native accessibilityState object.
   const checked = Platform.OS === "web" && props.accessibilityRole === "checkbox"
     ? props.accessibilityState?.checked : undefined;
-  return <AnimatedPressable aria-checked={checked} {...props} ref={ref} disabled={disabled}
+  // VoiceOver's double-tap runs the press itself instead of touching the control's centre, so a control partly under a
+  // docked bar can't hand the tap to the bar. A press handler never reads its event here.
+  const onAccessibilityTap = props.onAccessibilityTap ?? (props.onPress && !disabled
+    ? () => props.onPress?.({} as GestureResponderEvent) : undefined);
+  return <AnimatedPressable aria-checked={checked} {...props} ref={ref} disabled={disabled} onAccessibilityTap={onAccessibilityTap}
     onPressIn={event => { if (!disabled) { setPressed(true); respond(true); } onPressIn?.(event); }}
     onPressOut={event => { setPressed(false); respond(false); onPressOut?.(event); }}
     onHoverIn={event => { setHovered(true); onHoverIn?.(event); }}
@@ -343,6 +348,7 @@ export function Screen({
   scroll = true,
   brand = false,
   footer,
+  footerBelow = false,
   floating,
   followEnd = false,
   onRefresh,
@@ -382,6 +388,11 @@ export function Screen({
   brand?: boolean;
   /** Docked below the scrolling content and above the keyboard, for example a message composer. */
   footer?: React.ReactNode;
+  /**
+   * The footer takes its own room below the page instead of covering the page's end, so nothing on the page can sit
+   * half under it. For a form's Save: a control under the bar could hand its tap to Save.
+   */
+  footerBelow?: boolean;
   /** A floating button at the bottom right (a detail page's Ask). The content ends above it, and toasts rise over it. */
   floating?: React.ReactNode;
   /** Keep the newest content in view as it grows (a conversation). */
@@ -520,7 +531,7 @@ export function Screen({
             keyboardDismissMode="interactive"
             contentInsetAdjustmentBehavior="automatic"
             // On iOS the automatic content inset already covers the home indicator that the docked footer pads (tab roots have none).
-            contentContainerStyle={{ flexGrow: 1, paddingBottom: footer ? Math.max(0, footerHeight - (keyboardVisible || Platform.OS !== "ios" ? 0 : insets.bottom)) : 0 }}
+            contentContainerStyle={{ flexGrow: 1, paddingBottom: footer && !footerBelow ? Math.max(0, footerHeight - (keyboardVisible || Platform.OS !== "ios" ? 0 : insets.bottom)) : 0 }}
           >
             {/* Its own child of the scroll view, so the content under it is what iOS and Android hold in place when it grows. */}
             {leadApart && <View style={{ paddingHorizontal: space.gutter, paddingTop: lead ? space.header : 0, paddingBottom: lead ? space.section - space.header : 0,
@@ -534,7 +545,7 @@ export function Screen({
           <View
             onLayout={event => setFooterHeight(event.nativeEvent.layout.height)}
             style={{
-              position: "absolute", bottom: 0,
+              ...!footerBelow && { position: "absolute", bottom: 0 },
               backgroundColor: c.background,
               paddingHorizontal: 16,
               paddingTop: FOOTER_TOP,

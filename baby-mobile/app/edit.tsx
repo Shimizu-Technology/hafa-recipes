@@ -1378,6 +1378,7 @@ export default function Edit() {
   const hasEdits = !!draft.existing && discardable(draft, comparison, inheritedFiles(b.state, draft.id), b.state.fileUploads);
   if (draft.kind === "event") return (
     <Screen title={draft.existing ? "Edit event" : params.from ? "Book the next visit" : door.test ? "Log a test" : params.category === "appointment" ? "Book a visit" : "Add to the calendar"} back
+      footerBelow
       footer={<Button title={draft.existing ? "Save changes" : params.from ? "Save next visit" : door.test ? "Save test" : "Save event"} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}>
       <EventFields draft={draft} change={change} quick={!params.from && !door.test} test={!!draft.data.completed_test} today={dayKey(profileToday(new Date(), b.state.bootstrap!.profile.timezone))} />
       {movesAwayFromDateChanges(draft) && <Notice>Changes you made to single dates won’t carry over to the new dates. If you don’t want that, leave the first date as it is.</Notice>}
@@ -1479,6 +1480,7 @@ export default function Edit() {
                 : draft.kind === "milestone" ? "Add a first" : kindWord(draft.kind)
       }
       back
+      footerBelow
       footer={<Button title={draft.existing ? "Save changes" : draft.kind === "collection" ? "Save category" : draft.kind === "source" ? "Save post" : "Save " + kindWord(draft.kind).toLowerCase()} icon="checkmark" size="lg" busy={busy} onPress={() => void save()} />}
       subtitle={saved ? "Draft saved privately on this device." : "Your draft stays here while you write."}
     >
