@@ -31,12 +31,12 @@ function setup(sex?: string | null) {
     bootstrap: { generation: 1, active: true, ai_available: false, children: [{ id: "kid", name: "Isla", birth_date: "2026-12-10", revision: 1, ...(sex === undefined ? {} : { details: { sex } as ChildDetails }) }], profile: { display_name: "K", timezone: "Pacific/Guam", ai_consent: false } } };
   m.account = { state, commit: vi.fn(async (change: (s: DeviceState) => DeviceState) => { m.account.state = change(m.account.state); }) };
 }
-const mount = async () => { await act(async () => { renderer = create(<Growth />); }); };
+const mount = async () => { vi.useFakeTimers({ toFake: ["Date"], now: m.now }); await act(async () => { renderer = create(<Growth />); }); };
 const rows = () => renderer!.root.findAll((n) => String(n.type) === "Row").map((n) => n.props);
 const words = () => JSON.stringify(renderer!.toJSON());
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); m.rows = []; m.push.mockReset(); m.focus = []; m.params = {}; });
-afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => renderer?.unmount()); renderer = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it("draws no chart and gives no percentile until a chart is chosen, and still lists what was measured", async () => {
   setup();
@@ -228,6 +228,23 @@ describe("Add a measurement (UI-07)", () => {
     expect(rows()).toHaveLength(listed + 1);
     expect(above()).toEqual(before);
   });
+});
+
+it("shows a fresh save before the next clock tick while excluding even a near-future reading", async () => {
+  setup("girl");
+  m.rows = [row({ weight: 4.2, weight_unit: "kg" }, "2027-01-20T00:00:00Z")];
+  await mount();
+  // Closing the sheet updates the rows, but the mounted screen's clock hasn't ticked.
+  vi.setSystemTime(m.now.getTime() + 5000);
+  m.rows.push(row({ weight: 4.6, weight_unit: "kg" }, new Date().toISOString()),
+    row({ weight: 6.1, weight_unit: "kg" }, new Date(Date.now() + 1000).toISOString()));
+  await act(async () => renderer!.update(<Growth />));
+  expect(rows().map(r => r.title)).toEqual(["4.6 kg", "4.2 kg"]);
+  expect(words()).toContain("Weight, 4.6 kg");
+  expect(words()).toContain("Latest: 4.6 kg");
+  expect(words()).not.toContain("6.1 kg");
+  await act(async () => renderer!.root.findByProps({ accessibilityRole: "image" }).props.onLayout({ nativeEvent: { layout: { width: 340 } } }));
+  expect(renderer!.root.findAll(n => String(n.type) === "Circle")).toHaveLength(2);
 });
 
 it("plots every dot in the chart's unit, whichever unit it was saved in", async () => {

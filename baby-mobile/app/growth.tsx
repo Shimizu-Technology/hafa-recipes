@@ -39,7 +39,10 @@ const dateLabel = (day: string) => keyDate(day).toLocaleDateString(undefined, { 
 
 function AvailableGrowth() {
   const colors = useColors();
-  const b = useBaby(), now = useMinuteClock(), timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(now, timeZone),
+  // Keep the screen ticking while idle. A save can rerender it between ticks,
+  // so use the current instant for the whole screen on every render.
+  useMinuteClock();
+  const b = useBaby(), now = new Date(), timeZone = b.state.bootstrap!.profile.timezone, today = profileToday(now, timeZone),
     // Opened from a baby's growth log or record, it's that baby's chart, whoever Today shows.
     params = useLocalSearchParams<{ child?: string }>(),
     child = b.state.bootstrap!.children.find((one) => one.id === params.child) ?? timingChild(b.state, today), childId = child?.id ?? null,
