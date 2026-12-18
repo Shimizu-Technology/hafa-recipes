@@ -368,7 +368,7 @@ it("opens comparisons and growth for the child on Stats even before totals arriv
       onChoose={onChoose} today={today} childId="shown" now={now} />);
   });
   const links = renderer!.root.findAll(n => String(n.type) === "QuietRow");
-  for (const [title, pathname] of [["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {
+  for (const [title, pathname] of [["Daily patterns", "/daily-patterns"], ["Compare days", "/care-trends"], ["Measurements & growth", "/growth"]]) {
     links.find(n => n.props.title === title)!.props.onPress();
     expect(mock.push).toHaveBeenLastCalledWith({ pathname, params: { child: "shown" } });
   }
