@@ -60,11 +60,12 @@ function AvailableGrowth() {
       return visit?.child_id === child.id && visit.data.completed_test && recordDay(visit.occurred_at, visit.data.timezone ?? timeZone) >= child.birth_date;
     })),
     // A visit may only record weight. Each measurement keeps its own date and unit.
-    history = (one: Measure) => child ? measuredOn(care.all, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo) : [],
+    recorded = care.all.filter(row => Date.parse(row.occurred_at) <= now.getTime()),
+    history = (one: Measure) => child ? measuredOn(recorded, child, one === measure ? sex : null, one, timeZone, dayKey(today), visitInfo).filter(point => point.months >= 0) : [],
     series = { weight: history("weight"), length: history("length"), head: history("head") },
     points = series[measure],
     unit = chartUnit(points, measure),
-    latestFor = (one: Measure) => [...series[one]].reverse().find(p => p.months >= 0 && (!p.record || Date.parse(p.record.occurred_at) <= now.getTime())),
+    latestFor = (one: Measure) => series[one].at(-1),
     latest = latestFor(measure),
     partial = care.incomplete || care.stale || !!care.error,
     { cdc } = growthNotes;

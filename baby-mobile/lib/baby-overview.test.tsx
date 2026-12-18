@@ -14,7 +14,7 @@ vi.mock("@/lib/context", () => ({ useBaby: () => m.baby }));
 vi.mock("./use-gallery", () => ({ useGallery: () => ({ items: m.gallery }) }));
 vi.mock("./use-events", () => ({ useUpcomingEvents: () => ({ items: m.upcoming }) }));
 vi.mock("./today-care", () => ({ useTodayCare: ({ kinds }: { kinds: string[] }) => ({ all: m.care[kinds[0]] ?? [] }) }));
-vi.mock("./visit-titles", () => ({ useVisitTitles: () => (id: string) => m.titles[id] }));
+vi.mock("./visit-titles", () => ({ useVisitInfo: () => (id: string) => ({ title: m.titles[id], data: {} }) }));
 vi.mock("../components/event-row", () => ({ openEvent: m.open }));
 vi.mock("../components/saved-thumb", () => ({ SavedThumb: "SavedThumb" }));
 const ui = vi.hoisted(() => ({ Chips: "Chips", Copy: "Copy", Grouped: "Grouped", HeaderAction: "HeaderAction", Icon: "Icon", PressTarget: "PressTarget", Row: "Row", Screen: "Screen",
@@ -163,9 +163,17 @@ describe("At birth", () => {
     // Setup's 3402 g, in the unit of her newest measurement, as the Growth chart shows it.
     expect(line("Birth record")).toBe("Born Dec 1 · 3.4 kg");
   });
+  it("ignores a later reading today and dates a completed visit in the clinic zone", () => {
+    const at = "2026-12-08T17:00:00Z";
+    const rows = [record("check", "growth", at, { weight: 3, weight_unit: "kg", event_id: "v" }),
+      record("later", "growth", "2026-12-09T03:00:00Z", { weight: 6, weight_unit: "kg" })];
+    const clinic = () => ({ title: "Clinic", child_id: "mia", occurred_at: at, data: { completed_test: true, timezone: "UTC" } });
+    expect(lastGrowth(rows, mia(), "2026-12-09", zone, clinic)).toBe("3 kg · Clinic, Dec 8");
+    expect(lastGrowth(rows, mia({ birth_date: "2026-12-09", details: {} }), "2026-12-09", zone, clinic)).toBeNull();
+  });
   it("reads a checkup on the birth day as that checkup", () => {
     const rows = [record("check", "growth", "2026-12-01T05:00:00Z", { weight: 7.25, weight_unit: "lb", event_id: "v0" })];
-    expect(lastGrowth(rows, mia(), "2026-12-09", zone, (id) => (id === "v0" ? "Hospital checkup" : undefined))).toBe("7 lb 4 oz · Hospital checkup, Dec 1");
+    expect(lastGrowth(rows, mia(), "2026-12-09", zone, (id) => (id === "v0" ? { ...rows[0], title: "Hospital checkup" } : undefined))).toBe("7 lb 4 oz · Hospital checkup, Dec 1");
     expect(lastGrowth(rows, mia(), "2026-12-09", zone)).toBe("7 lb 4 oz · At a visit, Dec 1");
   });
   it("labels the birth's own entry, and with nothing logged reads setup's answers", () => {

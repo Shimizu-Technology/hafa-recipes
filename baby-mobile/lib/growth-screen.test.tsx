@@ -60,6 +60,7 @@ it("shows the last known value per measure before choosing a chart and keeps sib
   expect(choices.map(n => n.props.accessibilityLabel)).toEqual([
     expect.stringMatching(/^Weight, 2.87 kg, .*2027/), expect.stringMatching(/^Length, 48 cm, .*2026/), "Head circumference, Not recorded",
   ]);
+  expect(rows().map(r => r.title)).not.toContain("6 kg");
   await act(async () => choices[1].props.onPress());
   expect(rows().map(r => r.title)).toEqual(["48 cm"]);
   expect(choices[1].props.accessibilityState.checked).toBe(true);
