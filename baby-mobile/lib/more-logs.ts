@@ -28,7 +28,7 @@ const blank: LogForm = { side: "both", amount: "", amountUnit: "oz", minutes: ""
 
 const newestOf = (rows: readonly BabyRecord[], id: string, childId: string | null) => rows.filter((row) => trackerFor(row)?.id === id && row.child_id === childId).sort(newestFirst);
 /** A time ahead of the clock can't be the last time anything happened. */
-const happened = (rows: BabyRecord[], now: Date) => rows.filter((row) => new Date(row.occurred_at).getTime() <= now.getTime());
+export const happened = (rows: readonly BabyRecord[], now: Date) => rows.filter((row) => new Date(row.occurred_at).getTime() <= now.getTime());
 export const lastLog = (rows: readonly BabyRecord[], id: string, childId: string | null) => newestOf(rows, id, childId)[0] as BabyRecord | undefined;
 
 /** Blank, in the units she last used. Ounces, pounds and inches until she uses something else. */

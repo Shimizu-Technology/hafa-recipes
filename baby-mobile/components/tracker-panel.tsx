@@ -10,7 +10,7 @@ import { useBaby } from "@/lib/context";
 import { pendingRecords } from "../lib/outbox";
 import { careWrite, lastAmountUnit, logCare, pumpStart, pumpStep, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { friendlyTime, timeAgo } from "@/lib/care-format";
-import { dataFrom, feelingWords, lastDose, lastLog, logTitle, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm, type LogForm } from "@/lib/more-logs";
+import { dataFrom, feelingWords, happened, lastDose, lastLog, logTitle, noteLabel, recentCustomLabels, recentMedicines, recentVitamins, startForm, type LogForm } from "@/lib/more-logs";
 import type { Tracker } from "@/lib/trackers";
 import { messageFor, type Child, type RecordData } from "@/lib/models";
 import { useTodayCare } from "@/lib/today-care";
@@ -180,7 +180,9 @@ function PanelFor({ tracker, child, now, pastDay, flow }: TrackerPanelProps) {
     const data = dataFrom(id, form);
     return void log(data, logTitle(id, form), label(data as Record<string, any>));
   };
-  const start = startForm(id, rows, childId), last = lastLog(rows, id, childId);
+  // A future measurement must supply neither the last reading nor the units for this one.
+  const history = id === "growth" ? happened(rows, new Date()) : rows;
+  const start = startForm(id, history, childId), last = lastLog(history, id, childId);
   return <>
     {behind && <OnThisPhone />}
     {id === "temperature" && <>
