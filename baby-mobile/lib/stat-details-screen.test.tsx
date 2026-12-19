@@ -188,3 +188,37 @@ describe("changing the range on the logs page", () => {
     expect(request().accepts({ ...sleep, data: { end_at: "2026-12-02T13:00:00Z" } })).toBe(false);
   });
 });
+
+describe("the list (#6)", () => {
+  // Noon on Dec 10 in Guam.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-10T02:00:00Z")); });
+  const feed = (id: string, at: string, data: Record<string, unknown>) => ({ id, kind: "feeding", child_id: "a", occurred_at: at, data });
+  const rows = [feed("today", "2026-12-10T01:00:00Z", { method: "breast" }), feed("formula", "2026-12-09T13:00:00Z", { method: "bottle", contents: "formula" }),
+    feed("milk", "2026-12-09T12:00:00Z", { method: "bottle", contents: "breast_milk" })];
+  const copies = () => screen.root.findAll(n => String(n.type) === "Copy").map(n => [n.props.children].flat().join(""));
+  const listed = () => screen.root.findAll(n => String(n.type) === "RecordRow").map(n => [n.props.record.id, n.props.underDay]);
+
+  it("puts each day's feeds under its own header with its count, and drops the always-on note", async () => {
+    mock.params = { kind: "feeding", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z" };
+    mock.care.mockReturnValue({ read: true, all: rows });
+    await act(async () => { screen = create(<StatDetails />); });
+    expect(copies()).toEqual(expect.arrayContaining(["3 feeds · Newest first", "Today · 1 feed", "Yesterday · 2 feeds"]));
+    expect(copies().join(" ")).not.toContain("Logs load separately");
+    // Each day is a header VoiceOver can jump to, read without the middle dot.
+    const headers = screen.root.findAll(n => String(n.type) === "View" && n.props.accessibilityRole === "header");
+    expect(headers.map(n => [n.props.accessible, n.props.accessibilityLabel])).toEqual([[true, "Today, 1 feed"], [true, "Yesterday, 2 feeds"]]);
+    expect(listed()).toEqual([["today", true], ["formula", true], ["milk", true]]);
+    expect(chips("Show").props.options.map((o: { label: string }) => o.label)).toEqual(["All", "Nursing", "Breast milk", "Formula"]);
+    await act(async () => chips("Show").props.onChange("Formula"));
+    expect(listed()).toEqual([["formula", true]]);
+    expect(copies()).toContain("Yesterday · 1 feed");
+  });
+  it("keeps all bottles as one more chip when Compare days opens it that way", async () => {
+    mock.params = { kind: "feeding", child: "a", start: "2026-12-02T14:00:00Z", end: "2026-12-10T02:00:00Z", filter: "Bottle", part: "period" };
+    mock.care.mockReturnValue({ read: true, all: rows });
+    await act(async () => { screen = create(<StatDetails />); });
+    expect(chips("Show").props.value).toBe("Bottle");
+    expect(chips("Show").props.options.map((o: { label: string }) => o.label)).toEqual(["All", "Nursing", "Breast milk", "Formula", "All bottles"]);
+    expect(listed().map(([id]) => id)).toEqual(["formula", "milk"]);
+  });
+});

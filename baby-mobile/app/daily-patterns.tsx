@@ -9,7 +9,7 @@ import { RecordRow } from "@/components/record-row";
 import { ChildFilter } from "@/components/child-filter";
 import { Legend, SplitBar, StatBars, useSeriesColors } from "../components/stat-bars";
 import { busiest, byTime, milkMix, patternRows, peak, timeBars, timeNoun, type PatternKind } from "../lib/daily-patterns";
-import { statFilters } from "../lib/stat-details";
+import { filterLabel, statFilters } from "../lib/stat-details";
 import { assignmentLabel } from "../lib/spaces";
 import { addDays, dayRange, keyDate, recordDay } from "../lib/tracker";
 import { ozToMl } from "../lib/care-format";
@@ -95,7 +95,7 @@ function TimeReport({ rows, kind, child, from, to }: {
     <Copy kind="heading">Time of day</Copy>
     {/* One scrolling row, like the stat details' filter, so a larger text size never wraps it 3 + 1 (UI-01). */}
     {kind !== "sleep" && <FilterChips label="Show by time" value={filter} onChange={setFilter}
-      options={statFilters[kind].map(value => ({ value, label: value === "Breast" ? "Nursing" : value }))} />}
+      options={statFilters[kind].map(value => ({ value, label: filterLabel(value) }))} />}
     {selected.length ? <Times key={filter} filter={filter} rows={selected} kind={kind} /> : <Copy>No matching entries on these days.</Copy>}
   </>;
 }

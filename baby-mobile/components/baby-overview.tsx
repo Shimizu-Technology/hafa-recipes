@@ -110,6 +110,9 @@ export function BabyOverview({ child }: { child: Child }) {
       open: () => visit ? openEvent(visit) : router.push({ pathname: "/edit", params: { kind: "event", day: todayKey, child: child.id } }) },
     { key: "growth", title: "Measurements & growth", icon: "trending-up-outline", detail: born ? lastGrowth(growth.all, child, todayKey, timeZone, visitInfo, now) ?? "Nothing measured yet" : later,
       open: () => router.push({ pathname: "/growth", params: { child: child.id } }) },
+    // Tracker's Stats on this baby, over Tracker, so Back comes here and Today's baby stays as it was.
+    ...(born ? [{ key: "stats" as const, title: "Stats", icon: "stats-chart-outline" as const, detail: "Feeds, diapers and sleep by day",
+      open: () => router.push({ pathname: "/day", params: { child: child.id, view: "stats" } }) }] : []),
     { key: "shots", title: "Shots", icon: "bandage-outline", detail: born ? counted(recordedShots(custom.all, child.id, timeZone), "shot", "shots", todayKey, timeZone) ?? "None recorded yet" : later,
       open: () => router.push({ pathname: "/well-visits", params: { child: child.id } }) },
     { key: "firsts", title: older ? "Firsts & memories" : "Firsts", icon: "ribbon-outline", detail: born ? counted(firsts, "first", "firsts", todayKey, timeZone) ?? "None yet" : later,

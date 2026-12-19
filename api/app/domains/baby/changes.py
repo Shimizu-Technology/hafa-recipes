@@ -57,6 +57,15 @@ def cursor_map(raw):
         raise HTTPException(422, "Use a bounded Baby cursor map with nonnegative integer sequences") from None
 
 
+def idle(access, cursors, versions):
+    """True when the slow path would return only empty, unreset pages and no removed spaces."""
+    readable = {grant.id for grant in access.spaces}
+    return all(key in readable for key in cursors) and all(
+        cursors.get(grant.id, 0) == grant.space.change_seq
+        and versions.get(grant.id, grant.access_version) == grant.access_version
+        for grant in access.spaces)
+
+
 async def changes_access(request: Request, user: User, db: Database):
     if not family_enabled():
         raise HTTPException(404, "Not found")
@@ -85,6 +94,15 @@ async def changes(db: Database, access: ChangesAccess,
     from app.domains.baby.invites import membership_keys
 
     keys = await membership_keys(db, access)
+    if idle(access, cursors, versions):
+        # Every cursor already sits at its locked frontier, so each per-space
+        # query below would be empty. Same pages, without those statements.
+        pages = [{"id": str(grant.id), "generation": grant.generation, "access_version": grant.access_version,
+            **({"membership_key": keys[grant.id]} if grant.id in keys else {}),
+            "cursor": grant.space.change_seq, "items": [], "has_more": False, "reset": False} for grant in access.spaces]
+        await db.rollback()
+        return {"spaces": pages, "cursor": {page["id"]: page["cursor"] for page in pages}, "has_more": False,
+            "removed_space_ids": []}
     pages = []
     for grant in access.spaces:
         key = {"membership_key": keys[grant.id]} if grant.id in keys else {}
