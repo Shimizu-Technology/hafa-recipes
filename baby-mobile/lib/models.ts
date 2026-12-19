@@ -731,7 +731,8 @@ export type Mutation = {
       sleep_end?: boolean;
       /** Takes these photos off the entry, held on this phone while Undo shows (`lib/album.ts`). Edit opening on it sends it. */
       photo_removal?: string[];
-      /** A new log waiting on this phone while its Undo shows, so Undo takes it back before the other phone ever sees it. */
+      /** A new log Undo can take back while its request hasn't begun: a one-tap log, which goes at once, or a photo batch
+       * part held with `hold_until` while its Undo shows. The sync loop marks it `sent` first, so Undo knows when to delete instead. */
       held_create?: boolean;
       /** A held change or birth arrival whose request has begun. The API may have it. */
       sent?: boolean;

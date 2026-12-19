@@ -167,8 +167,8 @@ export const mayHold = (bootstrap: Partial<Pick<Bootstrap, "spaces" | "active">>
 /** Where the row a change carries lives. An End carries the whole sleep it was made from. */
 const rowSpace = (record: object) => ("space_id" in record ? record.space_id as string | undefined : undefined);
 /**
- * A queued change on a log that's held on this phone with a copy of it: a delete or "Still delete?", a sleep's End, a new
- * log held while Undo shows, or an edit to a log that's gone (`gone`). Or a contraction's new end: it can't go to a family
+ * A queued change on a log that carries a copy of it: a delete or "Still delete?", a sleep's End, a one-tap new log
+ * (`held_create`: it goes at once, and Undo can take it back until its request begins), or an edit to a log that's gone (`gone`). Or a contraction's new end: it can't go to a family
  * she's no longer in, and is never kept as Not sent to resend on a base that's since moved.
  */
 const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save" | "session_action" }> =>
@@ -176,7 +176,7 @@ const pendingOn = (m: Mutation): m is Extract<Mutation, { type: "delete" | "save
 /** The row a pending change is on, and the copy of it that it carries, if any. */
 const pendingRow = (m: Extract<Mutation, { type: "delete" | "save" | "session_action" }>) => (m.type === "session_action" ? { id: m.record_id } : m.record);
 /**
- * A family's pending deletes, "Still delete?" questions, sleep Ends, held new logs and edits to gone logs, wherever they were first scoped: none of them
+ * A family's pending deletes, "Still delete?" questions, sleep Ends, one-tap new logs and edits to gone logs, wherever they were first scoped: none of them
  * outlasts her place in that family, and an End's copy of the sleep (the other parent's note included) goes with it,
  * rather than waiting as Not sent. Her own space's are never touched.
  */

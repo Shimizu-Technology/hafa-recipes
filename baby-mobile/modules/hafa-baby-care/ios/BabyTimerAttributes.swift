@@ -87,6 +87,17 @@ struct BabyTimerAttributes: Codable, Hashable {
       return next
     }
 
+    /// This card brought to the feed as the widget drew it, after another parent's Switch or Resume this phone's card
+    /// hasn't had: the time so far stays on the card's side, and the drawn side runs from `date`. The next snapshot or the
+    /// app's reconcile puts in the real totals.
+    /// Only for a running drawn feed (a paused one has no Switch), so the card is resumed if it was paused here.
+    func reconciled(side drawn: String?, at date: Date) -> ContentState {
+      guard endedAt == nil else { return self }
+      let next = settingPaused(false, at: date)
+      guard let drawn, drawn != next.side else { return next }
+      return next.switched(at: date)
+    }
+
     /// After a Stop at `date`: the final content, which no longer counts.
     func ended(at date: Date) -> ContentState {
       var next = self, (left, right) = seconds(at: date)
@@ -157,6 +168,33 @@ enum BabyTimerRequests {
   static func switchDestination(from displayed: String?, current: String?) -> String? {
     guard let current, displayed == nil || displayed == current else { return nil }
     return current == "left" ? "right" : current == "right" ? "left" : nil
+  }
+
+  /// Where a Switch on `recordId` goes, nil for nowhere. From the Live Activity's card when this phone has one; without
+  /// one (the other parent started the feed, Live Activities are off, or the card was dismissed) from the feed as the
+  /// widget drew it (`BabyCareStore.runningFeed`), so a Start or Switch from the widget the snapshot hasn't caught up
+  /// with counts. Nothing while it's paused, its side is unknown, or the tap was for another side than it's on now.
+  static func switchTarget(recordId: String, displayed: String?, card: BabyTimerAttributes.ContentState?,
+                           drawn: (recordId: String, side: String?, paused: Bool)?) -> String? {
+    let feed = card.map { (side: Optional($0.side), paused: $0.isPaused) } ?? drawn.flatMap { $0.recordId == recordId ? (side: $0.side, paused: $0.paused) : nil }
+    guard let feed, !feed.paused else { return nil }
+    return switchDestination(from: displayed, current: feed.side)
+  }
+
+  /// A Switch tap's destination, and the card it applies to (nil with no card here). The Lock Screen's tap goes by
+  /// `switchTarget`. The medium widget's goes by the feed as the widget drew it, even with a card here: another parent's
+  /// Switch reaches the widget's snapshot but not this phone's card, so the card is first brought to the drawn side.
+  /// The displayed-side check still applies, so a late second delivery of the same tap does nothing.
+  static func switchPlan(recordId: String, displayed: String?, card: BabyTimerAttributes.ContentState?,
+                         drawn: (recordId: String, side: String?, paused: Bool)?, widget: Bool = false,
+                         at date: Date) -> (side: String, card: BabyTimerAttributes.ContentState?)? {
+    if widget {
+      // Only ever the drawn feed: a card left up for a feed the widget no longer draws (stopped or replaced elsewhere)
+      // must not be switched.
+      guard let side = switchTarget(recordId: recordId, displayed: displayed, card: nil, drawn: drawn) else { return nil }
+      return (side, card?.reconciled(side: drawn?.side, at: date))
+    }
+    return switchTarget(recordId: recordId, displayed: displayed, card: card, drawn: drawn).map { ($0, card) }
   }
 
   /// The app's "Still feeding?" threshold (`runningLimit` in lib/feed-reducer.ts).

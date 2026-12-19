@@ -1,3 +1,4 @@
+import * as Crypto from "expo-crypto";
 import { FeedEnded } from "./feed-ended";
 import { FinishedFeed, type FinishedChoice } from "./finished-feed";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -8,10 +9,10 @@ import { pendingRecords, undoable } from "../lib/outbox";
 import { messageFor, type BabyRecord, type Child } from "@/lib/models";
 import { feedTotals, retimedActions, runningFeed, runningLimit, touchedRecently, withFeedAction, type RunningFeed } from "@/lib/feed-reducer";
 import { careGlance, nextSide } from "@/lib/care-glance";
-import { amendCare, bottleStart, careWrite, changeUnit, holdCreate, holdLonger, releaseCreate, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
+import { amendCare, bottleStart, careWrite, changeUnit, holdLonger, lastAmountUnit, logCare, queueSleepEnds, sleepsChanged, stepAmount, takeBack, type AmountChoice, type BottleChoice } from "@/lib/quick-care";
 import { careSummary, contentWords, diaperColorSwatches, duration, friendlyTime, hasPoo, textureNoteLimit, textureOptions, withDiaperTexture, type PoopColor } from "@/lib/care-format";
 import { activeTimer, clockText, type FeedSide } from "@/lib/feed-timer";
-import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown, undoWindow } from "@/lib/running-feed";
+import { feedWrite, queueFeedTap, startFeed, type FeedControl, undoGrace, undoShown } from "@/lib/running-feed";
 import { router } from "expo-router";
 import { Button, Chips, Copy, Icon, KeyboardDone, PressTarget, easeOut, fonts, radii, tap, typeScale, undoSettle, useColors, useToast, type IconName } from "./ui";
 import { useReducedMotion } from "./motion";
@@ -33,10 +34,6 @@ const word = { left: "Left", right: "Right", both: "Both" } as const;
 const other = (side: FeedSide): FeedSide => (side === "left" ? "right" : "left");
 /** Every night target is at least this tall. */
 export const quickTarget = 56;
-/** How often a log held open while she edits it is held a little longer. */
-const holdRefresh = 2000;
-/** How long a row held open with nothing typed or chosen keeps holding. */
-export const holdIdle = 30_000;
 /** The longest Tap to fix waits for what it writes first: a write that never settles still opens Edit, on what's there. */
 export const fixWait = 3000;
 /** The least space between Undo and anything else on its row that takes a tap. */
@@ -48,7 +45,9 @@ export const undoClearance = 16;
 export const statusTextLimit = 2;
 const rowGap = 10;
 
-export type Saved = { key: number; label: string; undo?: () => Promise<unknown>; recordId?: string; at?: string; follow?: "note" | "color";
+export type Saved = { key: number; label: string;
+  /** `mine` takes what its row changes on the entry, so a delete from Undo follows those and nothing else (`undoSaved`). */
+  undo?: (() => Promise<unknown>) & { mine?: Set<string> }; recordId?: string; at?: string; follow?: "note" | "color";
   /** A held tap: Undo goes at this moment, whatever else happens on screen, so it never outlasts the hold. */
   until?: number;
   /** What a held tap queued. Undo shows only while all of it can still be taken back (`undoable`). */
@@ -284,20 +283,14 @@ function Follow({ colors, color, texture, textureNote, undone, flush, onColor, o
 }
 
 /** What just saved, with Undo. It fades on its own; nothing here needs an answer. */
-export function SavedRow({ saved, compact, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onArm, onFix, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
+export function SavedRow({ saved, compact, color, texture, textureNote, photos, now, day, timeZone, onUndo, onGone, onMove, onColor, onTexture, onTextureNote, onNote }: TextureFollow & { saved: Saved;
   /** A diaper she can add photos to: Add photo opens it, as Tap to fix does. */
   photos?: boolean;
-  /** She's opening it to fix it: what's held for it goes now, so the fix doesn't wait behind it. */
-  onFix?: () => unknown;
-  /** Undo is on screen until this moment, counted again whenever she changes something here. */
-  onArm?: (until: number) => void;
   /** Another log is open: one line with Undo, so the dock never buries the page. */
   compact?: boolean;
   color?: PoopColor; now: Date; day?: PastDay; timeZone?: string | null; onUndo: () => void; onGone: () => void;
   onMove: (iso: string | null) => void; onColor: (value?: PoopColor) => void; onNote: (note: string) => unknown }) {
   const c = useColors(), { fontScale } = useWindowDimensions(), reduced = useReducedMotion(), fade = useRef(new Animated.Value(1)).current,
-    // The newest, since the timers below outlive the render that set them.
-    arm = useRef(onArm),
     [choosing, setChoosing] = useState(false), [holding, setHolding] = useState(false), [touched, setTouched] = useState(0),
     undone = useRef(false),
     // A double tap's second tap lands just after this appears. Undo waits until it can't be that.
@@ -307,10 +300,6 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     touch = () => setTouched((value) => value + 1),
     /** What she has written so far, sent (`Follow`). */
     flush = useRef<() => Promise<unknown>>(undefined),
-    /** When she last typed. A note left open with nothing typed stops holding (`holdIdle`). */
-    lastInput = useRef(Date.now()),
-    /** The idle note stopped holding: typing again starts it again. */
-    idle = useRef(false),
     /** Opening it to fix it is under way, so a second tap doesn't open it twice. */
     opening = useRef(false),
     /** Ends the wait before Tap to fix opens Edit: Undo or the row going away cancels it. */
@@ -321,41 +310,24 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
      * waits on a screen she can't see. Done when what she wrote is written.
      */
     letGo = async () => { setHolding(false); setChoosing(false); if (!undone.current) await flush.current?.(); };
-  arm.current = onArm;
   useFocusEffect(useCallback(() => () => { void letGo(); }, []));
   useEffect(() => () => { gone.current = true; stopFix.current?.(); }, []);
   useEffect(() => {
     if (saved.faded) { fade.setValue(0); return; }
-    let active = true, timer: ReturnType<typeof setTimeout> | undefined, keeping: ReturnType<typeof setInterval> | undefined;
+    let active = true, timer: ReturnType<typeof setTimeout> | undefined;
     fade.setValue(1);
     void AccessibilityInfo.isScreenReaderEnabled().then((reader) => {
       if (!active) return;
       if (reader && !touched) AccessibilityInfo.announceForAccessibility(`${saved.label} saved.${saved.undo ? " Undo available." : ""}`);
-      // Never fade while she is choosing a time or writing a note, and what Undo takes back keeps waiting meanwhile, so it
-      // never goes mid-change. Leaving the app still sends it.
-      if ((holding || choosing) && !compact) {
-        if (!saved.until && arm.current) {
-          lastInput.current = Date.now();
-          idle.current = false;
-          const keep = () => {
-            // A note open but untouched for a while: she's put the phone down. It's sent, and Undo still deletes it. Choosing
-            // a time never stops it; leaving the screen or tapping to fix ends that.
-            if (!choosing && Date.now() - lastInput.current > holdIdle) { idle.current = true; return clearInterval(keeping); }
-            arm.current?.(Date.now() + undoShown(reader));
-          };
-          keep();
-          keeping = setInterval(keep, holdRefresh);
-        }
-        return;
-      }
+      // Never fade while she is choosing a time or writing a note. The log itself has already gone: Undo deletes it.
+      if ((holding || choosing) && !compact) return;
       const shown = saved.until ? Math.max(0, saved.until - Date.now()) : undoShown(reader);
-      if (!saved.until) arm.current?.(Date.now() + shown);
       timer = setTimeout(() => {
         if (reduced) return onGone();
         Animated.timing(fade, { toValue: 0, duration: 240, easing: easeOut, useNativeDriver: true }).start(({ finished }) => { if (finished) onGone(); });
       }, shown);
     });
-    return () => { active = false; if (timer) clearTimeout(timer); if (keeping) clearInterval(keeping); fade.stopAnimation(); };
+    return () => { active = false; if (timer) clearTimeout(timer); fade.stopAnimation(); };
   }, [saved.key, saved.faded, holding, choosing, touched, compact]);
   const stacked = fontScale >= 2,
     said = (detail: string) => <>
@@ -368,20 +340,20 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       </View>
     </>,
     undo = !!saved.undo && <PressTarget accessibilityRole="button" accessibilityLabel={`Undo ${saved.label}`}
-      onPress={() => { if (!settled()) return; undone.current = true; stopFix.current?.(); onUndo(); }}
+      onPress={() => { if (!settled() || undone.current) return; undone.current = true; stopFix.current?.(); onUndo(); }}
       // Whatever sits beside it that takes a tap (the words, or the time) stays a full clearance away, on either side.
       style={{ minHeight: quickTarget, minWidth: quickTarget, paddingHorizontal: 16, alignItems: "center", justifyContent: "center",
         ...(stacked ? {} : saved.recordId || saved.at ? saved.undoLeft ? { marginRight: undoClearance - rowGap } : { marginLeft: undoClearance - rowGap } : {}) }}>
       <Text key={`u:${fontScale}`} maxFontSizeMultiplier={statusTextLimit} style={{ fontFamily: fonts.bold, fontSize: 16, lineHeight: 20, color: c.accentText }}>Undo</Text>
     </PressTarget>;
-  /** Opens what saved, the same one, once what she wrote and the log itself are written. */
+  /** Opens what saved, the same one, once what she wrote is written. */
   async function openFix() {
     if (!saved.recordId || !settled() || opening.current) return;
     opening.current = true;
     tap();
-    // What she wrote, and the log itself, are written first, so Edit opens on both, but never after more than `fixWait`.
+    // What she wrote is written first, so Edit opens on it, but never after more than `fixWait`.
     let waited: ReturnType<typeof setTimeout> | undefined;
-    const written = (async () => { await letGo(); if (!undone.current) await onFix?.(); })().catch(() => { /* Edit still opens, on what's there. */ });
+    const written = letGo().catch(() => { /* Edit still opens, on what's there. */ });
     await Promise.race([written, new Promise<void>((done) => {
       waited = setTimeout(done, fixWait);
       stopFix.current = () => { clearTimeout(waited); done(); };
@@ -391,6 +363,8 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
     opening.current = false;
     // She undid it while it was being written, or the row is gone: there's nothing here to fix.
     if (undone.current || gone.current) return;
+    // What she changes in Edit, photos too, isn't this row's to undo: its Undo goes as she leaves, so coming back can't delete it.
+    onGone();
     router.push({ pathname: "/edit", params: { id: saved.recordId! } });
   }
   const words = saved.recordId && !saved.faded
@@ -426,7 +400,7 @@ export function SavedRow({ saved, compact, color, texture, textureNote, photos, 
       <TimeChoices value={saved.at} now={now} day={day} timeZone={timeZone} onChange={(iso) => { setChoosing(false); onMove(iso); touch(); }} />
     </View>}
     {!!saved.follow && !compact && <Follow colors={saved.follow === "color"} color={color} texture={texture} textureNote={textureNote} undone={undone} flush={flush} onFocusChange={setHolding}
-      onTyping={() => { lastInput.current = Date.now(); setHolding(true); if (idle.current) { idle.current = false; touch(); } }}
+      onTyping={() => setHolding(true)}
       onTexture={(value) => { onTexture?.(value); touch(); }} onTextureNote={(note) => { touch(); return onTextureNote?.(note); }}
       onColor={(value) => { onColor(value); touch(); }} onNote={(note) => { touch(); return onNote(note); }}
       onPhoto={photos && saved.recordId ? () => openFix() : undefined} />}
@@ -619,9 +593,6 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     /** Where her finger last came down on the log. What she tapped can go, and Undo mustn't take its place. */
     finger = useRef<number | null>(null),
     track = (event: GestureResponderEvent) => { finger.current = event.nativeEvent.pageX; },
-    reader = useRef(false),
-    /** How long a new log waits on this phone: as long as its Undo shows, and a little more. */
-    hold = () => undoWindow(reader.current),
     keys = useRef(0),
     /** Moves on whenever what's open changes, so a save finishing late leaves what she's doing now alone. */
     views = useRef(0),
@@ -634,17 +605,6 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
       return null;
     },
     change = (iso: string | null) => { setAt(iso); setNeedTime(false); };
-  useEffect(() => {
-    void Promise.resolve().then(() => AccessibilityInfo.isScreenReaderEnabled()).then((on) => { reader.current = on; }).catch(() => undefined);
-  }, []);
-  /** She's opening it to fix it: the held log goes now, so her fix doesn't queue behind it. */
-  function fix() {
-    return saved?.recordId ? releaseCreate(b, saved.recordId).catch(() => undefined) : undefined;
-  }
-  /** Undo shows until `until`, so what it would take back waits that long too. */
-  function arm(until: number) {
-    if (saved?.recordId) void holdCreate(b, saved.recordId, until + undoGrace).catch(() => undefined);
-  }
   /** `action` answers null when, by the time it ran, there was nothing it could do: then nothing shows as saved. */
   /** Which side Undo goes, from where her finger came down for this tap. Read once, so a later touch can't move it. */
   function side() {
@@ -679,7 +639,11 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
   /** A follow-up to what just saved. It is its own queued change, so it works offline and Undo still removes the entry. */
   /** Returns when it's written, for anything that must wait for it. */
   function amend(change: Parameters<typeof amendCare>[2]) {
-    return saved?.recordId ? amendCare(b, saved.recordId, change).catch((e) => toast(messageFor(e))) : undefined;
+    if (!saved?.recordId) return undefined;
+    // Undo's delete follows this change, as its own, before it's queued.
+    const id = Crypto.randomUUID();
+    saved.undo?.mine?.add(id);
+    return amendCare(b, saved.recordId, change, id).catch((e) => toast(messageFor(e)));
   }
   async function undo() {
     if (!saved?.undo) return;
@@ -705,7 +669,7 @@ export function useLogFlow<P extends string>(pastDay?: PastDay,
     setNeedTime(false);
     setSaved(placeBack);
   }
-  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side, hold, arm, fix };
+  return { panel, at, saved, setSaved, notice, setNotice, needTime, when, change, save, amend, undo, toggle, close, track, side };
 }
 
 type QuickProps = {
@@ -757,10 +721,10 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     if (pastDay || (flow.at && !live)) return setFinishing({ side: choice, start: new Date(Math.floor(time.getTime() / 60_000) * 60_000).toISOString() });
     if (choice === "both") {
       const record = careWrite("feeding", child.id, { method: "breast", side: "both" }, time);
-      return save("Both sides", () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
+      return save("Both sides", () => startFeed(b, record), { recordId: record.id, at: record.occurred_at });
     }
     const record = feedWrite(child.id, choice, time);
-    return save(word[choice], () => startFeed(b, record, flow.hold()), { recordId: record.id, at: record.occurred_at });
+    return save(word[choice], () => startFeed(b, record), { recordId: record.id, at: record.occurred_at });
   }
   /** Opens a feed that's already over, from the time she chose. With none it ended just now, and its length says when it began. */
   function finish() {
@@ -778,7 +742,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
       if (feed && Date.parse(choice.start) >= Math.min(Date.parse(feed.started_at), Date.parse(feed.record.occurred_at)))
         throw Error("A feed is running for this baby. Log this one before it started, or end that one first.");
       return state;
-    }, undefined, flow.hold()), { recordId: record.id, onError });
+    }, undefined, true), { recordId: record.id, onError });
   }
   function bottle({ made, from_bottle, ...choice }: BottleSave) {
     const time = when();
@@ -788,13 +752,13 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     const record = careWrite("feeding", child.id, { method: "bottle", amount: choice.amount, unit: choice.unit, ...(choice.contents ? { contents: choice.contents } : {}),
       ...(choice.contents === "formula" ? formulaAdditions(from_bottle, made, rows, time, child.id) : {}) }, time);
     return save(`${choice.contents ? contentWords[choice.contents] : "Bottle"}, ${choice.amount} ${choice.unit === "oz" ? "oz" : "mL"}`,
-      () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
+      () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at });
   }
   function diaper(label: string, type: DiaperType) {
     const time = when();
     if (!time) return;
     const record = careWrite("diaper", child.id, { type }, time);
-    return save(label, () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
+    return save(label, () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at, follow: hasPoo(type) ? "color" : "note" });
   }
   /**
    * A diaper with a photo, colour, texture or a note, saved once from its own page: for this baby, at the time chosen
@@ -810,7 +774,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     const start = when();
     if (!start) return;
     const record = careWrite("sleep", child.id, { end_at: new Date(start.getTime() + minutes * 60_000).toISOString() }, start);
-    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
+    return save(careSummary("sleep", record.data, record.occurred_at), () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at });
   }
   /** Ends every running sleep at `time` by setting when it ended. When it began never moves. */
   function endSleeps(time: Date) {
@@ -832,7 +796,7 @@ export function useQuickLog({ child, rows, absentFeeds, dayRows, now, pastDay, w
     if (!time) return;
     if (openSleep) return endSleeps(time);
     const record = careWrite("sleep", child.id, {}, time);
-    return save("Sleep started", () => logCare(b, record, undefined, undefined, flow.hold()), { recordId: record.id, at: record.occurred_at });
+    return save("Sleep started", () => logCare(b, record, undefined, undefined, true), { recordId: record.id, at: record.occurred_at });
   }
   /** A timer tap waits on this phone as long as Undo is offered, however long that is for her. Tapping what saved opens the record. */
   async function heldTap(label: string, action: (hold: number) => Promise<{ ids: string[]; undo: () => Promise<unknown> } | null>, tap: PendingTap) {
@@ -879,7 +843,7 @@ export function QuickPanels({ quick, keepsPlace, section = "all", twoColumns }: 
     showStatus = section !== "panel";
   // Docked tiles sit under the status and anchor it; the lead and an inline log read from the top.
   const topDown = section === "status" || !!keepsPlace;
-  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined} onArm={flow.arm} onFix={flow.fix}
+  const justSaved = showStatus && !!saved && <SavedRow key={saved.key} saved={saved.held && !saved.held.every((id) => undoable(b.state.outbox.find((m) => m.id === id))) ? { ...saved, undo: undefined } : saved} compact={!!flow.panel} now={now} day={pastDay} timeZone={timeZone} color={savedRow?.data.color ?? undefined}
       texture={savedRow?.data.texture} textureNote={savedRow?.data.texture_note} photos={savedRow?.kind === "diaper" && photos(savedRow.space_id)} onUndo={() => void undo()}
       onGone={() => setSaved(keepsPlace ? keepPlace(saved) : (current) => (current?.key === saved.key ? null : current))}
       onMove={(iso) => {

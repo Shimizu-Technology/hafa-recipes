@@ -33,4 +33,10 @@ describe("private family agent review is not public permission", () => {
     vi.stubEnv("EXPO_PUBLIC_BABY_RELEASE_AUDIENCE", "private-family");
     expect((await import("../app.config")).default.extra?.healthAudience).toBe("private-family");
   });
+  it("updates only binaries with the same native fingerprint, without blocking launch", async () => {
+    vi.stubEnv("EXPO_PUBLIC_BABY_RELEASE_AUDIENCE", "private-family");
+    const config = (await import("../app.config")).default;
+    expect(config.runtimeVersion).toEqual({ policy: "fingerprint" });
+    expect(config.updates).toEqual({ url: `https://u.expo.dev/${config.extra?.eas?.projectId}`, checkAutomatically: "ON_LOAD", fallbackToCacheTimeout: 0 });
+  });
 });

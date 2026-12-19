@@ -1,8 +1,9 @@
 import type { ExpoConfig } from "expo/config";
 const babyShareActivation = require("./plugins/share-activation.cjs") as string;
 const { assertHealthRelease } = require("./lib/health-release.cjs");
-// Fail closed for direct builds/exports, which may have no EAS_BUILD_PROFILE.
-// This app has no expo-updates/OTA path; a future one must preserve this gate.
+// Fail closed for direct builds, exports and OTA updates, which may have no EAS_BUILD_PROFILE.
+// Updates go only through scripts/publish-update.mjs, which sets the audience for the channel and keeps this gate.
+// healthAudience stays in `extra`: it is part of the runtime fingerprint, so family and public binaries never share updates.
 // Local npm commands and the family EAS profile explicitly select private-family.
 const healthAudience = process.env.EXPO_PUBLIC_BABY_RELEASE_AUDIENCE ?? "public";
 assertHealthRelease(healthAudience);
@@ -17,6 +18,10 @@ const config: ExpoConfig = {
   slug: "hafa-baby",
   owner: "shimizutechnology",
   version: "1.2.0",
+  // An update reaches only binaries whose native fingerprint matches (widget, share extension, App Intents included).
+  runtimeVersion: { policy: "fingerprint" },
+  // Check on launch without waiting (fallbackToCacheTimeout 0); a downloaded update applies on the next cold start.
+  updates: { url: `https://u.expo.dev/${projectId}`, checkAutomatically: "ON_LOAD", fallbackToCacheTimeout: 0 },
   scheme: "hafababy",
   orientation: "portrait",
   userInterfaceStyle: "automatic",

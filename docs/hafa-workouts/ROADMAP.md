@@ -73,6 +73,73 @@ How it's built:
 
 **X4 controls:** intents live in the watch target. Today's class selects a plan dated today (local watch date), falling back to Open timer; Run is omitted until X7. Health authorization precedes the setup-help screen. One advance intent is donated after collection begins, including touch-started classes. Every applied advance has a ten-second Undo target; part-boundary events are checkpointed and held during that window so Undo does not leave false Health activities. Pause/resume remain immediate. End/Skip/Save commit an outstanding advance.
 
+## Over-the-air updates (2026-12-20)
+
+Leon approved EAS Update for Workouts on 2026-12-20. Builds that include
+`expo-updates` (the first TestFlight build after this change and later) check
+for an update when the app opens and apply it on the next cold start. An update
+never reloads the app while it is open, so a workout in progress is never
+interrupted. Builds made before this change can't receive updates.
+
+**What can go over the air:** JavaScript and assets, such as screens, copy,
+styles, in-app images (not the app icon or splash, which need a build) and
+bug fixes in `app/`, `components/` and `lib/`.
+
+**What needs a new TestFlight build:** the watch app (`targets/watch/`), the
+share extension, Health and other entitlements, native modules (`modules/`),
+config plugins, new or upgraded native packages, `app.config.ts` changes and
+Expo SDK upgrades. The runtime version uses the `fingerprint` policy, and
+`fingerprint.config.js` adds `targets/` to it, so an update only reaches
+builds whose native code matches. If a change touches native code, the
+update goes to a runtime no installed build has, and nobody receives it.
+
+**Process.** Publish once per reviewed change; never retry in a loop.
+
+1. Merge the reviewed PR to `main` and finish its QA.
+2. From a clean checkout of `origin/main` in `workouts-mobile/`, run
+   `npm run publish:update -- --channel preview --message "<what changed>"`.
+   The script refuses a dirty tree or a HEAD that isn't `origin/main`, prints
+   the runtime fingerprint and asks you to type the channel name. It publishes
+   once with `eas update --channel <c> --environment <c>`. Add `--dry-run` to
+   see everything, including the env check, without publishing.
+
+   **Environment.** `eas update` loads only the EAS server variables for
+   `--environment <c>`; it never reads `build.<profile>.env` from `eas.json`.
+   The script drops every `EXPO_PUBLIC_*` key from your shell, then adds the
+   `env` of the one `eas.json` profile whose `channel` is `<c>` (so
+   `EXPO_PUBLIC_APP_ENV` matches the build), and refuses if no profile or more
+   than one uses that channel. Before publishing it reads the EAS environment
+   with a read-only `eas env:list --format long`, in memory, and prints key
+   names and pass/fail only, never values. It refuses unless:
+
+   - `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and
+     `EXPO_PUBLIC_CLERK_ENVIRONMENT` (the keys `lib/config.ts` reads) are
+     string variables with Plain text (non-empty) or Sensitive visibility.
+     Secret, file, empty and unknown ones count as missing, because
+     `eas update` can't use them.
+   - On `production`, each Plain text value passes: Clerk environment is
+     `production`, the publishable key starts with `pk_live_`, and the API URL
+     is `https:` on a non-local host. Sensitive values can't be read, so they
+     aren't checked.
+   - No key the `eas.json` profile sets (`EXPO_PUBLIC_APP_ENV`) is also on EAS,
+     unless it's Plain text with the same value. An EAS variable would override
+     `eas.json`, so a Sensitive, Secret or different one is refused.
+
+   It also reports the optional `EXPO_PUBLIC_WORKOUTS_WEBSITE_URL` (without
+   it, share links stay `hafaworkouts://` links) and
+   `EXPO_PUBLIC_SOURCE_PLAYBACK_MODE`. If the check can't run (offline, not
+   logged in, output it doesn't recognize), it refuses unless you pass
+   `--skip-env-check` after confirming those keys another way. That flag
+   can't be combined with `--yes`, so you always type the channel name, and it
+   never overrides a check that ran and failed.
+3. Verify on an internal `preview` profile build: open the app, close it
+   fully, open it again and check the change.
+4. Repeat with `--channel production`. TestFlight builds use the production channel.
+5. To roll back, run `eas update:rollback` (or republish the previous update
+   with `eas update:republish`). A phone needs two cold starts to pick it up:
+   the first downloads the rollback, the next applies it. Close the app fully
+   and reopen it twice.
+
 ## The goal
 
 > I see a workout video, share it to the app like I do for Recipes, and it

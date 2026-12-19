@@ -17,7 +17,8 @@
     "export:web": "expo export --platform web",
     "audit:runtime": "node scripts/audit-runtime.mjs",
     "export:all": "expo export --platform all --source-maps",
-    "check:native-bundles": "node scripts/check-native-bundles.mjs"
+    "check:native-bundles": "node scripts/check-native-bundles.mjs",
+    "publish:update": "node scripts/publish-update.mjs"
   },
   "dependencies": {
     "@bacons/apple-targets": "5.0.0",
@@ -57,6 +58,7 @@
     "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
+    "expo-updates": "~57.0.29",
     "expo-web-browser": "~57.0.3",
     "markdown-it": "14.3.3",
     "react": "19.2.3",

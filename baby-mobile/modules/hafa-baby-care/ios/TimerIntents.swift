@@ -13,7 +13,7 @@ import UIKit
 
 struct StartFeedIntent: LiveActivityIntent {
   static let title: LocalizedStringResource = "Start a feed"
-  static let description = IntentDescription("Starts a breastfeed on the side to offer next.")
+  static let description = IntentDescription("Starts a breastfeed on the side chosen, or the side to offer next.")
   static let isDiscoverable = false
   // Locked-phone taps should work without opening the app (design 2e; checked on devices in Q1).
   static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
@@ -22,12 +22,15 @@ struct StartFeedIntent: LiveActivityIntent {
   @Parameter(title: "Space") var spaceId: String?
   @Parameter(title: "Baby") var childId: String?
   @Parameter(title: "Generation") var generation: Int?
+  /// "left" or "right" from the medium widget's side buttons. Nil (an older widget's Start feed): the side to offer next.
+  @Parameter(title: "Side") var side: String?
 
   init() {}
-  init(binding: BabyCareBinding?) {
+  init(binding: BabyCareBinding?, side: String? = nil) {
     spaceId = binding?.spaceId
     childId = binding?.childId
     generation = binding?.generation
+    self.side = side
   }
 
   var binding: BabyCareBinding? {
@@ -37,7 +40,7 @@ struct StartFeedIntent: LiveActivityIntent {
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.start(expected: binding)
+    await BabyTimerTaps.start(expected: binding, side: side)
     #endif
     return .result()
   }
@@ -52,16 +55,33 @@ struct SwitchFeedSideIntent: LiveActivityIntent {
   var recordId: String
 
   @Parameter(title: "Current side") var fromSide: String?
+  /// The baby the medium widget drew the button for, so a Switch left showing after the widget moved to another baby
+  /// queues nothing. Nil from the Lock Screen (its activity names the baby) and from a Switch archived before these.
+  @Parameter(title: "Space") var spaceId: String?
+  @Parameter(title: "Baby") var childId: String?
+  @Parameter(title: "Generation") var generation: Int?
+  /// True from the medium widget, whose Switch is drawn from the shared store rather than this phone's card. Nil from
+  /// the Lock Screen and from a Switch archived before this: the card decides, as before.
+  @Parameter(title: "From widget") var fromWidget: Bool?
 
   init() {}
-  init(recordId: String, from side: String) {
+  init(recordId: String, from side: String, binding: BabyCareBinding? = nil, widget: Bool = false) {
     self.recordId = recordId
     fromSide = side
+    spaceId = binding?.spaceId
+    childId = binding?.childId
+    generation = binding?.generation
+    fromWidget = widget ? true : nil
+  }
+
+  var binding: BabyCareBinding? {
+    guard let spaceId, let childId, let generation else { return nil }
+    return BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation)
   }
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.switchSide(recordId, from: fromSide)
+    await BabyTimerTaps.switchSide(recordId, from: fromSide, expected: binding, widget: fromWidget == true)
     #endif
     return .result()
   }
@@ -104,13 +124,27 @@ struct StopFeedIntent: LiveActivityIntent {
 
   @Parameter(title: "Feed")
   var recordId: String
+  /// As on `SwitchFeedSideIntent`: the medium widget's baby. Nil from the Lock Screen and from a Stop archived before these.
+  @Parameter(title: "Space") var spaceId: String?
+  @Parameter(title: "Baby") var childId: String?
+  @Parameter(title: "Generation") var generation: Int?
 
   init() {}
-  init(recordId: String) { self.recordId = recordId }
+  init(recordId: String, binding: BabyCareBinding? = nil) {
+    self.recordId = recordId
+    spaceId = binding?.spaceId
+    childId = binding?.childId
+    generation = binding?.generation
+  }
+
+  var binding: BabyCareBinding? {
+    guard let spaceId, let childId, let generation else { return nil }
+    return BabyCareBinding(spaceId: spaceId, childId: childId, generation: generation)
+  }
 
   func perform() async throws -> some IntentResult {
     #if !HAFA_BABY_CARE_EXTENSION
-    await BabyTimerTaps.stop(recordId)
+    await BabyTimerTaps.stop(recordId, expected: binding)
     #endif
     return .result()
   }
@@ -158,11 +192,11 @@ enum BabyTimerTaps {
 
   private static func until(_ now: Date) -> Date { now.addingTimeInterval(BabyCareShared.undoShown) }
 
-  /// A running feed on the side to offer next, held for Undo. Nothing when one is running already (a double tap
+  /// A running feed on `side` (left or right), or else the side to offer next, held for Undo. Nothing when one is running already (a double tap
   /// included), the baby isn't born, or the widget can't log (signed out, or its token refused: the widget says so).
-  static func start(expected: BabyCareBinding? = nil, now: Date = Date()) async {
+  static func start(expected: BabyCareBinding? = nil, side: String? = nil, now: Date = Date()) async {
     let store = BabyCareStore.shared
-    guard let started = (try? store.enqueueFeedStart(expected: expected, now: now)) ?? nil else { return reload() }
+    guard let started = (try? store.enqueueFeedStart(expected: expected, side: side, now: now)) ?? nil else { return reload() }
     let tap = started.tap
     let attributes = BabyTimerAttributes(recordId: started.recordId, kind: "feeding", spaceId: tap.spaceId, childId: tap.childId, generation: tap.generation)
     let fresh = BabyTimerRequests.startContent(side: started.side, at: now, childLabel: label(store))
@@ -171,16 +205,22 @@ enum BabyTimerTaps {
     await afterHold(started.recordId)
   }
 
-  static func switchSide(_ recordId: String, from displayed: String?, now: Date = Date()) async {
+  /// `expected` is the baby the medium widget drew the Switch for; the Lock Screen's activity names its own. `widget`:
+  /// the tap came from the medium widget (`BabyTimerRequests.switchPlan`).
+  static func switchSide(_ recordId: String, from displayed: String?, expected: BabyCareBinding? = nil, widget: Bool = false,
+                         now: Date = Date()) async {
     let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
     if current?.endedAt != nil { return }
-    if current?.isPaused == true { return reload() }
-    let liveSide = current?.side ?? runningSide(store, recordId)
-    guard let side = BabyTimerRequests.switchDestination(from: displayed, current: liveSide) else { return reload() }
+    guard let binding = feedBinding(recordId, expected) else { return reload() }
+    // The feed as the widget drew it, with its Start, Switch and Pause taps from here: with no card on this phone, and
+    // for the widget's own Switch, which may be drawn from a newer side than the card's.
+    let drawn = current == nil || widget ? (try? store.runningFeed(now: now)) ?? nil : nil
+    guard let plan = BabyTimerRequests.switchPlan(recordId: recordId, displayed: displayed, card: current, drawn: drawn,
+                                                  widget: widget, at: now) else { return reload() }
     let tap: BabyCarePendingTap?
     do {
-      tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: side, sideBefore: current?.side,
-                                        expected: BabyTimerActivities.binding(for: recordId), now: now)
+      tap = try store.enqueueFeedAction(recordId: recordId, action: "switch", side: plan.side, sideBefore: plan.card?.side,
+                                        expected: binding, now: now)
     } catch BabyCareError.notBorn {
       return reload()
     } catch BabyCareError.wrongBinding {
@@ -189,8 +229,8 @@ enum BabyTimerTaps {
       return await noteReconnect(recordId, current)
     }
     guard let tap else { return }
-    if let current {
-      await BabyTimerActivities.update(recordId, current.switched(at: now).undoable(tap.id, action: "switch", until: until(now), before: current))
+    if let before = plan.card {
+      await BabyTimerActivities.update(recordId, before.switched(at: now).undoable(tap.id, action: "switch", until: until(now), before: before))
     }
     reload()
     await afterHold(recordId)
@@ -219,13 +259,14 @@ enum BabyTimerTaps {
   }
 
   /// The activity shows the ended feed with Undo; it ends once the Undo has run out and the Stop has gone.
-  static func stop(_ recordId: String, now: Date = Date()) async {
+  static func stop(_ recordId: String, expected: BabyCareBinding? = nil, now: Date = Date()) async {
     let store = BabyCareStore.shared, current = BabyTimerActivities.state(for: recordId)
     if current?.endedAt != nil { return }
+    guard let binding = feedBinding(recordId, expected) else { return reload() }
     let tap: BabyCarePendingTap?
     do {
       tap = try store.enqueueFeedAction(recordId: recordId, action: "finish", sideBefore: current?.side,
-                                        expected: BabyTimerActivities.binding(for: recordId), now: now)
+                                        expected: binding, now: now)
     } catch BabyCareError.notBorn {
       return reload()
     } catch BabyCareError.wrongBinding {
@@ -266,8 +307,12 @@ enum BabyTimerTaps {
     reload()
   }
 
-  private static func runningSide(_ store: BabyCareStore, _ recordId: String) -> String? {
-    (try? store.state())?.snapshot?.running.first { $0.recordId == recordId }?.currentSide
+  /// The baby a Switch or Stop is for: the feed's activity's, else the one the widget drew the button for. `.some(nil)`
+  /// when neither names one (an older widget's tap); nil, so nothing is queued, when the two disagree.
+  private static func feedBinding(_ recordId: String, _ expected: BabyCareBinding?) -> BabyCareBinding?? {
+    let live = BabyTimerActivities.binding(for: recordId)
+    if let live, let expected, live != expected { return nil }
+    return .some(live ?? expected)
   }
 
   /// The tap couldn't be queued (no usable token): the activity says to open the app, rather than seeming to take it.

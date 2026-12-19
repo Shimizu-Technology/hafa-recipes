@@ -318,6 +318,7 @@ No partition switching. One actor vault, as today.
 - If `access_version` changed, the client resets from a fresh snapshot. Removing an attachment reference also advances access versions: discard the old snapshot so formerly readable upload metadata is evicted without disclosing never-readable upload IDs.
 - **Baseline:** F3's rerun gives every existing row a positive `change_seq`, so a snapshot from 0 includes them. R1 ships only after every writer in F4 uses `touch()`.
 - Called every 15 seconds in the foreground, on open and on reconnect.
+- **One-tap logs go at once (E2, Leon, Dec 20):** a new diaper, bottle, feed, finished feed, sleep, medicine dose or tracker reading is sent as soon as it's tapped, no longer held while Undo shows. Undo shows just as long (8 s, 20 s with VoiceOver). It takes the log off the phone if its request hasn't begun (always the case offline). Otherwise it queues an ordinary delete behind the save, so the other phone may see the log for a moment. Care logs delete for good, so an undone log never shows in Recently Deleted. A feed's Done, a side switch and a sleep's End still wait while Undo shows, because the API treats an accepted finish as final.
 
 ### 7 Feeds
 
@@ -1196,8 +1197,8 @@ gate and the API/Ask gate must remain closed until their release requirements pa
 shipped wording and WHO chart permission, resolve prematurity/chart handling and
 record both dated approvals in `baby-mobile/lib/health-release.cjs`. The `production`
 EAS profile selects `public` and fails configuration until both records exist.
-Unspecified audiences fail closed too, including direct builds and exports;
-`expo-updates` is not installed, so this app has no current OTA release path;
+Unspecified audiences fail closed too, including direct builds, exports and OTA updates;
+over-the-air updates keep this gate (see "Over-the-air updates" below);
 local npm QA commands explicitly select `private-family`.
 The explicit `family` build is for the private family only; never submit that binary
 for public distribution. The app cannot prevent an operator from manually distributing
@@ -1275,6 +1276,84 @@ the temporary native build/worktree and disposable database were cleaned.
 The held implementation branches remain for independent review; no final-head
 review approval, deployment or TestFlight availability is claimed.
 
+
+### Over-the-air updates
+
+Builds from the commit that added `expo-updates` (TestFlight 93 onward) check for an update each time the app
+launches. They never wait for it: launch uses what's on the phone (`fallbackToCacheTimeout: 0`), and a downloaded
+update takes effect on the next cold start, so nothing reloads while someone is logging at 3 AM. Settings shows
+"Built-in" or the first characters of the running update's ID beside the build number.
+
+**What can go over the air:** JavaScript and in-app images and fonts: screens, copy, logic, and images the app shows.
+**What needs a new build:** the app icon and splash screen, the widget and Live Activity, the share extension and its
+fonts, App Intents, entitlements and permissions, native modules (`modules/`), config plugins, Expo SDK upgrades and
+anything else native. `runtimeVersion` uses the fingerprint policy, so a native change gives the binary a new runtime
+version, and updates published from that code never reach older binaries. `fingerprint.config.js` adds the widget
+Swift and the share extension's Swift, image and fonts, which plugins copy in at prebuild and the fingerprint can't
+see on its own.
+
+**Channels and audience.** Each EAS build profile listens to its own channel: `family`, `production`, `preview`,
+`development`. An update for a channel must be bundled with that channel's health audience: `private-family` for
+`family`, `preview` and `development`; `public` for `production`, which stays closed until the clinician review and WHO
+chart permission are recorded. The audience is in `extra.healthAudience`, which is part of the fingerprint, so a family
+binary and a public binary never share a runtime version and can't take each other's updates even on the wrong
+channel.
+
+**Publishing goes only through the script.** Never run `eas update` by hand. A bundle with the wrong sign-in or API
+configuration doesn't crash: `app/_layout.tsx` shows a configuration notice instead, so `expo-updates` never rolls it
+back. Leon and Kami would be locked out of their offline logs and the Help screens until a fixed update reached them.
+`eas update --environment <env>` doesn't read the eas.json build env; it uses the EAS server variables for that
+environment (which win) and whatever `EXPO_PUBLIC_*` values the shell happens to hold. The script removes that
+guesswork:
+
+- It builds the bundle's env from this shell minus every `EXPO_PUBLIC_*` key, plus exactly the channel's eas.json
+  profile env (`family` gets production's values plus its own: `EXPO_PUBLIC_APP_ENV` and the audience).
+- It reads the target EAS environment with the read-only `eas env:list <env> --format long --scope project`, evaluated
+  with the channel's audience. It reads only the `Environment: <env>` section and needs each variable's structured
+  Name, Visibility (`PUBLIC`, `SENSITIVE` or `SECRET`), type (`string` or `file`) and Environments (which must include
+  `<env>`). A missing target header, a block it can't read, or an unknown visibility or type means the check couldn't
+  run, and it refuses. The only empty answer it accepts is "No variables found for this environment." If `env:list`
+  itself fails, it reports only the exit status or signal, never the output, which can hold values.
+- It requires `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` and `EXPO_PUBLIC_CLERK_ENVIRONMENT` as
+  usable variables in every environment: type string, plain text or sensitive, and for plain text a value that isn't
+  empty after trimming (eas update drops empty values and never loads secret or file ones). For `production`, plain-text
+  values must be a production Clerk environment, a `pk_live_` key and an https API on a public DNS name (never an IP
+  address, a single-label host, localhost or a `.local`/`.internal`/`.lan`/`.home.arpa` name), with no stray spaces. A
+  confirmation is always typed at a terminal; piped input is refused. Sensitive values
+  are masked, so they're accepted unchecked. Any key of the channel's eas.json profile that EAS also defines (the app
+  env, the audience) refuses unless the EAS one is a plain-text string with exactly the same value, because EAS would
+  win. It names keys and never prints values. EAS `preview` and `development` define no variables yet, so those
+  channels refuse with "Configure the EAS <env> variables first" until someone adds them.
+- It refuses unless the tree is clean, HEAD is on `origin/main` (`--allow-unmerged` only when deliberate), no local
+  value contradicts the channel's audience, the profile sets a non-blank `EXPO_PUBLIC_APP_ENV`, and
+  `assertHealthRelease` passes. `--allow-unmerged` skips only the `origin/main` check, never the EAS checks, and it
+  can't be combined with `--yes` (it can with `--dry-run`). It checks the arguments, the channel and the health gate
+  before any `git fetch` or `eas` call.
+
+Run `node scripts/publish-update.mjs <channel> --message "<what changed>" --dry-run` from `baby-mobile` first: it does
+every check, prints the commit, runtime fingerprint and which keys come from eas.json and EAS, and publishes nothing.
+Then run it without `--dry-run`. It asks you to type the channel name (`--yes` skips that), runs `eas update` once for
+iOS, and never retries. Use eas-cli 19.1 or newer (`EAS_BIN=/opt/homebrew/bin/eas` if the nodenv `eas` is older).
+
+**Process.** One publish per reviewed change, never looped:
+
+1. Merge the reviewed change and pass QA on a build or simulator from that commit.
+2. Dry-run, then publish to the channel (usually `family`).
+3. Verify on a phone. Applying an update takes two cold starts: open the app and keep it open and online for a minute
+   so the download finishes, close it fully, then open it again. Check Settings shows the new update ID and the fix
+   works.
+4. To roll back, republish the last good update group, or send phones back to the code built into their binary. Every
+   EAS command that reads the app config needs the channel's audience in front, or the health gate stops it:
+
+   ```sh
+   # The last good update group, by ID from the EAS dashboard or `eas update:list`:
+   EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family eas update:republish --group <group ID> --platform ios --message "Roll back <what>"
+   # Or the binary's own built-in code, for one runtime version:
+   EXPO_PUBLIC_BABY_RELEASE_AUDIENCE=private-family eas update:roll-back-to-embedded --channel family --runtime-version <fingerprint> --platform ios --message "Roll back <what>"
+   ```
+
+   `eas update:rollback` takes no channel: it only asks which of these two to run. A rollback travels like an update,
+   so it also takes two cold starts, with the first launch kept online until the download finishes.
 
 ### November 7: mixed parent/baby urgent replies
 
