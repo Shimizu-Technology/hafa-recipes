@@ -368,7 +368,9 @@ async def photos_kept(db, access, row):
     if recovery and shared_holds_enabled():
         return True
     # With the writer paused, accepting only unshared photos would disclose a hidden link.
-    if enabled and row.kind in HIDDEN_PHOTO_KINDS and access.grant(row, kinds=False).role == "caregiver":
+    # Only a bottle holds a feed's photos, and the method is the caregiver's to see, so a nursing feed hints at nothing.
+    can_hide = row.kind in HIDDEN_PHOTO_KINDS and not (row.kind == "feeding" and row.data.get("method") != "bottle")
+    if enabled and can_hide and access.grant(row, kinds=False).role == "caregiver":
         return False
     photos = await photos_of(db, access, row.generation, row.data.get("attachment_ids") or [])
     if not photos or not recovery:

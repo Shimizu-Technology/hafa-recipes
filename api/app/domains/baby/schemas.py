@@ -626,6 +626,11 @@ class FeedingData(DomainModel):
     made: BottleAmount | None = Field(default=None, exclude_if=lambda value: value is None)
     # A formula feed from the leftover of an earlier bottle: that feed's id. It takes from that bottle and keeps its hour.
     from_bottle: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    # A bottle's photos, in the order she keeps them (#1242). Omitted when empty, so creation hashes don't change; an
+    # edit that doesn't send them keeps them (router.feed_patch_data). The parents' own, like a diaper's (HIDDEN_PHOTO_KINDS).
+    attachment_ids: list[UUID] = Field(
+        default_factory=list, max_length=20, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def amount_requires_unit(self):
@@ -648,6 +653,12 @@ class FeedingData(DomainModel):
             self.made, self.from_bottle = None, None
         if self.made is not None and self.from_bottle is not None:
             raise ValueError("A bottle is either new or from the leftover, not both")
+        # Only a bottle holds photos, so a caregiver can always delete a nursing feed (trash.photos_kept). Changing
+        # a pictured bottle to another method is refused rather than dropping its photos.
+        if self.attachment_ids and self.method != "bottle":
+            raise ValueError("Only a bottle feed can hold photos; take them off first")
+        if len(set(self.attachment_ids)) != len(self.attachment_ids):
+            raise ValueError("A photo is on this feed once")
         return self
 
 

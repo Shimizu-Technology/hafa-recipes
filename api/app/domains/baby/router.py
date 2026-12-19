@@ -473,7 +473,7 @@ def feed_patch_data(current, patch):
     Changing a side or duration by hand is the exception: the parent knows better than the
     taps, so the feed becomes a plain finished entry that a late tap cannot overwrite.
     """
-    data = kept_additions(current, patch, ("state", "end_at", "contents", "made", "from_bottle"))
+    data = kept_additions(current, patch, ("state", "end_at", "contents", "made", "from_bottle", "attachment_ids"))
     data.pop("actions", None)
     if not current.get("actions"):
         return data
@@ -1735,7 +1735,8 @@ async def save_record(db, body, actor, generation, client, access, bound_child=N
         raise HTTPException(403, "This role cannot save this kind of item")
     caregiving = access.enabled and access.target.role == "caregiver"
     if caregiving and body.kind in HIDDEN_PHOTO_KINDS - {"milestone"} and body.data.get("attachment_ids"):
-        raise HTTPException(403, "Only a parent can add photos to a diaper" if body.kind == "diaper" else "Only a parent can add papers to a visit")
+        raise HTTPException(403, {"diaper": "Only a parent can add photos to a diaper", "feeding": "Only a parent can add photos to a feed"}
+                            .get(body.kind, "Only a parent can add papers to a visit"))
     if caregiving and body.kind == "milestone" and any(
             str(value) not in access.own_assets for value in body.data.get("attachment_ids") or []):
         # A caregiver's milestone holds only their own photos; another's can't be re-attached to reach them (#988).
