@@ -5,6 +5,7 @@ import { answer, day } from "./care-stats-fixtures";
 import { addDays } from "./tracker";
 import { compareDays, countChange, dailyBottles, perDay, trendRange, type Period } from "./care-trends";
 import { duration } from "./care-format";
+import { basedOn } from "./care-stats";
 
 const m = vi.hoisted(() => ({ child: "a", push: vi.fn(), read: vi.fn() }));
 vi.mock("expo-router", () => ({ router: { push: m.push }, useLocalSearchParams: () => ({ child: m.child }) }));
@@ -48,6 +49,73 @@ it("separates missing logs from zero poo and adds bottle amounts in one unit", (
   expect(countChange(periods, "Poo")).toBe("14 fewer logged");
   expect(periods[0].bottles?.text).toBe("about 165 mL (5.5 oz)");
   expect(periods[0].nursing).toBe(22);
+});
+describe("Compare days sleep days, as the API counts them", () => {
+  // Guam, one day a period: Jan 6 is Previous, Jan 7 is Latest. Spans are the API's pieces, cut at each midnight.
+  const span = (record_id: string, from: string, to: string) => ({ record_id, from, to });
+  function nights(first: ReturnType<typeof span>[], second: ReturnType<typeof span>[], minutes: [number, number]) {
+    const from = trendRange(today, 1).from, stats = answer([first, second].map((spans, i) =>
+      day(addDays(from, i), false, { sleep: { total_minutes: minutes[i], longest_minutes: minutes[i], spans } })), "custom");
+    stats.range.start = "2027-01-06T00:00:00+10:00";
+    return stats;
+  }
+  // 8 PM Jan 6 to 6 AM Jan 7: four hours on the 6th, six carried over into the 7th.
+  const overnight = [span("night", "2027-01-06T10:00:00+00:00", "2027-01-06T14:00:00+00:00"),
+    span("night", "2027-01-06T14:00:00+00:00", "2027-01-06T20:00:00+00:00")] as const;
+
+  it("doesn't count a day whose only sleep carried over from the night before", () => {
+    const [latest, previous] = compareDays(nights([overnight[0]], [overnight[1]], [240, 360]), today, 1)!;
+    expect([previous.sleepDays, previous.sleep]).toEqual([1, 240]);
+    // Six hours on the 7th, but nothing began on it: no sleep day, and its minutes stay out of the average, as the API's do.
+    expect([latest.sleepDays, latest.sleep]).toEqual([0, 0]);
+  });
+  it("counts that day once anything began on it: a feed, a diaper or a nap", () => {
+    const fed = nights([overnight[0]], [overnight[1]], [240, 360]);
+    fed.days[1].feeding.count = 1;
+    expect(compareDays(fed, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 360 });
+    const changed = nights([overnight[0]], [overnight[1]], [240, 360]);
+    changed.days[1].diapers = { count: 1, pee: 1, poo: 0, dry: 0 };
+    expect(compareDays(changed, today, 1)![0].sleepDays).toBe(1);
+    const nap = nights([overnight[0]], [overnight[1], span("nap", "2027-01-07T03:00:00+00:00", "2027-01-07T04:00:00+00:00")], [240, 420]);
+    expect(compareDays(nap, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 420 });
+  });
+  it("doesn't count the first day for a sleep begun before the report", () => {
+    // From 9 PM Jan 5, cut at the report's start.
+    const early = nights([span("before", "2027-01-05T14:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [360, 0]);
+    expect(compareDays(early, today, 1)![1].sleepDays).toBe(0);
+    const begun = nights([span("first", "2027-01-05T15:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [300, 0]);
+    expect(compareDays(begun, today, 1)![1].sleepDays).toBe(1);
+  });
+  it("over several days a period, keeps a carried-over day's minutes out and a logged day's in", () => {
+    // Two days a period, Jan 4–5 and Jan 6–7. 8 PM Jan 5 to 6 AM Jan 6 runs over into Latest's first day; a nap from
+    // exactly midnight on Jan 7 began that day, so the 7th counts though nothing else did.
+    const from = trendRange(today, 2).from, spans = [[],
+      [span("night", "2027-01-05T10:00:00+00:00", "2027-01-05T14:00:00+00:00")],
+      [span("night", "2027-01-05T14:00:00+00:00", "2027-01-05T20:00:00+00:00")],
+      [span("midnight", "2027-01-06T14:00:00+00:00", "2027-01-06T16:00:00+00:00")]], minutes = [0, 240, 360, 120];
+    const stats = answer(spans.map((pieces, i) =>
+      day(addDays(from, i), false, { sleep: { total_minutes: minutes[i], longest_minutes: minutes[i], spans: pieces } })), "custom");
+    stats.range.start = "2027-01-04T00:00:00+10:00";
+    const [latest, previous] = compareDays(stats, today, 2)!;
+    expect([previous.sleepDays, previous.sleep, previous.sleepShown]).toEqual([1, 240, 240]);
+    // The 6th's six carried-over hours stay on its bar but out of the average; the 7th's midnight nap counts.
+    expect([latest.sleepDays, latest.sleep, latest.sleepShown]).toEqual([1, 120, 480]);
+  });
+  it("counts a day a sleep began on that hasn't ended yet, but not its minutes", () => {
+    // Six hours carried into the 7th, and a sleep from 1 PM that afternoon still going.
+    const open = nights([overnight[0]], [overnight[1]], [240, 360]);
+    open.sleep.open = [{ record_id: "now", started_at: "2027-01-07T13:00:00+10:00" }];
+    expect(compareDays(open, today, 1)![0]).toMatchObject({ sleepDays: 1, sleep: 360 });
+    // One still going from before the report doesn't make its first day count.
+    const before = nights([span("before", "2027-01-05T14:00:00+00:00", "2027-01-05T20:00:00+00:00")], [], [360, 0]);
+    before.sleep.open = [{ record_id: "old", started_at: "2027-01-05T21:00:00+10:00" }];
+    expect(compareDays(before, today, 1)![1].sleepDays).toBe(0);
+  });
+  it("counts every day with minutes from an API that sends no spans", () => {
+    const old = nights([], [], [240, 360]);
+    old.days.forEach(d => { delete d.sleep.spans; });
+    expect(compareDays(old, today, 1)!.map(p => p.sleepDays)).toEqual([1, 1]);
+  });
 });
 function bottleDays(bottles: { ml: number; oz: number }[]) {
   const from = trendRange(today, bottles.length / 2).from;
@@ -227,6 +295,43 @@ it("compares sleep a day and opens its logs", async () => {
   const bar = all("StatBars")[1].props.bars[0];
   expect([bar.cap, bar.spoken]).toEqual(["–", "Dec 25, Sleep, none logged"]);
   expect(all("StatBars")[0].props.bars[0].cap).toBe("10h");
+});
+describe("a Compare days period whose only sleep carried over", () => {
+  const piece = (record_id: string) => ({ record_id, from: "2026-12-24T14:00:00+00:00", to: "2026-12-25T14:00:00+00:00" });
+  function quiet(sleep: (i: number) => { minutes: number; spans: ReturnType<typeof piece>[] }) {
+    const stats = sample();
+    stats.range.start = "2026-12-25T00:00:00+10:00";
+    stats.days.forEach((d, i) => {
+      d.feeding.count = 0; d.diapers = { count: 0, pee: 0, poo: 0, dry: 0 };
+      const { minutes, spans } = sleep(i);
+      d.sleep = { total_minutes: minutes, longest_minutes: minutes, spans };
+    });
+    return stats;
+  }
+  async function sleepRows(stats: ReturnType<typeof sample>) {
+    m.read.mockReturnValue({ stats });
+    await mount();
+    await act(async () => all("FilterChips")[0].props.onChange("Sleep"));
+    return all("QuietRow");
+  }
+  const waiting = "– per day · starts after a full day is logged";
+
+  it("keeps its bars and says the average waits, as Stats does, instead of no sleep logged", async () => {
+    // A nap on Dec 30, then a night from Dec 31 into Jan 1, the Latest period's first and only day with sleep.
+    const rows = await sleepRows(quiet(i => i === 5 ? { minutes: 60, spans: [piece("nap")] }
+      : i === 6 || i === 7 ? { minutes: 300, spans: [piece("night")] } : { minutes: 0, spans: [] }));
+    expect(rows.map(n => n.props.detail)).toEqual([waiting, `${duration(180)} per day · ${basedOn(2, 7)}`]);
+    expect(rows[0].props.spokenDetail).toBe("No average yet, starts after a full day is logged");
+    expect(JSON.stringify(screen.toJSON())).not.toContain("No sleep logged");
+    expect(all("StatBars")[0].props.bars[0].cap).toBe("5h");
+  });
+  it("shows the card when neither period has a day a sleep began on", async () => {
+    // One long sleep begun before the report: every day carries it over.
+    const rows = await sleepRows(quiet(() => ({ minutes: 1440, spans: [piece("long")] })));
+    expect(rows.map(n => n.props.detail)).toEqual([waiting, waiting]);
+    expect(JSON.stringify(screen.toJSON())).not.toContain("No sleep logged in either period");
+    expect(all("StatBars")).toHaveLength(2);
+  });
 });
 it("shows bottle amounts in one unit and explains the conversion once", async () => {
   const stats = sample();

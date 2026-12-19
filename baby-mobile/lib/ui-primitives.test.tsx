@@ -47,7 +47,7 @@ import { HeaderSearch } from "../components/header-search";
 import { MedicalSource } from "../components/medical-source";
 import * as uiForIcon from "../components/ui";
 import { AccountButton, CareActions, HeaderIconButton, HeaderPill, HelpButton, TabActions, TabStack, headerActions, initials } from "../components/tab-stack";
-import { Choice, Copy, PressTarget, Row, Chips, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
+import { Choice, Copy, PressTarget, Row, Chips, chipScroll, ToastProvider, Button, palettes, useToast, Screen, useColors, NativeHeaderContext, TabScreenContext, FilterChips, Card, Field, KeyboardSave, Section, sectionHeadingLimit, space } from "../components/ui";
 import { SyncStatus } from "../components/sync-status";
 import { heldReleased } from "./held-release";
 import { BannerShown } from "./offline-account";
@@ -306,6 +306,105 @@ it.each([false, true])("keeps long choices wrapping or horizontally intrinsic (s
   expect(renderer!.root.findByType("View" as React.ElementType).props.style.flexWrap).toBe(scroll ? "nowrap" : "wrap");
   expect(scrollers).toHaveLength(scroll ? 1 : 0);
   if (scroll) expect(scrollers[0].props.horizontal).toBe(true);
+});
+it("opens a sideways chip row with the chosen chip in view, and glides only to one chosen later", async () => {
+  const scrollTo = vi.fn(), layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 44 } } });
+  const row = (value: string) => <Chips scroll label="Baby" value={value} onChange={() => {}}
+    options={[{ label: "Everything", value: "" }, { label: "Maria Guadalupe", value: "a" }, { label: "Bo", value: "b" }]} />;
+  await act(async () => { renderer = create(row("a"), { createNodeMock: () => ({ scrollTo }) }); });
+  const chips = renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  // At the largest text the chosen name starts at 200pt and runs 260pt, half past a 320pt row.
+  await act(async () => { chips.forEach((chip, i) => chip.props.onLayout(layout([0, 200, 468][i], [190, 260, 36][i]))); });
+  expect(scrollTo).not.toHaveBeenCalled();
+  await act(async () => renderer!.root.findByType("ScrollView" as React.ElementType).props.onLayout(layout(0, 320)));
+  // At once on arrival, not animated, with 48pt of the row after it.
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ x: 188, animated: false });
+  await act(async () => renderer!.root.findByType("ScrollView" as React.ElementType).props.onScroll({ nativeEvent: { contentOffset: { x: 188 } } }));
+  // One already in view stays still; one off the leading edge glides back.
+  await act(async () => renderer!.update(row("b")));
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  await act(async () => renderer!.update(row("")));
+  expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: true });
+});
+describe("sideways chip rows", () => {
+  const layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 44 } } });
+  const scroller = () => renderer!.root.findByType("ScrollView" as React.ElementType);
+  const chips = () => renderer!.root.findAllByType("AnimatedPressable" as React.ElementType);
+  const babies = [{ label: "Everything", value: "" }, { label: "Maria Guadalupe", value: "a" }, { label: "Bo", value: "b" }];
+  function Row({ value, scroll = true, options = babies }: { value: string; scroll?: boolean; options?: typeof babies }) {
+    return <Chips scroll={scroll} label="Baby" value={value} onChange={() => {}} options={options} />;
+  }
+  async function open(element: React.ReactElement, scrollTo: ReturnType<typeof vi.fn>) {
+    await act(async () => { renderer = create(element, { createNodeMock: () => ({ scrollTo }) }); });
+  }
+  async function lay(frames: [number, number][], width = 320) {
+    await act(async () => { chips().forEach((chip, i) => chip.props.onLayout(layout(...frames[i]))); });
+    await act(async () => scroller().props.onLayout(layout(0, width)));
+  }
+
+  it("lines up the start of a chip too wide for the room after it, never clipping its first letters", () => {
+    const view = { x: 0, width: 320 };
+    // Wider than the row less 48pt: its end plus 48pt would pass its start, so it lines up its start.
+    expect(chipScroll({ x: 200, width: 300 }, view, 0, 0)).toBe(200);
+    // Wider than the row itself: still its start, never past it.
+    expect(chipScroll({ x: 200, width: 400 }, view, 0, 0)).toBe(200);
+    // A wide first chip already starts at the row's start, so the row stays still.
+    expect(chipScroll({ x: 0, width: 300 }, view, 0, 0)).toBeNull();
+    expect(chipScroll({ x: 0, width: 400 }, view, 0, 0)).toBeNull();
+    // Already scrolled to its start: still.
+    expect(chipScroll({ x: 200, width: 400 }, { x: 200, width: 320 }, 0, 0)).toBeNull();
+    // Filter chips: the start sits 16pt in, as the row's own padding keeps it.
+    expect(chipScroll({ x: 200, width: 400 }, view, 16, 32)).toBe(200);
+    // A chip that fits keeps 48pt of the row after it, and one off the leading edge 48pt before it.
+    expect(chipScroll({ x: 300, width: 100 }, view, 0, 0)).toBe(128);
+    expect(chipScroll({ x: 100, width: 40 }, { x: 200, width: 320 }, 0, 0)).toBe(52);
+  });
+  it("leaves a chosen first chip wider than the row where it starts", async () => {
+    const scrollTo = vi.fn();
+    await open(<Row value="" />, scrollTo);
+    await lay([[0, 400], [408, 260], [676, 36]]);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+  it("glides to a chosen chip past the trailing edge, at once with Reduce Motion", async () => {
+    const scrollTo = vi.fn();
+    await open(<Row value="" />, scrollTo);
+    await lay([[0, 110], [118, 260], [386, 36]]);
+    expect(scrollTo).not.toHaveBeenCalled();
+    await act(async () => renderer!.update(<Row value="b" />));
+    // Bo ends at 422pt: 48pt past it on a 320pt row.
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ x: 150, animated: true });
+    await act(async () => scroller().props.onScroll({ nativeEvent: { contentOffset: { x: 150 } } }));
+    mock.reduced = true;
+    await act(async () => renderer!.update(<Row value="" />));
+    expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: false });
+  });
+  it("shows a baby added and chosen at once when her chip lays out", async () => {
+    const scrollTo = vi.fn();
+    await open(<Row value="" />, scrollTo);
+    await lay([[0, 110], [118, 260], [386, 36]]);
+    const added = [...babies, { label: "Ana", value: "c" }];
+    // The choice arrives before the chip has laid out, so there's nowhere to go yet.
+    await act(async () => renderer!.update(<Row value="c" options={added} />));
+    expect(scrollTo).not.toHaveBeenCalled();
+    await act(async () => chips()[3].props.onLayout(layout(430, 44)));
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ x: 202, animated: true });
+    // Shown once; a later layout of the same chip leaves the row where she put it.
+    await act(async () => chips()[3].props.onLayout(layout(430, 44)));
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+  it("starts over when the row wraps and turns sideways again", async () => {
+    const scrollTo = vi.fn();
+    await open(<Row value="a" />, scrollTo);
+    await lay([[0, 190], [200, 260], [468, 36]]);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ x: 188, animated: false });
+    await act(async () => scroller().props.onScroll({ nativeEvent: { contentOffset: { x: 188 } } }));
+    await act(async () => renderer!.update(<Row value="a" scroll={false} />));
+    await act(async () => renderer!.update(<Row value="a" />));
+    // The new row opens on the chosen chip at once again, from its own start rather than the old row's offset.
+    await lay([[0, 190], [200, 260], [468, 36]]);
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+    expect(scrollTo).toHaveBeenLastCalledWith({ x: 188, animated: false });
+  });
 });
 
 it.each([1, 3.1])("keeps Undo above the native tab bar through a live fontScale change to %s", async fontScale => {
