@@ -5,7 +5,7 @@ import { replaceRecord } from "./outbox";
 import { currentListRows } from "./changes";
 import { createBabyApi } from "./api";
 import { emptyState, optimisticRecord, type DeviceState } from "./models";
-import { carePollMs, todayCareRows, useTodayCare } from "./today-care";
+import { arrivedSince, carePollMs, todayCareRows, useTodayCare } from "./today-care";
 
 const scope = vi.hoisted(() => ({ account: null as unknown, focused: true, appState: "active" }));
 vi.mock("./context", () => ({ useBaby: () => scope.account }));
@@ -505,6 +505,40 @@ describe("once the app fetches changes", () => {
     await render();
     expect(transport).toHaveBeenCalledTimes(2);
   });
+  it("shows a row the change feed brought since its last read at once, before reading again", async () => {
+    const transport = vi.fn(async (_url: string) => Response.json({ items: [], total: 0, has_more: false, server_now: "2026-10-19T01:00:00Z" }));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    expect(result.all).toEqual([]);
+    // Held: Today's own read hasn't answered yet.
+    transport.mockImplementation(() => new Promise(() => undefined));
+    const fromFeed = { ...care("other-phone"), revision: 1, updated_at: "2026-10-19T01:00:05Z" },
+      older = { ...care("gone-before"), revision: 1, updated_at: "2026-10-19T00:59:00Z" };
+    account.state = { ...account.state, records: [fromFeed, older] };
+    account.changeTick = 1;
+    await render();
+    expect(result.all.map((row) => row.id)).toEqual(["other-phone"]);
+  });
+  it("reads once more after a look a change arrived during, however many arrived", async () => {
+    let finish!: () => void;
+    const transport = vi.fn(async (_url: string) => page([]));
+    const account = setup(transport) as ReturnType<typeof setup> & { changeTick?: number };
+    Object.assign(account.state.bootstrap!, live);
+    await mount();
+    transport.mockImplementationOnce(() => new Promise((done) => { finish = () => done(page([])); }));
+    account.changeTick = 1;
+    await render();
+    account.changeTick = 2;
+    await render();
+    account.changeTick = 3;
+    await render();
+    expect(transport).toHaveBeenCalledTimes(2);
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(0); });
+    expect(transport).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(carePollMs); });
+    expect(transport).toHaveBeenCalledTimes(3);
+  });
   it("keeps its timer while the API doesn't list spaces", async () => {
     const transport = vi.fn(async (_url: string) => page([]));
     setup(transport);
@@ -706,4 +740,14 @@ it("merges a page once while preserving newer revisions and equal-time ordering"
   await mount();
   expect(account.state.records).toEqual(expected);
   expect(account.state.records.find(row => row.id === "prior")?.revision).toBe(4);
+});
+
+it("lets in only rows the server changed after the read, inside its window, and none without a server time", () => {
+  const row = (updated_at: string, occurred_at = "2026-10-19T00:30:00Z") => ({ ...care("row", null, occurred_at), updated_at });
+  const after = arrivedSince("2026-10-19T01:00:00Z", "2026-10-19T00:00:00Z", "2026-10-20T00:00:00Z")!;
+  expect(after(row("2026-10-19T01:00:01Z"))).toBe(true);
+  expect(after(row("2026-10-19T01:00:00Z"))).toBe(false);
+  expect(after(row("2026-10-19T01:00:01Z", "2026-10-18T23:59:00Z"))).toBe(false);
+  expect(arrivedSince(null)).toBeUndefined();
+  expect(arrivedSince("garbled")).toBeUndefined();
 });

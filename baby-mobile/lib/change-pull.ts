@@ -1,0 +1,80 @@
+/**
+ * The light pull: `/changes` alone, between the full 15-second passes, so what another phone logged shows here in seconds.
+ * Brisk for a while after anything happens (a change queued here, one arriving from another phone, coming back to the
+ * app), slower otherwise. It never runs in the background, and never on top of a pass or another pull.
+ */
+import type { Bootstrap } from "./models";
+import { spacesLive } from "./spaces";
+
+export const briskPullMs = 3_000;
+export const idlePullMs = 10_000;
+/** How long the brisk pace lasts after the last thing that happened. */
+export const briskForMs = 120_000;
+
+export const pullDelay = (briskUntil: number, now: number) => (now < briskUntil ? briskPullMs : idlePullMs);
+
+/** Only an account still open with its families listed has a change feed to ask. Before that, Today's own timer looks. */
+export const pullsFor = (boot?: Pick<Bootstrap, "spaces" | "active"> | null) => !!boot && boot.active !== false && spacesLive(boot);
+
+export type ChangePullDeps = {
+  now: () => number;
+  /** The app is in front. Anything else stops the loop until `brisk` starts it again. */
+  active: () => boolean;
+  /** A full pass is under way: no pull starts on top of it. The pass in turn waits for `pulling()` (lib/context.tsx). */
+  busy: () => boolean;
+  /** Signed in, online, a bootstrap held and families live: the pull would have something to ask. */
+  ready: () => boolean;
+  pull: () => Promise<unknown>;
+  /** After a pull, once it's no longer `pulling()`: run whatever pass asked to run meanwhile. */
+  settled?: () => void;
+};
+
+export function changePuller(deps: ChangePullDeps) {
+  let timer: ReturnType<typeof setTimeout> | undefined, briskUntil = 0, running = false, closed = false, due = 0;
+  function schedule() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (closed || !deps.active()) return;
+    const delay = pullDelay(briskUntil, deps.now());
+    due = deps.now() + delay;
+    timer = setTimeout(() => void run(), delay);
+  }
+  async function run() {
+    timer = undefined;
+    if (closed || !deps.active()) return;
+    if (running || deps.busy() || !deps.ready()) return schedule();
+    running = true;
+    try {
+      await deps.pull();
+    } catch { /* Quiet: the next pull, or the next pass, asks again from the same cursor. */ }
+    finally {
+      running = false;
+      deps.settled?.();
+      schedule();
+    }
+  }
+  return {
+    /** Something happened: pull every few seconds for a while, starting from now. */
+    brisk() {
+      const now = deps.now();
+      briskUntil = now + briskForMs;
+      // One already due as soon as a brisk one would be stays: a burst of taps doesn't keep putting the pull off.
+      if (!running && !(timer !== undefined && due <= now + briskPullMs)) schedule();
+    },
+    /** Going to the background, or this account closing: nothing more until `brisk`. */
+    stop() {
+      clearTimeout(timer);
+      timer = undefined;
+    },
+    /** This account is done here: no pull is ever scheduled again. */
+    close() {
+      closed = true;
+      clearTimeout(timer);
+      timer = undefined;
+    },
+    /** A pull is out now. A pass asked for meanwhile waits for it, and `settled` runs it. */
+    pulling: () => running,
+    /** For tests and diagnostics. */
+    scheduled: () => timer !== undefined,
+  };
+}

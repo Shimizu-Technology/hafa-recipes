@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { briskForMs, briskPullMs, changePuller, idlePullMs, pullDelay, pullsFor, type ChangePullDeps } from "./change-pull";
+
+const space = { id: "family", kind: "family", role: "parent", generation: 1, access_version: 1 } as never;
+let active: boolean, busy: boolean, ready: boolean, pull: ReturnType<typeof vi.fn<() => Promise<unknown>>>, settled: ReturnType<typeof vi.fn<() => void>>;
+function make(overrides: Partial<ChangePullDeps> = {}) {
+  return changePuller({ now: Date.now, active: () => active, busy: () => busy, ready: () => ready, pull, settled, ...overrides });
+}
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-12-19T08:00:00Z") });
+  active = true; busy = false; ready = true;
+  pull = vi.fn<() => Promise<unknown>>(async () => undefined);
+  settled = vi.fn<() => void>();
+});
+afterEach(() => { vi.useRealTimers(); });
+
+describe("pace", () => {
+  it("is every 3 seconds for 2 minutes after something happens, then every 10", () => {
+    const now = Date.now();
+    expect(pullDelay(now + briskForMs, now)).toBe(briskPullMs);
+    expect(pullDelay(now + briskForMs, now + briskForMs)).toBe(idlePullMs);
+    expect(pullDelay(0, now)).toBe(idlePullMs);
+  });
+  it("pulls briskly after a nudge, slows once two minutes pass quietly, and speeds up again on the next one", async () => {
+    const start = Date.now(), at: number[] = [];
+    pull.mockImplementation(async () => { at.push(Date.now() - start); });
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskForMs + idlePullMs * 3);
+    const gaps = at.slice(1).map((time, index) => time - at[index]);
+    // Brisk through the two minutes, then every 10 seconds.
+    expect(at[0]).toBe(briskPullMs);
+    expect(gaps.filter((gap) => gap === briskPullMs)).toHaveLength(briskForMs / briskPullMs - 1);
+    expect(gaps.slice(briskForMs / briskPullMs - 1)).toEqual([idlePullMs, idlePullMs, idlePullMs]);
+    // Another phone's change, say: brisk again from now, not after the 10 seconds already waiting.
+    const quiet = at.length;
+    await wait(2_000);
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(quiet + 1);
+    pulls.close();
+  });
+  it("doesn't put off a pull already due when taps keep coming", async () => {
+    const pulls = make();
+    pulls.brisk();
+    await wait(2_000);
+    pulls.brisk();
+    await wait(1_000);
+    expect(pull).toHaveBeenCalledTimes(1);
+    pulls.close();
+  });
+  it("keeps the brisk pace when the nudge comes while a pull is out", async () => {
+    let finish!: () => void;
+    pull.mockImplementationOnce(() => new Promise<void>((done) => { finish = done; }));
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskForMs - 1_000);
+    expect(pulls.pulling()).toBe(true);
+    pulls.brisk();
+    await wait(5_000);
+    finish();
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(2);
+    pulls.close();
+  });
+});
+
+describe("the background", () => {
+  it("stops pulling there, and starts again on coming back", async () => {
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(1);
+    active = false;
+    pulls.stop();
+    expect(pulls.scheduled()).toBe(false);
+    await wait(idlePullMs * 10);
+    expect(pull).toHaveBeenCalledTimes(1);
+    active = true;
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(2);
+    pulls.close();
+  });
+  it("doesn't schedule another once the app has left, even without a stop", async () => {
+    const pulls = make();
+    pulls.brisk();
+    active = false;
+    await wait(briskPullMs);
+    expect(pull).not.toHaveBeenCalled();
+    expect(pulls.scheduled()).toBe(false);
+  });
+  it("never pulls again once the account has closed", async () => {
+    const pulls = make();
+    pulls.brisk();
+    pulls.close();
+    pulls.brisk();
+    await wait(idlePullMs * 3);
+    expect(pull).not.toHaveBeenCalled();
+  });
+});
+
+describe("the busy guard", () => {
+  it("doesn't start while a pass is running, and tries again on the next tick", async () => {
+    const pulls = make();
+    busy = true;
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pull).not.toHaveBeenCalled();
+    expect(pulls.scheduled()).toBe(true);
+    busy = false;
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(1);
+    pulls.close();
+  });
+  it("never has two pulls out at once, and says it's pulling so a pass waits for it", async () => {
+    let out = 0, most = 0;
+    const finishes: (() => void)[] = [];
+    pull.mockImplementation(() => { out++; most = Math.max(most, out); return new Promise<void>((done) => finishes.push(() => { out--; done(); })); });
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(pulls.pulling()).toBe(true);
+    // Nudges and ticks while it's out start nothing more.
+    pulls.brisk();
+    await wait(briskPullMs * 5);
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+    finishes.shift()!();
+    await wait(0);
+    expect(pulls.pulling()).toBe(false);
+    // The pass asked for meanwhile runs now.
+    expect(settled).toHaveBeenCalledTimes(1);
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(2);
+    expect(most).toBe(1);
+    finishes.shift()!();
+    pulls.close();
+  });
+  it("carries on after a pull that failed", async () => {
+    pull.mockRejectedValueOnce(Error("offline"));
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs);
+    expect(settled).toHaveBeenCalledTimes(1);
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(2);
+    pulls.close();
+  });
+});
+
+describe("families that aren't live", () => {
+  it("has nothing to pull before the API lists spaces, for an account that's closed, or before any bootstrap", () => {
+    expect(pullsFor({ spaces: [space] })).toBe(true);
+    expect(pullsFor({ spaces: [] })).toBe(false);
+    expect(pullsFor({})).toBe(false);
+    expect(pullsFor({ spaces: [space], active: false })).toBe(false);
+    expect(pullsFor(null)).toBe(false);
+  });
+  it("asks nothing while it isn't ready, but keeps looking so it starts once families go live", async () => {
+    ready = false;
+    const pulls = make();
+    pulls.brisk();
+    await wait(briskPullMs * 3);
+    expect(pull).not.toHaveBeenCalled();
+    ready = true;
+    await wait(briskPullMs);
+    expect(pull).toHaveBeenCalledTimes(1);
+    pulls.close();
+  });
+});

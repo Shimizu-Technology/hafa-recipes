@@ -1,6 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyState } from "./models";
 import { answer, day } from "./care-stats-fixtures";
 import type { StatsChoice } from "./care-stats";
@@ -9,7 +9,7 @@ const mock = vi.hoisted(() => ({ baby: null as any, appState: "active", listener
 vi.mock("react-native", () => ({ AppState: { get currentState() { return mock.appState; }, addEventListener: (_: string, listener: (state: string) => void) => { mock.listeners.add(listener); return { remove: () => mock.listeners.delete(listener) }; } } }));
 vi.mock("expo-router", async () => { const { useEffect } = await import("react"); return { useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]) }; });
 vi.mock("./context", () => ({ useBaby: () => mock.baby }));
-import { useCareStats } from "./use-care-stats";
+import { statsChangeWaitMs, useCareStats } from "./use-care-stats";
 
 const seven: StatsChoice = { range: "7d" }, rolling: StatsChoice = { range: "24h" };
 let renderer: ReactTestRenderer | undefined, shown: ReturnType<typeof useCareStats>;
@@ -106,4 +106,45 @@ it("doesn't show a time zone's old days after the family's clock changes", async
   mock.baby = { ...mock.baby, state: { ...mock.baby.state, bootstrap: { generation: 1, profile: { timezone: "Asia/Tokyo" } } } };
   await act(async () => { renderer!.update(<Probe choice={seven} />); });
   expect(shown.stats).toBeUndefined();
+});
+
+describe("when another phone's changes arrive (changeTick)", () => {
+  const arrive = async (tick: number) => { mock.baby = { ...mock.baby, changeTick: tick }; await act(async () => { renderer!.update(<Probe choice={seven} />); }); };
+  it("reads again once a burst of them settles, not once for each", async () => {
+    await mount(seven);
+    expect(careStats()).toHaveBeenCalledTimes(1);
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await arrive(2);
+    await arrive(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs - 1); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(careStats()).toHaveBeenCalledTimes(2);
+  });
+  it("shows the other phone's numbers without leaving and coming back", async () => {
+    await mount(seven);
+    const later = answer([day("2026-11-04", true)]);
+    careStats().mockResolvedValueOnce(later);
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(shown.stats).toBe(later);
+  });
+  it("waits for the app to be in front", async () => {
+    await mount(seven);
+    mock.appState = "background";
+    await arrive(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs * 2); });
+    expect(careStats()).toHaveBeenCalledTimes(1);
+  });
+  it("reads nothing with no range chosen", async () => {
+    await mount(null);
+    await act(async () => { renderer!.update(<Probe choice={null} />); });
+    mock.baby = { ...mock.baby, changeTick: 1 };
+    await act(async () => { renderer!.update(<Probe choice={null} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(statsChangeWaitMs); });
+    expect(careStats()).not.toHaveBeenCalled();
+  });
 });
