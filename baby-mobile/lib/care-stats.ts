@@ -1,5 +1,5 @@
 import type { BabyRecord, DeviceState, Kind, RecordData } from "./models";
-import { diaperColorSwatches, type PoopColor } from "./care-format";
+import { bottleTotal, bottleUnit, diaperColorSwatches, type PoopColor } from "./care-format";
 import { mutationRecordId, pendingRecords } from "./outbox";
 import { clockIn, dayRange, keyDate, recordDay, type CareDay } from "./tracker";
 import { trackerFor } from "./trackers";
@@ -35,18 +35,32 @@ export interface CareStats {
   own?: { count: number; logs: OwnLog[] };
 }
 type BottleContents = "formula" | "breast_milk";
-const volume = ({ oz, ml }: { oz: number; ml: number }) => [oz && `${oz} oz`, ml && `${ml} mL`].filter(Boolean).join(" and ");
 /** Formula next to breast milk, then the bottles logged before it could be said. Nothing until one bottle says. */
 export function bottleSplit(feeding: CareStats["feeding"]) {
   const none = { count: 0, ml: 0, oz: 0 }, formula = feeding.bottle_contents?.formula ?? none, milk = feeding.bottle_contents?.breast_milk ?? none;
   if (formula.count + milk.count === 0) return null;
-  const unmarked = Math.max(0, feeding.bottle_count - formula.count - milk.count),
-    parts = [{ name: "Formula", ...formula }, { name: "Breast milk", ...milk }],
-    items = parts.map((part) => [`${part.name} ${part.count}`, volume(part)].filter(Boolean).join(" · "));
+  // Every part in the unit of the whole range, so they can be added up by eye.
+  const unit = bottleUnit({ ml: feeding.bottle_ml, oz: feeding.bottle_oz }),
+    unmarked = Math.max(0, feeding.bottle_count - formula.count - milk.count),
+    parts = [{ name: "Formula", ...formula }, { name: "Breast milk", ...milk }].map((part) => ({ ...part, total: bottleTotal(part, unit) })),
+    items = parts.map((part) => [`${part.name} ${part.count}`, part.total?.text].filter(Boolean).join(" · "));
   return {
     values: [formula.count, milk.count, unmarked],
     items: unmarked ? [...items, `Not marked ${unmarked}`] : items,
-    spoken: [...parts.map((part) => [`${part.name} ${part.count === 1 ? "1 bottle" : `${part.count} bottles`}`, volume(part)].filter(Boolean).join(", ")), unmarked ? `${unmarked} not marked` : ""].filter(Boolean).join("; "),
+    spoken: [...parts.map((part) => [`${part.name} ${part.count === 1 ? "1 bottle" : `${part.count} bottles`}`, part.total?.spoken].filter(Boolean).join(", ")), unmarked ? `${unmarked} not marked` : ""].filter(Boolean).join("; "),
+  };
+}
+
+/**
+ * A day's diapers stacked so the bar is as tall as its count: pee only, then any with poo (a diaper with both is drawn
+ * there), then dry. The pee and poo totals still count a diaper with both in each.
+ */
+export function diaperStack({ count, pee, poo, dry }: { count: number; pee: number; poo: number; dry: number }) {
+  const both = Math.min(pee, poo, Math.max(0, pee + poo + dry - count)), peeOnly = pee - both;
+  return {
+    values: [peeOnly, poo, dry],
+    both,
+    spoken: both ? `${peeOnly} pee only, ${poo - both} poo only, ${both} with both, ${dry} dry` : `${pee} pee, ${poo} poo, ${dry} dry`,
   };
 }
 export type StatsChoice = { range: "24h" | "7d" | "30d" } | { range: "custom"; from: string; to: string };
