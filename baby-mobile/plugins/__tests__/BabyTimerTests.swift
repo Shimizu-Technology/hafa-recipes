@@ -1111,6 +1111,26 @@ struct BabyTimerTests {
                 "a duplicate widget Switch does nothing")
       try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "right", card: nil, drawn: drawnLeft, widget: true, at: t0.addingTimeInterval(1)) == nil,
                 "nor with no card here")
+      // The feed was stopped (or replaced) elsewhere and the widget no longer draws it, but this phone's card is still up:
+      // a late widget tap must not fall back to the card.
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: nil, widget: true, at: t0) == nil,
+                "a widget Switch for a feed no longer drawn does nothing, even with a card")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r10", side: "left", paused: false), widget: true, at: t0) == nil,
+                "nor when the widget draws another feed")
+      try check(BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r9", side: "left", paused: true), widget: true, at: t0) == nil,
+                "nor when the drawn feed is paused")
+      // Move-then-switch keeps the time so far on the card's side and doesn't restart the feed.
+      try check(plan.card!.leftSeconds == 600 && plan.card!.rightSeconds == 0 && plan.card!.startedAt == leftCard.startedAt,
+                "the card's 10 minutes stay on Left when it's brought to Right")
+      // The card was paused here but the drawn feed runs (resumed elsewhere): the card is resumed, then switched.
+      let pausedCard = leftCard.settingPaused(true, at: t0.addingTimeInterval(-300))
+      guard let resumed = BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: pausedCard, drawn: (recordId: "r9", side: "left", paused: false), widget: true, at: t0) else {
+        return try check(false, "the widget's Switch on a card paused here but running elsewhere")
+      }
+      try check(resumed.side == "right" && resumed.card?.isPaused == false && resumed.card?.side == "left", "the card is resumed on Left before the Switch")
+      try check(resumed.card!.leftSeconds == 300, "with only the 5 minutes before the pause counted")
+      let resumedAfter = resumed.card!.switched(at: t0).undoable("tap-r", action: "switch", until: t0.addingTimeInterval(5), before: resumed.card!)
+      try check(resumedAfter.restored().side == "left" && resumedAfter.restored().isPaused == false, "its Undo puts back the running Left")
       // A widget tap matching the card leaves the card as it is before switching it.
       let sameSide = BabyTimerRequests.switchPlan(recordId: "r9", displayed: "left", card: leftCard, drawn: (recordId: "r9", side: "left", paused: false), widget: true, at: t0)
       try check(sameSide?.side == "right" && sameSide?.card == leftCard, "a card already on the drawn side is unchanged")
